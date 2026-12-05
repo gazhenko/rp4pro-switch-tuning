@@ -30,6 +30,18 @@ High Performance also pins the GPU DVFS floor (`/sys/kernel/ged/hal/custom_boost
 `use_asynchronous_gpu_emulation=true`, `max_anisotropy=8` (None), everything else Eden default
 (NCE CPU backend, GPU accuracy Low, GPU ASTC decode, FIFO vsync).
 
+| 10 | World 1 map (free roam) | config of #7 | **59.96** | 59.93 | 16.7 | ✅ |
+
+### Bowser's Fury (same cartridge, separate open-world mode)
+| Scene | Resolution | FPS avg | 1% low | Notes |
+|---|---|---|---|---|
+| Opening area | 0.5x | – | – | **broken rendering**: 3D scene black (cyan with `rescale_hack=false`), HUD only |
+| Opening area | 0.75x | 27.8 | 15.0 | renders correctly |
+| Opening area | 1x | 26.6 | 20.0 | renders correctly |
+
+Not resolution-bound (0.75x ≈ 1x) and no CPU thread saturated → bound by non-scaled GPU work or CPU↔GPU sync
+on the stock Arm driver. 60 fps here would need a better GPU driver (PanVK) — settings alone won't get there.
+
 Run #9 is `SECS=300 LOOPS=36 harness/run_sm3dw_play.sh <label>`; an earlier soak attempt was discarded because Mario hit Game Over and the tail measured a menu.
 
 Bottleneck: GPU. No CPU thread saturated at 1x; fps scales with resolution.
