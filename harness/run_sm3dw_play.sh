@@ -9,5 +9,5 @@ adb shell "sendevent $D 1 310 1; sendevent $D 1 311 1; sendevent $D 0 0 0; sleep
 sleep 1; bash $H/pad.sh a; sleep 15
 mkdir -p $R/shots; adb exec-out screencap -p > $R/shots/$L-map.png; sips -Z 640 $R/shots/$L-map.png >/dev/null
 bash $H/pad.sh a; sleep 15
-$H/sm3dw_play.sh "$L"
+SECS=${SECS:-35} LOOPS=${LOOPS:-3} $H/sm3dw_play.sh "$L"
 adb exec-out screencap -p > $R/shots/$L.png; sips -Z 640 $R/shots/$L.png >/dev/null

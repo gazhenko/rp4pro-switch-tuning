@@ -24,10 +24,13 @@ High Performance also pins the GPU DVFS floor (`/sys/kernel/ged/hal/custom_boost
 | 6 | 3DW title | anisotropic filtering None | 57.75 | 30.0 | 33.3 | yes (within noise) |
 | 7 | 1-1 gameplay | (same as 6) | **59.5** | **59.9** | 16.7 | ✅ target met |
 | 8 | 1-1 gameplay | resolution 0.75x | 55.0 | 30.0 | 33.3 | no |
+| 9 | 1-1 gameplay, **5-min soak** | config of #7 | **59.73** | **59.94** | 16.7 | ✅ no throttling, CPU 50–63 °C |
 
 **SM3DW 60 fps config** (`configs/eden-config-sm3dw-60fps.ini`): High Performance mode, `resolution_setup=1` (0.5x),
 `use_asynchronous_gpu_emulation=true`, `max_anisotropy=8` (None), everything else Eden default
 (NCE CPU backend, GPU accuracy Low, GPU ASTC decode, FIFO vsync).
+
+Run #9 is `SECS=300 LOOPS=36 harness/run_sm3dw_play.sh <label>`; an earlier soak attempt was discarded because Mario hit Game Over and the tail measured a menu.
 
 Bottleneck: GPU. No CPU thread saturated at 1x; fps scales with resolution.
 
@@ -48,4 +51,17 @@ thread (TurboS.nss) jumps to address 0 and the title screen hangs (Mii select sp
 | Null renderer (no GPU emulation) | crash @ ~24.3 s → **not GPU / driver related** |
 | CPU accuracy Paranoid (all JIT opts off) | crash @ ~55 s (slower, same failure) → **not a JIT optimization** |
 | Eden v0.0.4 (Optimized build, separate package) | different crash @ 38 s (jump to 0x1fbd2c), app exits |
-| NSP integrity (NCA SHA-256 vs. file names) | see below |
+| Press L+R through the intro to skip attract mode | crash already happened during title load (~20 s) |
+| NSP integrity (NCA SHA-256 vs. file names) | all 5 NCAs OK → **dump is intact** |
+
+**Root cause (high confidence):** no firmware on the device. Eden then synthesizes the `MiiModel` system archive
+(0100000000000802) as six 16-byte placeholder files with no texture/shape data
+(`src/core/file_sys/system_archive/mii_model.cpp`). MK8D opens MiiModel ~12 s into boot (logged) and builds Mii
+textures from it; the garbage leads to the bogus nvmap allocation. Also explains the blank "Select a Mii" grid.
+
+**Needed from the owner:** a firmware dump from their Switch (and ideally the MK8D 3.0.x update, `0100152000022800`).
+
+## Other findings
+- `com.mediatek.mt6893.gamedriver` (the `ro.gfx.driver.0` updatable driver) is an 8 KB stub APK with no driver libraries.
+- PanVK (Mesa, open Mali driver) loads in Eden via `[GpuDriver] driver_path` but fails at swapchain creation:
+  the vendor gralloc mapper is unreachable from an app on vendor API 30. Needs a PanVK patch (linear ANB fallback).
