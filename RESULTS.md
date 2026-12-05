@@ -62,6 +62,8 @@ textures from it; the garbage leads to the bogus nvmap allocation. Also explains
 **Needed from the owner:** a firmware dump from their Switch (and ideally the MK8D 3.0.x update, `0100152000022800`).
 
 ## Other findings
+- Eden "Optimized" build (same commit 1f6734c, package spoofed as `com.miHoYo.Yuanshen` to hit vendor game whitelists):
+  SM3DW 1-1 at 0.75x = 52.4 fps vs 55.0 on the normal build → no vendor boost on this device. Uninstalled.
 - `com.mediatek.mt6893.gamedriver` (the `ro.gfx.driver.0` updatable driver) is an 8 KB stub APK with no driver libraries.
 - PanVK (Mesa, open Mali driver) loads in Eden via `[GpuDriver] driver_path` but fails at swapchain creation:
   the vendor gralloc mapper is unreachable from an app on vendor API 30. Needs a PanVK patch (linear ANB fallback).
