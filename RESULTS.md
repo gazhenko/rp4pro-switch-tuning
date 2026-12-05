@@ -30,3 +30,22 @@ High Performance also pins the GPU DVFS floor (`/sys/kernel/ged/hal/custom_boost
 (NCE CPU backend, GPU accuracy Low, GPU ASTC decode, FIFO vsync).
 
 Bottleneck: GPU. No CPU thread saturated at 1x; fps scales with resolution.
+
+## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
+MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
+
+Symptom: ~24 s after boot (title screen, when the attract-mode race loads) the game calls nvmap `IocAlloc` with
+`addr=0x068B0000`, an address not mapped in the guest. All ~870 other nvmap allocations are ≥ 0x40000000, so the
+game's own heap/allocator state is corrupted before this. Eden asserts, GPU reads 208 unmapped pages, then a game
+thread (TurboS.nss) jumps to address 0 and the title screen hangs (Mii select spins forever).
+
+| Test | Result |
+|---|---|
+| Eden v0.2.1, defaults | crash @ ~24 s |
+| CPU accuracy Accurate | crash @ ~25 s |
+| CPU backend Dynarmic (explicit) | crash @ ~24.8 s |
+| GPU accuracy High | crash @ ~24.6 s |
+| Null renderer (no GPU emulation) | crash @ ~24.3 s → **not GPU / driver related** |
+| CPU accuracy Paranoid (all JIT opts off) | crash @ ~55 s (slower, same failure) → **not a JIT optimization** |
+| Eden v0.0.4 (Optimized build, separate package) | different crash @ 38 s (jump to 0x1fbd2c), app exits |
+| NSP integrity (NCA SHA-256 vs. file names) | see below |

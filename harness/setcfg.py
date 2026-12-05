@@ -3,10 +3,11 @@
 Also: --show Section.key ..., --snapshot <name> (save copy to configs/).
 Force-stops Eden first (Eden rewrites config.ini on exit)."""
 import os, subprocess, sys, tempfile
-REMOTE = "/sdcard/Android/data/dev.eden.eden_emulator/files/config/config.ini"
+PKG = os.environ.get("EDEN_PKG", "dev.eden.eden_emulator")
+REMOTE = f"/sdcard/Android/data/{PKG}/files/config/config.ini"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def adb(*a): return subprocess.run(["adb", *a], check=True, capture_output=True, text=True).stdout
-adb("shell", "am force-stop dev.eden.eden_emulator")
+adb("shell", f"am force-stop {PKG}")
 lines = adb("shell", f"cat {REMOTE}").splitlines()
 args = sys.argv[1:]
 if args and args[0] == "--snapshot":
