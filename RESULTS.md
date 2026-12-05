@@ -46,6 +46,41 @@ Run #9 is `SECS=300 LOOPS=36 harness/run_sm3dw_play.sh <label>`; an earlier soak
 
 Bottleneck: GPU. No CPU thread saturated at 1x; fps scales with resolution.
 
+### Docked mode: the real unlock for Bowser's Fury
+Bowser's Fury is **capped at 30 fps in handheld mode by the game itself** (60 fps only docked — Digital Foundry /
+Nintendo Life 2021 analysis). Eden defaults to handheld (`[System] use_docked_mode=0`), which is why every
+handheld run above locks at 33.3 ms. 3D World runs 60 in both modes. Switching Eden to docked
+(`use_docked_mode=1`) uncaps BF; docked renders at 1080p base, so the scale factor has to drop.
+
+| Driver | Mode / res | Scene | FPS avg | 1% low | GPU load | Notes |
+|---|---|---|---|---|---|---|
+| PanVK fence7 | docked 0.5x | BF opening | 34.3 / 34.1 | 30 | 74 % | uncapped, GPU-heavy |
+| PanVK fence7 | docked 0.25x | BF opening | 42.6 | 30 | 68 % | Mailbox 42.3, Immediate 42.3, CPU ASTC 42.8 |
+| stock | docked 0.25x | BF opening (load slot) | 49.3 | 30 | 59 % | same scene as PanVK |
+| stock | docked 0.25x | BF opening, fast GPU time Normal | 49.7 | 30 | 59 % | no change |
+| stock | docked 0.25x | BF new-game opening (walking) | 50–54 | 30 | 43–51 % | 3 runs, different scene |
+| stock | docked 0.5x | **SM3DW 1-1** | 53.1 | 20 | 53 % | docked 0.5x too heavy for 3D World |
+| stock | docked 0.25x | **SM3DW 1-1** | **59.8** | **59.9** | 39 % | ✅ 3D World still 60 |
+
+| stock | docked 0.25x, baseline (rerun) | BF opening | 49.7 | 30 | 59 % | |
+| stock | docked 0.25x, `skip_cpu_inner_invalidation` | BF opening | 49.4 | 30 | 59 % | no |
+| stock | docked 0.25x, `gpu_unswizzle_enabled` | BF opening | 48.9 | 30 | 60 % | no |
+| stock | docked 0.25x, **`barrier_feedback_loops=false`** | BF opening | **58.9 / 58.9** (46 s + 91 s) | 30 | 61 % | ✅ +9 fps, rendering unchanged |
+| stock | docked 0.25x, `barrier_feedback_loops=false` | **SM3DW 1-1** | **59.7** | 59.9 | 38 % | ✅ |
+
+`barrier_feedback_loops` (Eden "Barrier feedback loops", default on) inserts a pipeline barrier whenever a render
+target is also sampled in the same pass. Bowser's Fury's fur/grass shaders hit that path constantly; on the Arm
+driver each barrier is a full flush. Off → no visible artifacts in the opening area.
+
+**Combined config (one Eden config covers both modes — same title ID):** docked, 0.25x, stock driver, async
+presentation, barrier feedback loops off → **SM3DW 59.7 fps, Bowser's Fury 58.9 fps** (vs. a hard 30 handheld). Handheld 0.5x remains the
+sharper option for 3D World alone. BF in docked mode is limited by a serial CPU↔GPU chain (no thread saturated,
+GPU 59 %, big cores held at 1.74 GHz by the governor; CPU frequency controls need root).
+
+Harness safety: the BF Resume/New Game menu wraps — pressing up from Resume selects New Game, which offers to
+erase a save. `run_bf_bench.sh` never presses up/down there; `select_mode.sh` detects the selector by colour.
+Save backed up before further testing (outside the repo). The BF save slots 2–4 are test new-games from this session.
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 
