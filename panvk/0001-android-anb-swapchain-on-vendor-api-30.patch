@@ -1,0 +1,301 @@
+diff --git a/src/util/u_gralloc/u_gralloc_fallback.c b/src/util/u_gralloc/u_gralloc_fallback.c
+index 3630434..6a3720d 100644
+--- a/src/util/u_gralloc/u_gralloc_fallback.c
++++ b/src/util/u_gralloc/u_gralloc_fallback.c
+@@ -312,6 +312,17 @@ panvk_v19_init_mapper(void)
+    return panvk_v19_backend ? 0 : -ENOTSUP;
+ }
+ 
++/* Used by vk_android.c: without a reachable mapper (app namespace on vendor
++ * API < 34) swapchain buffers must be CPU-readable so gralloc picks a linear
++ * layout that can be described without metadata. */
++bool u_gralloc_fallback_has_mapper(void);
++
++bool
++u_gralloc_fallback_has_mapper(void)
++{
++   return panvk_v19_init_mapper() == 0;
++}
++
+ static int32_t
+ panvk_v19_import(const native_handle_t *raw, panvk_v19_buffer_handle_t *out)
+ {
+diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
+index 97637ed..d24327f 100644
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -34,6 +34,8 @@
+ #include "vk_physical_device.h"
+ #include "vk_queue.h"
+ #include "vk_util.h"
++#include "vk_sync.h"
++#include "util/u_debug.h"
+ 
+ #include "c11/threads.h"
+ #include "drm-uapi/drm_fourcc.h"
+@@ -220,6 +222,15 @@ vk_android_import_anb_memory(struct vk_device *device,
+    assert(anb && anb->handle && anb->handle->numFds > 0);
+ 
+    int dma_buf_fd = anb->handle->data[0];
++   /* Some vendor gralloc handles (Arm/MediaTek) carry non-seekable fds
++    * before the dma-buf; pick the first fd that behaves like a dma-buf. */
++   for (int i = 0; i < anb->handle->numFds; i++) {
++      int fd = anb->handle->data[i];
++      if (fd >= 0 && lseek(fd, 0, SEEK_END) > 0) {
++         dma_buf_fd = fd;
++         break;
++      }
++   }
+ 
+    /* Query image memory requirements for size and supported memory types */
+    VkMemoryRequirements mem_reqs;
+@@ -233,7 +244,8 @@ vk_android_import_anb_memory(struct vk_device *device,
+       (VkDevice)device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+       dma_buf_fd, &fd_props);
+    if (result != VK_SUCCESS) {
+-      mesa_loge("GetMemoryFdPropertiesKHR failed");
++      mesa_loge("GetMemoryFdPropertiesKHR failed (anb2 fd=%d numFds=%d data0=%d)",
++                dma_buf_fd, anb->handle->numFds, anb->handle->data[0]);
+       return result;
+    }
+ 
+@@ -305,6 +317,78 @@ vk_android_import_anb(struct vk_device *device,
+    return device->dispatch_table.BindImageMemory2((VkDevice)device, 1, &bind_info);
+ }
+ 
++extern bool u_gralloc_fallback_has_mapper(void);
++
++/* True when no gralloc mapper can be reached from this process. Then the
++ * swapchain asks for CPU-readable buffers (see GetSwapchainGrallocUsage*),
++ * which Arm gralloc never compresses (AFBC) or tiles. */
++static bool
++vk_android_no_mapper(void)
++{
++   static int cached = -1;
++   if (cached < 0)
++      cached = !u_gralloc_fallback_has_mapper();
++   return cached;
++}
++
++/* Platform-loader swapchain (ANB) buffer whose layout the mapper could not
++ * describe. Accept it as linear only when it is a single-plane 32bpp
++ * RGBA/RGBX/BGRA buffer whose actual gralloc usage includes CPU read (so it
++ * cannot be AFBC), stride >= width, and the dma-buf is large enough. Only
++ * usage/usage2 are read: Android 13's loader passes an older, smaller
++ * VkNativeBufferANDROID without usage3/ahb. */
++static VkResult
++vk_android_anb_linear_fallback(const VkNativeBufferANDROID *nb,
++                               const VkImageCreateInfo *ci,
++                               VkImageDrmFormatModifierExplicitCreateInfoEXT *out,
++                               VkSubresourceLayout *out_layouts, int max_planes)
++{
++   const native_handle_t *h = nb->handle;
++   const uint64_t usage = (uint64_t)(uint32_t)nb->usage |
++                          nb->usage2.consumer | nb->usage2.producer;
++   const uint64_t pitch = (uint64_t)nb->stride * 4;
++   off_t size = 0;
++   const char *why = NULL;
++
++   if (!vk_android_no_mapper())
++      why = "mapper present";
++   else if (!h || h->numFds < 1 || max_planes < 1)
++      why = "handle";
++   else if (nb->format != HAL_PIXEL_FORMAT_RGBA_8888 &&
++            nb->format != HAL_PIXEL_FORMAT_RGBX_8888 &&
++            nb->format != HAL_PIXEL_FORMAT_BGRA_8888)
++      why = "format";
++   else if (!(usage & GRALLOC_USAGE_SW_READ_MASK))
++      why = "no cpu-read usage";
++   else if (nb->stride < (int)ci->extent.width || ci->arrayLayers != 1)
++      why = "stride/layers";
++   else {
++      for (int i = 0; i < h->numFds && size <= 0; i++)
++         size = h->data[i] >= 0 ? lseek(h->data[i], 0, SEEK_END) : -1;
++      if (size <= 0 || pitch * ci->extent.height > (uint64_t)size)
++         why = "dma-buf size";
++   }
++
++   static bool logged;
++   if (why || !logged) {
++      mesa_logi("[P0A-V19-FULLPLANE] backend=anb-cpu-linear %ux%u fmt=%d stride=%d usage=0x%llx size=%lld -> %s",
++                ci->extent.width, ci->extent.height, nb->format, nb->stride,
++                (unsigned long long)usage, (long long)size, why ? why : "LINEAR");
++      logged = !why;
++   }
++   if (why)
++      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
++
++   memset(out, 0, sizeof(*out));
++   memset(out_layouts, 0, sizeof(*out_layouts) * max_planes);
++   out->sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT;
++   out->pPlaneLayouts = out_layouts;
++   out->drmFormatModifier = DRM_FORMAT_MOD_LINEAR;
++   out->drmFormatModifierPlaneCount = 1;
++   out_layouts[0].rowPitch = pitch;
++   return VK_SUCCESS;
++}
++
+ VkResult
+ vk_android_get_anb_layout(
+    const VkImageCreateInfo *pCreateInfo,
+@@ -320,8 +404,12 @@ vk_android_get_anb_layout(
+       .pixel_stride = native_buffer->stride,
+    };
+ 
+-   return vk_gralloc_to_drm_explicit_layout(&gr_handle, out,
+-                                            out_layouts, max_planes);
++   VkResult result = vk_gralloc_to_drm_explicit_layout(&gr_handle, out,
++                                                       out_layouts, max_planes);
++   if (result == VK_ERROR_INVALID_EXTERNAL_HANDLE)
++      result = vk_android_anb_linear_fallback(native_buffer, pCreateInfo, out,
++                                              out_layouts, max_planes);
++   return result;
+ }
+ 
+ VkResult
+@@ -466,7 +554,10 @@ vk_common_GetSwapchainGrallocUsageANDROID(VkDevice device, VkFormat format,
+                                           VkImageUsageFlags imageUsage,
+                                           int *grallocUsage)
+ {
+-   return setup_gralloc0_usage(format, imageUsage, grallocUsage);
++   VkResult result = setup_gralloc0_usage(format, imageUsage, grallocUsage);
++   if (result == VK_SUCCESS && vk_android_no_mapper())
++      *grallocUsage |= GRALLOC_USAGE_SW_READ_OFTEN;
++   return result;
+ }
+ 
+ 
+@@ -583,6 +674,63 @@ vk_common_QueueSignalReleaseImageANDROID(VkQueue _queue,
+       return VK_SUCCESS;
+    }
+ 
++   /* Drivers whose binary sync types cannot export sync files (panvk on
++    * kbase v9) can't hand SurfaceFlinger a release fence. Fall back to an
++    * implicit CPU wait: consume the wait semaphores, wait for the queue,
++    * and return -1 (buffer is ready). */
++   bool can_export = false;
++   for (const struct vk_sync_type *const *t =
++        device->physical->supported_sync_types; *t; t++) {
++      if ((*t)->export_sync_file && ((*t)->features & VK_SYNC_FEATURE_BINARY)) {
++         can_export = true;
++         break;
++      }
++   }
++   if (!can_export) {
++      STACK_ARRAY(VkSemaphoreSubmitInfo, cw_infos, waitSemaphoreCount);
++      for (uint32_t i = 0; i < waitSemaphoreCount; i++) {
++         cw_infos[i] = (VkSemaphoreSubmitInfo){
++            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
++            .semaphore = pWaitSemaphores[i],
++            .stageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
++         };
++      }
++      const VkSubmitInfo2 cw_submit = {
++         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
++         .waitSemaphoreInfoCount = waitSemaphoreCount,
++         .pWaitSemaphoreInfos = cw_infos,
++      };
++      /* debug.mesa.anb.release.mode: 0 = fence wait (default),
++       * 1 = queue idle, 2 = no wait (may tear; for measurement) */
++      static int release_mode = -1;
++      if (release_mode < 0)
++         release_mode = debug_get_num_option("MESA_ANB_RELEASE_MODE", 0);
++      VkDevice dev_h = vk_device_to_handle(device);
++      VkFence fence = VK_NULL_HANDLE;
++      if (release_mode == 0) {
++         const VkFenceCreateInfo fci = {
++            .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
++         };
++         result = device->dispatch_table.CreateFence(dev_h, &fci, NULL, &fence);
++         if (result != VK_SUCCESS)
++            fence = VK_NULL_HANDLE;
++      }
++      result = device->dispatch_table.QueueSubmit2(_queue, 1, &cw_submit,
++                                                   fence);
++      STACK_ARRAY_FINISH(cw_infos);
++      if (result == VK_SUCCESS) {
++         if (fence != VK_NULL_HANDLE)
++            result = device->dispatch_table.WaitForFences(dev_h, 1, &fence,
++                                                          VK_TRUE, UINT64_MAX);
++         else if (release_mode != 2)
++            result = device->dispatch_table.QueueWaitIdle(_queue);
++      }
++      if (fence != VK_NULL_HANDLE)
++         device->dispatch_table.DestroyFence(dev_h, fence, NULL);
++      *pNativeFenceFd = -1;
++      return result;
++   }
++
+    result = vk_anb_semaphore_init_once(queue, device);
+    if (result != VK_SUCCESS)
+       return result;
+@@ -666,6 +814,11 @@ vk_common_GetSwapchainGrallocUsage2ANDROID(
+    if (swapchainImageUsage & VK_SWAPCHAIN_IMAGE_USAGE_SHARED_BIT_ANDROID)
+       *grallocProducerUsage |= vk_android_get_front_buffer_usage();
+ 
++   /* No mapper: make the buffer CPU-readable so it is allocated linear and
++    * vk_android_anb_linear_fallback() can describe it. */
++   if (vk_android_no_mapper())
++      *grallocConsumerUsage |= GRALLOC1_CONSUMER_USAGE_CPU_READ_OFTEN;
++
+    return VK_SUCCESS;
+ }
+ 
+diff --git a/src/vulkan/runtime/vk_fence.c b/src/vulkan/runtime/vk_fence.c
+index 8e43ea0..779eae8 100644
+--- a/src/vulkan/runtime/vk_fence.c
++++ b/src/vulkan/runtime/vk_fence.c
+@@ -365,6 +365,24 @@ vk_common_ImportFenceFdKHR(VkDevice _device,
+       const struct vk_sync_type *sync_type =
+          get_fence_sync_type(device->physical, handle_type);
+ 
++      if (sync_type == NULL &&
++          handle_type == VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT) {
++         /* Import-only sync_file support (panvk/kbase v9 has
++          * import_sync_file but no export_sync_file). */
++         for (const struct vk_sync_type *const *t =
++              device->physical->supported_sync_types; *t; t++) {
++            if ((*t)->import_sync_file &&
++                ((*t)->features & VK_SYNC_FEATURE_BINARY) &&
++                ((*t)->features & VK_SYNC_FEATURE_CPU_WAIT)) {
++               sync_type = *t;
++               break;
++            }
++         }
++      }
++      if (sync_type == NULL)
++         return vk_errorf(device, VK_ERROR_INVALID_EXTERNAL_HANDLE,
++                          "No sync type can import this fence handle");
++
+       VkResult result = vk_sync_create(device, sync_type, 0 /* flags */,
+                                        0 /* initial_value */, &temporary);
+       if (result != VK_SUCCESS)
+diff --git a/src/vulkan/runtime/vk_semaphore.c b/src/vulkan/runtime/vk_semaphore.c
+index 534eaa7..93759e7 100644
+--- a/src/vulkan/runtime/vk_semaphore.c
++++ b/src/vulkan/runtime/vk_semaphore.c
+@@ -568,6 +568,24 @@ vk_common_ImportSemaphoreFdKHR(VkDevice _device,
+       const struct vk_sync_type *sync_type =
+          get_semaphore_sync_type(device->physical, semaphore->type, handle_type);
+ 
++      if (sync_type == NULL &&
++          handle_type == VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT) {
++         /* Import-only sync_file support (panvk/kbase v9 has
++          * import_sync_file but no export_sync_file). */
++         for (const struct vk_sync_type *const *t =
++              device->physical->supported_sync_types; *t; t++) {
++            if ((*t)->import_sync_file &&
++                ((*t)->features & VK_SYNC_FEATURE_BINARY) &&
++                ((*t)->features & VK_SYNC_FEATURE_GPU_WAIT)) {
++               sync_type = *t;
++               break;
++            }
++         }
++      }
++      if (sync_type == NULL)
++         return vk_errorf(device, VK_ERROR_INVALID_EXTERNAL_HANDLE,
++                          "No sync type can import this semaphore handle");
++
+       VkResult result = vk_sync_create(device, sync_type, 0 /* flags */,
+                                        0 /* initial_value */, &temporary);
+       if (result != VK_SUCCESS)

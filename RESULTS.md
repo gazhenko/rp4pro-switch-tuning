@@ -77,5 +77,29 @@ textures from it; the garbage leads to the bogus nvmap allocation. Also explains
 - Eden "Optimized" build (same commit 1f6734c, package spoofed as `com.miHoYo.Yuanshen` to hit vendor game whitelists):
   SM3DW 1-1 at 0.75x = 52.4 fps vs 55.0 on the normal build → no vendor boost on this device. Uninstalled.
 - `com.mediatek.mt6893.gamedriver` (the `ro.gfx.driver.0` updatable driver) is an 8 KB stub APK with no driver libraries.
-- PanVK (Mesa, open Mali driver) loads in Eden via `[GpuDriver] driver_path` but fails at swapchain creation:
-  the vendor gralloc mapper is unreachable from an app on vendor API 30. Needs a PanVK patch (linear ANB fallback).
+- PanVK: see the PanVK section below.
+
+## PanVK (patched open Mali driver) vs. stock Arm driver
+Stock PanVK (panvk-kbase-android 26.3.1) can't present in Eden on this device (vendor API 30). After four fixes
+(`panvk/0001-android-anb-swapchain-on-vendor-api-30.patch`, details in `panvk/README.md`) it boots and renders
+correctly. Eden v0.2.1, SM3DW 60 fps config (0.5x, async GPU, High Performance mode) + `driver_path`.
+
+| Build | Scene | FPS avg | 1% low | Notes |
+|---|---|---|---|---|
+| anb-rel6 (QueueWaitIdle release) | SM3DW 1-1 | 49.9 | 30.0 | correct rendering; stock = 59.5 → **stock stays for SM3DW** |
+| anb-rel6 | Bowser's Fury opening | 24.1 | 15.0 | **renders correctly at 0.5x** (black on stock) |
+| anb-rel6 + `import.sync=0` | Bowser's Fury | 24.65 | 15.0 | per-submit dma-buf clean is not the limit |
+| anb-fence7 (fence release wait) | Bowser's Fury | 29.0 | 15.0 | best BF result so far (stock 0.75x: 27.8) |
+| anb-fence7, release mode 2 (no wait) | Bowser's Fury | 28.3 | 15.0 | release wait is not the limit |
+
+| anb-fence7 + fast GPU time High | Bowser's Fury | 24.5 | 15.0 | no |
+| anb-fence7 + DMA accuracy Unsafe | Bowser's Fury | 24.3 | 15.0 | no |
+| anb-fence7 + VSync Mailbox | Bowser's Fury | 24.6 | 15.0 | no |
+| anb-fence7 + **async presentation** | Bowser's Fury | **29.6 / 29.8** (2 runs) | **20.0** | yes: p90 33.3 ms, p99 50 ms (was 50 / 66) |
+
+**Best Bowser's Fury config:** SM3DW 60 fps config + PanVK `anb-fence7` + `async_presentation=true` → a steady
+~30 fps (p50 = p90 = 33.3 ms) with correct 0.5x rendering. Still short of 60.
+
+Bowser's Fury is latency-bound, not throughput-bound, on both drivers: GPU load 44–64 %, Eden's busiest
+threads (GPU, VulkanWorker, CPUCore_0) at 13–20 % of a core, frame times quantized at 33/50/66 ms.
+Scene variance between BF runs (where Mario ends up, rain/Fury state) is a few fps.
