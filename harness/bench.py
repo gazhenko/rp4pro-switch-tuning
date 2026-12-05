@@ -10,7 +10,7 @@ usage: bench.py <label> <seconds> [outdir]
 import json, os, re, subprocess, sys, time
 
 label, secs = sys.argv[1], float(sys.argv[2])
-outdir = sys.argv[3] if len(sys.argv) > 3 else os.path.dirname(os.path.abspath(__file__)) + "/results"
+outdir = sys.argv[3] if len(sys.argv) > 3 else os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/results"
 os.makedirs(outdir, exist_ok=True)
 
 def sh(cmd):
