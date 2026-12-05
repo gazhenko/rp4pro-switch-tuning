@@ -1,0 +1,818 @@
+{
+  "app": "1.3.2",
+  "uploadId": "85a34a7f",
+  "uploadStatus": "Uploaded (id 85a34a7f)",
+  "pass": 39,
+  "fail": 2,
+  "skip": 0,
+  "tests": [
+    {
+      "name": "gpu_prerast_slice",
+      "status": "PASS",
+      "ms": 4060,
+      "extra": null
+    },
+    {
+      "name": "clip_cull",
+      "status": "PASS",
+      "ms": 5076,
+      "extra": null
+    },
+    {
+      "name": "multi_viewport",
+      "status": "PASS",
+      "ms": 5056,
+      "extra": null
+    },
+    {
+      "name": "fill_mode",
+      "status": "PASS",
+      "ms": 5223,
+      "extra": null
+    },
+    {
+      "name": "bc_decode",
+      "status": "PASS",
+      "ms": 4073,
+      "extra": null
+    },
+    {
+      "name": "bc_perf",
+      "status": "PASS",
+      "ms": 33162,
+      "extra": null
+    },
+    {
+      "name": "tess_perf",
+      "status": "FAIL",
+      "ms": 19990,
+      "extra": "FAIL Wait r=-4 line=253 | exit=exit:1 | tess_perf opt=default gs=0 L=ref draws=256 patches=4096 ms=1.54 us_draw=6.0 frames=454 hash=4807f3f5 | tess_perf opt=default gs=0 L=1 draws=256 patches=4096 ms=52.56 us_draw=205.3 frames=14 hash=a03404c5 | tess_perf opt=default gs=0 L=4 draws=256 patches=4096 ms=156.77 us_draw=612.4 frames=5 hash=cec55885 | tess_perf opt=default gs=0 L=16 draws=256 patches=4096 ms=764.74 us_draw=2987.3 frames=3 hash=d4463b35 | tess_perf opt=default gs=0 L=mix draws=256 patches=4096 ms=765.89 us_draw=2991.8 frames=3 hash=b34a251c | tess_perf opt=default gs=1 L=1 draws=256 patches=4096 ms=121.16 us_draw=473.3 frames=6 hash=a03404c5 | tess_perf opt=default gs=1 L=4 draws=256 patches=4096 ms=449.93 us_draw=1757.5 frames=3 hash=cec55885",
+      "tail": [
+        "MEM opt=default gs=0 L=ref avail_kb=5519228 rss_kb=186024",
+        "MEM recorded opt=default gs=0 L=1 avail_kb=5420792 rss_kb=286940",
+        "MEM first frame avail_kb=5420792 rss_kb=286940",
+        "BENCH tess_perf opt=default gs=0 L=1 draws=256 patches=4096 ms=52.56 us_draw=205.3 frames=14 hash=a03404c5",
+        "MEM opt=default gs=0 L=1 avail_kb=5420792 rss_kb=286940",
+        "MEM recorded opt=default gs=0 L=4 avail_kb=5421680 rss_kb=286924",
+        "MEM first frame avail_kb=5413484 rss_kb=295132",
+        "BENCH tess_perf opt=default gs=0 L=4 draws=256 patches=4096 ms=156.77 us_draw=612.4 frames=5 hash=cec55885",
+        "MEM opt=default gs=0 L=4 avail_kb=5413128 rss_kb=295132",
+        "MEM recorded opt=default gs=0 L=16 avail_kb=5413160 rss_kb=295268",
+        "MEM first frame avail_kb=5326796 rss_kb=381452",
+        "BENCH tess_perf opt=default gs=0 L=16 draws=256 patches=4096 ms=764.74 us_draw=2987.3 frames=3 hash=d4463b35",
+        "MEM opt=default gs=0 L=16 avail_kb=5329816 rss_kb=381452",
+        "MEM recorded opt=default gs=0 L=mix avail_kb=5330728 rss_kb=381448",
+        "MEM first frame avail_kb=5306128 rss_kb=406072",
+        "BENCH tess_perf opt=default gs=0 L=mix draws=256 patches=4096 ms=765.89 us_draw=2991.8 frames=3 hash=b34a251c",
+        "MEM opt=default gs=0 L=mix avail_kb=5306128 rss_kb=406072",
+        "MEM recorded opt=default gs=1 L=1 avail_kb=5290944 rss_kb=422616",
+        "MEM first frame avail_kb=5290944 rss_kb=422616",
+        "BENCH tess_perf opt=default gs=1 L=1 draws=256 patches=4096 ms=121.16 us_draw=473.3 frames=6 hash=a03404c5",
+        "MEM opt=default gs=1 L=1 avail_kb=5290440 rss_kb=422616",
+        "MEM recorded opt=default gs=1 L=4 avail_kb=5291148 rss_kb=422704",
+        "MEM first frame avail_kb=5267508 rss_kb=447328",
+        "BENCH tess_perf opt=default gs=1 L=4 draws=256 patches=4096 ms=449.93 us_draw=1757.5 frames=3 hash=cec55885",
+        "MEM opt=default gs=1 L=4 avail_kb=5267508 rss_kb=447328",
+        "MEM recorded opt=default gs=1 L=16 avail_kb=5268216 rss_kb=447348",
+        "MESA: error: kbase: JM atom 232 failed: event=0x60 core_req=0x16",
+        "MESA: error: kbase: JM atom 233 failed: event=0x60 core_req=0x1",
+        "MESA: error: kbase: JM atom 234 failed: event=0x60 core_req=0x16",
+        "FAIL Wait r=-4 line=253"
+      ]
+    },
+    {
+      "name": "workload_perf",
+      "status": "PASS",
+      "ms": 21795,
+      "extra": "workload_perf case=bc_level ms=7.6 us_op=1273 fps=130.92 ops=6 device_ms=4018.5 create_ms=2.3 record_ms=1.9 gpu_wait_ms=3.5 | workload_perf case=ref ms=2.639 us_op=5.15 fps=379.0 ops=512 frames=152 | workload_perf case=gs_pass ms=24.983 us_op=48.79 fps=40.0 ops=512 frames=17 | workload_perf case=gs_layer ms=25.558 us_op=49.92 fps=39.1 ops=512 frames=16 | workload_perf case=xfb_vs ms=266.965 us_op=521.42 fps=3.7 ops=512 frames=3 | workload_perf case=xfb_gs ms=483.232 us_op=943.81 fps=2.1 ops=512 frames=3 | workload_perf case=strip_ref ms=1.561 us_op=6.10 fps=640.6 ops=256 frames=257 | workload_perf case=strip_gs ms=564.201 us_op=2203.91 fps=1.8 ops=256 frames=3 | workload_perf case=cond_true ms=3.948 us_op=7.71 fps=253.3 ops=512 frames=102 | workload_perf case=cond_false ms=1.849 us_op=3.61 fps=540.7 ops=512 frames=217 | workload_perf case=pg_query ms=6.329 us_op=12.36 fps=158.0 ops=512 frames=64 | workload_perf case=ts_ref ms=0.301 us_op=300.58 fps=3326.8 ops=1 frames=1331 | workload_perf case=ts_pair ms=0.385 us_op=385.29 fps=2595.5 ops=1 frames=1039 | workload_perf case=msaa_ref ms=0.792 us_op=49.53 fps=1262.0 ops=16 frames=505 | workload_perf case=msaa_sshade ms=5.370 us_op=335.61 fps=186.2 ops=16 frames=75 | workload_perf case=tex_rgba ms=0.607 us_op=37.92 fps=1648.1 ops=16 frames=660 | workload_perf case=tex_bgra ms=0.695 us_op=43.41 fps=1439.7 ops=16 frames=576"
+    },
+    {
+      "name": "geometry",
+      "status": "PASS",
+      "ms": 5317,
+      "extra": null
+    },
+    {
+      "name": "tessellation",
+      "status": "PASS",
+      "ms": 7593,
+      "extra": null
+    },
+    {
+      "name": "xfb",
+      "status": "PASS",
+      "ms": 4244,
+      "extra": null
+    },
+    {
+      "name": "pipeline_stats",
+      "status": "PASS",
+      "ms": 5113,
+      "extra": null
+    },
+    {
+      "name": "vertex_stores",
+      "status": "PASS",
+      "ms": 4083,
+      "extra": null
+    },
+    {
+      "name": "gs_viewport_depth",
+      "status": "PASS",
+      "ms": 4148,
+      "extra": null
+    },
+    {
+      "name": "vs_viewport_index",
+      "status": "PASS",
+      "ms": 4168,
+      "extra": null
+    },
+    {
+      "name": "depth_bounds",
+      "status": "PASS",
+      "ms": 4166,
+      "extra": null
+    },
+    {
+      "name": "large_draw",
+      "status": "FAIL",
+      "ms": 31634,
+      "extra": "FAIL case fan_indirect bad=1 bytes=0 written=0 generated=149999 | FAIL case fan_indexed_indirect bad=1 bytes=0 written=0 generated=139999 | FAIL case base_inst_direct bad=174464 bytes=3840000 written=240000 generated=240000 | FAIL case base_inst_windows bad=140002 bytes=3360048 written=210003 generated=210003 | FAIL case base_inst_fan_windows bad=449997 bytes=14399904 written=299998 generated=299998 | XFB_FAILS=5 | exit=exit:1",
+      "tail": [
+        "  rec 65539: vtx 10 inst 16387 attr 16387 base+1 16388, want attr 5464 base+1 4",
+        "FAIL case base_inst_direct bad=174464 bytes=3840000 written=240000 generated=240000",
+        "PASS case base_inst_indirect bad=0 bytes=3840000 written=240000 generated=240000",
+        "  rec 70001: vtx 7 inst 4 attr 4 base+1 5, want attr 3 base+1 4",
+        "  rec 70002: vtx 8 inst 4 attr 4 base+1 5, want attr 3 base+1 4",
+        "  rec 70003: vtx 9 inst 4 attr 4 base+1 5, want attr 3 base+1 4",
+        "  rec 70004: vtx 10 inst 4 attr 4 base+1 5, want attr 3 base+1 4",
+        "FAIL case base_inst_windows bad=140002 bytes=3360048 written=210003 generated=210003",
+        "PASS case base_inst_fan bad=0 bytes=480000 written=10000 generated=10000",
+        "  rec 449997: vtx 8 inst 4 attr 4 base+1 5, want attr 3 base+1 4",
+        "  rec 449998: vtx 9 inst 4 attr 4 base+1 5, want attr 3 base+1 4",
+        "  rec 449999: vtx 7 inst 4 attr 4 base+1 5, want attr 3 base+1 4",
+        "  rec 450000: vtx 9 inst 4 attr 4 base+1 5, want attr 3 base+1 4",
+        "FAIL case base_inst_fan_windows bad=449997 bytes=14399904 written=299998 generated=299998",
+        "PASS case cond_skip_indirect bad=0 bytes=0 written=0 generated=0",
+        "PASS case cond_pass_indirect bad=0 bytes=3200000 written=200000 generated=200000",
+        "MESA: warning: panvk: v9 tessellated draws get at most 1024 iterations of up to 4096 patches; the output past them is dropped",
+        "PASS case cond_skip_tess bad=0 bytes=0 written=0 generated=0",
+        "PASS case gs_direct bad=0 bytes=3200000 written=200000 generated=200000",
+        "PASS case gs_indirect bad=0 bytes=3200000 written=200000 generated=200000",
+        "PASS case tess_direct bad=0 bytes=2240000 written=140000 generated=140000",
+        "MESA: warning: panvk: v9 indirect tessellated draws get at most 32 iterations of up to 4096 patches; the output past them is dropped",
+        "PASS case tess_indirect bad=0 bytes=2240000 written=140000 generated=140000",
+        "PASS case tess_instanced bad=0 bytes=288000 written=18000 generated=18000",
+        "PASS case tess_tri_direct bad=0 bytes=3360000 written=70000 generated=70000",
+        "PASS case tess_tri_indirect bad=0 bytes=3360000 written=70000 generated=70000",
+        "PASS case indirect_count bad=0 bytes=2400000 written=150000 generated=150000",
+        "PASS case multi_indirect bad=0 bytes=3840000 written=240000 generated=240000",
+        "XFB_FAILS=5",
+        "RESULT FAIL"
+      ]
+    },
+    {
+      "name": "vmr_secondary",
+      "status": "PASS",
+      "ms": 4047,
+      "extra": null
+    },
+    {
+      "name": "tess_cond_state",
+      "status": "PASS",
+      "ms": 4113,
+      "extra": null
+    },
+    {
+      "name": "bachata_reqs",
+      "status": "PASS",
+      "ms": 4105,
+      "extra": null
+    },
+    {
+      "name": "bachata_exec",
+      "status": "PASS",
+      "ms": 4053,
+      "extra": null
+    },
+    {
+      "name": "robustness2",
+      "status": "PASS",
+      "ms": 4055,
+      "extra": null
+    },
+    {
+      "name": "robust_image_access2",
+      "status": "PASS",
+      "ms": 11264,
+      "extra": "4096x4096x16 rgba8 loads ria2=447.69ms ria1=441.67ms delta=+1.4% stats(ria2\/ria1): Instructions=229\/187 Code size=1920\/1536 Constant data size=0\/0 Threads=2\/2 Loops=0\/0 Spills=0\/0 Fills=0\/0 Spill cost=0\/0 Registers used=16\/12 Uniforms used=3\/3"
+    },
+    {
+      "name": "blend",
+      "status": "PASS",
+      "ms": 4064,
+      "extra": null
+    },
+    {
+      "name": "occlusion_query",
+      "status": "PASS",
+      "ms": 4052,
+      "extra": null
+    },
+    {
+      "name": "descriptor_model",
+      "status": "PASS",
+      "ms": 4056,
+      "extra": null
+    },
+    {
+      "name": "shader_arith",
+      "status": "PASS",
+      "ms": 4073,
+      "extra": null
+    },
+    {
+      "name": "depth_stencil",
+      "status": "PASS",
+      "ms": 4063,
+      "extra": null
+    },
+    {
+      "name": "sampler",
+      "status": "PASS",
+      "ms": 4066,
+      "extra": null
+    },
+    {
+      "name": "draw_params",
+      "status": "PASS",
+      "ms": 4081,
+      "extra": null
+    },
+    {
+      "name": "submit_stress",
+      "status": "PASS",
+      "ms": 34058,
+      "extra": null
+    },
+    {
+      "name": "csf_event",
+      "status": "PASS",
+      "ms": 4309,
+      "extra": null
+    },
+    {
+      "name": "gs_tess_primitive_id",
+      "status": "PASS",
+      "ms": 4240,
+      "extra": null
+    },
+    {
+      "name": "bachata_storage_fmtless",
+      "status": "PASS",
+      "ms": 4057,
+      "extra": null
+    },
+    {
+      "name": "bachata_dynamic_render",
+      "status": "PASS",
+      "ms": 4050,
+      "extra": null
+    },
+    {
+      "name": "dxvk_reqs",
+      "status": "PASS",
+      "ms": 2042,
+      "extra": null
+    },
+    {
+      "name": "vkd3d_reqs",
+      "status": "PASS",
+      "ms": 2042,
+      "extra": null
+    },
+    {
+      "name": "d3d_fl",
+      "status": "PASS",
+      "ms": 2044,
+      "extra": null
+    },
+    {
+      "name": "vkd3d_heap",
+      "status": "PASS",
+      "ms": 10158,
+      "extra": null
+    },
+    {
+      "name": "vkd3d_timeline",
+      "status": "PASS",
+      "ms": 4185,
+      "extra": null
+    },
+    {
+      "name": "swapchain_lifecycle",
+      "status": "PASS",
+      "ms": 9172,
+      "extra": "resized FPS 61.6 | present_main 4919ms, resize 50ms, present_resized 1949ms, destroy 50ms, cycle 1666ms, teardown 6ms"
+    }
+  ],
+  "driverLoad": {
+    "source": "bundled-rc4",
+    "driverType": "Bundled PanVK RC4 (previous release)",
+    "path": "\/data\/app\/~~AXFjmic3Z9yWOn1g3TeuUA==\/dev.zenithblue.panvktest-zfir6L3DmeliyUxdZPrP8Q==\/lib\/arm64\/libvulkan_panfrost_rc4.so",
+    "readable": true,
+    "soSha256": "977c0c4c0803b9940c453d691f50f14c9f8f732fe945d93bdde637880befd791",
+    "buildId": "6654fada10d55c914e99d3f28c60f22687158656",
+    "driverName": "panvk",
+    "vendorIcdFallback": false,
+    "driverVersion": 109060195,
+    "driverInfo": "PanVK-kbase RC4 (Mesa 26.3.0-devel (git-5a07217f03))",
+    "bundledRelease": {
+      "id": "panvk-kbase-0.1.0-rc4",
+      "name": "PanVK Kbase RC4 (previous release)",
+      "packageVersion": "0.1.0-rc4",
+      "displayVersion": "RC4 (release build, Mesa 5a07217f)",
+      "sourceCommit": null,
+      "buildId": "6654fada10d55c914e99d3f28c60f22687158656",
+      "expectedSha256": "977c0c4c0803b9940c453d691f50f14c9f8f732fe945d93bdde637880befd791"
+    },
+    "loadSuccess": true,
+    "deviceCount": 1,
+    "loadError": null,
+    "vkinfoLogTail": [
+      "MESA: info: kbase: JM driver, uAPI version 11.38, page_size=4096",
+      "MESA: info: kbase: MediaTek JM atom layout (frame_nr), stride 64, probe event 0x1",
+      "MESA: info: kbase: using ION system heap, mask 0x1",
+      "MESA: info: panvk: gpu_id 0x90800011 variant 0 arch v9 model Mali-G77 texture_features 0xf7fffffe 0xc3fff7ff 0xbfe1ff9f 0x10f6",
+      "MESA: info: panvk: BC emulation off (native compressed mask 0xf7fffffe)",
+      "WARNING: panvk is not a conformant Vulkan implementation, testing use only.",
+      "MESA: warning: No gralloc hwmodule detected (video buffers won't be supported)",
+      "MESA: info: Using fallback gralloc implementation",
+      "Failed to create \/data\/.cache for shader cache (Permission denied)---disabling."
+    ],
+    "kbaseUapi": "JM 11.38",
+    "gpuId": "0x90800011",
+    "bcEmulation": "BC emulation off (native compressed mask 0xf7fffffe)",
+    "pageSize": 4096,
+    "appVersion": "1.3.2"
+  },
+  "driver": {
+    "type": "Bundled PanVK RC4 (previous release)",
+    "bundled": true,
+    "path": "\/data\/app\/~~AXFjmic3Z9yWOn1g3TeuUA==\/dev.zenithblue.panvktest-zfir6L3DmeliyUxdZPrP8Q==\/lib\/arm64\/libvulkan_panfrost_rc4.so",
+    "soSha256": "977c0c4c0803b9940c453d691f50f14c9f8f732fe945d93bdde637880befd791",
+    "buildId": "6654fada10d55c914e99d3f28c60f22687158656",
+    "driverName": "PanVK Kbase RC4 (previous release)",
+    "driverInfo": "PanVK-kbase RC4 (Mesa 26.3.0-devel (git-5a07217f03))",
+    "driverVersion": "RC4 (release build, Mesa 5a07217f)"
+  },
+  "device": {
+    "manufacturer": "Moorechip",
+    "model": "Retroid Pocket 4 Pro",
+    "board": "tb8797p1_64_k419",
+    "hardware": "mt8797",
+    "socManufacturer": "Mediatek",
+    "socModel": "MT8797Z\/CNZA"
+  },
+  "gpu": {
+    "glRenderer": "Mali-G77 MC9",
+    "glVendor": "ARM",
+    "glVersion": "OpenGL ES 3.2 v1.r32p1-01eac0.efd03ef21f136842c0935bd4f493fe81",
+    "deviceName": "Mali-G77 MC9",
+    "deviceID": 2424307729,
+    "vendorID": 5045,
+    "apiVersion": "1.3.363",
+    "gpuinfo": "Mali-G77 9 cores r0p1 0x9080",
+    "gpuId": "0x9080",
+    "arch": "v0",
+    "gpuModel": "Mali-G77 MC9"
+  },
+  "android": {
+    "release": "13",
+    "sdk": 33,
+    "kernel": "Linux version 4.19.191 (RP4Pro@MC_Server) (Android (6443078 based on r383902) clang version 11.0.1 (https:\/\/android.googlesource.com\/toolchain\/llvm-project b397f81060ce6d701042b782172ed13bee898b79), LLD 11.0.1 (\/buildbot\/tmp\/tmp6_m7QH b397f81060ce6d701042b782172ed13bee898b79)) #1 SMP PREEMPT Tue Aug 12 16:48:11 HKT 2025"
+  },
+  "deviceFacts": {
+    "kbaseUapi": "JM 11.38",
+    "gpuId": "0x90800011",
+    "textureFeatures": "0xf7fffffe 0xc3fff7ff 0xbfe1ff9f 0x10f6",
+    "bcEmulation": "BC emulation off (native compressed mask 0xf7fffffe)",
+    "pageSize": 4096,
+    "kernel": "4.19.191",
+    "procVersion": "Linux version 4.19.191 (RP4Pro@MC_Server) (Android (6443078 based on r383902) clang version 11.0.1 (https:\/\/android.googlesource.com\/toolchain\/llvm-project b397f81060ce6d701042b782172ed13bee898b79), LLD 11.0.1 (\/buildbot\/tmp\/tmp6_m7QH b397f81060ce6d701042b782172ed13bee898b79)) #1 SMP PREEMPT Tue Aug 12 16:48:11 HKT 2025",
+    "props": {
+      "ro.board.first_api_level": "30",
+      "ro.board.platform": "mt6893",
+      "ro.build.version.release": "13",
+      "ro.build.version.sdk": "33",
+      "ro.hardware": "mt8797",
+      "ro.hardware.egl": "meow",
+      "ro.hardware.vulkan": "mali",
+      "ro.product.first_api_level": "33",
+      "ro.soc.manufacturer": "Mediatek",
+      "ro.soc.model": "MT8797Z\/CNZA",
+      "ro.vendor.api_level": "30",
+      "ro.vndk.version": "31"
+    },
+    "mapperLibs": [
+      "\/vendor\/lib64\/hw\/android.hardware.graphics.mapper@4.0-impl-mediatek.so"
+    ],
+    "driverLines": [
+      "kbase: JM driver, uAPI version 11.38, page_size=4096",
+      "panvk: gpu_id 0x90800011 variant 0 arch v9 model Mali-G77 texture_features 0xf7fffffe 0xc3fff7ff 0xbfe1ff9f 0x10f6",
+      "panvk: BC emulation off (native compressed mask 0xf7fffffe)",
+      "kbase: mem_alloc via ALLOC",
+      "kbase: JM atom 232 failed: event=0x60 core_req=0x16",
+      "kbase: JM atom 233 failed: event=0x60 core_req=0x1",
+      "kbase: JM atom 234 failed: event=0x60 core_req=0x16",
+      "FULLPLANE] mapper load failed (1 candidate names, first=mediatek); PANVK_MAPPER_NAMES=<suffix> overrides",
+      "kbase: JM driver, uAPI version 11.38, page_size=4096\",",
+      "panvk: gpu_id 0x90800011 variant 0 arch v9 model Mali-G77 texture_features 0xf7fffffe 0xc3fff7ff 0xbfe1ff9f 0x10f6\",",
+      "panvk: BC emulation off (native compressed mask 0xf7fffffe)\",",
+      "kbase: mem_alloc via ALLOC\",",
+      "FULLPLANE] mapper load failed (1 candidate names, first=mediatek); PANVK_MAPPER_NAMES=<suffix> overrides\""
+    ]
+  },
+  "complete": true,
+  "driverSlot": "RC4",
+  "previousPhases": [
+    {
+      "app": "1.3.2",
+      "uploadId": "071f3b1d",
+      "uploadStatus": "Uploaded (id 071f3b1d)",
+      "pass": 41,
+      "fail": 0,
+      "skip": 0,
+      "tests": [
+        {
+          "name": "gpu_prerast_slice",
+          "status": "PASS",
+          "ms": 66,
+          "extra": null
+        },
+        {
+          "name": "clip_cull",
+          "status": "PASS",
+          "ms": 1076,
+          "extra": null
+        },
+        {
+          "name": "multi_viewport",
+          "status": "PASS",
+          "ms": 1052,
+          "extra": null
+        },
+        {
+          "name": "fill_mode",
+          "status": "PASS",
+          "ms": 1153,
+          "extra": null
+        },
+        {
+          "name": "bc_decode",
+          "status": "PASS",
+          "ms": 87,
+          "extra": null
+        },
+        {
+          "name": "bc_perf",
+          "status": "PASS",
+          "ms": 26405,
+          "extra": null
+        },
+        {
+          "name": "tess_perf",
+          "status": "PASS",
+          "ms": 29599,
+          "extra": "tess_perf opt=default gs=0 L=ref draws=256 patches=4096 ms=1.36 us_draw=5.3 frames=515 hash=4807f3f5 | tess_perf opt=default gs=0 L=1 draws=256 patches=4096 ms=26.56 us_draw=103.8 frames=27 hash=a03404c5 | tess_perf opt=default gs=0 L=4 draws=256 patches=4096 ms=66.18 us_draw=258.5 frames=11 hash=cec55885 | tess_perf opt=default gs=0 L=16 draws=256 patches=4096 ms=354.49 us_draw=1384.7 frames=3 hash=d4463b35 | tess_perf opt=default gs=0 L=mix draws=256 patches=4096 ms=343.06 us_draw=1340.1 frames=3 hash=b34a251c | tess_perf opt=default gs=1 L=1 draws=256 patches=4096 ms=58.05 us_draw=226.7 frames=13 hash=a03404c5 | tess_perf opt=default gs=1 L=4 draws=256 patches=4096 ms=137.76 us_draw=538.1 frames=6 hash=cec55885 | tess_perf opt=default gs=1 L=16 draws=256 patches=4096 ms=758.22 us_draw=2961.8 frames=3 hash=d4463b35 | tess_perf opt=default gs=1 L=mix draws=256 patches=4096 ms=526.62 us_draw=2057.1 frames=3 hash=b34a251c | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=0 L=ref draws=256 patches=4096 ms=1.36 us_draw=5.3 frames=517 hash=4807f3f5 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=0 L=1 draws=256 patches=4096 ms=26.41 us_draw=103.2 frames=27 hash=a03404c5 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=0 L=4 draws=256 patches=4096 ms=66.21 us_draw=258.6 frames=11 hash=cec55885 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=0 L=16 draws=256 patches=4096 ms=354.66 us_draw=1385.4 frames=3 hash=d4463b35 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=0 L=mix draws=256 patches=4096 ms=342.24 us_draw=1336.9 frames=3 hash=b34a251c | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=1 L=1 draws=256 patches=4096 ms=58.06 us_draw=226.8 frames=13 hash=a03404c5 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=1 L=4 draws=256 patches=4096 ms=138.10 us_draw=539.5 frames=6 hash=cec55885 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=1 L=16 draws=256 patches=4096 ms=758.59 us_draw=2963.3 frames=3 hash=d4463b35 | tess_perf opt=PANVK_TESS_FUSE=0,PANVK_TESS_SETUP_STEP=0,PANVK_TESS_ARENAS=1,PANVK_TESS_WINDING_INLINE=0 gs=1 L=mix draws=256 patches=4096 ms=526.40 us_draw=2056.2 frames=3 hash=b34a251c"
+        },
+        {
+          "name": "workload_perf",
+          "status": "PASS",
+          "ms": 7495,
+          "extra": "workload_perf case=bc_level ms=5.0 us_op=825 fps=201.96 ops=6 device_ms=31.8 create_ms=0.1 record_ms=1.9 gpu_wait_ms=3.0 | workload_perf case=ref ms=2.740 us_op=5.35 fps=365.0 ops=512 frames=146 | workload_perf case=gs_pass ms=2.634 us_op=5.14 fps=379.7 ops=512 frames=152 | workload_perf case=gs_layer ms=12.851 us_op=25.10 fps=77.8 ops=512 frames=32 | workload_perf case=xfb_vs ms=47.226 us_op=92.24 fps=21.2 ops=512 frames=9 | workload_perf case=xfb_gs ms=113.343 us_op=221.37 fps=8.8 ops=512 frames=4 | workload_perf case=strip_ref ms=1.529 us_op=5.97 fps=654.0 ops=256 frames=262 | workload_perf case=strip_gs ms=1.786 us_op=6.98 fps=559.9 ops=256 frames=224 | workload_perf case=cond_true ms=4.827 us_op=9.43 fps=207.2 ops=512 frames=83 | workload_perf case=cond_false ms=1.982 us_op=3.87 fps=504.6 ops=512 frames=202 | workload_perf case=pg_query ms=3.486 us_op=6.81 fps=286.8 ops=512 frames=115 | workload_perf case=ts_ref ms=0.355 us_op=355.16 fps=2815.6 ops=1 frames=1127 | workload_perf case=ts_pair ms=0.428 us_op=427.61 fps=2338.6 ops=1 frames=936 | workload_perf case=msaa_ref ms=0.812 us_op=50.72 fps=1232.2 ops=16 frames=493 | workload_perf case=msaa_sshade ms=5.429 us_op=339.31 fps=184.2 ops=16 frames=74 | workload_perf case=tex_rgba ms=0.592 us_op=37.03 fps=1687.8 ops=16 frames=676 | workload_perf case=tex_bgra ms=0.703 us_op=43.95 fps=1422.2 ops=16 frames=570"
+        },
+        {
+          "name": "geometry",
+          "status": "PASS",
+          "ms": 1291,
+          "extra": null
+        },
+        {
+          "name": "tessellation",
+          "status": "PASS",
+          "ms": 2037,
+          "extra": null
+        },
+        {
+          "name": "xfb",
+          "status": "PASS",
+          "ms": 210,
+          "extra": null
+        },
+        {
+          "name": "pipeline_stats",
+          "status": "PASS",
+          "ms": 1109,
+          "extra": null
+        },
+        {
+          "name": "vertex_stores",
+          "status": "PASS",
+          "ms": 110,
+          "extra": null
+        },
+        {
+          "name": "gs_viewport_depth",
+          "status": "PASS",
+          "ms": 180,
+          "extra": null
+        },
+        {
+          "name": "vs_viewport_index",
+          "status": "PASS",
+          "ms": 167,
+          "extra": null
+        },
+        {
+          "name": "depth_bounds",
+          "status": "PASS",
+          "ms": 146,
+          "extra": null
+        },
+        {
+          "name": "large_draw",
+          "status": "PASS",
+          "ms": 8193,
+          "extra": null
+        },
+        {
+          "name": "vmr_secondary",
+          "status": "PASS",
+          "ms": 67,
+          "extra": null
+        },
+        {
+          "name": "tess_cond_state",
+          "status": "PASS",
+          "ms": 129,
+          "extra": null
+        },
+        {
+          "name": "bachata_reqs",
+          "status": "PASS",
+          "ms": 56,
+          "extra": null
+        },
+        {
+          "name": "bachata_exec",
+          "status": "PASS",
+          "ms": 56,
+          "extra": null
+        },
+        {
+          "name": "robustness2",
+          "status": "PASS",
+          "ms": 78,
+          "extra": null
+        },
+        {
+          "name": "robust_image_access2",
+          "status": "PASS",
+          "ms": 7259,
+          "extra": "4096x4096x16 rgba8 loads ria2=447.68ms ria1=441.66ms delta=+1.4% stats(ria2\/ria1): Instructions=229\/187 Code size=1920\/1536 Constant data size=0\/0 Threads=2\/2 Loops=0\/0 Spills=0\/0 Fills=0\/0 Spill cost=0\/0 Registers used=16\/12 Uniforms used=3\/3"
+        },
+        {
+          "name": "blend",
+          "status": "PASS",
+          "ms": 77,
+          "extra": null
+        },
+        {
+          "name": "occlusion_query",
+          "status": "PASS",
+          "ms": 77,
+          "extra": null
+        },
+        {
+          "name": "descriptor_model",
+          "status": "PASS",
+          "ms": 72,
+          "extra": null
+        },
+        {
+          "name": "shader_arith",
+          "status": "PASS",
+          "ms": 76,
+          "extra": null
+        },
+        {
+          "name": "depth_stencil",
+          "status": "PASS",
+          "ms": 87,
+          "extra": null
+        },
+        {
+          "name": "sampler",
+          "status": "PASS",
+          "ms": 76,
+          "extra": null
+        },
+        {
+          "name": "draw_params",
+          "status": "PASS",
+          "ms": 110,
+          "extra": null
+        },
+        {
+          "name": "submit_stress",
+          "status": "PASS",
+          "ms": 30054,
+          "extra": null
+        },
+        {
+          "name": "csf_event",
+          "status": "PASS",
+          "ms": 218,
+          "extra": null
+        },
+        {
+          "name": "gs_tess_primitive_id",
+          "status": "PASS",
+          "ms": 195,
+          "extra": null
+        },
+        {
+          "name": "bachata_storage_fmtless",
+          "status": "PASS",
+          "ms": 87,
+          "extra": null
+        },
+        {
+          "name": "bachata_dynamic_render",
+          "status": "PASS",
+          "ms": 67,
+          "extra": null
+        },
+        {
+          "name": "dxvk_reqs",
+          "status": "PASS",
+          "ms": 47,
+          "extra": null
+        },
+        {
+          "name": "vkd3d_reqs",
+          "status": "PASS",
+          "ms": 35,
+          "extra": null
+        },
+        {
+          "name": "d3d_fl",
+          "status": "PASS",
+          "ms": 36,
+          "extra": null
+        },
+        {
+          "name": "vkd3d_heap",
+          "status": "PASS",
+          "ms": 188,
+          "extra": null
+        },
+        {
+          "name": "vkd3d_timeline",
+          "status": "PASS",
+          "ms": 170,
+          "extra": null
+        },
+        {
+          "name": "swapchain_lifecycle",
+          "status": "PASS",
+          "ms": 9175,
+          "extra": "resized FPS 61.5 | present_main 4911ms, resize 47ms, present_resized 1952ms, destroy 48ms, cycle 1668ms, teardown 4ms"
+        }
+      ],
+      "driverLoad": {
+        "source": "bundled-rc5",
+        "driverType": "Bundled Mesa PanVK",
+        "path": "\/data\/app\/~~AXFjmic3Z9yWOn1g3TeuUA==\/dev.zenithblue.panvktest-zfir6L3DmeliyUxdZPrP8Q==\/lib\/arm64\/libvulkan_panfrost_rc5.so",
+        "readable": true,
+        "soSha256": "62c2b3f98ca987d5ab50b6f01e2d2c1c5b3ee995fe93666aa5da9415f65c3348",
+        "buildId": "054636abcd8b1e7344c0463556443b2a0944ab6e",
+        "driverName": "panvk",
+        "vendorIcdFallback": false,
+        "driverVersion": 109060195,
+        "driverInfo": "Mesa 26.3.0-devel (git-795ca7ff3e, p0175, 2026-10-31)",
+        "bundledRelease": {
+          "id": "mesa-panvk-26.3.0-devel-git-795ca7ff3e",
+          "name": "Mesa PanVK",
+          "packageVersion": "26.3.0-devel",
+          "displayVersion": "26.3.0-devel (git-795ca7ff3e, p0175, 2026-10-31)",
+          "sourceCommit": null,
+          "buildId": "054636abcd8b1e7344c0463556443b2a0944ab6e",
+          "expectedSha256": "62c2b3f98ca987d5ab50b6f01e2d2c1c5b3ee995fe93666aa5da9415f65c3348"
+        },
+        "loadSuccess": true,
+        "deviceCount": 1,
+        "loadError": null,
+        "vkinfoLogTail": [
+          "MESA: info: kbase: JM driver, uAPI version 11.38, page_size=4096",
+          "MESA: info: kbase: MediaTek JM atom layout (frame_nr), stride 64, probe event 0x1",
+          "MESA: info: kbase: JM warm-up off (PANVK_KBASE_JM_WARMUP=0, _MS=2000; =1 = 2 s once per process as in 114)",
+          "MESA: info: kbase: coherency mode 31 (none), shaderDeviceClock off (strict, PANVK_KBASE_STRICT_DEVICE_CLOCK=0 = 114), coherent pools off (PANVK_KBASE_COHERENT_POOLS=1 enables)",
+          "MESA: info: kbase: timestamp calibration: 13000292 Hz, keeping cntfrq 13000000 Hz",
+          "MESA: info: kbase: using ION system heap, mask 0x1",
+          "MESA: info: panvk: gpu_id 0x90800011 variant 0 arch v9 model Mali-G77 texture_features 0xf7fffffe 0xc3fff7ff 0xbfe1ff9f 0x10f6",
+          "MESA: info: panvk: BC emulation off (native compressed mask 0xf7fffffe)",
+          "WARNING: panvk is not a conformant Vulkan implementation, testing use only.",
+          "MESA: warning: No gralloc hwmodule detected (video buffers won't be supported)",
+          "MESA: info: Using fallback gralloc implementation"
+        ],
+        "kbaseUapi": "JM 11.38",
+        "gpuId": "0x90800011",
+        "bcEmulation": "BC emulation off (native compressed mask 0xf7fffffe)",
+        "pageSize": 4096,
+        "appVersion": "1.3.2"
+      },
+      "driver": {
+        "type": "Bundled Mesa PanVK",
+        "bundled": true,
+        "path": "\/data\/app\/~~AXFjmic3Z9yWOn1g3TeuUA==\/dev.zenithblue.panvktest-zfir6L3DmeliyUxdZPrP8Q==\/lib\/arm64\/libvulkan_panfrost_rc5.so",
+        "soSha256": "62c2b3f98ca987d5ab50b6f01e2d2c1c5b3ee995fe93666aa5da9415f65c3348",
+        "buildId": "054636abcd8b1e7344c0463556443b2a0944ab6e",
+        "driverName": "Mesa PanVK",
+        "driverInfo": "Mesa 26.3.0-devel (git-795ca7ff3e, p0175, 2026-10-31)",
+        "driverVersion": "26.3.0-devel (git-795ca7ff3e, p0175, 2026-10-31)"
+      },
+      "device": {
+        "manufacturer": "Moorechip",
+        "model": "Retroid Pocket 4 Pro",
+        "board": "tb8797p1_64_k419",
+        "hardware": "mt8797",
+        "socManufacturer": "Mediatek",
+        "socModel": "MT8797Z\/CNZA"
+      },
+      "gpu": {
+        "glRenderer": "Mali-G77 MC9",
+        "glVendor": "ARM",
+        "glVersion": "OpenGL ES 3.2 v1.r32p1-01eac0.efd03ef21f136842c0935bd4f493fe81",
+        "deviceName": "Mali-G77 MC9",
+        "deviceID": 2424307729,
+        "vendorID": 5045,
+        "apiVersion": "1.3.363",
+        "gpuinfo": "Mali-G77 9 cores r0p1 0x9080",
+        "gpuId": "0x9080",
+        "arch": "v0",
+        "gpuModel": "Mali-G77 MC9"
+      },
+      "android": {
+        "release": "13",
+        "sdk": 33,
+        "kernel": "Linux version 4.19.191 (RP4Pro@MC_Server) (Android (6443078 based on r383902) clang version 11.0.1 (https:\/\/android.googlesource.com\/toolchain\/llvm-project b397f81060ce6d701042b782172ed13bee898b79), LLD 11.0.1 (\/buildbot\/tmp\/tmp6_m7QH b397f81060ce6d701042b782172ed13bee898b79)) #1 SMP PREEMPT Tue Aug 12 16:48:11 HKT 2025"
+      },
+      "deviceFacts": {
+        "kbaseUapi": "JM 11.38",
+        "gpuId": "0x90800011",
+        "textureFeatures": "0xf7fffffe 0xc3fff7ff 0xbfe1ff9f 0x10f6",
+        "bcEmulation": "BC emulation off (native compressed mask 0xf7fffffe)",
+        "pageSize": 4096,
+        "kernel": "4.19.191",
+        "procVersion": "Linux version 4.19.191 (RP4Pro@MC_Server) (Android (6443078 based on r383902) clang version 11.0.1 (https:\/\/android.googlesource.com\/toolchain\/llvm-project b397f81060ce6d701042b782172ed13bee898b79), LLD 11.0.1 (\/buildbot\/tmp\/tmp6_m7QH b397f81060ce6d701042b782172ed13bee898b79)) #1 SMP PREEMPT Tue Aug 12 16:48:11 HKT 2025",
+        "props": {
+          "ro.board.first_api_level": "30",
+          "ro.board.platform": "mt6893",
+          "ro.build.version.release": "13",
+          "ro.build.version.sdk": "33",
+          "ro.hardware": "mt8797",
+          "ro.hardware.egl": "meow",
+          "ro.hardware.vulkan": "mali",
+          "ro.product.first_api_level": "33",
+          "ro.soc.manufacturer": "Mediatek",
+          "ro.soc.model": "MT8797Z\/CNZA",
+          "ro.vendor.api_level": "30",
+          "ro.vndk.version": "31"
+        },
+        "mapperLibs": [
+          "\/vendor\/lib64\/hw\/android.hardware.graphics.mapper@4.0-impl-mediatek.so"
+        ],
+        "driverLines": [
+          "kbase: JM driver, uAPI version 11.38, page_size=4096",
+          "panvk: gpu_id 0x90800011 variant 0 arch v9 model Mali-G77 texture_features 0xf7fffffe 0xc3fff7ff 0xbfe1ff9f 0x10f6",
+          "panvk: BC emulation off (native compressed mask 0xf7fffffe)",
+          "kbase: mem_alloc via ALLOC",
+          "FULLPLANE] mapper load failed (1 candidate names, first=mediatek); PANVK_MAPPER_NAMES=<suffix> overrides"
+        ]
+      },
+      "complete": true,
+      "driverSlot": "RC5",
+      "sparse_kbase": {
+        "status": "PASS",
+        "verdict": "VERDICT v9 eager-only -- JM kbase has no FIXED-VA allocations; SAME_VA arena, grow-from-end ok",
+        "ms": 48,
+        "bench": "sparse_arena_commit=0.9us sparse_arena_uncommit=1.3us (per 64KiB tile, n=63) | sparse_alias_rebuild24=4.9us (n=256)",
+        "log": "20261205-123608-sparse_kbase.log",
+        "informational": true
+      }
+    }
+  ]
+}
