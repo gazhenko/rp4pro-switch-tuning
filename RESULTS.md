@@ -12,7 +12,10 @@ Raw data (every frame time) in `results/`, screenshots of each run in `shots/`.
 
 High Performance also pins the GPU DVFS floor (`/sys/kernel/ged/hal/custom_boost_gpu_freq` 24 → 0, top OPP).
 
-## Super Mario 3D World + Bowser's Fury (v1.0 base)
+## Super Mario 3D World + Bowser's Fury (update 1.1.0 applied)
+> Correction (2026-12-05 late): Eden auto-applies the 1.1.0 update NSP sitting next to the base game in the
+> games folder (log: `RomFS: Update (v0.1.0) applied`), so **every run in this log is the updated game**
+> (executable build ID `891687F016A18F17`), not v1.0 as originally labelled.
 | # | Scene | Change vs previous | FPS avg | 1% low | p99 ms | Kept |
 |---|---|---|---|---|---|---|
 | 0 | 3DW title | Eden defaults, Standard perf mode (1x res, FIFO, sync GPU) | 25.2 | 10.0 | 100 | baseline |
@@ -103,6 +106,32 @@ emulator-side levers already found (High Performance mode, async GPU, barrier fe
 presentation, anisotropy off, GPU accuracy Low) are applied; vsync mode, DMA accuracy, fast GPU time, ASTC mode,
 GPU unswizzle, CPU invalidation skip and the PanVK driver don't help. Remaining headroom would have to come from
 game-side graphics mods (bloom / DRS / FXAA / shadow patches), which exist for this title but aren't public.
+
+### Game data patches (owner-approved: own patches instead of lowering resolution)
+Approach: decrypt the owner's NSP/update with their keys (hactool, inside the build container), read the
+stage archives (Yaz0 + SARC), and edit the agl render-parameter files (AAMP, names resolved by CRC32 against
+strings in the game executable). Patched stages install as an Eden LayeredFS mod
+(`load/010028600EBDA000/<mod>/romfs/StageData/<Stage>.szs`). Tools: `harness/re/{sarc,aamp,patchszs}.py`,
+`harness/stage_mod.sh`. No game data is stored in this repo.
+
+Bowser's Fury's opening area is driven by `SingleModeOceanPhase0Stage` (verified: zeroing its directional light
+darkens the scene; the same edit in `SingleModeOceanStage` changes nothing). SM3DW 1-1 is `EnterCatMarioStage`.
+
+| Patch (all areas of the stage) | Title / config | FPS avg | 1% low | GPU load |
+|---|---|---|---|---|
+| none (baseline) | BF, docked 0.75x | 29.3 | 20 | 75 % |
+| shadows off (casters off, map 256) | BF, docked 0.75x | 30.9 | 20 | |
+| bloom off | BF, docked 0.75x | 32.6 | 20 | |
+| light streak off | BF, docked 0.75x | 29.1 | 20 | |
+| DOF + AA off | BF, docked 0.75x | 29.5 | 20 | |
+| **all of the above** | BF, docked 0.75x | **35.6** | 20 | |
+| none (baseline) | SM3DW 1-1, handheld 1.0x | 45.0 | 20 | 61 % |
+| **bloom + shadows + DOF off** | SM3DW 1-1, handheld 1.0x | **53.0** | 20 | 65 % |
+| + cube-map illuminants off | SM3DW 1-1, handheld 1.0x | 52.1 | 20 | |
+
+Post-processing accounts for ~15–20 % of the frame. The remainder scales with pixel count (0.25x → 0.75x
+docked roughly doubles frame time) but the GPU never reads above ~65–75 % busy, so the frame is a mix of
+pixel work (G-buffer, shell-fur grass/trees, water) and Eden CPU↔GPU serialization.
 
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
