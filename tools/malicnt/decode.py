@@ -11,7 +11,8 @@ import struct, sys
 
 FE = {'GPU_ACTIVE': 6, 'JS0_ACTIVE': 10, 'JS0_JOBS': 8, 'JS1_ACTIVE': 18, 'JS1_JOBS': 16,
       'JS0_WAIT_FLUSH': 11, 'JS0_WAIT_READ': 12, 'JS0_WAIT_ISSUE': 13, 'JS0_WAIT_DEPEND': 14,
-      'JS0_WAIT_FINISH': 15, 'JS1_WAIT_DEPEND': 22, 'JS1_WAIT_FINISH': 23, 'CACHE_FLUSH': 63}
+      'JS0_WAIT_FINISH': 15, 'JS1_WAIT_DEPEND': 22, 'JS1_WAIT_FINISH': 23, 'JS2_JOBS': 24, 'JS2_ACTIVE': 26,
+      'CACHE_FLUSH': 63}
 TILER = {'TILER_ACTIVE': 4, 'TRIANGLES': 6, 'PRIM_VISIBLE': 11, 'PRIM_CULLED': 12,
          'PRIM_CLIPPED': 13, 'IDVS_POS_SHAD_REQ': 21, 'IDVS_VAR_SHAD_REQ': 37,
          'VCACHE_HIT': 26, 'VCACHE_MISS': 27}
@@ -72,7 +73,7 @@ def main():
     for j, r in enumerate(res):
         ga = r['GPU_ACTIVE']; cores = max(r['_sc_cores'], 1)
         instr = r['EXEC_INSTR_FMA'] + r['EXEC_INSTR_CVT'] + r['EXEC_INSTR_SFU']
-        print(f"{args[j]}: JS0(frag)/GPU {r['JS0_ACTIVE']/ga:.2f}  JS1(vtx/comp)/GPU {r['JS1_ACTIVE']/ga:.2f}"
+        print(f"{args[j]}: JS0(frag)/GPU {r['JS0_ACTIVE']/ga:.2f}  JS1(vtx/comp)/GPU {r['JS1_ACTIVE']/ga:.2f}  JS2(comp)/GPU {r['JS2_ACTIVE']/ga:.2f}"
               f"  tiler/GPU {r['TILER_ACTIVE']/ga:.2f}  core-exec/(GPU*cores) {r['EXEC_CORE_ACTIVE']/(ga*cores):.2f}"
               f"  arith-instr/exec-cycle {instr/max(r['EXEC_CORE_ACTIVE'],1):.2f}"
               f"  ext RD+WR bytes {(r['L2_EXT_READ_BEATS']+r['L2_EXT_WRITE_BEATS'])*16/1e6:,.0f} MB")

@@ -4,9 +4,9 @@ Device: RP4 Pro, Android 13, fw V1.0.0.164. Emulator: Eden v0.2.1, stock Arm Mal
 Metric: display-presented frames from SurfaceFlinger (`bench.py`), 35–40 s windows after shaders settle. Panel is 60 Hz.
 Raw data (every frame time) in `results/`, screenshots of each run in `shots/`.
 
-> **Current best (2026-12-06, late): tuned PanVK driver `rp4-g77-3g` (see "Driver-level work on PanVK"), handheld 1.0x (720p).**
-> SM3DW 1-1 gameplay **60.02 fps**, every frame on vsync (p99 16.68 ms). SM3DW World 1 map **59.93 fps**.
-> Bowser's Fury **57.12 fps** (p90 16.67 ms). Stock Arm driver, same harness: 55.8 / 48.9 / 33.3 fps. MK8D is on hold (needs keys).
+> **Current best (2026-12-06, late): tuned PanVK driver `rp4-g77-3j` (see "Driver-level work on PanVK"), handheld 1.0x (720p).**
+> SM3DW 1-1 gameplay **59.97 fps** (p99 16.68 ms). SM3DW World 1 map **59.95 fps** (p99 16.69 ms).
+> Bowser's Fury **58.13 / 58.68 / 58.94 fps** (30 s windows). Stock Arm driver, same harness: 55.8 / 48.9 / 33.3 fps. MK8D is on hold (needs keys).
 
 ## Device settings
 | Setting | Stock | Tuned | How |
@@ -367,6 +367,18 @@ between ~33 render passes, so slot 1 spent most of each frame stalled behind slo
 | `g77-3e` | + event waits follow the `vkCmdSetEvent2` atom only; separate scratch (TLS) buffer for batches without a framebuffer | 50.97 |
 | `g77-3f` | **compute chain on job slot 2** (`panvk.rp4.js2`): batches without a framebuffer run as their own chain on JS2 (the G77's JS2 takes NULL/WRITE_VALUE/CACHE_FLUSH/COMPUTE jobs, `BASE_JD_REQ_JOB_SLOT`); render passes wait for it only after a barrier from compute/transfer stages | 53.69 |
 | `g77-3g` | + query resets in a batch of their own on the vertex chain. A wait on a pending fragment atom goes behind a dependency-only atom, so it doesn't hold up slot 1. | **57.12** |
+| `g77-3i` | + 3 or 4 tiler heaps instead of 2 (`panvk.rp4.heaps`): a render pass's vertex/tiler job waits for the fragment job 3–4 passes back instead of 2. Free paths refuse batches that own a tiler context. Query-reset batches get their own scratch buffer. | 3 heaps: 57.74 / 59.02 / 58.57; 4 heaps: 58.23 / 59.20 / 59.39 |
+| `g77-3j` | 4 heaps by default; diagnostics off | **58.13 / 58.68 / 58.94** (30 s) |
+
+`g77-3j` on the other scenes: SM3DW World 1 map **59.95** (p99 16.69 ms), 1-1 gameplay **59.97** (p99 16.68 ms).
+Hardware counters for BF on `g77-3g`: GPU active 85% of wall time in every 100 ms window (p10 0.82, p90 0.87).
+Fragment slot 71%, vertex slot 23%, compute slot (JS2) 6%. `results/counters/bf-live-g77-3g.bin`.
+
+GPU hang seen during the BF load screen. Build `g77-3h` (`g77-3g` + heap count + scratch slots, before the
+tiler-context guard) hung on 2 of 4 runs: fences unsignalled for ~3 s, then kbase reports TERMINATED
+fragment atoms and the game continues. Not seen on `g77-3g` (0/3 checked), `g77-3e` (0/1) or `g77-3i`/`g77-3j` (0/9).
+The cause is not identified. Benchmark windows start after loading, so fps numbers are not affected. Every
+run now checks logcat for `didn't signal` / failed atoms.
 
 `g77-3g` on the other scenes: SM3DW World 1 map **59.93** (was 54.3), 1-1 gameplay 60.02 (unchanged, every
 frame on vsync). Screenshots of all three show the same rendering as before (`shots/*-g77-3g*.png`). No GPU
@@ -374,7 +386,7 @@ faults in logcat. Per 4096 batches in BF, `g77-3g` sends ~2750 vertex/compute ba
 ~1280 compute batches on JS2 that wait for fragment work, and ~33 render passes that wait for the compute chain.
 
 New knobs (Android properties `debug.mesa.<name>`, `1`/`0`):
-`panvk.rp4.sched` (default on), `panvk.rp4.js2` (default on, needs `rp4.sched`), `panvk.earlyzs.lut` (default
+`panvk.rp4.heaps` (2–4, default 4), `panvk.rp4.sched` (default on), `panvk.rp4.js2` (default on, needs `rp4.sched`), `panvk.earlyzs.lut` (default
 on). Diagnostics, default off: `panvk.batch.stats` (batch kinds, barrier histogram, scheduling reasons to
 logcat), `panvk.image.log` (render-target formats), `panvk.vtc.nodep` (unsafe, measurement only).
 
