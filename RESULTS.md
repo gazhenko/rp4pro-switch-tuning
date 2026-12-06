@@ -185,6 +185,28 @@ before Eden's GPU thread has consumed it. The wait is load-bearing, so this rout
 60 fps at ≈720p is **not reached** on this device. The only 60 fps configuration for both titles is docked
 0.25x (see "Docked mode"). It falls outside the owner's resolution constraint and is kept for reference.
 
+### Driver-level work on PanVK (open Mali Vulkan driver), started 2026-12-06
+Baseline at the best 720p state (SM3DW 1-1, handheld 1x, all-off mod, fast_gpu_time 0): stock Arm r32p1
+**53.9 fps** vs PanVK **50.2–50.8 fps**. The GPU runs at its maximum 836 MHz throughout
+(`/sys/class/misc/mali0/device/clock`), with kbase utilization 64–86 %: the frame is GPU-limited with some
+idle gaps. The G77 (Valhall v9, JM) backend is not upstream Mesa; it is the panvk-kbase-android patch stack
+(`patches/jm-v9`).
+
+| PanVK change (SM3DW, same scene) | FPS avg | Note |
+|---|---|---|
+| baseline build | 50.24 / 50.75 | |
+| `PANVK_DEBUG=no_crc` (no transaction-elimination CRC) | 50.42 | noise |
+| `PANVK_DEBUG=hsr_prepass` | 50.07 | noise |
+| AFBC on Eden's STORAGE-flagged colour targets (`panvk/0002-…patch`, `debug.mesa.panvk.afbc.storage=1`) | 50.95 | AFBC confirmed active on the 1920×1080 targets via log; renders correctly; no gain |
+
+Conclusion so far: framebuffer bandwidth is not the limiter. The remaining candidates are shader code
+quality (Valhall compiler vs Arm's), and idle gaps from CPU↔GPU synchronisation. Both need GPU hardware-counter
+profiling: `/dev/mali0` is world-accessible, so a small native counter reader can profile the stock and PanVK
+drivers alike.
+
+Tooling notes: Mesa options come from Android properties `debug.mesa.<name>` (e.g. `debug.mesa.panvk.debug`).
+Eden re-extracts a custom driver only when `meta.json` `name` changes, so bump it on every rebuild.
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 
