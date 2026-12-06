@@ -60,6 +60,6 @@ res = {
     "cpu_temp_c": [round(int(x) / 1000, 1) for x in temps if x.isdigit()],
 }
 path = f"{outdir}/bench-{label}-{time.strftime('%H%M%S')}.json"
-json.dump({**res, "frametimes_ms": [round(d, 3) for d in dts]}, open(path, "w"))
+json.dump({**res, "t0_ns": f[0], "frametimes_ms": [round(d, 3) for d in dts]}, open(path, "w"))
 print(json.dumps(res))
 print("saved", path)

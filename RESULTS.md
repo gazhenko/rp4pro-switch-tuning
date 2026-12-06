@@ -4,6 +4,10 @@ Device: RP4 Pro, Android 13, fw V1.0.0.164. Emulator: Eden v0.2.1, stock Arm Mal
 Metric: display-presented frames from SurfaceFlinger (`bench.py`), 35–40 s windows after shaders settle. Panel is 60 Hz.
 Raw data (every frame time) in `results/`, screenshots of each run in `shots/`.
 
+> **Current best (2026-12-06): tuned PanVK driver `rp4-g77-1` (see "Driver-level work on PanVK"), handheld 1.0x (720p).**
+> SM3DW 1-1 gameplay **60.02 fps**, every frame on vsync (p99 16.68 ms). SM3DW World 1 map 54.3 fps.
+> Bowser's Fury 47.4 fps. Stock Arm driver, same harness: 55.8 / 48.9 / 33.3 fps. MK8D is on hold (needs keys).
+
 ## Device settings
 | Setting | Stock | Tuned | How |
 |---|---|---|---|
@@ -182,8 +186,9 @@ before Eden's GPU thread has consumed it. The wait is load-bearing, so this rout
 | SM3DW 1-1 | handheld 1.0x (720p) | **53.9** | stage mod (bloom/shadow/DOF off), fast_gpu_time 0 |
 | Bowser's Fury | handheld 1.0x (720p) | **34.1** | Phase0 all-off mod + exefs cap patch, GPU-bound |
 
-60 fps at ≈720p is **not reached** on this device. The only 60 fps configuration for both titles is docked
+With the stock driver, 60 fps at ≈720p is not reached. The only 60 fps configuration for both titles is docked
 0.25x (see "Docked mode"). It falls outside the owner's resolution constraint and is kept for reference.
+**Superseded by the tuned PanVK driver below** (SM3DW 1-1 at 60.0 fps, BF at 47.4 fps, both handheld 1.0x).
 
 ### Driver-level work on PanVK (open Mali Vulkan driver), started 2026-12-06
 Baseline at the best 720p state (SM3DW 1-1, handheld 1x, all-off mod, fast_gpu_time 0): stock Arm r32p1
@@ -233,7 +238,7 @@ fewer dependency stalls), PanVK's GPU time per frame would be ~12.7 ms. With big
 roughly 16.7–17 ms per frame, i.e. ~58–60 fps in SM3DW 1-1 at 720p. Bowser's Fury (34 fps) stays out of
 reach.
 
-#### UBO pushing for the G77 (`panvk/0003-ubo-push-set0.patch`, `debug.mesa.panvk.ubo.push=1`)
+#### UBO pushing for the G77 (in `panvk/0003-rp4-g77-perf-cumulative.patch`, `debug.mesa.panvk.ubo.push`)
 Turnip-style constant pushing, built on the compiler's existing `bi_opt_push_ubo` pass, which PanVK never enabled:
 - **Compiler:** new `pan_compile_inputs.fau.pushable_ubo_table`. Only set-0 UBOs (resource table 1) are
   promoted, the Gallium-only blend-constant slot is skipped, and the analysis covers the first 32
@@ -270,6 +275,71 @@ Correctness log over a 37 s run: 94.8 M words pushed from the CPU, 0 unresolved,
 PanVK now needs less GPU time per frame than Arm's driver. The median frame is already vsync-locked at
 16.67 ms, and the average is pulled down by occasional 33 ms frames. The vertex chain still spends 2.4 M
 cycles per frame on dependency waits (stock: 0.35 M). That is the next driver target.
+
+#### Unchained tiler jobs (`debug.mesa.pan.no.tiler.chain`)
+The JM job-chain helper (`pan_jc_add_job`) makes every tiling job depend on the previous one
+(`global_dep = tiler_dep`). That serialises the vertex shading of consecutive draws: each IDVS job waits for
+the previous one to finish. Arm's driver stalls 7× less (`JS1_WAIT_DEPEND` 0.35 M vs 2.4 M cycles per frame)
+with the same number of vertex jobs per frame (369 vs 372). With the dependency dropped on v6+:
+
+| per frame | chained | unchained |
+|---|---|---|
+| GPU_ACTIVE | 11.17 M | **9.94 M** |
+| JS1 (vertex) active | 3.11 M | 1.71 M |
+| JS1_WAIT_DEPEND | 2.36 M | 0.014 M |
+| TILER_ACTIVE | 1.58 M | 1.00 M |
+
+No GPU faults. Primitive order is preserved: transparency, decals, HUD and blob shadows render correctly
+across a 6-shot gameplay burst. The tiler consumes jobs in chain order. SM3DW (old harness, see below):
+56.0 → 58.6 fps.
+
+#### AFBC on Eden's storage-flagged colour targets (`debug.mesa.panvk.afbc.storage`, from `0002`)
+No gain at 50 fps; worth +0.3–0.5 fps here because frames sit right at the vsync edge. Tile writeback
+(`BEATS_WR_TIB`) drops 38 % and GPU time per frame falls to 8.98 M cycles (10.7 ms). Renders correctly.
+
+#### Tried, no gain (kept as opt-in knobs or dropped)
+- **ADPF performance-hint session** (`PANVK_ADPF`): Android's `performance_hint` service reports
+  `HAL Support: false`, so `createSession` fails. Not usable on this firmware.
+- **SCHED_IDLE spinner on the A78 cluster** (`PANVK_CPU_SPIN`): holds the cluster at 2.6 GHz, but fps is
+  unchanged and CPU temperature rises to 79.5 °C. CPU clock is not the limiter.
+- **No ORDER dependency between fragment atoms** (`PANVK_FRAG_NODEP`): no change in `JS0_WAIT_FINISH` or fps.
+- **Lock-free last-hit cache for the UBO-push memory registry**: no measurable change; kept because it is cheaper.
+
+#### Benchmark harness correction (2026-12-06)
+`run_sm3dw_play.sh` pressed A on the World 1 map, but Mario is parked just *below* the 1-1 node, so the press
+did nothing. The bench's own first stick-up + jump entered the level. Every SM3DW number before this point
+(stock 53.9, PanVK 50.2 → 58.6 …) therefore covered ~6 s of world map + ~4 s of the "WORLD 1-1" title card +
+~25 s of 1-1 gameplay. That is still a fair comparison between drivers, since every run had the same offset,
+but it is not a gameplay-only number. Found by aligning `bench.py` frame timestamps (new `t0_ns` field)
+with 100 ms hardware-counter samples and a screenshot burst. The harness now walks onto the node, presses A
+until the title card shows, and waits 20 s (`ENTER=old` reproduces the old behaviour). `MAP_BENCH=1`
+benches the map on its own.
+
+#### Final results: `Mesa-PanVK-26.3.1-rp4-g77-1` (all tuned settings on by default)
+Handheld 1.0x (720p), stage mods + BF cap patch as in "Best ≈720p state". No `setprop` needed; each tuned
+setting can be turned off with `adb shell setprop debug.mesa.<knob> 0` (`panvk.ubo.push`,
+`pan.no.tiler.chain`, `panvk.afbc.storage`, `panvk.bigcore`).
+
+| Scene (corrected harness) | stock Arm r32p1 | PanVK rp4-g77-1 | |
+|---|---|---|---|
+| **SM3DW 1-1 gameplay** | 55.84 | **60.02 / 60.02 / 60.02 / 59.99** | p99 16.68 ms, max 16.7 ms: every frame on vsync |
+| SM3DW World 1 map (idle) | 48.94 | 54.29 / 53.68 | |
+| **Bowser's Fury** opening area | 33.29 | **47.42 / 47.31** | same save slot; spawn screenshots identical on both drivers |
+
+Contribution of each change (old harness, i.e. map + title card + gameplay, SM3DW):
+
+| PanVK build / setting | FPS avg |
+|---|---|
+| fence7 (upstream panvk-kbase-android + ANB fix) | 50.2–50.8 |
+| + big-core pinning (F0) | 51.6 |
+| + set-0 UBO push | 56.0 (3 builds: 56.07 / 56.00 / 55.94) |
+| + unchained tiler jobs | 58.6 (58.57 / 58.73 / 55.71 with one 600 ms hitch) |
+| + AFBC on storage targets | 58.8–59.1 |
+
+What still limits the map and BF: the GPU is never saturated (map 11.6 ms of GPU per frame). Work arrives
+in many small kbase atoms (66 render passes and 489 vertex jobs per frame on the map), and the game waits
+for the GPU at the end of every frame (`nvnSyncWait`). So per-pass submission/dependency latency and the
+CPU half of the frame add up to more than 16.7 ms. Next driver target: batch more render passes per atom pair.
 
 Conclusion so far: framebuffer bandwidth is not the limiter. The remaining candidates are shader code
 quality (Valhall compiler vs Arm's), and idle gaps from CPU↔GPU synchronisation. Both need GPU hardware-counter

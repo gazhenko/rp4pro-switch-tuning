@@ -40,6 +40,24 @@ VkFence, CPU-wait it, return fd -1. `debug.mesa.anb.release.mode` = 0 fence wait
 Runtime knobs (Android system properties, settable with `adb shell setprop`):
 `debug.mesa.panvk.kbase.import.sync 0` disables the per-submit dma-buf clean (no measurable effect in BF).
 
+## Performance patch for the Mali-G77: `0003-rp4-g77-perf-cumulative.patch`
+`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-1`. Results are in
+`../RESULTS.md` ("Driver-level work on PanVK"): SM3DW 1-1 60.0 fps and Bowser's Fury 47.4 fps at 720p, vs
+55.8 / 33.3 on the stock Arm driver.
+
+| Change | Files | Knob (Android property; unset = rp4 default) |
+|---|---|---|
+| Set-0 UBO push: `bi_opt_push_ubo` enabled for PanVK (new `fau.pushable_ubo_table`), FAU words filled at draw time from a registry of app-mapped memory, GPU gather kernel `panlib_rp4_ubo_gather` for device-local buffers, FAU pad word marked constant | compiler `bi_opt_push_ubo.c`, `pan_compiler.h`, `bifrost_compile.c`; `panvk_vX_shader.c`, `panvk_vX_cmd_push_constant.c`, `panvk_device_memory.[ch]`, `jm/panvk_vX_cmd_draw.c`, `panvk_cmd_draw.h`, `libpan_copy.cl` | `debug.mesa.panvk.ubo.push` (default on) |
+| Tiling jobs no longer chained on each other | `lib/pan_jc.h` | `debug.mesa.pan.no.tiler.chain` (default on) |
+| AFBC kept on colour attachments that also carry STORAGE usage | `panvk_image.c` | `debug.mesa.panvk.afbc.storage` (default on) |
+| Big-core pinning of Eden's emulation/render threads | `panvk_vX_device.c` | `debug.mesa.panvk.bigcore` hex mask (default `f0`, `0` = off) |
+| Compiler stderr to a file | `panvk_vX_device.c` | `debug.mesa.panvk.stderr` path |
+| ADPF hint session, SCHED_IDLE spinners, no frag→frag dependency (experiments, no gain) | `panvk_vX_device.c`, `vk_android.[ch]`, `jm/panvk_vX_gpu_queue.c` | `panvk.adpf`, `panvk.cpu.spin`, `panvk.frag.nodep` (default off) |
+
+The UBO push trusts that set-0 uniform buffers the app has host-mapped are written by the CPU before
+the draw is recorded. That holds for Eden, which copies each guest constant buffer of 4 KB or less into a host-visible ring at bind time.
+Buffers the CPU can't read are copied on the GPU, ahead of the draw. For other apps, set `debug.mesa.panvk.ubo.push 0`.
+
 ## Build
 Docker (linux/amd64 Ubuntu 24.04, LLVM 18 + libclc + llvm-spirv, meson ≥ 1.6, NDK r28c):
 `sh scripts/prepare-rc5-tree.sh --mesa <mesa>` (release-equivalent tree; `apply-patches.sh` alone misses

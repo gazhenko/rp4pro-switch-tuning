@@ -11,7 +11,8 @@ adb("shell", "am force-stop dev.eden.eden_emulator; am force-stop com.miHoYo.Yua
 lines = adb("shell", f"cat {REMOTE}").splitlines()
 args = sys.argv[1:]
 if args and args[0] == "--snapshot":
-    open(f"{REPO}/configs/eden-config-{args[1]}.ini", "w").write("\n".join(lines) + "\n"); sys.exit()
+    red = [("eden_token=<redacted>" if l.startswith("eden_token=") else l) for l in lines]  # never commit the web token
+    open(f"{REPO}/configs/eden-config-{args[1]}.ini", "w").write("\n".join(red) + "\n"); sys.exit()
 show = args and args[0] == "--show"
 if show: args = args[1:]
 sec = None; idx = {}
