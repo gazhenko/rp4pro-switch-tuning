@@ -1,0 +1,14 @@
+@nsobid-891687F016A18F1773D4A88EBF8A973C8E33ECC1
+# SM3DW + Bowser's Fury v1.1.0: drop the per-frame "wait for GPU done" (nvnSyncWait(sync, -1)) so the CPU can
+# start the next frame while the GPU finishes the current one (EXPERIMENTAL: may corrupt rendering).
+# 0x96c0b8 blr x8 (nvnSyncWait [fw+0x1c0])  -> nop    game frame loop
+# 0x96c070 bl 0x719880 (window sync wait)    -> nop    game frame loop, [fw+0x50]==2 path
+# 0x712e20 blr x8 (nvnSyncWait [fw+0x1c0])  -> nop    sead GameFrameworkNx
+# 0x712d20 bl 0x719880 (window sync wait)    -> nop    sead GameFrameworkNx
+@flag offset_shift 0x100
+@enabled
+0096C0B8 1F2003D5
+0096C070 1F2003D5
+00712E20 1F2003D5
+00712D20 1F2003D5
+@stop

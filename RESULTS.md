@@ -171,6 +171,12 @@ frame (its shader compiler is younger), so it is not the route to 60. The stock 
 tuned without root; the remaining driver lever is a newer Arm Mali userspace driver loaded via Eden's
 custom-driver path, if it works with the device's r32 kernel module.
 
+CPU/GPU overlap test (`patches/gpu-wait-off.pchtxt`, not installed): the frame loop ends with
+`nvnSyncWait(gpuDone, -1)` (main+0x96c0b8 / 0x712e20, plus the window-sync variants 0x96c070 / 0x712d20), which
+serializes CPU and GPU. That matches SM3DW's ~64 % GPU load with idle CPU threads. Turning these waits into
+`nop` crashes Eden during boot in `Tegra::Engines::Maxwell3D::ProcessMethodCall`: the guest reuses command memory
+before Eden's GPU thread has consumed it. The wait is load-bearing, so this route is closed.
+
 | Title | Resolution | FPS avg | Patches |
 |---|---|---|---|
 | SM3DW 1-1 | handheld 1.0x (720p) | **53.9** | stage mod (bloom/shadow/DOF off), fast_gpu_time 0 |
