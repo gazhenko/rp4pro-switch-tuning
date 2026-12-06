@@ -4,9 +4,10 @@ Device: RP4 Pro, Android 13, fw V1.0.0.164. Emulator: Eden v0.2.1, stock Arm Mal
 Metric: display-presented frames from SurfaceFlinger (`bench.py`), 35–40 s windows after shaders settle. Panel is 60 Hz.
 Raw data (every frame time) in `results/`, screenshots of each run in `shots/`.
 
-> **Current best (2026-12-06, late): tuned PanVK driver `rp4-g77-3j` (see "Driver-level work on PanVK"), handheld 1.0x (720p).**
-> SM3DW 1-1 gameplay **59.97 fps** (p99 16.68 ms). SM3DW World 1 map **59.95 fps** (p99 16.69 ms).
-> Bowser's Fury **58.13 / 58.68 / 58.94 fps** (30 s windows). Stock Arm driver, same harness: 55.8 / 48.9 / 33.3 fps. MK8D is on hold (needs keys).
+> **Current best (2026-12-06, late): tuned PanVK driver `rp4-g77-3q` (see "Driver-level work on PanVK"), handheld 1.0x (720p).**
+> SM3DW 1-1 gameplay **60.02 fps** (p99 16.68 ms). SM3DW World 1 map **59.93 fps** (p99 16.7 ms).
+> Bowser's Fury **59.86 / 59.76 / 59.70 fps** (30 s windows). Stock Arm driver, same harness: 55.8 / 48.9 / 33.3 fps. MK8D is on hold (needs keys).
+> Status of every title on the device: `STATUS.md`.
 
 ## Device settings
 | Setting | Stock | Tuned | How |
@@ -369,6 +370,25 @@ between ~33 render passes, so slot 1 spent most of each frame stalled behind slo
 | `g77-3g` | + query resets in a batch of their own on the vertex chain. A wait on a pending fragment atom goes behind a dependency-only atom, so it doesn't hold up slot 1. | **57.12** |
 | `g77-3i` | + 3 or 4 tiler heaps instead of 2 (`panvk.rp4.heaps`): a render pass's vertex/tiler job waits for the fragment job 3–4 passes back instead of 2. Free paths refuse batches that own a tiler context. Query-reset batches get their own scratch buffer. | 3 heaps: 57.74 / 59.02 / 58.57; 4 heaps: 58.23 / 59.20 / 59.39 |
 | `g77-3j` | 4 heaps by default; diagnostics off | **58.13 / 58.68 / 58.94** (30 s) |
+| `g77-3n` | submit path: one pass to allocate a kbase atom number (the old loop scanned the 256-entry table once per candidate number); JS2 atoms take the compute chain and the vertex chain in their two dependency slots instead of a join atom | (profiling build) |
+| `g77-3o` | + no join when the newest fragment atom already follows the newest vertex atom | 59.52 (1 run) |
+| `g77-3q` | + **semaphore waits joined on the GPU**: with more than one wait semaphore, PanVK passed the first to the GPU and **blocked the CPU inside `vkQueueSubmit()`** on the others. Eden submits with two waits, so its submit thread stalled on the GPU every frame. | **59.86 / 59.76 / 59.70** (30 s) |
+
+`g77-3q` on the other scenes: World 1 map **59.93** (p99 16.7 ms), 1-1 **60.02** (p99 16.68 ms). No hangs or failed atoms.
+
+How the submit-path problem was found: `debug.mesa.panvk.rp4.prof 1` logs the CPU ms per second spent in draw
+recording, render-pass begin/end, barriers, queue submit and its parts. Eden's `VulkanWorker` thread is
+the one that records and submits.
+
+| BF, ms of CPU per second | draws | queue submit | per-batch submission | semaphore waits | resubmitted batch reset |
+|---|---|---|---|---|---|
+| `g77-3k` | 267 | 789–877 | 446 | — | — |
+| `g77-3p` | 278 | 605–683 | 135–154 | **324–426** | 156–180 |
+| `g77-3q` | 278–289 | **271–296** | 147–158 | 2.5–3.9 | 170–181 |
+
+The GPU was only 85% busy and no CPU thread was saturated (`VulkanWorker` 53%). Frames missed vsync in bursts every
+~10 frames. Fragment work was not the limit: the submit thread was waiting on the GPU, and the GPU then waited
+for the next submit.
 
 `g77-3j` on the other scenes: SM3DW World 1 map **59.95** (p99 16.69 ms), 1-1 gameplay **59.97** (p99 16.68 ms).
 Hardware counters for BF on `g77-3g`: GPU active 85% of wall time in every 100 ms window (p10 0.82, p90 0.87).

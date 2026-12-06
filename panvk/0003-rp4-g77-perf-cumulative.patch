@@ -77,7 +77,7 @@ index b71fac1..a611d4b 100644
        bool promote_immediates;
     } fau;
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index aad56a3..fff6363 100644
+index aad56a3..8c42fac 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
 @@ -152,6 +152,8 @@ struct kbase_atom_slot {
@@ -97,15 +97,82 @@ index aad56a3..fff6363 100644
     unsigned atom_stride;
     /* Stock base_jd_atom (stride 64): a u64 seq_nr precedes our atom. */
     bool atom_seq_nr;
-@@ -3494,6 +3497,7 @@ kbase_atom_alloc_try(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
-          if (!kd->atoms[i].atom_number) {
-             struct kbase_atom_slot *s = &kd->atoms[i];
+@@ -3311,11 +3314,19 @@ kbase_kmod_cs_event_signal(struct pan_kmod_dev *dev)
+    return 0;
+ }
+ 
++/* rp4pro PANVK_RP4_PROF counters. */
++
++/* rp4pro PANVK_RP4_PROF counters. */
++uint64_t kbase_rp4_sync_bytes, kbase_rp4_sync_calls, kbase_rp4_submit_ioctls,
++   kbase_rp4_alloc_stalls;
++
+ static int
+ kbase_kmod_flush_bo_map_syncs(struct pan_kmod_dev *dev)
+ {
+    util_dynarray_foreach(&dev->pending_bo_syncs.array,
+                          struct pan_kmod_deferred_bo_sync, sync) {
++      __atomic_fetch_add(&kbase_rp4_sync_bytes, sync->size, __ATOMIC_RELAXED);
++      __atomic_fetch_add(&kbase_rp4_sync_calls, 1, __ATOMIC_RELAXED);
+       struct kbase_kmod_bo *kbase_bo =
+          container_of(sync->bo, struct kbase_kmod_bo, base);
+ 
+@@ -3476,24 +3487,34 @@ kbase_atom_alloc_try(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
+                       uint32_t nbo, uint32_t core_req, bool no_waiter)
+ {
+    simple_mtx_lock(&kd->atoms_lock);
++   /* rp4pro: one pass over the table for the numbers in use and a free
++    * slot; the old loop scanned the whole table for every candidate number
++    * (up to 255 x 256 compares per atom when the table was busy). */
++   uint64_t used_nums[4] = { 0 };
++   int free_slot = -1;
++   for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++) {
++      const uint64_t n = kd->atoms[i].atom_number;
++      if (n)
++         used_nums[(n & 255) >> 6] |= 1ull << (n & 63);
++      else if (free_slot < 0)
++         free_slot = i;
++   }
++   if (free_slot < 0) {
++      simple_mtx_unlock(&kd->atoms_lock);
++      __atomic_fetch_add(&kbase_rp4_alloc_stalls, 1, __ATOMIC_RELAXED);
++      return NULL;
++   }
+    for (unsigned attempt = 0; attempt < 255; attempt++) {
+       uint64_t num = (kd->next_atom_number++ % 255) + 1;
+-      bool used = false;
+-
+-      for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++) {
+-         if (kd->atoms[i].atom_number == num) {
+-            used = true;
+-            break;
+-         }
+-      }
+ 
+-      if (used)
++      if (used_nums[num >> 6] & (1ull << (num & 63)))
+          continue;
+ 
+-      for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++) {
+-         if (!kd->atoms[i].atom_number) {
+-            struct kbase_atom_slot *s = &kd->atoms[i];
++      {
++         {
++            struct kbase_atom_slot *s = &kd->atoms[free_slot];
              s->atom_number = num;
 +            s->serial = ++kd->next_atom_serial;
              s->completed = s->errored = false;
              s->waiters = no_waiter ? 0 : 1;
              s->core_req = core_req;
-@@ -3812,6 +3816,18 @@ kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
+@@ -3511,6 +3532,7 @@ kbase_atom_alloc_try(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
+    }
+ 
+    simple_mtx_unlock(&kd->atoms_lock);
++   __atomic_fetch_add(&kbase_rp4_alloc_stalls, 1, __ATOMIC_RELAXED);
+    return NULL;
+ }
+ 
+@@ -3812,6 +3834,18 @@ kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
                            uint32_t core_req, struct pan_kmod_bo **bos,
                            uint32_t nbo, uint64_t dep0, uint8_t dep0_type,
                            uint64_t dep1, uint8_t dep1_type, bool no_waiter)
@@ -124,7 +191,7 @@ index aad56a3..fff6363 100644
  {
     struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
     if (kd->is_csf) {
-@@ -3829,6 +3845,10 @@ kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
+@@ -3829,6 +3863,10 @@ kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
        .core_req = core_req,
        .atom_number = (uint8_t)slot->atom_number,
     };
@@ -135,7 +202,15 @@ index aad56a3..fff6363 100644
     uint64_t deps[2] = { dep0, dep1 };
     uint8_t types[2] = { dep0_type, dep1_type };
     if (deps[1] == deps[0])
-@@ -3956,6 +3976,48 @@ kbase_kmod_wait_atom(struct pan_kmod_dev *dev, uint64_t atom_number,
+@@ -3849,6 +3887,7 @@ kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
+       .stride = kd->atom_stride,
+    };
+    kbase_busy_begin(kd, slot);
++   __atomic_fetch_add(&kbase_rp4_submit_ioctls, 1, __ATOMIC_RELAXED);
+    if (ioctl(dev->fd, KBASE_IOCTL_JOB_SUBMIT, &sub) < 0) {
+       mesa_loge("kbase: JOB_SUBMIT(dep) failed: %s", strerror(errno));
+       simple_mtx_lock(&kd->atoms_lock);
+@@ -3956,6 +3995,48 @@ kbase_kmod_wait_atom(struct pan_kmod_dev *dev, uint64_t atom_number,
     return kbase_wait_atom(kd, atom_number, timeout_ns);
  }
  
@@ -283,10 +358,10 @@ index c828b25..280a9ca 100644
  /* The workgroup count is derived from the copy size on the command stream
   * and may be capped, so each thread loops until the whole size is covered.
 diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
-index 6c46f16..048ceaa 100644
+index 6c46f16..3424692 100644
 --- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
-@@ -6,6 +6,44 @@
+@@ -6,6 +6,75 @@
  #ifndef PANVK_CMD_BUFFER_H
  #define PANVK_CMD_BUFFER_H
  
@@ -305,6 +380,37 @@ index 6c46f16..048ceaa 100644
 + * work does not hold up vertex jobs queued behind it on slot 1. Render
 + * batches wait for that chain only after a barrier from compute/transfer
 + * stages or a query reset. */
++/* rp4pro diagnostics (PANVK_RP4_PROF=1): CPU time in driver entry points,
++ * logged every 2 s by the queue. 0 draw, 1 begin rendering, 2 end rendering,
++ * 3 barrier, 4 queue submit, 5 dispatch. */
++#include "util/os_time.h"
++extern uint64_t panvk_rp4_prof_ns[12];
++extern uint32_t panvk_rp4_prof_cnt[12];
++static inline int
++panvk_rp4_prof_on(void)
++{
++   static int v = -1;
++   if (v < 0) {
++      const char *e = os_get_option("PANVK_RP4_PROF");
++      v = e && e[0] == '1';
++   }
++   return v;
++}
++struct panvk_rp4_prof { int idx; int64_t t0; };
++static inline void
++panvk_rp4_prof_done(struct panvk_rp4_prof *p)
++{
++   if (p->idx < 0)
++      return;
++   __atomic_fetch_add(&panvk_rp4_prof_ns[p->idx],
++                      (uint64_t)(os_time_get_nano() - p->t0), __ATOMIC_RELAXED);
++   __atomic_fetch_add(&panvk_rp4_prof_cnt[p->idx], 1, __ATOMIC_RELAXED);
++}
++#define RP4_PROF(i)                                                           \
++   struct panvk_rp4_prof _rp4p __attribute__((cleanup(panvk_rp4_prof_done))) = \
++      { panvk_rp4_prof_on() ? (i) : -1,                                       \
++        panvk_rp4_prof_on() ? os_time_get_nano() : 0 }
++
 +static inline bool panvk_rp4_sched(void);
 +static inline bool
 +panvk_rp4_js2(void)
@@ -331,7 +437,7 @@ index 6c46f16..048ceaa 100644
  #ifndef PAN_ARCH
  #error "PAN_ARCH must be defined"
  #endif
-@@ -45,6 +83,26 @@ struct panvk_batch {
+@@ -45,6 +114,26 @@ struct panvk_batch {
      * of earlier batches count into (occlusion, pipeline statistics): it
      * never takes the PANVK_OVERLAP path (jm-v7 023). */
     bool after_frag;
@@ -358,7 +464,7 @@ index 6c46f16..048ceaa 100644
     struct util_dynarray event_ops;
     struct pan_jc vtc_jc;
     struct pan_jc frag_jc;
-@@ -115,7 +173,11 @@ struct panvk_cmd_buffer {
+@@ -115,7 +204,11 @@ struct panvk_cmd_buffer {
     struct {
        uint64_t tls_ptr, wls_ptr;
        uint64_t tls_size, wls_size;
@@ -372,10 +478,10 @@ index 6c46f16..048ceaa 100644
     struct list_head push_sets;
     struct panvk_batch *cur_batch;
 diff --git a/src/panfrost/vulkan/jm/panvk_queue.h b/src/panfrost/vulkan/jm/panvk_queue.h
-index 2c8665a..8738bbf 100644
+index 2c8665a..f560e68 100644
 --- a/src/panfrost/vulkan/jm/panvk_queue.h
 +++ b/src/panfrost/vulkan/jm/panvk_queue.h
-@@ -38,8 +38,20 @@ struct panvk_gpu_queue {
+@@ -38,8 +38,22 @@ struct panvk_gpu_queue {
     /* Last atom submitted on this queue (vtc/compute or frag). */
     uint64_t last_any_atom;
     /* v67b: last fragment atom per tiler heap half, last vtc atom */
@@ -394,11 +500,13 @@ index 2c8665a..8738bbf 100644
 +   bool rp4_cmp_ahead;
 +   /* The next batch (first of a command buffer) follows the compute chain. */
 +   bool rp4_force_cmp;
++   /* last_frag_atom follows last_vtc_atom (its batch's own vertex atom). */
++   bool rp4_frag_covers_vtc;
     /* PANVK_GPU_STATS: kbase_kmod_jm_busy_ns() at the last report. */
     uint64_t stats_busy_ns;
  #if PAN_ARCH == 9
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
-index e5239dc..3f90244 100644
+index e5239dc..3910424 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
 @@ -92,10 +92,69 @@ panvk_cmd_prepare_fragment_job(struct panvk_cmd_buffer *cmdbuf, uint64_t fbd)
@@ -561,7 +669,7 @@ index e5239dc..3f90244 100644
     /* jm-v7 106: with per-half indirect varying buffers, every batch takes
      * its own allocator, in the buffer of its heap half. */
  #if PAN_ARCH < 9
-@@ -528,17 +615,147 @@ panvk_per_arch(EndCommandBuffer)(VkCommandBuffer commandBuffer)
+@@ -528,17 +615,148 @@ panvk_per_arch(EndCommandBuffer)(VkCommandBuffer commandBuffer)
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
  
     panvk_per_arch(cmd_close_batch)(cmdbuf);
@@ -702,6 +810,7 @@ index e5239dc..3f90244 100644
                                      const VkDependencyInfo *pDependencyInfo)
  {
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
++   RP4_PROF(3);
 +   const bool rp4_wait =
 +      panvk_rp4_sched() && rp4_barrier_waits_frag(pDependencyInfo);
 +   const bool rp4_wcmp =
@@ -709,7 +818,7 @@ index e5239dc..3f90244 100644
  
     /* Caches are flushed/invalidated at batch boundaries for now, nothing to do
      * for memory barriers assuming we implement barriers with the creation of a
-@@ -550,6 +767,18 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+@@ -550,6 +768,18 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
        panvk_per_arch(cmd_close_batch)(cmdbuf);
        panvk_per_arch(cmd_open_batch)(cmdbuf);
     }
@@ -728,7 +837,7 @@ index e5239dc..3f90244 100644
  
     /* BC emulation: an image leaving VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT
      * has zero blocks, whose decoded texels are not zero (BC1 decodes them
-@@ -588,6 +817,9 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
+@@ -588,6 +818,9 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
     panvk_cmd_buffer_obj_list_reset(cmdbuf, push_sets);
  
     memset(&cmdbuf->state, 0, sizeof(cmdbuf->state));
@@ -738,8 +847,20 @@ index e5239dc..3f90244 100644
  }
  
  static void
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+index d60f4f2..a327b13 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+@@ -373,6 +373,7 @@ panvk_per_arch(CmdDispatchBase)(VkCommandBuffer commandBuffer,
+                                 uint32_t groupCountY, uint32_t groupCountZ)
+ {
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
++   RP4_PROF(5);
+ 
+    if (groupCountX == 0 || groupCountY == 0 || groupCountZ == 0)
+       return;
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
-index b9d56a2..b36b797 100644
+index b9d56a2..c03a26c 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
 @@ -2276,6 +2276,18 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
@@ -858,6 +979,30 @@ index b9d56a2..b36b797 100644
     /* Local dependency: pan_jc_add_job() replaces the global one of a
      * tiling job with the previous tiler job. */
     pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_MALLOC_VERTEX, barrier,
+@@ -7065,6 +7133,7 @@ v9_attachmentless_samples(struct panvk_cmd_buffer *cmdbuf)
+ static void
+ v9_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info *info)
+ {
++   RP4_PROF(0);
+    /* Item 8 on v9 JM, as panvk_cmd_draw() on CSF: a pass-through GS
+     * (pt_skip) is skipped and the VS draws on the hardware, unless a
+     * pipeline statistics query needs the GS counters. */
+@@ -7578,6 +7647,7 @@ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdBeginRendering)(VkCommandBuffer commandBuffer,
+                                   const VkRenderingInfo *pRenderingInfo)
+ {
++   RP4_PROF(1);
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
+    struct panvk_cmd_graphics_state *state = &cmdbuf->state.gfx;
+    bool resuming = pRenderingInfo->flags & VK_RENDERING_RESUMING_BIT;
+@@ -7605,6 +7675,7 @@ panvk_per_arch(CmdBeginRendering)(VkCommandBuffer commandBuffer,
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdEndRendering)(VkCommandBuffer commandBuffer)
+ {
++   RP4_PROF(2);
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
+ 
+    if (!(cmdbuf->state.gfx.render.flags & VK_RENDERING_SUSPENDING_BIT)) {
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
 index 4d88ee7..a5b8e1a 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
@@ -1058,7 +1203,7 @@ index 4d88ee7..a5b8e1a 100644
     /* XXX: Do we really need that barrier when EndQuery already handle it? */
     if ((flags & VK_QUERY_RESULT_WAIT_BIT) && cmd->cur_batch != NULL) {
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
-index 6b50d5c..36c965e 100644
+index 6b50d5c..b92b4ba 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 @@ -26,6 +26,7 @@
@@ -1108,7 +1253,7 @@ index 6b50d5c..36c965e 100644
  /* Dependency type on an earlier GPU atom of this queue. Within one
   * vkQueueSubmit it is DATA, so a GPU fault fails the rest of the submit and
   * reaches its fences and exported sync_files (only the last
-@@ -157,6 +190,148 @@ panvk_reset_issued_batch(struct panvk_cmd_buffer *cmdbuf,
+@@ -157,6 +190,151 @@ panvk_reset_issued_batch(struct panvk_cmd_buffer *cmdbuf,
     batch->issued = false;
  }
  
@@ -1163,11 +1308,14 @@ index 6b50d5c..36c965e 100644
 +   }
 +}
 +
++static uint64_t rp4_joins;
++
 +static uint64_t
 +rp4_join(struct panvk_device *dev, uint64_t a, uint64_t b, bool no_waiter)
 +{
 +   if (!a || !b || a == b)
 +      return a ? a : b;
++   __atomic_fetch_add(&rp4_joins, 1, __ATOMIC_RELAXED);
 +   uint64_t j = kbase_kmod_job_submit_dep(dev->kmod.dev, 0,
 +                                          0 /* BASE_JD_REQ_DEP */, NULL, 0,
 +                                          a, BASE_JD_DEP_TYPE_ORDER, b,
@@ -1257,7 +1405,7 @@ index 6b50d5c..36c965e 100644
  static uint64_t
  panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
                           struct panvk_cmd_buffer *cmdbuf,
-@@ -168,11 +343,17 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -168,14 +346,20 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
        to_panvk_physical_device(dev->vk.physical);
     uint64_t vtc_atom = 0, frag_atom = 0;
     (void)0;
@@ -1274,8 +1422,12 @@ index 6b50d5c..36c965e 100644
 +
     /* Flush pending synchronization requests before submitting the job, to
      * make sure things are GPU-visible. */
-    pan_kmod_flush_bo_map_syncs(dev->kmod.dev);
-@@ -195,22 +376,107 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+-   pan_kmod_flush_bo_map_syncs(dev->kmod.dev);
++   { RP4_PROF(6); pan_kmod_flush_bo_map_syncs(dev->kmod.dev); }
+ 
+    if (batch->vtc_jc.first_job) {
+       uint32_t vtc_core_req = (BASE_JD_REQ_CS | BASE_JD_REQ_T | BASE_JD_REQ_V);
+@@ -195,22 +379,114 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
              vtc_atom = 0; /* already waited for */
              queue->warmed_up = true;
           } else {
@@ -1302,15 +1454,22 @@ index 6b50d5c..36c965e 100644
 +                !batch->timestamps && !queue->in_dep &&
 +                queue->frag_warmed_up) {
 +               const bool wf = queue->rp4_force_wait;
-+               uint64_t d = rp4_join(dev, queue->last_cmp_atom,
-+                                     queue->last_vtc_atom, true);
++               /* Two dependency slots: the compute chain, and the vertex
++                * chain (joined with fragment/reset/event waits only when
++                * there are any; a cross-slot dependency only holds up this
++                * slot, which is ordered by the chain anyway). */
++               uint64_t d = queue->last_vtc_atom;
 +               if (wf)
-+                  d = rp4_join(dev, d, queue->last_frag_atom, true);
++                  d = queue->rp4_frag_covers_vtc
++                         ? queue->last_frag_atom
++                         : rp4_join(dev, d, queue->last_frag_atom, true);
 +               d = rp4_join(dev, d, rdep, true);
 +               rp4_sched_stat(wf ? 8 : 0);
 +               vtc_atom = kbase_kmod_job_submit_dep_slot(
 +                  dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req, bos,
-+                  nr_bos, d, dep_type(queue, d), 0, 0, false, 2);
++                  nr_bos, queue->last_cmp_atom,
++                  dep_type(queue, queue->last_cmp_atom), d, dep_type(queue, d),
++                  false, 2);
 +               assert(vtc_atom);
 +               note_submitted(queue, vtc_atom);
 +               queue->last_cmp_atom = vtc_atom;
@@ -1338,7 +1497,7 @@ index 6b50d5c..36c965e 100644
 +                  nr_bos, d, dep_type(queue, d), 0, 0, false);
 +               assert(vtc_atom);
 +               note_submitted(queue, vtc_atom);
-+               queue->last_vtc_atom = vtc_atom;
++               queue->last_vtc_atom = vtc_atom; queue->rp4_frag_covers_vtc = false;
 +               queue->rp4_vtc_ahead = true;
 +               queue->rp4_free_used = true;
 +               goto rp4_vtc_done;
@@ -1372,7 +1531,8 @@ index 6b50d5c..36c965e 100644
                  batch->frag_jc.first_job != 0 && queue->frag_warmed_up);
              assert(vtc_atom);
              note_submitted(queue, vtc_atom);
-             queue->last_vtc_atom = vtc_atom; /* v67b */
+-            queue->last_vtc_atom = vtc_atom; /* v67b */
++            queue->last_vtc_atom = vtc_atom; queue->rp4_frag_covers_vtc = false; /* v67b */
              queue->in_dep = 0;
              queue->last_any_atom = vtc_atom;
 +            /* The vertex chain and, for a serial batch, every fragment atom
@@ -1386,7 +1546,16 @@ index 6b50d5c..36c965e 100644
  
        if (PANVK_DEBUG(TRACE) || PANVK_DEBUG(SYNC)) {
           ASSERTED bool done =
-@@ -238,6 +504,14 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -221,7 +497,7 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+          /* If we want to read the descriptors back, we need to invalidate the
+           * whole desc pool, otherwise we might end up with stale data. */
+          panvk_pool_invalidate_maps(&cmdbuf->desc_pool);
+-         pan_kmod_flush_bo_map_syncs(dev->kmod.dev);
++         { RP4_PROF(6); pan_kmod_flush_bo_map_syncs(dev->kmod.dev); }
+       }
+ 
+       if (PANVK_DEBUG(TRACE)) {
+@@ -238,6 +514,14 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
           } /* end !warmed_up else */
        }
  
@@ -1401,7 +1570,7 @@ index 6b50d5c..36c965e 100644
     if (batch->frag_jc.first_job) {
        /* The fragment job depends on the vertex/tiler job. kbase atoms can't
         * express that dependency for us, so block on the CPU here before
-@@ -271,13 +545,13 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -271,14 +555,16 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
                                               vtc_atom ? vtc_atom : queue->last_any_atom,
                                               vtc_atom ? BASE_JD_DEP_TYPE_DATA
                                                        : dep_type(queue, queue->last_any_atom),
@@ -1415,9 +1584,12 @@ index 6b50d5c..36c965e 100644
 -         queue->half_frag_atom[batch->heap_half & 1] = frag_atom; /* v67b */
 +         queue->half_frag_atom[batch->heap_half & 3] = frag_atom; /* v67b */
           queue->last_frag_atom = frag_atom; queue->last_any_atom = frag_atom;
++         queue->rp4_frag_covers_vtc =
++            vtc_atom && vtc_atom == queue->last_vtc_atom;
           if (!vtc_atom) {
              static int fo = 0;
-@@ -299,6 +573,19 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+             if (fo++ < 3) (void)0;
+@@ -299,6 +585,19 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
     if (PANVK_DEBUG(TRACE))
        pandecode_next_frame(dev->debug.decode_ctx);
  
@@ -1437,7 +1609,93 @@ index 6b50d5c..36c965e 100644
     batch->issued = true;
  
     *out_frag_atom = frag_atom;
-@@ -488,6 +775,9 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+@@ -409,6 +708,38 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+    struct panvk_gpu_queue *queue = container_of(vk_queue, struct panvk_gpu_queue, vk);
+    struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
+    (void)0;
++   RP4_PROF(4);
++   if (panvk_rp4_prof_on()) {
++      static int64_t last;
++      const int64_t now = os_time_get_nano();
++      if (!last)
++         last = now;
++      if (now - last >= 2000000000ll) {
++         const double s = (now - last) / 1e9;
++         uint64_t ns[12];
++         uint32_t c[12];
++         for (unsigned i = 0; i < 12; i++) {
++            ns[i] = __atomic_exchange_n(&panvk_rp4_prof_ns[i], 0, __ATOMIC_RELAXED);
++            c[i] = __atomic_exchange_n(&panvk_rp4_prof_cnt[i], 0, __ATOMIC_RELAXED);
++         }
++         extern uint64_t kbase_rp4_sync_bytes, kbase_rp4_sync_calls,
++            kbase_rp4_submit_ioctls, kbase_rp4_alloc_stalls;
++         const uint64_t st = __atomic_exchange_n(&kbase_rp4_alloc_stalls, 0, __ATOMIC_RELAXED);
++         const uint64_t jn = __atomic_exchange_n(&rp4_joins, 0, __ATOMIC_RELAXED);
++         const uint64_t sb = __atomic_exchange_n(&kbase_rp4_sync_bytes, 0, __ATOMIC_RELAXED);
++         const uint64_t sc = __atomic_exchange_n(&kbase_rp4_sync_calls, 0, __ATOMIC_RELAXED);
++         const uint64_t si = __atomic_exchange_n(&kbase_rp4_submit_ioctls, 0, __ATOMIC_RELAXED);
++         mesa_logi("rp4 prof ms/s (calls/s): draw %.1f (%.0f) beginR %.1f (%.0f) endR %.1f (%.0f) barrier %.1f (%.0f) submit %.1f (%.0f) dispatch %.1f (%.0f) memsync %.1f (%.0f) batch %.1f (%.0f); memsync ioctls %.0f/s %.1f MB/s; job ioctls %.0f/s joins %.0f/s alloc-stalls %.0f/s; waits %.1f (%.0f) cpu-waits %.1f (%.0f) reset %.1f (%.0f)",
++                   ns[0] / 1e6 / s, c[0] / s, ns[1] / 1e6 / s, c[1] / s,
++                   ns[2] / 1e6 / s, c[2] / s, ns[3] / 1e6 / s, c[3] / s,
++                   ns[4] / 1e6 / s, c[4] / s, ns[5] / 1e6 / s, c[5] / s,
++                   ns[6] / 1e6 / s, c[6] / s, ns[7] / 1e6 / s, c[7] / s,
++                   sc / s, sb / 1e6 / s, si / s, jn / s, st / s,
++                   ns[8] / 1e6 / s, c[8] / s, ns[9] / 1e6 / s, c[9] / s,
++                   ns[10] / 1e6 / s, c[10] / s);
++         last = now;
++      }
++   }
+ 
+    uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT] = {0};
+    unsigned ntargets = 0;
+@@ -423,6 +754,7 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+ 
+    if (submit->wait_count) {
+       (void)0;
++      RP4_PROF(8);
+ 
+       VkResult result = VK_SUCCESS;
+       uint64_t in_atoms[8];
+@@ -444,15 +776,25 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+             continue;
+          }
+          /* wait-before-signal or foreign sync: fall back to a CPU wait */
++         RP4_PROF(9);
+          result = vk_sync_wait(&dev->vk, submit->waits[w].sync,
+                                submit->waits[w].wait_value,
+                                VK_SYNC_WAIT_COMPLETE, UINT64_MAX);
+       }
+-      /* One atom goes to the GPU as a pre-dependency, extra ones are
+-       * waited on the CPU (rare). */
+-      for (unsigned a = 1; a < n_in; a++)
+-         kbase_kmod_wait_atom(dev->kmod.dev, in_atoms[a], -1);
+-      queue->in_dep = n_in ? in_atoms[0] : 0;
++      /* One atom goes to the GPU as a pre-dependency. Extra ones were
++       * waited on the CPU, inside vkQueueSubmit(); Eden waits on two
++       * semaphores per submit, so that blocked its submit thread on the GPU
++       * every frame. PANVK_RP4_SCHED: join them on the GPU instead. */
++      if (panvk_rp4_sched()) {
++         uint64_t d = 0;
++         for (unsigned a = 0; a < n_in; a++)
++            d = rp4_join(dev, d, in_atoms[a], true);
++         queue->in_dep = d;
++      } else {
++         for (unsigned a = 1; a < n_in; a++)
++            kbase_kmod_wait_atom(dev->kmod.dev, in_atoms[a], -1);
++         queue->in_dep = n_in ? in_atoms[0] : 0;
++      }
+ 
+       (void)0;
+ 
+@@ -476,6 +818,7 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+        * the last reset, still before the first submit, leaves memory in the
+        * same state. PANVK_JM_RESET_FLUSH=batch (or 0) = once per batch.
+        */
++      RP4_PROF(10);
+       const bool flush_once = dev->jm_opt.reset_flush_once;
+       bool reset_any = false;
+       list_for_each_entry(struct panvk_batch, batch, &cmdbuf->batches, node) {
+@@ -488,6 +831,9 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
           panvk_pool_flush_maps(&cmdbuf->desc_pool);
  #endif
  
@@ -1447,7 +1705,23 @@ index 6b50d5c..36c965e 100644
        list_for_each_entry(struct panvk_batch, batch, &cmdbuf->batches, node) {
           /* jm-v7 113: kbase JM atoms carry no BO list (residency is the
            * kbase context's), and kbase_kmod only copied it into an unused
-@@ -522,12 +812,36 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+@@ -500,9 +846,12 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+          panvk_wait_event_ops(batch);
+ 
+          uint64_t frag_atom = 0;
+-         uint64_t last_atom =
+-            panvk_queue_submit_batch(queue, cmdbuf, batch, bos, nr_bos,
+-                                     &frag_atom);
++         uint64_t last_atom;
++         {
++            RP4_PROF(7);
++            last_atom = panvk_queue_submit_batch(queue, cmdbuf, batch, bos,
++                                                 nr_bos, &frag_atom);
++         }
+ 
+          if (last_atom) {
+             queue->last_submitted_atom = last_atom;
+@@ -522,12 +871,36 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
              }
           }
  
@@ -1827,18 +2101,21 @@ index 6fc545b..0c19c29 100644
                                 VK_OBJECT_TYPE_DEVICE_MEMORY)
  
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index 305a11b..b6c8395 100644
+index 305a11b..2ab1d29 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
-@@ -12,6 +12,7 @@
+@@ -12,6 +12,10 @@
   * SPDX-License-Identifier: MIT
   */
  
 +#include "util/os_misc.h"
++/* rp4pro: PANVK_RP4_PROF accumulators (see jm/panvk_cmd_buffer.h). */
++uint64_t panvk_rp4_prof_ns[12];
++uint32_t panvk_rp4_prof_cnt[12];
  #include "pan_afbc.h"
  #include "pan_props.h"
  
-@@ -49,6 +50,20 @@ panvk_image_type_to_mali_tex_dim(VkImageType type)
+@@ -49,6 +53,20 @@ panvk_image_type_to_mali_tex_dim(VkImageType type)
     }
  }
  
@@ -1859,7 +2136,7 @@ index 305a11b..b6c8395 100644
  static struct pan_image_usage
  get_iusage(struct panvk_image *image, const VkImageCreateInfo *create_info)
  {
-@@ -61,7 +76,9 @@ get_iusage(struct panvk_image *image, const VkImageCreateInfo *create_info)
+@@ -61,7 +79,9 @@ get_iusage(struct panvk_image *image, const VkImageCreateInfo *create_info)
          VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT))
        iusage.bind |= PAN_BIND_SAMPLER_VIEW;
  
@@ -1870,7 +2147,7 @@ index 305a11b..b6c8395 100644
        iusage.bind |= PAN_BIND_STORAGE_IMAGE;
  
     if (image->vk.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
-@@ -168,6 +185,17 @@ panvk_v7_cbc_afbc(void)
+@@ -168,6 +188,17 @@ panvk_v7_cbc_afbc(void)
     return on;
  }
  
@@ -1888,7 +2165,7 @@ index 305a11b..b6c8395 100644
  static bool
  panvk_image_can_use_mod(struct panvk_image *image,
                          const struct pan_image_usage *iusage, uint64_t mod,
-@@ -197,9 +225,16 @@ panvk_image_can_use_mod(struct panvk_image *image,
+@@ -197,9 +228,16 @@ panvk_image_can_use_mod(struct panvk_image *image,
        if (image->vk.compr_flags & VK_IMAGE_COMPRESSION_DISABLED_EXT)
           return false;
  
@@ -1907,7 +2184,7 @@ index 305a11b..b6c8395 100644
           return false;
  
        /* customBorderColorWithoutFormat on v7 (jm-v7 044): AFBC needs an
-@@ -1060,6 +1095,30 @@ panvk_image_init(struct panvk_image *image,
+@@ -1060,6 +1098,30 @@ panvk_image_init(struct panvk_image *image,
     /* Now that we've patched the create/usage flags, we can proceed with the
      * modifier selection. */
     image->vk.drm_format_mod = panvk_image_get_mod(image, pCreateInfo);

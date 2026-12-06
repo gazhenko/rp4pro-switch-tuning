@@ -4,13 +4,13 @@ Goal (owner, 2026-12-06): every Switch game on the RP4 Pro (Eden v0.2.1, handhel
 average. Updated and pushed after each title or driver milestone. Details and raw data are in `RESULTS.md` and
 `results/`.
 
-Driver: tuned PanVK `rp4-g77-3j` (`panvk/0003-rp4-g77-perf-cumulative.patch`) unless noted. Metric: `bench.py`
+Driver: tuned PanVK `rp4-g77-3q` (`panvk/0003-rp4-g77-perf-cumulative.patch`) unless noted. Metric: `bench.py`
 (SurfaceFlinger presented frames), 30 s windows of gameplay after loading.
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
-| Super Mario 3D World | 010028600EBDA000 | ok | ✅ | 1-1 **59.97** (p99 16.68 ms), World 1 map **59.95** | |
-| Bowser's Fury | 010028600EBDA000 | ok | 🟡 | **58.13 / 58.68 / 58.94** | Uses the handheld 60 fps patch, `patches/bf-handheld-60fps.pchtxt`. Driver submit-path work in progress. |
+| Super Mario 3D World | 010028600EBDA000 | ok | ✅ | 1-1 **60.02** (p99 16.68 ms), World 1 map **59.93** | |
+| Bowser's Fury | 010028600EBDA000 | ok | ✅ | **59.86 / 59.76 / 59.70** | Uses the handheld 60 fps patch, `patches/bf-handheld-60fps.pchtxt`. |
 | Mario Kart 8 Deluxe | 0100152000022000 | ok | ⛔ blocked | — | The game's own keys are fine. The firmware 18.1 dump needs `master_key_11`; prod.keys stops at `_10` (RESULTS.md). |
 | ANIMAL WELL | 010020D01AD24000 | ok (`_10`) | ⏳ to test | | |
 | Celeste | 01002B30028F6000 | ok | ⏳ to test | | |
@@ -32,5 +32,6 @@ installed keys.
 Not counted: `Cat Quest` (only a macOS `._` metadata file is on the card, no game).
 
 ## Log
+- 2026-12-06: `rp4-g77-3q`. Semaphore waits now go to the GPU (PanVK used to block the CPU inside `vkQueueSubmit()` on extra waits); atom allocation is O(n). BF 58.6 → 59.8; SM3DW + BF done.
 - 2026-12-06: Library added to the goal. Key check done for all 15 titles. SM3DW and BF are at the numbers above with
   the 3-job-slot JM scheduler (`rp4-g77-3j`).
