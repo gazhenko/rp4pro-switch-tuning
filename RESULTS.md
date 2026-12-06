@@ -4,9 +4,9 @@ Device: RP4 Pro, Android 13, fw V1.0.0.164. Emulator: Eden v0.2.1, stock Arm Mal
 Metric: display-presented frames from SurfaceFlinger (`bench.py`), 35–40 s windows after shaders settle. Panel is 60 Hz.
 Raw data (every frame time) in `results/`, screenshots of each run in `shots/`.
 
-> **Current best (2026-12-06): tuned PanVK driver `rp4-g77-1` (see "Driver-level work on PanVK"), handheld 1.0x (720p).**
-> SM3DW 1-1 gameplay **60.02 fps**, every frame on vsync (p99 16.68 ms). SM3DW World 1 map 54.3 fps.
-> Bowser's Fury 47.4 fps. Stock Arm driver, same harness: 55.8 / 48.9 / 33.3 fps. MK8D is on hold (needs keys).
+> **Current best (2026-12-06, late): tuned PanVK driver `rp4-g77-3g` (see "Driver-level work on PanVK"), handheld 1.0x (720p).**
+> SM3DW 1-1 gameplay **60.02 fps**, every frame on vsync (p99 16.68 ms). SM3DW World 1 map **59.93 fps**.
+> Bowser's Fury **57.12 fps** (p90 16.67 ms). Stock Arm driver, same harness: 55.8 / 48.9 / 33.3 fps. MK8D is on hold (needs keys).
 
 ## Device settings
 | Setting | Stock | Tuned | How |
@@ -348,6 +348,35 @@ drivers alike.
 
 Tooling notes: Mesa options come from Android properties `debug.mesa.<name>` (e.g. `debug.mesa.panvk.debug`).
 Eden re-extracts a custom driver only when `meta.json` `name` changes, so bump it on every rebuild.
+
+#### JM job scheduling for the G77: `rp4-g77-2*` / `rp4-g77-3*` (2026-12-06)
+Bowser's Fury is fragment-bound (shell-fur overdraw), but the GPU still went idle between jobs. Hardware
+counters showed `JS0_ACTIVE + JS1_ACTIVE ≈ GPU_ACTIVE`: fragment jobs (slot 0) and vertex/compute jobs
+(slot 1) never overlapped, on PanVK and on the stock driver alike. kbase runs a context's atoms on each slot
+in order. An atom whose dependency is a pending atom on another slot is queued with that dependency
+unresolved and holds up every later atom on its slot. PanVK ordered every vertex/compute-only batch after
+all earlier fragment work. Eden sends ~95 such batches per frame (uploads, query resets, compute passes)
+between ~33 render passes, so slot 1 spent most of each frame stalled behind slot 0.
+
+| Build | Change | BF fps |
+|---|---|---|
+| `g77-2a` | baseline for this round (= `rp4-g77-1` + diagnostics) | 46.7–47.8 |
+| `g77-2b` | early-ZS from the shader's `earlyzs_lut` (`panvk.earlyzs.lut`) | 48.3 |
+| `g77-2h` | upper bound: vertex/compute batches ignore barriers (unsafe, measurement only) | 58.26 |
+| `g77-3a` | barrier-aware ordering (`panvk.rp4.sched`): such a batch waits for fragment work only after a barrier from fragment-side stages; occlusion-query availability written by the counting batch's own fragment chain; a query reset waits only for the fragment atom that last made that query available | 51.76 |
+| `g77-3e` | + event waits follow the `vkCmdSetEvent2` atom only; separate scratch (TLS) buffer for batches without a framebuffer | 50.97 |
+| `g77-3f` | **compute chain on job slot 2** (`panvk.rp4.js2`): batches without a framebuffer run as their own chain on JS2 (the G77's JS2 takes NULL/WRITE_VALUE/CACHE_FLUSH/COMPUTE jobs, `BASE_JD_REQ_JOB_SLOT`); render passes wait for it only after a barrier from compute/transfer stages | 53.69 |
+| `g77-3g` | + query resets in a batch of their own on the vertex chain. A wait on a pending fragment atom goes behind a dependency-only atom, so it doesn't hold up slot 1. | **57.12** |
+
+`g77-3g` on the other scenes: SM3DW World 1 map **59.93** (was 54.3), 1-1 gameplay 60.02 (unchanged, every
+frame on vsync). Screenshots of all three show the same rendering as before (`shots/*-g77-3g*.png`). No GPU
+faults in logcat. Per 4096 batches in BF, `g77-3g` sends ~2750 vertex/compute batches with no fragment wait,
+~1280 compute batches on JS2 that wait for fragment work, and ~33 render passes that wait for the compute chain.
+
+New knobs (Android properties `debug.mesa.<name>`, `1`/`0`):
+`panvk.rp4.sched` (default on), `panvk.rp4.js2` (default on, needs `rp4.sched`), `panvk.earlyzs.lut` (default
+on). Diagnostics, default off: `panvk.batch.stats` (batch kinds, barrier histogram, scheduling reasons to
+logcat), `panvk.image.log` (render-target formats), `panvk.vtc.nodep` (unsafe, measurement only).
 
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
