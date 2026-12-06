@@ -161,6 +161,10 @@ Mailbox vsync 47.28, optimized vertex buffers + skip CPU inner invalidation 52.7
 Eden is not CPU-bound here (top -H: busiest threads ~20 % of a core, 612 % of 800 % idle). The GPU reads ~64 %
 busy in SM3DW and 82 % in BF. Big cores sit at ~1.74 GHz, and without root CPU/GPU clocks can't be pinned.
 
+Code patch `patches/ssao-off.pchtxt` (agl SSAO draw at 0x79e380 and the game's whole SSAO pass at 0x95a364,
+both gated on `is_enable` at +0x840): SM3DW 54.34 / 53.69 fps vs 53.86. That is within run-to-run noise
+(±0.7), so SSAO costs nothing measurable (no stage sets it). Not installed.
+
 | Title | Resolution | FPS avg | Patches |
 |---|---|---|---|
 | SM3DW 1-1 | handheld 1.0x (720p) | **53.9** | stage mod (bloom/shadow/DOF off), fast_gpu_time 0 |

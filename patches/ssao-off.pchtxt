@@ -1,0 +1,8 @@
+@nsobid-891687F016A18F1773D4A88EBF8A973C8E33ECC1
+# SM3DW + Bowser's Fury v1.1.0: skip agl SSAO draw (0x79e380: ldrb w8,[x0,#0x840] is_enable; cbz -> b return)
+# 0x95a364: game SSAO pass (setup + draw) gated on the same flag; cbz -> b skip
+@flag offset_shift 0x100
+@enabled
+0079E384 2B000014
+0095A364 1A010014
+@stop
