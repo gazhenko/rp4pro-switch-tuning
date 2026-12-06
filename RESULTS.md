@@ -165,6 +165,12 @@ Code patch `patches/ssao-off.pchtxt` (agl SSAO draw at 0x79e380 and the game's w
 both gated on `is_enable` at +0x840): SM3DW 54.34 / 53.69 fps vs 53.86. That is within run-to-run noise
 (±0.7), so SSAO costs nothing measurable (no stage sets it). Not installed.
 
+Driver check at the same state (SM3DW 1-1, handheld 1x, all-off mod, fast_gpu_time 0): **PanVK 50.24 fps at
+69 % GPU load vs stock Arm r32p1 (Vulkan driver 32.1.0) 53.86 fps at 64 %**. PanVK spends more GPU time per
+frame (its shader compiler is younger), so it is not the route to 60. The stock driver is closed and can't be
+tuned without root; the remaining driver lever is a newer Arm Mali userspace driver loaded via Eden's
+custom-driver path, if it works with the device's r32 kernel module.
+
 | Title | Resolution | FPS avg | Patches |
 |---|---|---|---|
 | SM3DW 1-1 | handheld 1.0x (720p) | **53.9** | stage mod (bloom/shadow/DOF off), fast_gpu_time 0 |
