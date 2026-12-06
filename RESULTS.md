@@ -84,6 +84,26 @@ Harness safety: the BF Resume/New Game menu wraps — pressing up from Resume se
 erase a save. `run_bf_bench.sh` never presses up/down there; `select_mode.sh` detects the selector by colour.
 Save backed up before further testing (outside the repo). The BF save slots 2–4 are test new-games from this session.
 
+### ~720p constraint (owner requirement 2026-12-05: resolution 1.0x, or at least ≈720p)
+Handheld 1.0x = 720p; docked 0.75x = 810p (docked 0.5x = 540p and handheld 0.75x = 540p don't qualify).
+All runs: stock driver unless noted, barrier feedback loops off, async presentation on, High Performance mode.
+
+| Config | Title / scene | FPS avg | 1% low | GPU load | Notes |
+|---|---|---|---|---|---|
+| handheld 1.0x | SM3DW 1-1 | 45.0 | 20 | 61 % | best ≈720p result for 3D World |
+| handheld 1.0x, fast GPU time Normal | SM3DW 1-1 | 46.3 | 20 | 62 % | within noise |
+| handheld 1.0x, PanVK fence7 | SM3DW 1-1 | 42.0 | 30 | 65 % | slower |
+| docked 0.75x | SM3DW 1-1 | 41.5 | 30 | 63 % | |
+| docked 0.75x | Bowser's Fury | 29.3 | 20 | 75 % | BF needs docked (handheld caps at 30) |
+| docked 0.75x, fast GPU time Normal | Bowser's Fury | 29.3 | 20 | 77 % | no change |
+| docked 0.75x, PanVK fence7 | Bowser's Fury | 27.2 | 20 | 82 % | slower |
+
+At ≈720p neither mode reaches 60 with emulator settings: SM3DW tops out ~45, Bowser's Fury ~29. All
+emulator-side levers already found (High Performance mode, async GPU, barrier feedback loops off, async
+presentation, anisotropy off, GPU accuracy Low) are applied; vsync mode, DMA accuracy, fast GPU time, ASTC mode,
+GPU unswizzle, CPU invalidation skip and the PanVK driver don't help. Remaining headroom would have to come from
+game-side graphics mods (bloom / DRS / FXAA / shadow patches), which exist for this title but aren't public.
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 
