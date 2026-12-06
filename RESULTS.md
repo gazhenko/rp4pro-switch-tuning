@@ -109,7 +109,15 @@ thread (TurboS.nss) jumps to address 0 and the title screen hangs (Mii select sp
 (`src/core/file_sys/system_archive/mii_model.cpp`). MK8D opens MiiModel ~12 s into boot (logged) and builds Mii
 textures from it; the garbage leads to the bogus nvmap allocation. Also explains the blank "Select a Mii" grid.
 
-**Needed from the owner:** a firmware dump from their Switch (and ideally the MK8D 3.0.x update, `0100152000022800`).
+**Firmware attempt (owner's Firmware 18.1.0 dump, 229 NCAs → `nand/system/Contents/registered`, chmod 664 so
+Eden can open them):** MK8D still crashes identically (~25 s) and Eden still synthesizes the stub archives.
+`harness/nca_keygen.py` shows why: 95 of the 229 NCAs — including MiiModel (`0100000000000802`) — need
+**`master_key_11`** (key generation of firmware 18.x), but the installed `prod.keys` stops at `master_key_10`
+(firmware 17.x keys). Eden can't decrypt them, so it falls back to the stubs.
+
+**Needed from the owner:** `prod.keys` re-dumped (Lockpick_RCM) from the Switch now on 18.x so it includes
+`master_key_11` — or a firmware dump ≤ 17.0.1 matching the current keys. The firmware files are already in
+place, so new keys alone should unblock MK8D.
 
 ## Other findings
 - Eden "Optimized" build (same commit 1f6734c, package spoofed as `com.miHoYo.Yuanshen` to hit vendor game whitelists):
