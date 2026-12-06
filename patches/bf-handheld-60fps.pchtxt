@@ -1,0 +1,21 @@
+@nsobid-891687F016A18F1773D4A88EBF8A973C8E33ECC1
+# Super Mario 3D World + Bowser's Fury v1.1.0 (main exefs). Lift Bowser's Fury handheld 30 fps cap.
+# The sead GameFrameworkNx keeps a vsync wait interval at [fw+0xa0] (2 in BF handheld). Force it to 1 where read:
+# 0x7198b8 and w1,w1,#0xff        -> mov w1,#1   nvnWindowSetPresentInterval (runtime setter @0x7198a0)
+# 0x719d28 ldrb w1,[x23,#0x48]    -> mov w1,#1   nvnWindowBuilderSetPresentInterval (window creation)
+# 0x712af0 ldr w8,[x19,#0xa0]     -> mov w8,#1   vsync wait loop #1 (cmp w8,#2; b.lo skip)
+# 0x712d3c ldr w8,[x19,#0xa0]     -> mov w8,#1   vsync wait loop #2
+# 0x712dac ldr w8,[x19,#0xa0]     -> mov w8,#1   vsync wait loop #3
+# 0x712c44 ldr s0,[x19,#0xa0]; ucvtf s0,s0 -> mov w8,#1; ucvtf s0,w8   half-frame timed wait
+# 0x96bde4 cbz w8,#0x96be00 -> b #0x96be00   game frame loop: skip per-frame vsync-event wait ([fw+0x27b])
+@flag offset_shift 0x100
+@enabled
+007198B8 21008052
+00719D28 21008052
+00712AF0 28008052
+00712D3C 28008052
+00712DAC 28008052
+00712C44 28008052
+00712C48 0001231E
+0096BDE4 07000014
+@stop

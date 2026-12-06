@@ -133,6 +133,28 @@ Post-processing accounts for ~15–20 % of the frame. The remainder scales with 
 docked roughly doubles frame time) but the GPU never reads above ~65–75 % busy, so the frame is a mix of
 pixel work (G-buffer, shell-fur grass/trees, water) and Eden CPU↔GPU serialization.
 
+### Code patch: Bowser's Fury handheld 30 fps cap removed (`patches/bf-handheld-60fps.pchtxt`)
+Eden IPSwitch patch for main build ID `891687F0…ECC1` (v1.1.0), installed as
+`load/010028600EBDA000/<mod>/exefs/`. Found by static RE plus Eden's GDB stub (halting the guest to read the
+frame-pointer chain; breakpoints crash Eden, so only halt + read):
+
+* MainThread sits in `nn::os::WaitSystemEvent(vsync)` at main+0x96bdfc, inside the game's frame loop. The wait
+  is gated by a framework flag (`[fw+0x27b]`), set in BF handheld. Every frame that misses 16.7 ms then waits
+  for the next vsync, so BF quantizes to exactly 30.0 fps (p50/p90 33.3 ms). Docked runs skip the wait and are
+  not quantized (29.3 / 35.6 fps above).
+* Patching only the NVN present interval (setter 0x7198b8, window builder 0x719d28) and sead's interval-based
+  vsync loops (0x712af0/0x712d3c/0x712dac/0x712c44) changed nothing on its own (still 30.0). The cap is the
+  per-frame vsync wait: 0x96bde4 `cbz w8` → `b` removes it.
+
+| Config (BF opening area, handheld 1.0x = 720p, all-off stage mod) | FPS avg | p50 ms | GPU load |
+|---|---|---|---|
+| no code patch | 30.0 | 33.3 | 64 % |
+| present interval + sead loops forced to 1 | 30.0 | 33.3 | 64 % |
+| + game vsync-wait skipped (full patch) | **34.3** | 33.3 | 82 % |
+
+With the cap gone, BF at 720p is GPU-bound at ~34 fps. That is the same level as docked 0.75x (810p) with the
+same mod, 35.6.
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 
