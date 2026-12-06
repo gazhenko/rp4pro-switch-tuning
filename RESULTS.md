@@ -233,6 +233,44 @@ fewer dependency stalls), PanVK's GPU time per frame would be ~12.7 ms. With big
 roughly 16.7–17 ms per frame, i.e. ~58–60 fps in SM3DW 1-1 at 720p. Bowser's Fury (34 fps) stays out of
 reach.
 
+#### UBO pushing for the G77 (`panvk/0003-ubo-push-set0.patch`, `debug.mesa.panvk.ubo.push=1`)
+Turnip-style constant pushing, built on the compiler's existing `bi_opt_push_ubo` pass, which PanVK never enabled:
+- **Compiler:** new `pan_compile_inputs.fau.pushable_ubo_table`. Only set-0 UBOs (resource table 1) are
+  promoted, the Gallium-only blend-constant slot is skipped, and the analysis covers the first 32
+  descriptors of the set. Enabled only for the hardware VS variant and the main FS. The GPU-prerast and
+  tessellation compute variants are left alone.
+- **Draw time:** for each promoted FAU word, read set 0's buffer descriptor to get the address. The
+  driver keeps a registry of app-mapped memory, which turns the GPU address into the CPU mapping, and the
+  32-bit word is copied into the push-uniform block. Shaders with promoted words get fresh push uniforms on
+  every draw. Reads past the descriptor's size return 0, as robust access would.
+- **Fallback:** if a buffer isn't CPU-mapped (device-local), a 32-thread libpan kernel
+  (`panlib_rp4_ubo_gather`) copies the words on the GPU. The draw's vertex job waits on it with a job
+  barrier. SM3DW never needs it: Eden copies each ≤4 KB cbuf into a host-visible ring at bind time.
+- **Bug found along the way:** PanVK pads `info.fau.count` to an even word count. The pad word is neither
+  a constant nor a relocation, so `pan_fau_foreach_reloc` saw it as "UBO 0, offset 0". It is now marked as
+  a zero constant.
+
+Correctness log over a 37 s run: 94.8 M words pushed from the CPU, 0 unresolved, 0 copied on the GPU. Screenshots match.
+
+| SM3DW 1-1, 720p handheld, `PANVK_BIGCORE=F0` | FPS avg | p50 / p99 ms |
+|---|---|---|
+| PanVK without UBO push | 51.6 | |
+| PanVK + UBO push (ubopush1/3/4 builds) | **56.07 / 56.00 / 55.94** | 16.66 / 33.3 |
+| stock Arm r32p1 (reference) | 53.9 | |
+
+| per frame (836 MHz) | PanVK before | PanVK + UBO push | stock |
+|---|---|---|---|
+| GPU_ACTIVE | 12.51 M | **11.17 M (13.4 ms)** | 11.97 M |
+| JS1 (vertex) active | 3.79 M | 3.11 M | 1.85 M |
+| JS1_WAIT_DEPEND | 2.93 M | 2.36 M | 0.35 M |
+| TILER_ACTIVE | 1.96 M | 1.58 M | 0.96 M |
+| ATTR_INSTR | 10.6 M | **1.67 M** | 2.11 M |
+| LS_MEM_READ_SHORT | 10.8 M | **1.87 M** | 2.60 M |
+
+PanVK now needs less GPU time per frame than Arm's driver. The median frame is already vsync-locked at
+16.67 ms, and the average is pulled down by occasional 33 ms frames. The vertex chain still spends 2.4 M
+cycles per frame on dependency waits (stock: 0.35 M). That is the next driver target.
+
 Conclusion so far: framebuffer bandwidth is not the limiter. The remaining candidates are shader code
 quality (Valhall compiler vs Arm's), and idle gaps from CPU↔GPU synchronisation. Both need GPU hardware-counter
 profiling: `/dev/mali0` is world-accessible, so a small native counter reader can profile the stock and PanVK

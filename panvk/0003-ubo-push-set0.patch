@@ -1,0 +1,663 @@
+diff --git a/src/panfrost/compiler/bifrost/bi_opt_push_ubo.c b/src/panfrost/compiler/bifrost/bi_opt_push_ubo.c
+index 35d15f2..513eb55 100644
+--- a/src/panfrost/compiler/bifrost/bi_opt_push_ubo.c
++++ b/src/panfrost/compiler/bifrost/bi_opt_push_ubo.c
+@@ -28,7 +28,12 @@ bi_is_pushable_ubo(bi_context *ctx, bi_instr *ins)
+    unsigned ubo = pan_res_handle_get_index(ins->src[1].value);
+    unsigned offset = ins->src[0].value;
+ 
+-   return ctx->inputs->fau.pushable_ubos & BITFIELD_BIT(ubo) &&
++   if (ctx->inputs->fau.pushable_ubo_table &&
++       pan_res_handle_get_table(ins->src[1].value) !=
++          ctx->inputs->fau.pushable_ubo_table)
++      return false;
++
++   return ubo < 32 && (ctx->inputs->fau.pushable_ubos & BITFIELD_BIT(ubo)) &&
+           (offset & 0x3) == 0;
+ }
+ 
+@@ -51,7 +56,9 @@ static struct bi_ubo_analysis
+ bi_analyze_ranges(bi_context *ctx)
+ {
+    struct bi_ubo_analysis res = {
+-      .nr_blocks = ctx->nir->info.num_ubos + 1,
++      .nr_blocks = ctx->inputs->fau.pushable_ubo_table
++                      ? 32 /* rp4pro: table index space */
++                      : ctx->nir->info.num_ubos + 1,
+    };
+ 
+    res.blocks = calloc(res.nr_blocks, sizeof(struct bi_ubo_block));
+@@ -69,7 +76,8 @@ bi_analyze_ranges(bi_context *ctx)
+ 
+       /* Blend constants are handled by bi_pick_blend_constants, don't push
+        * them a second time. */
+-      if (ctx->stage == MESA_SHADER_FRAGMENT) {
++      if (ctx->stage == MESA_SHADER_FRAGMENT &&
++          !ctx->inputs->fau.pushable_ubo_table) {
+          /* PAN_UBO_SYSVALS from the gallium driver */
+          unsigned sysval_ubo = 1;
+          if(ubo == sysval_ubo && word == 0)
+@@ -153,7 +161,8 @@ bi_opt_push_ubo(bi_context *ctx)
+    struct pan_fau_layout *fau = ctx->info.fau;
+ 
+    /* We first pick the blend constants, those cannot be reordered */
+-   if (ctx->stage == MESA_SHADER_FRAGMENT)
++   if (ctx->stage == MESA_SHADER_FRAGMENT &&
++       !ctx->inputs->fau.pushable_ubo_table)
+       bi_pick_blend_constants(ctx, &analysis);
+ 
+    ctx->ubo_reloc.start = fau->count;
+diff --git a/src/panfrost/compiler/bifrost/bifrost_compile.c b/src/panfrost/compiler/bifrost/bifrost_compile.c
+index 4c61608..cddb994 100644
+--- a/src/panfrost/compiler/bifrost/bifrost_compile.c
++++ b/src/panfrost/compiler/bifrost/bifrost_compile.c
+@@ -885,7 +885,8 @@ bi_emit_load_ubo(bi_builder *b, nir_intrinsic_instr *instr)
+ static void
+ bi_emit_load_push_constant(bi_builder *b, nir_intrinsic_instr *instr)
+ {
+-   assert(!b->shader->inputs->fau.pushable_ubos &&
++   assert((!b->shader->inputs->fau.pushable_ubos ||
++           b->shader->inputs->fau.pushable_ubo_table) &&
+           "can't mix push constant forms");
+ 
+    nir_src *offset = &instr->src[0];
+diff --git a/src/panfrost/compiler/pan_compiler.h b/src/panfrost/compiler/pan_compiler.h
+index b71fac1..a611d4b 100644
+--- a/src/panfrost/compiler/pan_compiler.h
++++ b/src/panfrost/compiler/pan_compiler.h
+@@ -61,6 +61,10 @@ struct pan_compile_inputs {
+       uint32_t reserved;
+       /* Mask of UBOs that may be moved to push constants */
+       uint32_t pushable_ubos;
++      /* rp4pro: when non-zero, only UBOs in this resource table are pushed
++       * (Vulkan: set N is table N+1) and the Gallium-only blend-constant
++       * slot is not reserved. Relocation ubo = index in that table. */
++      uint8_t pushable_ubo_table;
+       /* Whether the backend may promote immediates into the FAU */
+       bool promote_immediates;
+    } fau;
+diff --git a/src/panfrost/libpan/libpan_copy.cl b/src/panfrost/libpan/libpan_copy.cl
+index c828b25..280a9ca 100644
+--- a/src/panfrost/libpan/libpan_copy.cl
++++ b/src/panfrost/libpan/libpan_copy.cl
+@@ -68,6 +68,20 @@ panlib_copy_mem(global uchar *dst, global const uchar *src, uint64_t size)
+    panlib_copy_mem_body((uintptr_t)dst, (uintptr_t)src, size);
+ }
+ 
++/* rp4pro: UBO words promoted to the FAU that the CPU could not read at record
++ * time (device-local buffers) are copied into the push-uniform block on the
++ * GPU, ahead of the draw. pairs[] = {dst, src} 64-bit addresses. */
++KERNEL(32)
++panlib_rp4_ubo_gather(global const uint64_t *pairs, uint32_t count)
++{
++   uint32_t i = cl_global_id.x;
++   if (i < count) {
++      global uint32_t *dst = (global uint32_t *)pairs[2 * i];
++      global const uint32_t *src = (global const uint32_t *)pairs[2 * i + 1];
++      *dst = *src;
++   }
++}
++
+ #if PAN_ARCH >= 10
+ /* The workgroup count is derived from the copy size on the command stream
+  * and may be capped, so each thread loops until the whole size is covered.
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index b9d56a2..4bd6b41 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -2276,6 +2276,18 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
+    return VK_SUCCESS;
+ }
+ 
++
++/* rp4pro: shaders with UBO words promoted to the FAU must get fresh push
++ * uniforms on every draw (the words come from the bound set-0 buffers). */
++static inline bool
++rp4_has_ubo_relocs(const struct panvk_shader_variant *shader)
++{
++   const struct pan_fau_layout *fau = &shader->info.fau;
++   pan_fau_foreach_reloc(fau, i)
++      return true;
++   return false;
++}
++
+ static VkResult
+ prepare_draw_layer(struct panvk_cmd_buffer *cmdbuf,
+                    struct panvk_draw_data *draw, uint32_t layer)
+@@ -2314,7 +2326,7 @@ prepare_draw_layer(struct panvk_cmd_buffer *cmdbuf,
+ 
+    if (!push_cache || !cmdbuf->state.gfx.vs.push_uniforms ||
+        gfx_state_dirty(cmdbuf, VS_PUSH_UNIFORMS) ||
+-       gfx_state_dirty(cmdbuf, VS)) {
++       gfx_state_dirty(cmdbuf, VS) || rp4_has_ubo_relocs(vs)) {
+       struct pan_ptr vs_push_uniforms;
+       result = panvk_per_arch(cmd_prepare_gfx_push_uniforms)(
+          cmdbuf, vs, &vs_push_uniforms, 1);
+@@ -2325,7 +2337,7 @@ prepare_draw_layer(struct panvk_cmd_buffer *cmdbuf,
+ 
+    if (fs && (!push_cache || !cmdbuf->state.gfx.fs.push_uniforms ||
+               gfx_state_dirty(cmdbuf, FS_PUSH_UNIFORMS) ||
+-              gfx_state_dirty(cmdbuf, FS))) {
++              gfx_state_dirty(cmdbuf, FS) || rp4_has_ubo_relocs(fs))) {
+       struct pan_ptr fs_push_uniforms;
+       result = panvk_per_arch(cmd_prepare_gfx_push_uniforms)(
+          cmdbuf, fs, &fs_push_uniforms, 1);
+@@ -5016,7 +5028,9 @@ v9_emit_malloc_vertex_job(struct panvk_cmd_buffer *cmdbuf,
+    }
+    /* A gpu_prerast generated draw reads the records and indices the
+     * producer jobs just wrote: wait for them. */
+-   const bool barrier = draw_barrier || info->gpu_prerast_generated;
++   const bool barrier = draw_barrier || info->gpu_prerast_generated ||
++                        cmdbuf->state.gfx.rp4_gather_barrier;
++   cmdbuf->state.gfx.rp4_gather_barrier = false;
+    /* Local dependency: pan_jc_add_job() replaces the global one of a
+     * tiling job with the previous tiler job. */
+    pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_MALLOC_VERTEX, barrier,
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index 5947c04..8601167 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -187,6 +187,8 @@ struct panvk_frag_written {
+ 
+ struct panvk_cmd_graphics_state {
+    struct panvk_descriptor_state desc_state;
++   /* rp4pro: a UBO-push gather job was queued for the next vertex job. */
++   bool rp4_gather_barrier;
+ #if PAN_ARCH < 9
+    /* jm-v7 097: the sets changed since the last draw, valid only while
+     * every DESC_STATE dirtying since then came through a set bind or push
+diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
+index 506e2db..0e7de26 100644
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -17,6 +17,8 @@
+ #include "util/u_atomic.h"
+ #include "vk_debug_utils.h"
+ #include "vk_log.h"
++static void rp4_alloc_add(const struct panvk_device_memory *mem);
++static void rp4_alloc_remove(const struct panvk_device_memory *mem);
+ 
+ static void
+ panvk_memory_emit_report(struct panvk_device *device,
+@@ -209,6 +211,7 @@ panvk_AllocateMemory(VkDevice _device,
+    }
+ 
+    mem->addr.dev = op.va.start;
++   rp4_alloc_add(mem);
+ 
+    panvk_address_binding_report(device, &mem->vk.base, mem->addr.dev,
+                                 pan_kmod_bo_size(mem->bo),
+@@ -267,6 +270,181 @@ err_destroy_mem:
+    return result;
+ }
+ 
++/* rp4pro: mapped-memory registry (see panvk_device_memory.h). */
++#include "util/os_misc.h"
++#include "util/simple_mtx.h"
++#include "util/u_atomic.h"
++#include "util/log.h"
++#include <time.h>
++
++#define RP4_MAX_MAPPED 4096
++static struct {
++   uint64_t start, end;
++   const uint8_t *host;
++   const void *mem;
++} rp4_mapped[RP4_MAX_MAPPED];
++static unsigned rp4_mapped_count;
++static simple_mtx_t rp4_mapped_lock = SIMPLE_MTX_INITIALIZER;
++
++static struct {
++   uint64_t start, end;
++   const void *mem;
++   uint32_t type;
++} rp4_allocs[RP4_MAX_MAPPED];
++static unsigned rp4_alloc_count;
++
++static void
++rp4_alloc_add(const struct panvk_device_memory *mem)
++{
++   simple_mtx_lock(&rp4_mapped_lock);
++   if (rp4_alloc_count < RP4_MAX_MAPPED) {
++      rp4_allocs[rp4_alloc_count].start = mem->addr.dev;
++      rp4_allocs[rp4_alloc_count].end = mem->addr.dev + pan_kmod_bo_size(mem->bo);
++      rp4_allocs[rp4_alloc_count].mem = mem;
++      rp4_allocs[rp4_alloc_count].type = mem->vk.memory_type_index;
++      rp4_alloc_count++;
++   }
++   simple_mtx_unlock(&rp4_mapped_lock);
++}
++
++static void
++rp4_alloc_remove(const struct panvk_device_memory *mem)
++{
++   simple_mtx_lock(&rp4_mapped_lock);
++   for (unsigned i = 0; i < rp4_alloc_count; i++) {
++      if (rp4_allocs[i].mem == mem) {
++         rp4_allocs[i] = rp4_allocs[--rp4_alloc_count];
++         break;
++      }
++   }
++   simple_mtx_unlock(&rp4_mapped_lock);
++}
++
++bool
++panvk_rp4_is_device_va(uint64_t va, uint64_t size)
++{
++   bool ret = false;
++   simple_mtx_lock(&rp4_mapped_lock);
++   for (unsigned i = 0; i < rp4_alloc_count; i++) {
++      if (va >= rp4_allocs[i].start && va + size <= rp4_allocs[i].end) {
++         ret = true;
++         break;
++      }
++   }
++   simple_mtx_unlock(&rp4_mapped_lock);
++   return ret;
++}
++
++void
++panvk_rp4_log_unresolved(uint64_t va, uint32_t size, uint32_t ubo,
++                         uint32_t stage, uint32_t words)
++{
++   static uint64_t seen[64];
++   static unsigned nseen;
++   simple_mtx_lock(&rp4_mapped_lock);
++   bool dup = false;
++   for (unsigned i = 0; i < nseen; i++)
++      dup |= seen[i] == (va ^ ((uint64_t)size << 40));
++   int type = -1;
++   uint64_t astart = 0, aend = 0;
++   for (unsigned i = 0; i < rp4_alloc_count; i++) {
++      if (va >= rp4_allocs[i].start && va < rp4_allocs[i].end) {
++         type = rp4_allocs[i].type;
++         astart = rp4_allocs[i].start;
++         aend = rp4_allocs[i].end;
++         break;
++      }
++   }
++   if (!dup && nseen < 64)
++      seen[nseen++] = va ^ ((uint64_t)size << 40);
++   simple_mtx_unlock(&rp4_mapped_lock);
++   if (!dup && nseen < 64)
++      mesa_logi("rp4 ubo-push unresolved: va 0x%" PRIx64 " size %u ubo %u stage %u words %u alloc type %d [0x%" PRIx64 "+0x%" PRIx64 "]",
++                va, size, ubo, stage, words, type, astart, aend - astart);
++}
++
++bool
++panvk_rp4_ubo_push_enabled(void)
++{
++   static int enabled = -1;
++   if (enabled < 0) {
++      const char *e = os_get_option("PANVK_UBO_PUSH");
++      enabled = e && e[0] && e[0] != '0';
++   }
++   return enabled;
++}
++
++static void
++rp4_mapped_add(const struct panvk_device_memory *mem)
++{
++   simple_mtx_lock(&rp4_mapped_lock);
++   if (rp4_mapped_count < RP4_MAX_MAPPED) {
++      rp4_mapped[rp4_mapped_count].start = mem->addr.dev;
++      rp4_mapped[rp4_mapped_count].end =
++         mem->addr.dev + pan_kmod_bo_size(mem->bo);
++      rp4_mapped[rp4_mapped_count].host = mem->addr.host;
++      rp4_mapped[rp4_mapped_count].mem = mem;
++      rp4_mapped_count++;
++   }
++   simple_mtx_unlock(&rp4_mapped_lock);
++}
++
++static void
++rp4_mapped_remove(const struct panvk_device_memory *mem)
++{
++   simple_mtx_lock(&rp4_mapped_lock);
++   for (unsigned i = 0; i < rp4_mapped_count; i++) {
++      if (rp4_mapped[i].mem == mem) {
++         rp4_mapped[i] = rp4_mapped[--rp4_mapped_count];
++         break;
++      }
++   }
++   simple_mtx_unlock(&rp4_mapped_lock);
++}
++
++const void *
++panvk_rp4_mapped_host_ptr(uint64_t va, uint64_t size)
++{
++   const void *ret = NULL;
++   simple_mtx_lock(&rp4_mapped_lock);
++   for (unsigned i = 0; i < rp4_mapped_count; i++) {
++      if (va >= rp4_mapped[i].start && va + size <= rp4_mapped[i].end) {
++         ret = rp4_mapped[i].host + (va - rp4_mapped[i].start);
++         break;
++      }
++   }
++   simple_mtx_unlock(&rp4_mapped_lock);
++   return ret;
++}
++
++static uint64_t rp4_tot_gather, rp4_tot_gather_draws;
++
++void
++panvk_rp4_gather_stats(unsigned words)
++{
++   p_atomic_add(&rp4_tot_gather, words);
++   p_atomic_inc(&rp4_tot_gather_draws);
++}
++
++void
++panvk_rp4_ubo_push_stats(unsigned resolved, unsigned unresolved)
++{
++   static uint64_t tot_res, tot_unres, last_ns;
++   p_atomic_add(&tot_res, resolved);
++   p_atomic_add(&tot_unres, unresolved);
++   struct timespec ts;
++   clock_gettime(CLOCK_MONOTONIC, &ts);
++   uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
++   uint64_t last = p_atomic_read(&last_ns);
++   if (now - last > 5000000000ull &&
++       p_atomic_cmpxchg(&last_ns, last, now) == last)
++      mesa_logi("rp4 ubo-push: words resolved %" PRIu64 " unresolved %" PRIu64
++                " gpu-gathered %" PRIu64 " (%" PRIu64 " dispatches)",
++                p_atomic_read(&tot_res), p_atomic_read(&tot_unres),
++                p_atomic_read(&rp4_tot_gather),
++                p_atomic_read(&rp4_tot_gather_draws));
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_FreeMemory(VkDevice _device, VkDeviceMemory _mem,
+                  const VkAllocationCallbacks *pAllocator)
+@@ -292,7 +470,9 @@ panvk_FreeMemory(VkDevice _device, VkDeviceMemory _mem,
+                             pan_kmod_bo_size(mem->bo));
+    }
+ 
++   rp4_alloc_remove(mem);
+    if (mem->addr.host) {
++      rp4_mapped_remove(mem);
+       ASSERTED int ret = pan_kmod_bo_munmap(mem->bo, mem->addr.host,
+                                             pan_kmod_bo_size(mem->bo));
+       assert(!ret);
+@@ -389,6 +569,7 @@ panvk_MapMemory2KHR(VkDevice _device, const VkMemoryMapInfoKHR *pMemoryMapInfo,
+ 
+    assert(!host_addr || addr == host_addr);
+    mem->addr.host = addr;
++   rp4_mapped_add(mem);
+    *ppData = (char *)addr + offset;
+ 
+    return VK_SUCCESS;
+@@ -401,6 +582,7 @@ panvk_UnmapMemory2KHR(VkDevice _device,
+    VK_FROM_HANDLE(panvk_device, device, _device);
+    VK_FROM_HANDLE(panvk_device_memory, mem, pMemoryUnmapInfo->memory);
+ 
++   rp4_mapped_remove(mem);
+    if (pMemoryUnmapInfo->flags & VK_MEMORY_UNMAP_RESERVE_BIT_EXT) {
+       void *reserved =
+          os_mmap(mem->addr.host, pan_kmod_bo_size(mem->bo), PROT_NONE,
+diff --git a/src/panfrost/vulkan/panvk_device_memory.h b/src/panfrost/vulkan/panvk_device_memory.h
+index 6fc545b..0c19c29 100644
+--- a/src/panfrost/vulkan/panvk_device_memory.h
++++ b/src/panfrost/vulkan/panvk_device_memory.h
+@@ -27,6 +27,17 @@ struct panvk_device_memory {
+    } debug;
+ };
+ 
++/* rp4pro: registry of host-mapped device memory, used to resolve pushed
++ * UBO words on the CPU at draw time. Returns the host pointer for
++ * [va, va + size) if it lies inside a currently mapped allocation. */
++const void *panvk_rp4_mapped_host_ptr(uint64_t va, uint64_t size);
++bool panvk_rp4_ubo_push_enabled(void);
++bool panvk_rp4_is_device_va(uint64_t va, uint64_t size);
++void panvk_rp4_log_unresolved(uint64_t va, uint32_t size, uint32_t ubo,
++                              uint32_t stage, uint32_t words);
++void panvk_rp4_ubo_push_stats(unsigned resolved, unsigned unresolved);
++void panvk_rp4_gather_stats(unsigned words);
++
+ VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_device_memory, vk.base, VkDeviceMemory,
+                                VK_OBJECT_TYPE_DEVICE_MEMORY)
+ 
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
+index 0e8eebd..d87ae31 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
+@@ -6,12 +6,107 @@
+ #include "panvk_cmd_alloc.h"
+ #include "panvk_cmd_buffer.h"
+ #include "panvk_entrypoints.h"
++#include "panvk_device_memory.h"
++#include "panvk_cmd_precomp.h"
++#include "panvk_descriptor_set.h"
++#include "panvk_descriptor_set_layout.h"
++
++#if PAN_ARCH >= 9
++/* rp4pro: fill the FAU words the compiler promoted from set-0 UBOs
++ * (pushable_ubo_table = 1) from the CPU view of the buffer. */
++static void
++rp4_fill_ubo_relocs(struct panvk_cmd_buffer *cmdbuf,
++                    const struct panvk_shader_variant *shader,
++                    const struct panvk_descriptor_state *desc_state,
++                    uint64_t *repeat_faus, uint64_t repeat_faus_gpu)
++{
++   uint64_t gather[2 * PAN_MAX_PUSH];
++   unsigned ngather = 0;
++   bool cached_dev_ok = false;
++   const struct pan_fau_layout *fau = &shader->info.fau;
++   const struct panvk_descriptor_set *set = desc_state ? desc_state->sets[0] : NULL;
++   uint32_t cached_ubo = UINT32_MAX, cached_size = 0;
++   uint64_t cached_va = 0;
++   const uint8_t *cached_host = NULL;
++   unsigned resolved = 0, unresolved = 0;
++
++   pan_fau_foreach_reloc(fau, i) {
++      uint32_t ubo = fau->words[i].relocation.ubo;
++      uint32_t off = fau->words[i].relocation.offset;
++
++      if (ubo != cached_ubo) {
++         cached_ubo = ubo;
++         cached_host = NULL;
++         cached_size = 0;
++         if (set && set->descs.host && ubo < set->desc_count) {
++            const struct mali_buffer_packed *d =
++               (const struct mali_buffer_packed *)((const uint8_t *)set->descs.host +
++                                                   ubo * PANVK_DESCRIPTOR_SIZE);
++            pan_unpack(d, BUFFER, b);
++            cached_size = b.size;
++            cached_va = b.address;
++            if (b.address && b.size)
++               cached_host = panvk_rp4_mapped_host_ptr(b.address, b.size);
++            cached_dev_ok = !cached_host && b.address && b.size &&
++                            panvk_rp4_is_device_va(b.address, b.size);
++         }
++      }
++
++      uint32_t v = 0;
++      if (off + 4 <= cached_size) {
++         if (cached_host) {
++            memcpy(&v, cached_host + off, 4);
++            resolved++;
++         } else if (cached_dev_ok && cmdbuf && repeat_faus_gpu &&
++                    (shader->info.stage == MESA_SHADER_VERTEX ||
++                     shader->info.stage == MESA_SHADER_FRAGMENT)) {
++            gather[2 * ngather] = repeat_faus_gpu + i * 4;
++            gather[2 * ngather + 1] = cached_va + off;
++            ngather++;
++         } else {
++            unresolved++;
++            panvk_rp4_log_unresolved(cached_va, cached_size, ubo,
++                                     shader->info.stage, 0);
++         }
++      }
++
++      bool hi = (i & 1) != 0;
++      unsigned idx = i / 2;
++      repeat_faus[idx] =
++         (repeat_faus[idx] & ((uint64_t)UINT32_MAX << (32 * !hi))) |
++         ((uint64_t)v << (32 * hi));
++   }
++
++   if (ngather) {
++      struct pan_ptr pairs =
++         panvk_cmd_alloc_dev_mem(cmdbuf, desc, ngather * 16, 16);
++      if (pairs.gpu) {
++         memcpy(pairs.cpu, gather, ngather * 16);
++         struct panvk_precomp_ctx pctx = panvk_per_arch(precomp_cs)(cmdbuf);
++         panlib_rp4_ubo_gather(&pctx, panlib_1d(DIV_ROUND_UP(ngather, 32)),
++                               PANLIB_BARRIER_JM_BARRIER, pairs.gpu, ngather);
++         /* The draw's vertex job must wait for the copy (fragment jobs run
++          * after the whole vertex/tiler chain anyway). */
++         if (shader->info.stage == MESA_SHADER_VERTEX)
++            cmdbuf->state.gfx.rp4_gather_barrier = true;
++      } else {
++         unresolved += ngather;
++      }
++   }
++
++   if (resolved || unresolved || ngather)
++      panvk_rp4_ubo_push_stats(resolved, unresolved);
++   if (ngather)
++      panvk_rp4_gather_stats(ngather);
++}
++#endif
+ 
+ static VkResult
+ prepare_push_uniforms(struct panvk_cmd_buffer *cmdbuf,
+                       const struct panvk_shader_variant *shader,
+                       struct pan_ptr *push_uniforms, uint32_t repeat_count,
+-                      uint64_t *sysvals)
++                      uint64_t *sysvals,
++                      const struct panvk_descriptor_state *desc_state)
+ {
+    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+ 
+@@ -72,6 +167,11 @@ prepare_push_uniforms(struct panvk_cmd_buffer *cmdbuf,
+             (repeat_faus[idx] & ((uint64_t)UINT32_MAX << (32 * !hi))) |
+             ((uint64_t)fau->words[i].constant << (32 * hi));
+       }
++#if PAN_ARCH >= 9
++      rp4_fill_ubo_relocs(cmdbuf, shader, desc_state, repeat_faus,
++                          push_uniforms->gpu +
++                             r * shader->fau.total_count * sizeof(uint64_t));
++#endif
+    }
+ 
+    return VK_SUCCESS;
+@@ -83,7 +183,8 @@ panvk_per_arch(cmd_prepare_gfx_push_uniforms)(
+    struct pan_ptr *push_uniforms, uint32_t repeat_count)
+ {
+    return prepare_push_uniforms(cmdbuf, shader, push_uniforms, repeat_count,
+-                                (uint64_t *)&cmdbuf->state.gfx.sysvals);
++                                (uint64_t *)&cmdbuf->state.gfx.sysvals,
++                                &cmdbuf->state.gfx.desc_state);
+ }
+ 
+ VkResult
+@@ -92,7 +193,8 @@ panvk_per_arch(cmd_prepare_compute_push_uniforms)(
+    struct pan_ptr *push_uniforms)
+ {
+    return prepare_push_uniforms(cmdbuf, shader, push_uniforms, 1,
+-                                (uint64_t *)&cmdbuf->state.compute.sysvals);
++                                (uint64_t *)&cmdbuf->state.compute.sysvals,
++                                &cmdbuf->state.compute.desc_state);
+ }
+ 
+ #if PAN_ARCH < 9
+@@ -102,7 +204,7 @@ panvk_per_arch(cmd_prepare_gs_push_uniforms)(
+    const struct panvk_compute_sysvals *sysvals, struct pan_ptr *push_uniforms)
+ {
+    return prepare_push_uniforms(cmdbuf, shader, push_uniforms, 1,
+-                                (uint64_t *)sysvals);
++                                (uint64_t *)sysvals, NULL);
+ }
+ #endif
+ 
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index 55e2a6f..4aefd00 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -14,6 +14,7 @@
+ #include "panvk_cmd_buffer.h"
+ #include "panvk_descriptor_set_layout.h"
+ #include "panvk_device.h"
++#include "panvk_device_memory.h"
+ #include "panvk_instance.h"
+ #include "panvk_mempool.h"
+ #include "panvk_nir.h"
+@@ -2650,6 +2651,10 @@ panvk_hash_state(struct vk_physical_device *device,
+    const uint32_t gpu_prerast_abi = PANVK_GPU_PRERAST_ABI_VERSION;
+    _mesa_blake3_update(&blake3_ctx, &gpu_prerast_abi, sizeof(gpu_prerast_abi));
+ #endif
++#if PAN_ARCH >= 9
++   const bool rp4_ubo_push = panvk_rp4_ubo_push_enabled();
++   _mesa_blake3_update(&blake3_ctx, &rp4_ubo_push, sizeof(rp4_ubo_push));
++#endif
+ #if PAN_ARCH >= 9
+    const bool robust_ssbo_vec = PANVK_DEBUG(ROBUST_SSBO_VEC);
+    _mesa_blake3_update(&blake3_ctx, &robust_ssbo_vec, sizeof(robust_ssbo_vec));
+@@ -3597,6 +3602,10 @@ panvk_lower_nir_io(nir_shader *nir)
+    pan_nir_lower_mediump_io(nir);
+ }
+ 
++/* rp4pro: set around the compiles whose set-0 bindings are the app's
++ * (hardware VS variant, main FS), see PANVK_UBO_PUSH. */
++static __thread bool rp4_push_allowed;
++
+ static VkResult
+ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
+                   VkShaderCreateFlagsEXT shader_flags,
+@@ -3634,6 +3643,17 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
+     * promoted constants. */
+    input.fau.reserved = shader->fau.total_count * 2;
+    input.fau.promote_immediates = true;
++#if PAN_ARCH >= 9
++   /* rp4pro: PANVK_UBO_PUSH=1 promotes constant-offset loads from set 0
++    * UBOs into the FAU; the words are filled at draw time from the CPU
++    * mapping of the buffer (panvk_vX_cmd_push_constant.c). */
++   if (panvk_rp4_ubo_push_enabled() && rp4_push_allowed &&
++       (nir->info.stage == MESA_SHADER_VERTEX ||
++        nir->info.stage == MESA_SHADER_FRAGMENT)) {
++      input.fau.pushable_ubos = ~0u;
++      input.fau.pushable_ubo_table = 1;
++   }
++#endif
+ 
+    struct util_dynarray binary = UTIL_DYNARRAY_INIT;
+    pan_shader_compile(nir, &input, &binary, &shader->info);
+@@ -3704,6 +3724,13 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
+    /* Pad the total to the 64-bit-aligned FAU count; it's used to initialize the
+     * RSD in pan_shader_prepare_rsd().
+     */
++   /* rp4pro: the pad word is neither a relocation nor a constant; mark it a
++    * zero constant so pan_fau_foreach_reloc() never sees it. */
++   for (unsigned w = shader->info.fau.count; w < shader->fau.total_count * 2;
++        w++) {
++      shader->info.fau.words[w].constant = 0;
++      BITSET_SET(shader->info.fau.is_const, w);
++   }
+    shader->info.fau.count = shader->fau.total_count * 2;
+ 
+ #if PAN_ARCH < 9
+@@ -5042,9 +5069,11 @@ panvk_compile_shader(struct panvk_device *dev,
+          const bool merge_wg = gpu_lower && panvk_gpu_prerast_merge_wg(nir);
+ #endif
+ 
++         rp4_push_allowed = v == PANVK_VS_VARIANT_HW;
+          result = panvk_compile_nir(dev, nir, info->flags, &inputs, state,
+                                     noperspective_varyings,
+                                     &shader->desc_info, variant);
++         rp4_push_allowed = false;
+ 
+ #if PAN_ARCH >= 9
+          if (result == VK_SUCCESS && merge_wg)
+@@ -5497,9 +5526,11 @@ panvk_compile_shader(struct panvk_device *dev,
+ 
+       variant->own_bin = true;
+ 
++      rp4_push_allowed = true;
+       result = panvk_compile_nir(dev, nir, info->flags, &inputs, state,
+                                  noperspective_varyings,
+                                  &shader->desc_info, variant);
++      rp4_push_allowed = false;
+       if (result != VK_SUCCESS) {
+          panvk_shader_destroy(&dev->vk, &shader->vk, pAllocator);
+          return result;
