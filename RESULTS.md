@@ -68,6 +68,9 @@ handheld run above locks at 33.3 ms. 3D World runs 60 in both modes. Switching E
 | stock | docked 0.25x, **`barrier_feedback_loops=false`** | BF opening | **58.9 / 58.9** (46 s + 91 s) | 30 | 61 % | ✅ +9 fps, rendering unchanged |
 | stock | docked 0.25x, `barrier_feedback_loops=false` | **SM3DW 1-1** | **59.7** | 59.9 | 38 % | ✅ |
 
+| stock | **combined config, 5-min soak, Mario moving** | **Bowser's Fury** | **59.29** | 30 | 53 % | ✅ per-30 s: 57.1 59.8 59.9 59.9 59.9 60.0 59.9 58.6 59.2 58.6; CPU ≤ 68 °C |
+| stock | **combined config, 5-min soak** | **SM3DW 1-1** | **59.96** | 59.9 | – | ✅ per-30 s: 59.8–60.0; CPU ≤ 64 °C |
+
 `barrier_feedback_loops` (Eden "Barrier feedback loops", default on) inserts a pipeline barrier whenever a render
 target is also sampled in the same pass. Bowser's Fury's fur/grass shaders hit that path constantly; on the Arm
 driver each barrier is a full flush. Off → no visible artifacts in the opening area.
