@@ -155,6 +155,20 @@ frame-pointer chain; breakpoints crash Eden, so only halt + read):
 With the cap gone, BF at 720p is GPU-bound at ~34 fps. That is the same level as docked 0.75x (810p) with the
 same mod, 35.6.
 
+### Best ≈720p state (handheld 1.0x, stage mods + BF cap patch, `configs/eden-config-720p-best.ini`)
+Further Eden knobs on SM3DW 1-1 (handheld 1x, all-off mod), each vs 52.8 fps: anisotropy Default 51.96,
+Mailbox vsync 47.28, optimized vertex buffers + skip CPU inner invalidation 52.79, **fast_gpu_time 0 → 53.86**.
+Eden is not CPU-bound here (top -H: busiest threads ~20 % of a core, 612 % of 800 % idle). The GPU reads ~64 %
+busy in SM3DW and 82 % in BF. Big cores sit at ~1.74 GHz, and without root CPU/GPU clocks can't be pinned.
+
+| Title | Resolution | FPS avg | Patches |
+|---|---|---|---|
+| SM3DW 1-1 | handheld 1.0x (720p) | **53.9** | stage mod (bloom/shadow/DOF off), fast_gpu_time 0 |
+| Bowser's Fury | handheld 1.0x (720p) | **34.1** | Phase0 all-off mod + exefs cap patch, GPU-bound |
+
+60 fps at ≈720p is **not reached** on this device. The only 60 fps configuration for both titles is docked
+0.25x (see "Docked mode"). It falls outside the owner's resolution constraint and is kept for reference.
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 
