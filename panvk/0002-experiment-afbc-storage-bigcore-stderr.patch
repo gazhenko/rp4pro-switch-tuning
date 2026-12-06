@@ -1,0 +1,192 @@
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index 305a11b..7393ff6 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -12,6 +12,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include "util/os_misc.h"
+ #include "pan_afbc.h"
+ #include "pan_props.h"
+ 
+@@ -49,6 +50,8 @@ panvk_image_type_to_mali_tex_dim(VkImageType type)
+    }
+ }
+ 
++static bool panvk_afbc_storage_hack(void);
++
+ static struct pan_image_usage
+ get_iusage(struct panvk_image *image, const VkImageCreateInfo *create_info)
+ {
+@@ -61,7 +64,9 @@ get_iusage(struct panvk_image *image, const VkImageCreateInfo *create_info)
+         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT))
+       iusage.bind |= PAN_BIND_SAMPLER_VIEW;
+ 
+-   if (image->vk.usage & VK_IMAGE_USAGE_STORAGE_BIT)
++   if ((image->vk.usage & VK_IMAGE_USAGE_STORAGE_BIT) &&
++       !(panvk_afbc_storage_hack() &&
++         (image->vk.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)))
+       iusage.bind |= PAN_BIND_STORAGE_IMAGE;
+ 
+    if (image->vk.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
+@@ -168,6 +173,17 @@ panvk_v7_cbc_afbc(void)
+    return on;
+ }
+ 
++static bool
++panvk_afbc_storage_hack(void)
++{
++   static int on = -1;
++   if (on < 0) {
++      const char *e = os_get_option("PANVK_AFBC_STORAGE");
++      on = e && e[0] == '1';
++   }
++   return on;
++}
++
+ static bool
+ panvk_image_can_use_mod(struct panvk_image *image,
+                         const struct pan_image_usage *iusage, uint64_t mod,
+@@ -197,9 +213,16 @@ panvk_image_can_use_mod(struct panvk_image *image,
+       if (image->vk.compr_flags & VK_IMAGE_COMPRESSION_DISABLED_EXT)
+          return false;
+ 
+-      /* Can't do AFBC if store/host copy is requested. */
++      /* Can't do AFBC if store/host copy is requested. rp4pro experiment:
++       * PANVK_AFBC_STORAGE=1 keeps AFBC on v9+ colour attachments that only
++       * declare STORAGE (Eden adds it to nearly every render target). */
+       if ((image->vk.usage | image->vk.stencil_usage) &
+-          (VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT))
++          VK_IMAGE_USAGE_HOST_TRANSFER_BIT)
++         return false;
++      if (((image->vk.usage | image->vk.stencil_usage) &
++           VK_IMAGE_USAGE_STORAGE_BIT) &&
++          !(panvk_afbc_storage_hack() && arch >= 9 &&
++            (image->vk.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)))
+          return false;
+ 
+       /* customBorderColorWithoutFormat on v7 (jm-v7 044): AFBC needs an
+@@ -1060,6 +1083,16 @@ panvk_image_init(struct panvk_image *image,
+    /* Now that we've patched the create/usage flags, we can proceed with the
+     * modifier selection. */
+    image->vk.drm_format_mod = panvk_image_get_mod(image, pCreateInfo);
++   if (panvk_afbc_storage_hack() &&
++       (image->vk.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) {
++      static unsigned n_logged;
++      if (n_logged++ < 64)
++         mesa_logi("rp4 afbc-exp: fmt %d %ux%u usage 0x%x storage %d afbc %d",
++                   image->vk.format, image->vk.extent.width,
++                   image->vk.extent.height, (unsigned)image->vk.usage,
++                   !!(image->vk.usage & VK_IMAGE_USAGE_STORAGE_BIT),
++                   drm_is_afbc(image->vk.drm_format_mod));
++   }
+ 
+    /* Some modifiers like AFBC affect some decisions we make for vkmeta, but
+     * we don't want to outright prevent these modifiers. If those weren't used,
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index 468659b..549f952 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -697,12 +697,101 @@ panvk_finish_null_descs(struct panvk_device *dev)
+ }
+ #endif
+ 
++/* rp4pro experiment: PANVK_BIGCORE=<hex cpu mask> (Android property debug.mesa.panvk.bigcore)
++ * pins the host app's emulation/render threads to the given CPUs. The driver runs inside the
++ * app process, so sched_setaffinity on sibling threads needs no privileges. Re-applied every
++ * 500 ms because threads come and go. */
++#include <dirent.h>
++#include <sched.h>
++#include <pthread.h>
++#include "util/os_misc.h"
++
++static unsigned long rp4_bigcore_mask;
++
++static bool
++rp4_thread_wanted(const char *comm)
++{
++   static const char *const names[] = {
++      "CPUCore_", "GPU", "VulkanWorker", "VulkanPresent", "GPUFencingThrea",
++      "HostTiming", "Core", "nvservices",
++   };
++   for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
++      if (!strncmp(comm, names[i], strlen(names[i])))
++         return true;
++   return false;
++}
++
++static void *
++rp4_bigcore_thread(void *arg)
++{
++   (void)arg;
++   cpu_set_t set;
++   CPU_ZERO(&set);
++   for (int c = 0; c < 64; c++)
++      if (rp4_bigcore_mask & (1ul << c))
++         CPU_SET(c, &set);
++   for (;;) {
++      DIR *d = opendir("/proc/self/task");
++      if (d) {
++         struct dirent *e;
++         unsigned pinned = 0;
++         while ((e = readdir(d))) {
++            if (e->d_name[0] < '0' || e->d_name[0] > '9')
++               continue;
++            char path[64], comm[32] = {0};
++            snprintf(path, sizeof(path), "/proc/self/task/%s/comm", e->d_name);
++            FILE *f = fopen(path, "r");
++            if (!f)
++               continue;
++            if (fgets(comm, sizeof(comm), f)) {
++               comm[strcspn(comm, "\n")] = 0;
++               if (rp4_thread_wanted(comm) &&
++                   sched_setaffinity(atoi(e->d_name), sizeof(set), &set) == 0)
++                  pinned++;
++            }
++            fclose(f);
++         }
++         closedir(d);
++         static bool logged;
++         if (!logged && pinned) {
++            mesa_logi("rp4 bigcore: pinned %u threads to mask 0x%lx", pinned, rp4_bigcore_mask);
++            logged = true;
++         }
++      }
++      usleep(500000);
++   }
++   return NULL;
++}
++
++static void
++rp4_bigcore_start(void)
++{
++   static bool started;
++   if (started)
++      return;
++   started = true;
++   /* rp4pro: PANVK_STDERR=<path> sends stderr (compiler dumps) to a file. */
++   const char *errpath = os_get_option("PANVK_STDERR");
++   if (errpath && errpath[0] && freopen(errpath, "a", stderr))
++      setvbuf(stderr, NULL, _IOLBF, 0);
++   const char *e = os_get_option("PANVK_BIGCORE");
++   if (!e || !e[0])
++      return;
++   rp4_bigcore_mask = strtoul(e, NULL, 16);
++   if (!rp4_bigcore_mask)
++      return;
++   pthread_t t;
++   if (pthread_create(&t, NULL, rp4_bigcore_thread, NULL) == 0)
++      pthread_detach(t);
++}
++
+ VkResult
+ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
+                               const VkDeviceCreateInfo *pCreateInfo,
+                               const VkAllocationCallbacks *pAllocator,
+                               VkDevice *pDevice)
+ {
++   rp4_bigcore_start();
+    struct panvk_instance *instance =
+       to_panvk_instance(physical_device->vk.instance);
+    VkResult result;

@@ -199,6 +199,40 @@ idle gaps. The G77 (Valhall v9, JM) backend is not upstream Mesa; it is the panv
 | `PANVK_DEBUG=hsr_prepass` | 50.07 | noise |
 | AFBC on Eden's STORAGE-flagged colour targets (`panvk/0002-…patch`, `debug.mesa.panvk.afbc.storage=1`) | 50.95 | AFBC confirmed active on the 1920×1080 targets via log; renders correctly; no gain |
 
+**Hardware-counter profile** (`tools/malicnt`: a 9 KB native reader for kbase's hwcnt interface. `/dev/mali0`
+is world-accessible, so it needs no root and sees every driver. Build with NDK clang; capture via
+`harness/profile_sm3dw.sh`, decode with `tools/malicnt/decode.py`). SM3DW 1-1, same settings, per frame, at 836 MHz:
+
+| per frame | stock r32p1 (53.8 fps) | PanVK (50.1 fps) |
+|---|---|---|
+| GPU_ACTIVE | 11.98 M cyc (14.3 ms, 77 % of frame) | 12.48 M cyc (14.9 ms, 75 %) |
+| fragment slot JS0_ACTIVE | 10.20 M | 8.79 M (less fragment work) |
+| vertex/compute slot JS1_ACTIVE | 1.85 M | 3.81 M (2.1×) |
+| TILER_ACTIVE | 0.96 M | 1.98 M (2.1×) |
+| JS1_WAIT_DEPEND | 0.35 M | 3.00 M (8.5×) |
+| ATTR_INSTR | 2.1 M | 10.5 M (5×) |
+| LS_MEM_READ_SHORT | 2.6 M | 10.7 M (4×) |
+| triangles / visible | 107 k / 36 k | 104 k / 34 k (same work) |
+
+Findings:
+1. On both drivers the GPU is idle ~23 % of every frame (~4.3 ms). The game waits for the GPU at the end of
+   each frame (`nvnSyncWait`, see above), so guest CPU time and Eden's command translation sit on the critical
+   path. The GPU work alone (14.3 ms on stock) would fit in a 60 fps frame.
+2. Eden's critical threads run mostly on the A55 little cores (`ps -T` PSR sampling: CPUCore_0 ~70 %, GPU
+   thread ~75 % on cpu0–3). A driver-side pinning thread (`PANVK_BIGCORE=F0`, runs inside Eden's process, so
+   no root) moves them to the A78s: PanVK 50.2 → 51.6 fps.
+3. PanVK loses to stock on the vertex/geometry side, not on fragments. Shader disassembly
+   (`BIFROST_MESA_DEBUG=shaders` + `PANVK_STDERR`): vertex attributes are already vector loads
+   (`LD_ATTR_IMM.v4/v3`). Constant-buffer reads are `LD_PKA` memory loads (4 077 × i128, 2 815 × i32,
+   2 060 × i64 …). PanVK pushes only API push constants and sysvals into FAU. It does not push UBO ranges the
+   way the Gallium driver (`bi_opt_push_ubo`) and Arm's driver do, and Eden keeps all guest constant buffers
+   in UBOs.
+
+Projection: PanVK's fragment cost is already below stock. With a stock-level vertex path (UBO pushing,
+fewer dependency stalls), PanVK's GPU time per frame would be ~12.7 ms. With big-core pinning that gives
+roughly 16.7–17 ms per frame, i.e. ~58–60 fps in SM3DW 1-1 at 720p. Bowser's Fury (34 fps) stays out of
+reach.
+
 Conclusion so far: framebuffer bandwidth is not the limiter. The remaining candidates are shader code
 quality (Valhall compiler vs Arm's), and idle gaps from CPU↔GPU synchronisation. Both need GPU hardware-counter
 profiling: `/dev/mali0` is world-accessible, so a small native counter reader can profile the stock and PanVK
