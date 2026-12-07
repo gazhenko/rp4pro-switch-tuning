@@ -4,9 +4,14 @@ Goal (owner, 2026-12-06): every Switch game on the RP4 Pro (Eden v0.2.1, handhel
 average. Updated and pushed after each title or driver milestone. Details and raw data are in `RESULTS.md` and
 `results/`.
 
-Driver: tuned PanVK `rp4-g77-3q` for the numbers below unless noted; the current build is `rp4-g77-4d`
-(`panvk/0003-rp4-g77-perf-cumulative.patch`, build `rp4-g77-4r`). Metric: `bench.py`
-(SurfaceFlinger presented frames), 30 s windows of gameplay after loading.
+Driver: tuned PanVK. Each row names the build its numbers came from; the current build is `rp4-g77-4t`
+(`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
+of gameplay after loading.
+
+**Right now (2026-12-07): paused.** The Retroid has been disconnected from USB since the last FF IV runs, so no
+device work is possible. Waiting on: (1) the device reconnected; (2) a prod.keys dump with `master_key_11` for
+Mario Kart 8 Deluxe. Next when it's back: re-check FF IV and Sea of Stars on `4t`, then push Bowser's Fury
+(~57) and SM3DW (~59.9) to a solid 60, then the four untested titles.
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
@@ -65,6 +70,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-07: Paused: the Retroid disconnected from USB, so the `4t` re-checks of FF IV (third run) and Sea of Stars are still pending. Added the `4t` Bowser's Fury screenshots (57.5 / 57.0 / 57.5).
 - 2026-12-07: SMB Wonder is CPU-bound at ~34–44 fps on both drivers. `rp4-g77-4t` cuts PanVK's GPU memory from ~2.5 GB to ~0.9 GB with a device-wide TLS buffer, with no fps change elsewhere.
 - 2026-12-07: Sea of Stars passes (59.8) after a driver crash fix (`rp4-g77-4r`). Little Kitty, Big City and Pokémon BD are 30 fps by design (60 needs a game patch; BD has the GPU headroom).
 - 2026-12-07: FINAL FANTASY VI passes (59.9–60). Found and fixed an fd leak that froze every PanVK session after ~9 min (`rp4-g77-4p`). Next: Little Kitty, Big City.
