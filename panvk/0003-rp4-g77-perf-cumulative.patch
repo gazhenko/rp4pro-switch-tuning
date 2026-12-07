@@ -667,7 +667,7 @@ index 2c8665a..a52b748 100644
     uint64_t stats_busy_ns;
  #if PAN_ARCH == 9
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
-index e5239dc..ee12278 100644
+index e5239dc..5de5454 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
 @@ -15,6 +15,7 @@
@@ -678,7 +678,7 @@ index e5239dc..ee12278 100644
  #include "panvk_v7_knobs.h"
  #include "util/log.h"
  #include "panvk_cmd_desc_state.h"
-@@ -92,10 +93,69 @@ panvk_cmd_prepare_fragment_job(struct panvk_cmd_buffer *cmdbuf, uint64_t fbd)
+@@ -92,10 +93,136 @@ panvk_cmd_prepare_fragment_job(struct panvk_cmd_buffer *cmdbuf, uint64_t fbd)
  
  static void cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf);
  
@@ -741,6 +741,73 @@ index e5239dc..ee12278 100644
 +   return true;
 +}
 +
++/* rp4: device-wide JM TLS. Concurrent jobs run on distinct hardware thread
++ * slots, so sharing is safe as long as every batch pointing at a BO uses
++ * that BO's per-thread stride: the batch stack size is raised to the BO's.
++ * Outgrown BOs stay alive until the device is destroyed. */
++static uint64_t
++rp4_get_dev_tls(struct panvk_cmd_buffer *cmdbuf, uint32_t *stack,
++                unsigned thread_tls_alloc, unsigned core_id_range)
++{
++   struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
++   uint64_t addr = 0;
++
++   simple_mtx_lock(&dev->tls.lock);
++   struct panvk_priv_bo *cur =
++      util_dynarray_num_elements(&dev->tls.bos, struct panvk_priv_bo *)
++         ? util_dynarray_top(&dev->tls.bos, struct panvk_priv_bo *)
++         : NULL;
++
++   if (!cur || dev->tls.jm_stack < *stack) {
++      const uint32_t want = MAX2(*stack, cur ? dev->tls.jm_stack * 2 : 0);
++      const uint64_t span =
++         pan_get_total_stack_size(want, thread_tls_alloc, core_id_range);
++      const uint32_t flags = panvk_device_adjust_bo_flags(
++         dev, PAN_KMOD_BO_FLAG_NO_MMAP | PAN_KMOD_BO_FLAG_NO_ZERO);
++      struct panvk_priv_bo *rejects[8], *bo = NULL;
++      unsigned n_rejects = 0;
++
++      for (;;) {
++         if (panvk_priv_bo_create_kind(dev, span, flags,
++                                       VK_SYSTEM_ALLOCATION_SCOPE_DEVICE, &bo,
++                                       PANVK_MEM_DEV_TLS) != VK_SUCCESS) {
++            bo = NULL;
++            break;
++         }
++         if ((bo->addr.dev >> 32) == ((bo->addr.dev + span - 1) >> 32))
++            break;
++         if (n_rejects == ARRAY_SIZE(rejects)) {
++            panvk_priv_bo_unref(bo);
++            bo = NULL;
++            break;
++         }
++         rejects[n_rejects++] = bo;
++      }
++      for (unsigned i = 0; i < n_rejects; i++)
++         panvk_priv_bo_unref(rejects[i]);
++
++      if (bo) {
++         util_dynarray_append(&dev->tls.bos, bo);
++         dev->tls.jm_stack = want;
++         cur = bo;
++         mesa_logi("panvk: rp4 device TLS %u B/thread = %" PRIu64 " KiB",
++                   want, span >> 10);
++      } else {
++         cur = NULL;
++      }
++   }
++
++   if (cur) {
++      addr = cur->addr.dev;
++      *stack = dev->tls.jm_stack;
++   }
++   simple_mtx_unlock(&dev->tls.lock);
++
++   if (!addr)
++      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++   return addr;
++}
++
  void
  panvk_per_arch(cmd_close_batch)(struct panvk_cmd_buffer *cmdbuf)
  {
@@ -749,7 +816,7 @@ index e5239dc..ee12278 100644
     /* jm-v7 100: availability of the occlusion queries ended in this batch,
      * in an after_frag batch of its own so it follows the fragment job that
      * finished counting.
-@@ -103,11 +163,24 @@ panvk_per_arch(cmd_close_batch)(struct panvk_cmd_buffer *cmdbuf)
+@@ -103,11 +230,24 @@ panvk_per_arch(cmd_close_batch)(struct panvk_cmd_buffer *cmdbuf)
     const uint32_t n = cmdbuf->state.gfx.v7_query_end_count;
     if (n && cmdbuf->cur_batch) {
        uint64_t ends[PANVK_V7_MAX_DEFERRED_QUERY_ENDS];
@@ -774,7 +841,7 @@ index e5239dc..ee12278 100644
        struct panvk_batch *batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
        batch->after_frag = true;
        for (uint32_t i = 0; i < n; i++) {
-@@ -140,12 +213,19 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+@@ -140,12 +280,19 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
     if (!batch)
        return;
  
@@ -794,16 +861,21 @@ index e5239dc..ee12278 100644
           vk_free(&cmdbuf->vk.pool->alloc, batch);
        } else {
           /* Batch has no jobs but is needed for synchronization, let's add a
-@@ -183,7 +263,7 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+@@ -183,8 +330,11 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
        unsigned size = pan_get_total_stack_size(batch->tlsinfo.tls.size,
                                                 thread_tls_alloc, core_id_range);
        /* jm-v7 107: reuse this half's buffer when it is large enough. */
 -      const unsigned h = batch->heap_half & 1;
+-      if (panvk_v7_tls_share() && cmdbuf->tls_half[h].tls_ptr &&
 +      const unsigned h = rp4_tls_slot(batch);
-       if (panvk_v7_tls_share() && cmdbuf->tls_half[h].tls_ptr &&
++      if (panvk_v7_dev_tls()) {
++         batch->tlsinfo.tls.ptr = rp4_get_dev_tls(
++            cmdbuf, &batch->tlsinfo.tls.size, thread_tls_alloc, core_id_range);
++      } else if (panvk_v7_tls_share() && cmdbuf->tls_half[h].tls_ptr &&
            cmdbuf->tls_half[h].tls_size >= size) {
           batch->tlsinfo.tls.ptr = cmdbuf->tls_half[h].tls_ptr;
-@@ -206,7 +286,7 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+       } else {
+@@ -206,7 +356,7 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
  
     if (batch->tlsinfo.wls.size) {
        assert(batch->wls_total_size);
@@ -812,7 +884,7 @@ index e5239dc..ee12278 100644
        if (panvk_v7_tls_share() && cmdbuf->tls_half[h].wls_ptr &&
            cmdbuf->tls_half[h].wls_size >= batch->wls_total_size) {
           batch->tlsinfo.wls.ptr = cmdbuf->tls_half[h].wls_ptr;
-@@ -419,9 +499,11 @@ panvk_per_arch(cmd_prepare_tiler_context)(struct panvk_cmd_buffer *cmdbuf,
+@@ -419,9 +569,11 @@ panvk_per_arch(cmd_prepare_tiler_context)(struct panvk_cmd_buffer *cmdbuf,
         * first top-side allocation (bmdhacks/malisx2, MIT). */
        if (panvk_overlap_enabled()) { /* v67b */
           static unsigned next_half;
@@ -825,7 +897,7 @@ index e5239dc..ee12278 100644
           batch->heap_half ? dev->tiler_heap2 : dev->tiler_heap;
        cfg.size = pan_kmod_bo_size(heap->bo);
        cfg.base = heap->addr.dev;
-@@ -512,6 +594,16 @@ panvk_per_arch(cmd_open_batch)(struct panvk_cmd_buffer *cmdbuf)
+@@ -512,6 +664,16 @@ panvk_per_arch(cmd_open_batch)(struct panvk_cmd_buffer *cmdbuf)
  #endif
     cmdbuf->cur_batch->event_ops = UTIL_DYNARRAY_INIT;
     cmdbuf->cur_batch->vary_infos = UTIL_DYNARRAY_INIT;
@@ -842,7 +914,7 @@ index e5239dc..ee12278 100644
     /* jm-v7 106: with per-half indirect varying buffers, every batch takes
      * its own allocator, in the buffer of its heap half. */
  #if PAN_ARCH < 9
-@@ -528,17 +620,180 @@ panvk_per_arch(EndCommandBuffer)(VkCommandBuffer commandBuffer)
+@@ -528,17 +690,180 @@ panvk_per_arch(EndCommandBuffer)(VkCommandBuffer commandBuffer)
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
  
     panvk_per_arch(cmd_close_batch)(cmdbuf);
@@ -1023,7 +1095,7 @@ index e5239dc..ee12278 100644
  
     /* Caches are flushed/invalidated at batch boundaries for now, nothing to do
      * for memory barriers assuming we implement barriers with the creation of a
-@@ -550,6 +805,75 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+@@ -550,6 +875,75 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
        panvk_per_arch(cmd_close_batch)(cmdbuf);
        panvk_per_arch(cmd_open_batch)(cmdbuf);
     }
@@ -1099,7 +1171,7 @@ index e5239dc..ee12278 100644
  
     /* BC emulation: an image leaving VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT
      * has zero blocks, whose decoded texels are not zero (BC1 decodes them
-@@ -567,6 +891,7 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
+@@ -567,6 +961,7 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
        container_of(vk_cmdbuf, struct panvk_cmd_buffer, vk);
  
     vk_command_buffer_reset(&cmdbuf->vk);
@@ -1107,7 +1179,7 @@ index e5239dc..ee12278 100644
  
     list_for_each_entry_safe(struct panvk_batch, batch, &cmdbuf->batches, node) {
        list_del(&batch->node);
-@@ -588,6 +913,11 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
+@@ -588,6 +983,11 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
     panvk_cmd_buffer_obj_list_reset(cmdbuf, push_sets);
  
     memset(&cmdbuf->state, 0, sizeof(cmdbuf->state));
@@ -1119,7 +1191,7 @@ index e5239dc..ee12278 100644
  }
  
  static void
-@@ -618,6 +948,8 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
+@@ -618,6 +1018,8 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
     panvk_pool_cleanup(&cmdbuf->varying_pool);
     panvk_pool_cleanup(&cmdbuf->gs_pool);
     panvk_cmd_buffer_obj_list_cleanup(cmdbuf, push_sets);
@@ -1533,7 +1605,7 @@ index d401cf8..23c57ad 100644
     return VK_SUCCESS;
  }
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
-index 6b50d5c..a5ffcad 100644
+index 6b50d5c..f0f4bca 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 @@ -16,6 +16,7 @@
@@ -2232,6 +2304,16 @@ index 6b50d5c..a5ffcad 100644
     if (queue->in_dep) {
        if (ntargets < PANVK_KBASE_SYNC_TARGET_COUNT)
           targets[ntargets++] = queue->in_dep;
+@@ -546,6 +1024,9 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+                                    panvk_jm_kbase_wait_atoms, targets, NULL);
+    }
+ 
++   /* 4s: PANVK_DEBUG=mem report on JM too (was CSF only). */
++   panvk_mem_report(dev, false);
++
+    /* PANVK_GPU_STATS: JM chains have no cheap GPU timestamps (they need
+     * PERMON and write jobs), so the busy time is the CPU-observed time with
+     * atoms in flight. It is reported as consecutive intervals on a busy-time
 diff --git a/src/panfrost/vulkan/panvk_cmd_desc_state.h b/src/panfrost/vulkan/panvk_cmd_desc_state.h
 index 1532f3a..6dc4576 100644
 --- a/src/panfrost/vulkan/panvk_cmd_desc_state.h
@@ -2314,7 +2396,7 @@ index 35b796f..18e251b 100644
  #define MAX_DYNAMIC_BUFFERS                                                    \
     (MAX_DYNAMIC_UNIFORM_BUFFERS + MAX_DYNAMIC_STORAGE_BUFFERS)
 diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
-index 0801fa8..b34f74f 100644
+index 0801fa8..b19b214 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
 @@ -56,6 +56,19 @@ enum panvk_queue_family {
@@ -2348,6 +2430,16 @@ index 0801fa8..b34f74f 100644
     struct panvk_priv_bo *indirect_varying_buffer;
     /* v6/v7 tessellation (jm-v7 014), see panvk_gs.h. NULL elsewhere. */
     struct panvk_priv_bo *tess_arena;
+@@ -270,6 +287,9 @@ struct panvk_device {
+    struct {
+       simple_mtx_t lock;
+       struct util_dynarray bos;
++      /* rp4: JM per-thread stack size of the top BO (all batches using a
++       * BO must use its stride). */
++      uint32_t jm_stack;
+    } tls;
+ 
+    struct {
 diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
 index 506e2db..0995001 100644
 --- a/src/panfrost/vulkan/panvk_device_memory.c
@@ -3015,6 +3107,27 @@ index 26b0696..a4c234f 100644
  };
  
  VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_query_pool, vk.base, VkQueryPool,
+diff --git a/src/panfrost/vulkan/panvk_v7_knobs.h b/src/panfrost/vulkan/panvk_v7_knobs.h
+index 15bdb7a..392a747 100644
+--- a/src/panfrost/vulkan/panvk_v7_knobs.h
++++ b/src/panfrost/vulkan/panvk_v7_knobs.h
+@@ -139,6 +139,16 @@ panvk_v7_tls_share(void)
+    return panvk_v7_knob_on("PANVK_V7_TLS_SHARE", &v);
+ }
+ 
++/* rp4: JM batches share one grow-only device TLS BO instead of one per
++ * command buffer half (~2 MiB x 300 command buffers in Eden).
++ * PANVK_V7_DEV_TLS=0 = per command buffer (old). */
++static inline bool
++panvk_v7_dev_tls(void)
++{
++   static int v = -1;
++   return panvk_v7_knob_on("PANVK_V7_DEV_TLS", &v);
++}
++
+ /* PANVK_OVERLAP (v67b, default on), as panvk_overlap_enabled(). */
+ static inline bool
+ panvk_v7_overlap_on(void)
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
 index 6963e7e..5529a6c 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c

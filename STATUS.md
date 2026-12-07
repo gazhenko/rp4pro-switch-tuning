@@ -21,7 +21,7 @@ Driver: tuned PanVK `rp4-g77-3q` for the numbers below unless noted; the current
 | Pokémon Brilliant Diamond | 0100000011D90000 | ok | ⚠️ 30 cap | intro **30.0** (GPU 39 %) | The game is capped at 30 on Switch. With 39 % GPU at 30 there's headroom, so it's a candidate for a 60 fps exefs patch (to do after the survey). |
 | Sea of Stars | 01008C0016544000 | ok | ✅ | first area **59.8** (p99 16.71 ms, GPU 59 %) | Crashed in the driver ~4 min into the opening until `4r` (push-descriptor overflow, see below). |
 | Stardew Valley | 0100E65002BB8000 | ok | ✅ | farm **59.99** (p99 16.68 ms, GPU 25 %), farmhouse 60.02 | New save, walking on the farm with the D-pad. In character creation, two single frames had missing text labels (not yet checked against the stock driver). |
-| Super Mario Bros. Wonder | 010015100B514000 | ok (`_10` with update) | ⏳ to test | | |
+| Super Mario Bros. Wonder | 010015100B514000 | ok (`_10` with update) | ⚠️ CPU-bound | opening **34–40** on PanVK (`4r` 35.8 / 39.4, `4t` 35.8 / 34.4), stock driver 37.5 / 43.7 | Frames land on a 33 ms cadence on both drivers, so the limit is Eden's CPU side, not the GPU driver. PanVK used ~2.5 GB of GPU memory against stock's ~1 GB; `4t` cuts that to ~0.9 GB (see below), but fps didn't change. |
 | The Alto Collection | 01006B100E44C000 | ok | ⏳ to test | | |
 | The Legend of Zelda: Link's Awakening | 01006BB00C6F0000 | ok | ⏳ to test | | |
 | Tinykin | 0100A73016576000 | ok | ⏳ to test | | |
@@ -31,6 +31,16 @@ Keys column: `harness/nsp_keygen.py` reads the NCA headers of each NSP (and its 
 `master_key_XX` they need against prod.keys. It prints no key material. Every title's own content decrypts with the
 installed keys.
 Not counted: `Cat Quest` (only a macOS `._` metadata file is on the card, no game).
+
+## Driver memory: shared TLS (driver `rp4-g77-4t`)
+In SMB Wonder, Eden's GPU memory (`dumpsys meminfo`, GL mtrack) was 2.4–2.6 GB on PanVK against 0.97 GB on the
+stock driver, leaving ~200 MB free. The driver's own report (`debug.mesa.panvk.debug=mem`) showed 638 MB of
+per-command-buffer thread-local storage: ~2 MB for each heap half of each of Eden's ~300 live command buffers.
+`4t` gives every batch one grow-only device-wide TLS buffer, as the CSF path already does: concurrent jobs use
+distinct hardware thread slots, and each batch uses that buffer's per-thread stride. TLS drops to 42 MB and
+GL mtrack to ~0.9 GB. fps is unchanged: BF 57.5 / 57.0 / 57.5, SM3DW map 59.89, 1-1 59.87, no hangs; FF IV hang
+repro 2 of 2 OK. Not yet re-checked on `4t`: the third FF IV run and Sea of Stars (the device dropped off USB).
+`PANVK_V7_DEV_TLS=0` restores the old behaviour.
 
 ## Fixed: crash in Sea of Stars (driver `rp4-g77-4r`)
 Eden pushes descriptor sets that take 34–37 internal PanVK descriptors (a combined image-sampler counts as
@@ -55,6 +65,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-07: SMB Wonder is CPU-bound at ~34–44 fps on both drivers. `rp4-g77-4t` cuts PanVK's GPU memory from ~2.5 GB to ~0.9 GB with a device-wide TLS buffer, with no fps change elsewhere.
 - 2026-12-07: Sea of Stars passes (59.8) after a driver crash fix (`rp4-g77-4r`). Little Kitty, Big City and Pokémon BD are 30 fps by design (60 needs a game patch; BD has the GPU headroom).
 - 2026-12-07: FINAL FANTASY VI passes (59.9–60). Found and fixed an fd leak that froze every PanVK session after ~9 min (`rp4-g77-4p`). Next: Little Kitty, Big City.
 - 2026-12-07: GPU hang root-caused and fixed (`rp4-g77-4o`): missing compute→graphics waits on job slot 2. FF IV OK; BF now 57.3 (was 59.8 with the race), SM3DW map 59.92, 1-1 59.96. Next: win BF back, continue the survey with FF VI.
