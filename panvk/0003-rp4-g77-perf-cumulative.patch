@@ -490,7 +490,7 @@ index c828b25..280a9ca 100644
  /* The workgroup count is derived from the copy size on the command stream
   * and may be capped, so each thread loops until the whole size is covered.
 diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
-index 6c46f16..34b13bf 100644
+index 6c46f16..773daf5 100644
 --- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
 @@ -6,6 +6,75 @@
@@ -569,7 +569,7 @@ index 6c46f16..34b13bf 100644
  #ifndef PAN_ARCH
  #error "PAN_ARCH must be defined"
  #endif
-@@ -45,6 +114,26 @@ struct panvk_batch {
+@@ -45,6 +114,28 @@ struct panvk_batch {
      * of earlier batches count into (occlusion, pipeline statistics): it
      * never takes the PANVK_OVERLAP path (jm-v7 023). */
     bool after_frag;
@@ -579,6 +579,8 @@ index 6c46f16..34b13bf 100644
 +   /* rp4pro (PANVK_RP4_JS2): a barrier (or query reset) before this batch
 +    * orders earlier compute-chain work before it. */
 +   bool rp4_wait_cmp;
++   /* 4k: that barrier also has graphics stages in its second scope */
++   bool rp4_wait_cmp_gfx;
 +   /* rp4pro (PANVK_RP4_JS2): holds only vkCmdResetQueryPool clears. */
 +   bool rp4_reset_only;
 +   /* rp4pro: occlusion queries whose availability this batch's fragment
@@ -596,7 +598,7 @@ index 6c46f16..34b13bf 100644
     struct util_dynarray event_ops;
     struct pan_jc vtc_jc;
     struct pan_jc frag_jc;
-@@ -115,7 +204,16 @@ struct panvk_cmd_buffer {
+@@ -115,7 +206,18 @@ struct panvk_cmd_buffer {
     struct {
        uint64_t tls_ptr, wls_ptr;
        uint64_t tls_size, wls_size;
@@ -606,6 +608,8 @@ index 6c46f16..34b13bf 100644
 +   bool rp4_pending_wait;
 +   bool rp4_tail_wait;
 +   bool rp4_pending_cmp;
++   bool rp4_pending_cmp_gfx;
++   bool rp4_tail_cmp; /* 4f: a compute barrier with no batch after it */
 +   /* rp4pro: transfer writes recorded in this command buffer
 +    * (panvk_rp4_gpu_write), released on reset/destroy. */
 +   struct util_dynarray rp4_writes;
@@ -614,11 +618,28 @@ index 6c46f16..34b13bf 100644
     struct list_head batches;
     struct list_head push_sets;
     struct panvk_batch *cur_batch;
+diff --git a/src/panfrost/vulkan/jm/panvk_event.h b/src/panfrost/vulkan/jm/panvk_event.h
+index 3f832c6..5ee31b3 100644
+--- a/src/panfrost/vulkan/jm/panvk_event.h
++++ b/src/panfrost/vulkan/jm/panvk_event.h
+@@ -17,6 +17,12 @@ struct panvk_event {
+    /* kbase atom of the work a vkCmdSetEvent() follows: the event becomes
+     * signaled once that atom has completed. */
+    uint64_t signal_atom;
++   /* 4m: PANVK_RP4_SCHED: the other chains' atoms the event also follows
++    * (0 = none). Joined only when a batch waits for the event. */
++   uint64_t signal_more[2];
++   /* 4n: the fragment and compute chain atoms among them (a batch always
++    * follows the newest vertex chain atom). */
++   uint64_t rp4_frag, rp4_cmp;
+ };
+ 
+ VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_event, base, VkEvent, VK_OBJECT_TYPE_EVENT)
 diff --git a/src/panfrost/vulkan/jm/panvk_queue.h b/src/panfrost/vulkan/jm/panvk_queue.h
-index 2c8665a..f560e68 100644
+index 2c8665a..a52b748 100644
 --- a/src/panfrost/vulkan/jm/panvk_queue.h
 +++ b/src/panfrost/vulkan/jm/panvk_queue.h
-@@ -38,8 +38,22 @@ struct panvk_gpu_queue {
+@@ -38,8 +38,25 @@ struct panvk_gpu_queue {
     /* Last atom submitted on this queue (vtc/compute or frag). */
     uint64_t last_any_atom;
     /* v67b: last fragment atom per tiler heap half, last vtc atom */
@@ -637,13 +658,16 @@ index 2c8665a..f560e68 100644
 +   bool rp4_cmp_ahead;
 +   /* The next batch (first of a command buffer) follows the compute chain. */
 +   bool rp4_force_cmp;
++   /* 4g: newest compute atom a pending compute barrier covers, carried
++    * past compute-only batches to the next batch off the compute chain. */
++   uint64_t rp4_cmp_carry;
 +   /* last_frag_atom follows last_vtc_atom (its batch's own vertex atom). */
 +   bool rp4_frag_covers_vtc;
     /* PANVK_GPU_STATS: kbase_kmod_jm_busy_ns() at the last report. */
     uint64_t stats_busy_ns;
  #if PAN_ARCH == 9
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
-index e5239dc..767230e 100644
+index e5239dc..ee12278 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
 @@ -15,6 +15,7 @@
@@ -750,7 +774,7 @@ index e5239dc..767230e 100644
        struct panvk_batch *batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
        batch->after_frag = true;
        for (uint32_t i = 0; i < n; i++) {
-@@ -140,12 +213,17 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+@@ -140,12 +213,19 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
     if (!batch)
        return;
  
@@ -765,10 +789,12 @@ index e5239dc..767230e 100644
 +            cmdbuf->rp4_pending_wait = true;
 +         if (batch->rp4_wait_cmp)
 +            cmdbuf->rp4_pending_cmp = true;
++         if (batch->rp4_wait_cmp_gfx)
++            cmdbuf->rp4_pending_cmp_gfx = true;
           vk_free(&cmdbuf->vk.pool->alloc, batch);
        } else {
           /* Batch has no jobs but is needed for synchronization, let's add a
-@@ -183,7 +261,7 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+@@ -183,7 +263,7 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
        unsigned size = pan_get_total_stack_size(batch->tlsinfo.tls.size,
                                                 thread_tls_alloc, core_id_range);
        /* jm-v7 107: reuse this half's buffer when it is large enough. */
@@ -777,7 +803,7 @@ index e5239dc..767230e 100644
        if (panvk_v7_tls_share() && cmdbuf->tls_half[h].tls_ptr &&
            cmdbuf->tls_half[h].tls_size >= size) {
           batch->tlsinfo.tls.ptr = cmdbuf->tls_half[h].tls_ptr;
-@@ -206,7 +284,7 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+@@ -206,7 +286,7 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
  
     if (batch->tlsinfo.wls.size) {
        assert(batch->wls_total_size);
@@ -786,7 +812,7 @@ index e5239dc..767230e 100644
        if (panvk_v7_tls_share() && cmdbuf->tls_half[h].wls_ptr &&
            cmdbuf->tls_half[h].wls_size >= batch->wls_total_size) {
           batch->tlsinfo.wls.ptr = cmdbuf->tls_half[h].wls_ptr;
-@@ -419,9 +497,11 @@ panvk_per_arch(cmd_prepare_tiler_context)(struct panvk_cmd_buffer *cmdbuf,
+@@ -419,9 +499,11 @@ panvk_per_arch(cmd_prepare_tiler_context)(struct panvk_cmd_buffer *cmdbuf,
         * first top-side allocation (bmdhacks/malisx2, MIT). */
        if (panvk_overlap_enabled()) { /* v67b */
           static unsigned next_half;
@@ -799,7 +825,7 @@ index e5239dc..767230e 100644
           batch->heap_half ? dev->tiler_heap2 : dev->tiler_heap;
        cfg.size = pan_kmod_bo_size(heap->bo);
        cfg.base = heap->addr.dev;
-@@ -512,6 +592,14 @@ panvk_per_arch(cmd_open_batch)(struct panvk_cmd_buffer *cmdbuf)
+@@ -512,6 +594,16 @@ panvk_per_arch(cmd_open_batch)(struct panvk_cmd_buffer *cmdbuf)
  #endif
     cmdbuf->cur_batch->event_ops = UTIL_DYNARRAY_INIT;
     cmdbuf->cur_batch->vary_infos = UTIL_DYNARRAY_INIT;
@@ -809,16 +835,19 @@ index e5239dc..767230e 100644
 +   }
 +   if (cmdbuf->rp4_pending_cmp) {
 +      cmdbuf->cur_batch->rp4_wait_cmp = true;
++      cmdbuf->cur_batch->rp4_wait_cmp_gfx = cmdbuf->rp4_pending_cmp_gfx;
 +      cmdbuf->rp4_pending_cmp = false;
++      cmdbuf->rp4_pending_cmp_gfx = false;
 +   }
     /* jm-v7 106: with per-half indirect varying buffers, every batch takes
      * its own allocator, in the buffer of its heap half. */
  #if PAN_ARCH < 9
-@@ -528,17 +616,148 @@ panvk_per_arch(EndCommandBuffer)(VkCommandBuffer commandBuffer)
+@@ -528,17 +620,180 @@ panvk_per_arch(EndCommandBuffer)(VkCommandBuffer commandBuffer)
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
  
     panvk_per_arch(cmd_close_batch)(cmdbuf);
 +   cmdbuf->rp4_tail_wait = cmdbuf->rp4_pending_wait;
++   cmdbuf->rp4_tail_cmp = cmdbuf->rp4_pending_cmp;
  
     panvk_pool_flush_maps(&cmdbuf->desc_pool);
  
@@ -908,6 +937,36 @@ index e5239dc..767230e 100644
 +
 +/* PANVK_RP4_JS2: does this barrier order work that may run on the compute
 + * chain (compute, transfer, unknown stages) before later work? */
++/* 4k: does a barrier's second scope reach beyond compute and transfer work
++ * (which runs on the compute chain, in order)? Then later batches off that
++ * chain must also wait for the compute work before it. */
++static bool
++rp4_barrier_cmp_gfx(const VkDependencyInfo *dep)
++{
++   const uint32_t n = dep->memoryBarrierCount + dep->bufferMemoryBarrierCount +
++                      dep->imageMemoryBarrierCount;
++   if (!n)
++      return true;
++   VkPipelineStageFlags2 dst = 0;
++   for (uint32_t i = 0; i < dep->memoryBarrierCount; i++)
++      dst |= dep->pMemoryBarriers[i].dstStageMask;
++   for (uint32_t i = 0; i < dep->bufferMemoryBarrierCount; i++)
++      dst |= dep->pBufferMemoryBarriers[i].dstStageMask;
++   for (uint32_t i = 0; i < dep->imageMemoryBarrierCount; i++)
++      dst |= dep->pImageMemoryBarriers[i].dstStageMask;
++   const VkPipelineStageFlags2 cmp_dst =
++      VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT |
++      VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT |
++      VK_PIPELINE_STAGE_2_HOST_BIT |
++      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
++      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |
++      VK_PIPELINE_STAGE_2_COPY_BIT |
++      VK_PIPELINE_STAGE_2_RESOLVE_BIT |
++      VK_PIPELINE_STAGE_2_BLIT_BIT |
++      VK_PIPELINE_STAGE_2_CLEAR_BIT;
++   return (dst & ~cmp_dst) != 0;
++}
++
 +static bool
 +rp4_barrier_waits_cmp(const VkDependencyInfo *dep)
 +{
@@ -960,10 +1019,11 @@ index e5239dc..767230e 100644
 +      panvk_rp4_sched() && rp4_barrier_waits_frag(pDependencyInfo);
 +   const bool rp4_wcmp =
 +      panvk_rp4_js2() && rp4_barrier_waits_cmp(pDependencyInfo);
++   const bool rp4_wcmp_gfx = rp4_wcmp && rp4_barrier_cmp_gfx(pDependencyInfo);
  
     /* Caches are flushed/invalidated at batch boundaries for now, nothing to do
      * for memory barriers assuming we implement barriers with the creation of a
-@@ -550,6 +769,18 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+@@ -550,6 +805,75 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
        panvk_per_arch(cmd_close_batch)(cmdbuf);
        panvk_per_arch(cmd_open_batch)(cmdbuf);
     }
@@ -973,16 +1033,73 @@ index e5239dc..767230e 100644
 +      else
 +         cmdbuf->rp4_pending_wait = true;
 +   }
++   static int rp4_barlog = -1;
++   if (rp4_barlog < 0)
++      rp4_barlog = os_get_option("PANVK_RP4_BARLOG") != NULL;
++   if (rp4_wcmp && rp4_barlog) {
++      /* 4i debug: log each distinct (src, dst, access) of compute barriers. */
++      static uint64_t seen[64][3];
++      static unsigned nseen;
++      VkPipelineStageFlags2 s = 0, d = 0;
++      VkAccessFlags2 sa = 0, da = 0;
++      for (uint32_t i = 0; i < pDependencyInfo->memoryBarrierCount; i++) {
++         s |= pDependencyInfo->pMemoryBarriers[i].srcStageMask;
++         d |= pDependencyInfo->pMemoryBarriers[i].dstStageMask;
++         sa |= pDependencyInfo->pMemoryBarriers[i].srcAccessMask;
++         da |= pDependencyInfo->pMemoryBarriers[i].dstAccessMask;
++      }
++      for (uint32_t i = 0; i < pDependencyInfo->bufferMemoryBarrierCount; i++) {
++         s |= pDependencyInfo->pBufferMemoryBarriers[i].srcStageMask;
++         d |= pDependencyInfo->pBufferMemoryBarriers[i].dstStageMask;
++         sa |= pDependencyInfo->pBufferMemoryBarriers[i].srcAccessMask;
++         da |= pDependencyInfo->pBufferMemoryBarriers[i].dstAccessMask;
++      }
++      for (uint32_t i = 0; i < pDependencyInfo->imageMemoryBarrierCount; i++) {
++         s |= pDependencyInfo->pImageMemoryBarriers[i].srcStageMask;
++         d |= pDependencyInfo->pImageMemoryBarriers[i].dstStageMask;
++         sa |= pDependencyInfo->pImageMemoryBarriers[i].srcAccessMask;
++         da |= pDependencyInfo->pImageMemoryBarriers[i].dstAccessMask;
++      }
++      static unsigned cnt[64], total;
++      int found = -1;
++      for (unsigned i = 0; i < nseen; i++)
++         if (seen[i][0] == s && seen[i][1] == d && seen[i][2] == (da | (sa << 32)))
++            found = i;
++      if (found >= 0)
++         cnt[found]++;
++      if (++total % 2000 == 0) {
++         for (unsigned i = 0; i < nseen; i++)
++            mesa_logi("rp4 barlog[%u] n=%u src 0x%llx dst 0x%llx sacc 0x%llx dacc 0x%llx",
++                      i, cnt[i], (unsigned long long)seen[i][0],
++                      (unsigned long long)seen[i][1],
++                      (unsigned long long)(seen[i][2] >> 32),
++                      (unsigned long long)(seen[i][2] & 0xffffffffull));
++      }
++      if (found < 0 && nseen < 64) {
++         seen[nseen][0] = s; seen[nseen][1] = d; seen[nseen][2] = da | (sa << 32);
++         cnt[nseen] = 1;
++         nseen++;
++         mesa_logi("rp4 barlog: src 0x%llx dst 0x%llx sacc 0x%llx dacc 0x%llx mb %u bb %u ib %u",
++                   (unsigned long long)s, (unsigned long long)d,
++                   (unsigned long long)sa, (unsigned long long)da,
++                   pDependencyInfo->memoryBarrierCount,
++                   pDependencyInfo->bufferMemoryBarrierCount,
++                   pDependencyInfo->imageMemoryBarrierCount);
++      }
++   }
 +   if (rp4_wcmp) {
-+      if (cmdbuf->cur_batch)
++      if (cmdbuf->cur_batch) {
 +         cmdbuf->cur_batch->rp4_wait_cmp = true;
-+      else
++         cmdbuf->cur_batch->rp4_wait_cmp_gfx |= rp4_wcmp_gfx;
++      } else {
 +         cmdbuf->rp4_pending_cmp = true;
++         cmdbuf->rp4_pending_cmp_gfx |= rp4_wcmp_gfx;
++      }
 +   }
  
     /* BC emulation: an image leaving VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT
      * has zero blocks, whose decoded texels are not zero (BC1 decodes them
-@@ -567,6 +798,7 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
+@@ -567,6 +891,7 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
        container_of(vk_cmdbuf, struct panvk_cmd_buffer, vk);
  
     vk_command_buffer_reset(&cmdbuf->vk);
@@ -990,17 +1107,19 @@ index e5239dc..767230e 100644
  
     list_for_each_entry_safe(struct panvk_batch, batch, &cmdbuf->batches, node) {
        list_del(&batch->node);
-@@ -588,6 +820,9 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
+@@ -588,6 +913,11 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
     panvk_cmd_buffer_obj_list_reset(cmdbuf, push_sets);
  
     memset(&cmdbuf->state, 0, sizeof(cmdbuf->state));
 +   cmdbuf->rp4_pending_wait = false;
 +   cmdbuf->rp4_tail_wait = false;
 +   cmdbuf->rp4_pending_cmp = false;
++   cmdbuf->rp4_pending_cmp_gfx = false;
++   cmdbuf->rp4_tail_cmp = false;
  }
  
  static void
-@@ -618,6 +853,8 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
+@@ -618,6 +948,8 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
     panvk_pool_cleanup(&cmdbuf->varying_pool);
     panvk_pool_cleanup(&cmdbuf->gs_pool);
     panvk_cmd_buffer_obj_list_cleanup(cmdbuf, push_sets);
@@ -1166,7 +1285,7 @@ index b9d56a2..c03a26c 100644
  
     if (!(cmdbuf->state.gfx.render.flags & VK_RENDERING_SUSPENDING_BIT)) {
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
-index 4d88ee7..0403f6c 100644
+index 4d88ee7..c9797f3 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
 @@ -20,6 +20,7 @@
@@ -1244,12 +1363,12 @@ index 4d88ee7..0403f6c 100644
  {
     const struct panlib_clear_query_result_args push = {
        .pool_addr = panvk_priv_mem_dev_addr(pool->mem),
-@@ -144,11 +172,54 @@ panvk_emit_clear_queries(struct panvk_cmd_buffer *cmd,
+@@ -144,11 +172,57 @@ panvk_emit_clear_queries(struct panvk_cmd_buffer *cmd,
     };
  
     bool had_batch;
 -   open_batch(cmd, &had_batch);
-+   bool pass_wait = false, pass_cmp = false;
++   bool pass_wait = false, pass_cmp = false, pass_cmp_gfx = false;
 +   if (rp4_reset) {
 +      /* PANVK_RP4_SCHED: no after_frag. The reset follows the queries ended
 +       * in the open batch (their availability is written when it closes),
@@ -1269,6 +1388,8 @@ index 4d88ee7..0403f6c 100644
 +            panvk_per_arch(cmd_close_batch)(cmd);
 +         pass_wait = cmd->rp4_pending_wait;
 +         pass_cmp = cmd->rp4_pending_cmp;
++         pass_cmp_gfx = cmd->rp4_pending_cmp_gfx;
++         cmd->rp4_pending_cmp_gfx = false;
 +         cmd->rp4_pending_wait = false;
 +         cmd->rp4_pending_cmp = false;
 +      }
@@ -1296,11 +1417,12 @@ index 4d88ee7..0403f6c 100644
 +   if (rp4_reset && panvk_rp4_js2()) {
 +      cmd->rp4_pending_wait |= pass_wait;
 +      cmd->rp4_pending_cmp |= pass_cmp;
++      cmd->rp4_pending_cmp_gfx |= pass_cmp_gfx;
 +   }
  }
  
  VKAPI_ATTR void VKAPI_CALL
-@@ -158,11 +229,13 @@ panvk_per_arch(CmdResetQueryPool)(VkCommandBuffer commandBuffer,
+@@ -158,11 +232,13 @@ panvk_per_arch(CmdResetQueryPool)(VkCommandBuffer commandBuffer,
  {
     VK_FROM_HANDLE(panvk_cmd_buffer, cmd, commandBuffer);
     VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
@@ -1315,7 +1437,7 @@ index 4d88ee7..0403f6c 100644
  }
  
  VKAPI_ATTR void VKAPI_CALL
-@@ -172,6 +245,7 @@ panvk_per_arch(CmdWriteTimestamp2)(VkCommandBuffer commandBuffer,
+@@ -172,6 +248,7 @@ panvk_per_arch(CmdWriteTimestamp2)(VkCommandBuffer commandBuffer,
  {
     UNUSED VK_FROM_HANDLE(panvk_cmd_buffer, cmd, commandBuffer);
     UNUSED VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
@@ -1323,7 +1445,7 @@ index 4d88ee7..0403f6c 100644
  
  #if PAN_ARCH <= 9
     /* Barrier write jobs: after every earlier job of the chain, the GPU
-@@ -276,9 +350,10 @@ panvk_per_arch(CmdBeginQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+@@ -276,9 +353,10 @@ panvk_per_arch(CmdBeginQueryIndexedEXT)(VkCommandBuffer commandBuffer,
  {
     VK_FROM_HANDLE(panvk_cmd_buffer, cmd, commandBuffer);
     VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
@@ -1335,7 +1457,7 @@ index 4d88ee7..0403f6c 100644
     struct panvk_batch *batch =
        open_batch_flags(cmd, &had_batch, panvk_v7_begin_query_serial());
  #else
-@@ -380,8 +455,9 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+@@ -380,8 +458,9 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
  {
     VK_FROM_HANDLE(panvk_cmd_buffer, cmd, commandBuffer);
     VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
@@ -1346,7 +1468,7 @@ index 4d88ee7..0403f6c 100644
     /* jm-v7 100: an occlusion query ended in an open batch (usually the
      * render pass batch holding its draws) no longer splits it. Draws count
      * through their own DCD pointer, so turning the counter off here is
-@@ -391,7 +467,7 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+@@ -391,7 +470,7 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
      */
     static int end_defer = -1;
     if (end_defer < 0) {
@@ -1355,7 +1477,7 @@ index 4d88ee7..0403f6c 100644
        end_defer = !(e && e[0] == '0');
     }
     if (end_defer && pool->vk.query_type == VK_QUERY_TYPE_OCCLUSION &&
-@@ -401,6 +477,8 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+@@ -401,6 +480,8 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
        cmd->state.gfx.occlusion_query.mode = MALI_OCCLUSION_MODE_DISABLED;
        gfx_state_set_dirty(cmd, OQ);
        pstats_take_oq(cmd);
@@ -1364,7 +1486,7 @@ index 4d88ee7..0403f6c 100644
        cmd->state.gfx.v7_query_ends[cmd->state.gfx.v7_query_end_count++] =
           panvk_query_available_dev_addr(pool, query);
        return;
-@@ -573,6 +651,9 @@ panvk_per_arch(CmdCopyQueryPoolResults)(
+@@ -573,6 +654,9 @@ panvk_per_arch(CmdCopyQueryPoolResults)(
     VK_FROM_HANDLE(panvk_cmd_buffer, cmd, commandBuffer);
     VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
     VK_FROM_HANDLE(panvk_buffer, dst_buffer, dstBuffer);
@@ -1374,8 +1496,44 @@ index 4d88ee7..0403f6c 100644
  
     /* XXX: Do we really need that barrier when EndQuery already handle it? */
     if ((flags & VK_QUERY_RESULT_WAIT_BIT) && cmd->cur_batch != NULL) {
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_event.c b/src/panfrost/vulkan/jm/panvk_vX_event.c
+index d401cf8..23c57ad 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_event.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_event.c
+@@ -48,9 +48,14 @@ panvk_per_arch(GetEventStatus)(VkDevice _device, VkEvent _event)
+    VK_FROM_HANDLE(panvk_event, event, _event);
+ 
+    if (!event->signaled && event->signal_atom &&
+-       kbase_kmod_wait_atom(device->kmod.dev, event->signal_atom, 0)) {
++       kbase_kmod_wait_atom(device->kmod.dev, event->signal_atom, 0) &&
++       (!event->signal_more[0] ||
++        kbase_kmod_wait_atom(device->kmod.dev, event->signal_more[0], 0)) &&
++       (!event->signal_more[1] ||
++        kbase_kmod_wait_atom(device->kmod.dev, event->signal_more[1], 0))) {
+       event->signaled = true;
+       event->signal_atom = 0;
++      event->signal_more[0] = event->signal_more[1] = 0;
+    }
+ 
+    return event->signaled ? VK_EVENT_SET : VK_EVENT_RESET;
+@@ -63,6 +68,7 @@ panvk_per_arch(SetEvent)(VkDevice _device, VkEvent _event)
+ 
+    event->signaled = true;
+    event->signal_atom = 0;
++   event->signal_more[0] = event->signal_more[1] = 0;
+ 
+    return VK_SUCCESS;
+ }
+@@ -74,6 +80,7 @@ panvk_per_arch(ResetEvent)(VkDevice _device, VkEvent _event)
+ 
+    event->signaled = false;
+    event->signal_atom = 0;
++   event->signal_more[0] = event->signal_more[1] = 0;
+ 
+    return VK_SUCCESS;
+ }
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
-index 6b50d5c..43a358b 100644
+index 6b50d5c..a5ffcad 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 @@ -16,6 +16,7 @@
@@ -1433,7 +1591,7 @@ index 6b50d5c..43a358b 100644
  /* Dependency type on an earlier GPU atom of this queue. Within one
   * vkQueueSubmit it is DATA, so a GPU fault fails the rest of the submit and
   * reaches its fences and exported sync_files (only the last
-@@ -157,6 +191,151 @@ panvk_reset_issued_batch(struct panvk_cmd_buffer *cmdbuf,
+@@ -157,6 +191,185 @@ panvk_reset_issued_batch(struct panvk_cmd_buffer *cmdbuf,
     batch->issued = false;
  }
  
@@ -1490,18 +1648,23 @@ index 6b50d5c..43a358b 100644
 +
 +static uint64_t rp4_joins;
 +
++static uint32_t rp4_site[1024]; /* 4l debug: atoms per source line */
 +static uint64_t
-+rp4_join(struct panvk_device *dev, uint64_t a, uint64_t b, bool no_waiter)
++rp4_join_at(struct panvk_device *dev, uint64_t a, uint64_t b, bool no_waiter,
++            unsigned line)
 +{
 +   if (!a || !b || a == b)
 +      return a ? a : b;
 +   __atomic_fetch_add(&rp4_joins, 1, __ATOMIC_RELAXED);
++   __atomic_fetch_add(&rp4_site[line & 1023], 1, __ATOMIC_RELAXED);
 +   uint64_t j = kbase_kmod_job_submit_dep(dev->kmod.dev, 0,
 +                                          0 /* BASE_JD_REQ_DEP */, NULL, 0,
 +                                          a, BASE_JD_DEP_TYPE_ORDER, b,
 +                                          BASE_JD_DEP_TYPE_ORDER, no_waiter);
 +   return j ? j : a;
 +}
++#define rp4_join(d, a, b, nw) rp4_join_at(d, a, b, nw, __LINE__)
++#define RP4_SITE() __atomic_fetch_add(&rp4_site[__LINE__ & 1023], 1, __ATOMIC_RELAXED)
 +
 +/* An atom after everything submitted so far on this queue: the newest
 + * fragment atom covers every earlier batch except free vertex/compute atoms
@@ -1516,6 +1679,28 @@ index 6b50d5c..43a358b 100644
 +   if (queue->rp4_cmp_ahead)
 +      all = rp4_join(dev, all, queue->last_cmp_atom, true);
 +   return all;
++}
++
++/* 4h: a compute batch whose output the next batch's draws read (a barrier
++ * from compute to them) runs on the vertex chain: job slot 1 runs in order,
++ * so the draws need no cross-slot wait. PANVK_RP4_JS2_FEED=0: off. */
++static bool
++rp4_feeds_gfx(const struct panvk_cmd_buffer *cmdbuf,
++              const struct panvk_batch *batch)
++{
++   static int on = -1;
++   if (on < 0) {
++      const char *e = os_get_option("PANVK_RP4_JS2_FEED");
++      on = e && e[0] == '1'; /* 4k: no gain measured (4h), off by default */
++   }
++   if (!on)
++      return false;
++   if (batch->node.next == &cmdbuf->batches)
++      return cmdbuf->rp4_tail_cmp;
++   const struct panvk_batch *n =
++      list_entry(batch->node.next, struct panvk_batch, node);
++   return n->rp4_wait_cmp &&
++          (n->fb.desc.gpu || n->tiler.ctx_descs.gpu || n->frag_jc.first_job);
 +}
 +
 +/* Every chain: fragment, vertex and (PANVK_RP4_JS2) compute. */
@@ -1533,13 +1718,20 @@ index 6b50d5c..43a358b 100644
 + * vkCmdSetEvent2() it waits for (the old rule relied on every batch
 + * following every earlier one). */
 +static uint64_t
-+rp4_event_dep(struct panvk_device *dev, const struct panvk_batch *batch)
++rp4_event_dep(struct panvk_device *dev, const struct panvk_batch *batch,
++              uint64_t *cmp)
 +{
++   /* 4n: every batch follows the newest vertex chain atom, so only the
++    * fragment and compute atoms matter; *cmp gets the compute ones, which a
++    * batch on the compute chain follows anyway. */
 +   uint64_t d = 0;
++   *cmp = 0;
 +   util_dynarray_foreach(&batch->event_ops, struct panvk_cmd_event_op, op) {
 +      if (op->type == PANVK_EVENT_OP_WAIT && !op->event->signaled &&
-+          op->event->signal_atom)
-+         d = rp4_join(dev, d, op->event->signal_atom, true);
++          op->event->signal_atom) {
++         d = rp4_join(dev, d, op->event->rp4_frag, true);
++         *cmp = rp4_join(dev, *cmp, op->event->rp4_cmp, true);
++      }
 +   }
 +   return d;
 +}
@@ -1585,14 +1777,17 @@ index 6b50d5c..43a358b 100644
  static uint64_t
  panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
                           struct panvk_cmd_buffer *cmdbuf,
-@@ -168,14 +347,20 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -168,14 +381,23 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
        to_panvk_physical_device(dev->vk.physical);
     uint64_t vtc_atom = 0, frag_atom = 0;
     (void)0;
 +   /* PANVK_RP4_JS2: this batch must follow the compute chain. */
 +   const bool rp4_wcmp = batch->rp4_wait_cmp || queue->rp4_force_cmp;
++   const bool rp4_wcmp_gfx = batch->rp4_wait_cmp_gfx || queue->rp4_force_cmp;
 +   bool rp4_cmp_joined = false;
 +   queue->rp4_force_cmp = false;
++   const uint64_t rp4_carry = queue->rp4_cmp_carry;
++   queue->rp4_cmp_carry = 0;
  
     /* Reset the batch if it's already been issued */
     if (batch->issued)
@@ -1607,21 +1802,28 @@ index 6b50d5c..43a358b 100644
  
     if (batch->vtc_jc.first_job) {
        uint32_t vtc_core_req = (BASE_JD_REQ_CS | BASE_JD_REQ_T | BASE_JD_REQ_V);
-@@ -195,22 +380,114 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -195,22 +417,135 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
              vtc_atom = 0; /* already waited for */
              queue->warmed_up = true;
           } else {
 +            const bool rp4 = panvk_rp4_sched();
-+            uint64_t rdep =
-+               rp4 ? rp4_join(dev, rp4_reset_dep(dev, queue, batch),
-+                              rp4_event_dep(dev, batch), true)
-+                   : 0;
-+            if (rp4 && rp4_wcmp && queue->rp4_cmp_ahead &&
-+                (batch->fb.desc.gpu || batch->rp4_reset_only)) {
++            const uint64_t rp4_rst = rp4 ? rp4_reset_dep(dev, queue, batch) : 0;
++            uint64_t rp4_evc = 0;
++            const uint64_t rp4_evf = rp4 ? rp4_event_dep(dev, batch, &rp4_evc) : 0;
++            /* 4g: this batch's own barrier needs every compute atom so far;
++             * a carried one only the compute atoms before that barrier. */
++            const uint64_t rp4_cmp_need =
++               rp4_wcmp ? queue->last_cmp_atom : rp4_carry;
++            uint64_t rp4_cmp_dep = 0;
++            if (rp4 && rp4_cmp_need && queue->rp4_cmp_ahead &&
++                (batch->fb.desc.gpu || batch->rp4_reset_only ||
++                 rp4_feeds_gfx(cmdbuf, batch))) {
 +               rp4_sched_stat(9);
-+               rdep = rp4_join(dev, rdep, queue->last_cmp_atom, true);
-+               rp4_cmp_joined = true;
++               rp4_cmp_dep = rp4_cmp_need;
++               rp4_cmp_joined = rp4_cmp_need == queue->last_cmp_atom;
 +            }
++            /* Built below the compute chain path, which needs less of it. */
++            uint64_t rdep = 0;
 +            if (batch->rp4_wait_frag)
 +               queue->rp4_force_wait = true;
 +            /* PANVK_RP4_JS2: a batch without a framebuffer joins the compute
@@ -1632,7 +1834,7 @@ index 6b50d5c..43a358b 100644
 +                !batch->tiler.ctx_descs.gpu &&
 +                !batch->rp4_reset_only && !batch->frag_jc.first_job && !batch->after_frag &&
 +                !batch->timestamps && !queue->in_dep &&
-+                queue->frag_warmed_up) {
++                queue->frag_warmed_up && !rp4_feeds_gfx(cmdbuf, batch)) {
 +               const bool wf = queue->rp4_force_wait;
 +               /* Two dependency slots: the compute chain, and the vertex
 +                * chain (joined with fragment/reset/event waits only when
@@ -1643,8 +1845,13 @@ index 6b50d5c..43a358b 100644
 +                  d = queue->rp4_frag_covers_vtc
 +                         ? queue->last_frag_atom
 +                         : rp4_join(dev, d, queue->last_frag_atom, true);
-+               d = rp4_join(dev, d, rdep, true);
++               /* 4n: the compute chain dependency covers the events'
++                * compute atoms; after a fragment wait, their fragment atoms. */
++               d = rp4_join(dev, d, rp4_rst, true);
++               if (!wf)
++                  d = rp4_join(dev, d, rp4_evf, true);
 +               rp4_sched_stat(wf ? 8 : 0);
++               RP4_SITE();
 +               vtc_atom = kbase_kmod_job_submit_dep_slot(
 +                  dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req, bos,
 +                  nr_bos, queue->last_cmp_atom,
@@ -1652,6 +1859,11 @@ index 6b50d5c..43a358b 100644
 +                  false, 2);
 +               assert(vtc_atom);
 +               note_submitted(queue, vtc_atom);
++               /* 4g: a barrier before this compute batch also covers the
++                * later batches: they wait for the compute atoms before it. */
++               queue->rp4_cmp_carry =
++                  rp4_wcmp_gfx && queue->last_cmp_atom ? queue->last_cmp_atom
++                                                   : rp4_carry;
 +               queue->last_cmp_atom = vtc_atom;
 +               queue->rp4_cmp_ahead = true;
 +               queue->rp4_free_used = true;
@@ -1659,6 +1871,8 @@ index 6b50d5c..43a358b 100644
 +                  queue->rp4_force_wait = false;
 +               goto rp4_vtc_done;
 +            }
++            rdep = rp4_join(dev, rp4_join(dev, rp4_rst, rp4_evf, true),
++                            rp4_join(dev, rp4_evc, rp4_cmp_dep, true), true);
 +            /* PANVK_RP4_SCHED: a vertex/compute-only batch with no barrier
 +             * on earlier fragment work only follows the vertex chain. */
 +            if (rp4 && !batch->frag_jc.first_job && !batch->after_frag &&
@@ -1672,6 +1886,7 @@ index 6b50d5c..43a358b 100644
 +               const uint64_t d =
 +                  rdep ? rp4_join(dev, queue->last_vtc_atom, rdep, true)
 +                       : queue->last_vtc_atom;
++               RP4_SITE();
 +               vtc_atom = kbase_kmod_job_submit_dep(
 +                  dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req, bos,
 +                  nr_bos, d, dep_type(queue, d), 0, 0, false);
@@ -1698,6 +1913,7 @@ index 6b50d5c..43a358b 100644
 +                v67_ov ? queue->half_frag_atom[batch->heap_half & 3] : /* v67b */
 +                rp4 ? rp4_all_atom(dev, queue) :
                  (queue->last_any_atom ? queue->last_any_atom : queue->last_frag_atom);
++            RP4_SITE();
              vtc_atom = kbase_kmod_job_submit_dep(dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req, bos, nr_bos,
                  dep0, dep_type(queue, dep0),
 -                v67_ov ? queue->last_vtc_atom : queue->in_dep,
@@ -1726,7 +1942,7 @@ index 6b50d5c..43a358b 100644
  
        if (PANVK_DEBUG(TRACE) || PANVK_DEBUG(SYNC)) {
           ASSERTED bool done =
-@@ -221,7 +498,7 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -221,7 +556,7 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
           /* If we want to read the descriptors back, we need to invalidate the
            * whole desc pool, otherwise we might end up with stale data. */
           panvk_pool_invalidate_maps(&cmdbuf->desc_pool);
@@ -1735,12 +1951,13 @@ index 6b50d5c..43a358b 100644
        }
  
        if (PANVK_DEBUG(TRACE)) {
-@@ -238,6 +515,14 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -238,6 +573,15 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
           } /* end !warmed_up else */
        }
  
 +   if (batch->frag_jc.first_job && !vtc_atom &&
-+       (queue->rp4_vtc_ahead || (rp4_wcmp && queue->rp4_cmp_ahead))) {
++       (queue->rp4_vtc_ahead ||
++        ((rp4_wcmp || rp4_carry) && queue->rp4_cmp_ahead))) {
 +      queue->last_any_atom = rp4_all_atom(dev, queue);
 +      queue->rp4_vtc_ahead = false;
 +      /* rp4_cmp_ahead stays: a later render batch's vertex job does not
@@ -1750,7 +1967,13 @@ index 6b50d5c..43a358b 100644
     if (batch->frag_jc.first_job) {
        /* The fragment job depends on the vertex/tiler job. kbase atoms can't
         * express that dependency for us, so block on the CPU here before
-@@ -271,14 +556,16 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -266,19 +610,22 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+       } else {
+          const bool frag_ov =
+             panvk_overlap_enabled() && vtc_atom && !queue->in_dep; /* v67b */
++         RP4_SITE();
+          frag_atom = kbase_kmod_job_submit_dep(dev->kmod.dev, batch->frag_jc.first_job,
+                                              BASE_JD_REQ_FS, bos, nr_bos,
                                               vtc_atom ? vtc_atom : queue->last_any_atom,
                                               vtc_atom ? BASE_JD_DEP_TYPE_DATA
                                                        : dep_type(queue, queue->last_any_atom),
@@ -1769,7 +1992,7 @@ index 6b50d5c..43a358b 100644
           if (!vtc_atom) {
              static int fo = 0;
              if (fo++ < 3) (void)0;
-@@ -299,6 +586,19 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -299,6 +646,19 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
     if (PANVK_DEBUG(TRACE))
        pandecode_next_frame(dev->debug.decode_ctx);
  
@@ -1789,7 +2012,39 @@ index 6b50d5c..43a358b 100644
     batch->issued = true;
  
     *out_frag_atom = frag_atom;
-@@ -409,6 +709,38 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+@@ -326,21 +686,28 @@ panvk_wait_event_ops(struct panvk_batch *batch)
+  * before it (atom), not at submit time: vkGetEventStatus() polls the atom.
+  * atom == 0 means that work already completed. */
+ static void
+-panvk_apply_event_ops(struct panvk_batch *batch, uint64_t atom)
++panvk_apply_event_ops(struct panvk_batch *batch, uint64_t atom,
++                      const uint64_t more[2], const uint64_t rp4_ev[2])
+ {
+    util_dynarray_foreach(&batch->event_ops, struct panvk_cmd_event_op, op) {
+       switch (op->type) {
+       case PANVK_EVENT_OP_SET:
+          if (op->event->signaled)
+             break;
+-         if (atom)
++         if (atom) {
+             op->event->signal_atom = atom;
+-         else
++            op->event->signal_more[0] = more[0];
++            op->event->signal_more[1] = more[1];
++            op->event->rp4_frag = rp4_ev[0];
++            op->event->rp4_cmp = rp4_ev[1];
++         } else {
+             op->event->signaled = true;
++         }
+          break;
+       case PANVK_EVENT_OP_RESET:
+          op->event->signaled = false;
+          op->event->signal_atom = 0;
++         op->event->signal_more[0] = op->event->signal_more[1] = 0;
+          break;
+       case PANVK_EVENT_OP_WAIT:
+          /* Handled before submission in panvk_wait_event_ops(). */
+@@ -409,6 +776,48 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
     struct panvk_gpu_queue *queue = container_of(vk_queue, struct panvk_gpu_queue, vk);
     struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
     (void)0;
@@ -1811,6 +2066,16 @@ index 6b50d5c..43a358b 100644
 +            kbase_rp4_submit_ioctls, kbase_rp4_alloc_stalls;
 +         const uint64_t st = __atomic_exchange_n(&kbase_rp4_alloc_stalls, 0, __ATOMIC_RELAXED);
 +         const uint64_t jn = __atomic_exchange_n(&rp4_joins, 0, __ATOMIC_RELAXED);
++         {
++            char sb2[512]; int o = 0;
++            for (unsigned l = 0; l < 1024 && o < 480; l++) {
++               const uint32_t v = __atomic_exchange_n(&rp4_site[l], 0, __ATOMIC_RELAXED);
++               if (v)
++                  o += snprintf(sb2 + o, sizeof(sb2) - o, " L%u:%.0f", l, v / s);
++            }
++            sb2[o] = 0;
++            mesa_logi("rp4 sites/s:%s", sb2);
++         }
 +         const uint64_t sb = __atomic_exchange_n(&kbase_rp4_sync_bytes, 0, __ATOMIC_RELAXED);
 +         const uint64_t sc = __atomic_exchange_n(&kbase_rp4_sync_calls, 0, __ATOMIC_RELAXED);
 +         const uint64_t si = __atomic_exchange_n(&kbase_rp4_submit_ioctls, 0, __ATOMIC_RELAXED);
@@ -1828,7 +2093,7 @@ index 6b50d5c..43a358b 100644
  
     uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT] = {0};
     unsigned ntargets = 0;
-@@ -423,6 +755,7 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+@@ -423,6 +832,7 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
  
     if (submit->wait_count) {
        (void)0;
@@ -1836,7 +2101,7 @@ index 6b50d5c..43a358b 100644
  
        VkResult result = VK_SUCCESS;
        uint64_t in_atoms[8];
-@@ -444,15 +777,25 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+@@ -444,15 +854,25 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
              continue;
           }
           /* wait-before-signal or foreign sync: fall back to a CPU wait */
@@ -1867,7 +2132,7 @@ index 6b50d5c..43a358b 100644
  
        (void)0;
  
-@@ -476,6 +819,7 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+@@ -476,6 +896,7 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
         * the last reset, still before the first submit, leaves memory in the
         * same state. PANVK_JM_RESET_FLUSH=batch (or 0) = once per batch.
         */
@@ -1875,17 +2140,19 @@ index 6b50d5c..43a358b 100644
        const bool flush_once = dev->jm_opt.reset_flush_once;
        bool reset_any = false;
        list_for_each_entry(struct panvk_batch, batch, &cmdbuf->batches, node) {
-@@ -488,6 +832,9 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+@@ -488,6 +909,11 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
           panvk_pool_flush_maps(&cmdbuf->desc_pool);
  #endif
  
 +      /* PANVK_RP4_JS2: barriers of earlier command buffers are not tracked
 +       * across them; the first batch follows the compute chain. */
-+      queue->rp4_force_cmp = panvk_rp4_js2();
++      /* 4f: compute barriers are carried in queue->rp4_force_cmp (also past
++       * compute-only batches and across command buffers), so nothing is
++       * forced at a command buffer boundary. */
        list_for_each_entry(struct panvk_batch, batch, &cmdbuf->batches, node) {
           /* jm-v7 113: kbase JM atoms carry no BO list (residency is the
            * kbase context's), and kbase_kmod only copied it into an unused
-@@ -500,9 +847,12 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+@@ -500,9 +926,12 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
           panvk_wait_event_ops(batch);
  
           uint64_t frag_atom = 0;
@@ -1901,7 +2168,7 @@ index 6b50d5c..43a358b 100644
  
           if (last_atom) {
              queue->last_submitted_atom = last_atom;
-@@ -522,12 +872,36 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+@@ -522,12 +951,61 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
              }
           }
  
@@ -1910,13 +2177,38 @@ index 6b50d5c..43a358b 100644
 +         uint64_t ev_atom = last_atom ? last_atom : queue->last_submitted_atom;
 +         /* PANVK_RP4_SCHED: the batch's own atom may not follow every
 +          * earlier batch; signal the event after both chains. */
-+         if (panvk_rp4_sched() && rp4_has_set_event(batch))
-+            ev_atom = rp4_join_chains(dev, queue, true);
-+         panvk_apply_event_ops(batch, ev_atom);
++         uint64_t ev_more[2] = { 0, 0 };
++         /* Without PANVK_RP4_SCHED atoms are fully ordered: the event's own
++          * atom is a fragment-chain-like total order point. */
++         uint64_t ev_chain[2] = { ev_atom, 0 };
++         if (panvk_rp4_sched() && rp4_has_set_event(batch)) {
++            /* 4m: keep the chains' atoms instead of joining them now (two
++             * dependency-only atoms per vkCmdSetEvent, rarely waited on). */
++            const uint64_t ch[3] = {
++               queue->last_frag_atom,
++               queue->rp4_cmp_ahead ? queue->last_cmp_atom : 0,
++               queue->last_vtc_atom,
++            };
++            ev_chain[0] = ch[0];
++            ev_chain[1] = ch[1];
++            unsigned n = 0;
++            ev_atom = 0;
++            for (unsigned i = 0; i < 3; i++) {
++               if (!ch[i])
++                  continue;
++               if (!ev_atom)
++                  ev_atom = ch[i];
++               else
++                  ev_more[n++] = ch[i];
++            }
++         }
++         panvk_apply_event_ops(batch, ev_atom, ev_more, ev_chain);
        }
 +      /* A barrier at the end of the command buffer orders the next ones. */
 +      if (cmdbuf->rp4_tail_wait)
 +         queue->rp4_force_wait = true;
++      if (cmdbuf->rp4_tail_cmp && panvk_rp4_js2())
++         queue->rp4_force_cmp = true;
     }
  
  

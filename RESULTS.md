@@ -434,11 +434,47 @@ shader loop driven by bad input data.
 | + pages bound as storage buffers (`3y`) | 0/3 | 0/3, 59.6 | no overlap found |
 | + writes by earlier command buffers in the same submit (`3z`) | 0/3 | 2/3 | none found |
 | + CPU cache invalidate before reading (`4a`/`4b`) | 1/8 | 0/5, 59.8 | sources are not CPU-cached |
-| push for fragment shaders only (`4d`) | being measured | 0/3, **59.8** | |
+| push for fragment shaders only (`4d`) | 1 confirmed of 4 | 1 of 3 (982 failed atoms), **59.8** | not fixed |
 
-So far the pushed values were never found to differ from memory, yet with UBO push on the hang rate is far higher.
-The cause is still open. Note: the harness counted `didn't signal` (a fence wait over 1 s) as a hang; only runs
-with `JM atom … failed` lines are confirmed GPU hangs. The 4d runs are being re-checked with that rule.
+Note: the harness used to count `didn't signal` (a fence wait over 1 s) as a hang. Only runs with
+`JM atom … failed` lines are confirmed GPU hangs; the scripts now use that rule.
+
+**Root cause (found 2026-12-07).** The pushed values were never wrong; push only changed the timing. Bisecting with
+full push (`ubo.push=1`, which hung most FF IV runs):
+
+| Setting on `4d`, full push | FF IV runs OK | kbase hard-stops |
+|---|---|---|
+| scheduler off (`rp4.sched=0`) | 4 of 4 | 0 |
+| compute job slot off (`rp4.js2=0`) | 4 of 4 | 0 |
+
+So the bug is in the job-slot-2 compute chain. A pipeline barrier from compute/transfer to later work set a "wait for
+the compute chain" flag on the **next batch only**. When that next batch was itself compute, it went to slot 2,
+used up the flag, and the draws after it ran without waiting for the earlier compute work. The same happened to the
+per-command-buffer wait when a command buffer started with a compute batch. The vertex job then read a buffer that
+a copy was still writing: `DATA_INVALID_FAULT` in a MALLOC_VERTEX job, or a vertex job that never ends.
+
+Eden records this pattern constantly: in 20 s of BF it issued ~41,000 `ALL_COMMANDS → TRANSFER` barriers (before a
+copy) and ~57,000 `TRANSFER → ALL_COMMANDS` barriers (after a copy), so almost every copy is followed by draws that
+must wait for it.
+
+Fix builds (BF = Bowser's Fury, 30 s, default push = fragment-only):
+
+| Build | Change | BF fps | failed atoms |
+|---|---|---|---|
+| `4e` | carry the compute wait past compute-only batches | 55.7 / 55.7 / 56.0 | 0 |
+| `4f` | drop the blanket wait at each command buffer start; track a barrier at the end of a command buffer instead | 56.1 / 56.0 / 55.9 | 0 |
+| `4g` | wait only for the compute atom from before the barrier, not newer ones | 56.4 / 56.5 / 56.9 | 0 |
+| `4h` | compute that feeds the next draw runs on the vertex slot (now off: no gain) | 56.8 / 56.8 / 56.6 | 0 |
+| `4j` + `rp4.js2=0` | for comparison: no compute slot at all | 51.2 / 51.3 / 51.2 | 0 |
+| `4k` | carry the wait only when the barrier's second scope has graphics stages | 56.7 / 56.9 / 56.9 | 0 |
+| `4n` | `vkCmdSetEvent` keeps the chain atoms; a wait adds only dependencies the batch lacks (joins 5,400/s → 2,700/s, job ioctls 16,100/s → 13,300/s) | 56.9 | 0 |
+| **`4o`** | as `4n`; barrier log switch cached | **57.4 / 57.3 / 57.0** | **0** |
+
+`4o` full check: SM3DW World 1 map **59.92** (p99 16.71 ms), 1-1 **59.96** (p99 16.70 ms), FF IV 3 of 3 OK with
+default push and 4 of 4 OK with full push, no kbase hard-stops in dmesg. The ~2.6 fps BF gap to `4d` is the GPU
+actually waiting for copies before the draws that read them, which `4d` skipped.
+New debug switches: `debug.mesa.panvk.rp4.barlog=1` (histogram of compute barriers), `debug.mesa.panvk.rp4.prof=1`
+now also logs atoms per source line (`rp4 sites/s`).
 
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).

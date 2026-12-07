@@ -5,17 +5,17 @@ average. Updated and pushed after each title or driver milestone. Details and ra
 `results/`.
 
 Driver: tuned PanVK `rp4-g77-3q` for the numbers below unless noted; the current build is `rp4-g77-4d`
-(`panvk/0003-rp4-g77-perf-cumulative.patch`, see "Open issue" below). Metric: `bench.py`
+(`panvk/0003-rp4-g77-perf-cumulative.patch`, build `rp4-g77-4o`). Metric: `bench.py`
 (SurfaceFlinger presented frames), 30 s windows of gameplay after loading.
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
-| Super Mario 3D World | 010028600EBDA000 | ok | ✅ | 1-1 **60.02** (p99 16.68 ms), World 1 map **59.93** | |
-| Bowser's Fury | 010028600EBDA000 | ok | ✅ | **59.86 / 59.76 / 59.70** | Uses the handheld 60 fps patch, `patches/bf-handheld-60fps.pchtxt`. |
+| Super Mario 3D World | 010028600EBDA000 | ok | ✅ | 1-1 **59.96** (p99 16.70 ms), World 1 map **59.92** on `4o` | |
+| Bowser's Fury | 010028600EBDA000 | ok | ⚠️ 57 | **57.38 / 57.26 / 57.02** on `4o` | Uses the handheld 60 fps patch, `patches/bf-handheld-60fps.pchtxt`. Was 59.8 on `4d`, which could hang (see below). |
 | Mario Kart 8 Deluxe | 0100152000022000 | ok | ⛔ blocked | — | The game's own keys are fine. The firmware 18.1 dump needs `master_key_11`; prod.keys stops at `_10` (RESULTS.md). |
 | ANIMAL WELL | 010020D01AD24000 | ok (`_10`) | ✅ | **59.96** (p99 16.69 ms, GPU 47 %) | First room, running and jumping. |
 | Celeste | 01002B30028F6000 | ok | ✅ | **59.99** (p99 16.68 ms, GPU 17 %) | Forsaken City gameplay. Runs v1.0.0.0, because Eden doesn't apply the update in `updates/`. |
-| FINAL FANTASY IV | 01004B301415A000 | ok | ⚠️ GPU hang | opening scene **59.83** (p99 16.68 ms) | The airship-to-Baron transition hung the GPU (`VK_ERROR_DEVICE_LOST`) on `3q`. Being fixed, see "Open issue". |
+| FINAL FANTASY IV | 01004B301415A000 | ok | ✅ | opening scene **59.83** (p99 16.68 ms) | The GPU hang in the airship-to-Baron transition is fixed in `4o` (7 of 7 runs OK). |
 | FINAL FANTASY VI | 0100AA001415E000 | ok | ⏳ to test | | |
 | Little Kitty, Big City | 01000A4019FA2000 | ok (`_10`) | ⏳ to test | | |
 | Pokémon Brilliant Diamond | 0100000011D90000 | ok | ⏳ to test | | |
@@ -32,15 +32,17 @@ Keys column: `harness/nsp_keygen.py` reads the NCA headers of each NSP (and its 
 installed keys.
 Not counted: `Cat Quest` (only a macOS `._` metadata file is on the card, no game).
 
-## Open issue: intermittent GPU hang (found in FF IV)
-On `rp4-g77-3q`, FF IV's opening hangs the GPU in most runs. A MALLOC_VERTEX (IDVS) job on job slot 1 runs past
-the 5 s watchdog, kbase hard-stops it and Eden aborts with `VK_ERROR_DEVICE_LOST`. BF very occasionally shows the
-same signature. Turning the set-0 UBO push off (`debug.mesa.panvk.ubo.push=0`) avoided it in 11 of 11 FF IV runs,
-but costs BF ~3.5 fps (56 instead of 59.8). Details and every experiment are in RESULTS.md ("GPU hang
-investigation"). The current build `rp4-g77-4d` pushes UBOs for fragment shaders only: BF 59.77 / 59.83 / 59.92,
-SM3DW 1-1 59.73. Its stability is still being measured.
+## Fixed: GPU hang found in FF IV (driver `rp4-g77-4o`)
+FF IV's opening hung the GPU on `3q`–`4d` (a MALLOC_VERTEX job faulting or running past the watchdog, then
+`VK_ERROR_DEVICE_LOST`); BF hit it occasionally too. Cause: the job-slot-2 compute chain. A barrier after a
+copy only made the **next** batch wait; when that batch was compute too, the draws after it read buffers the copy
+was still writing. `4o` carries the wait forward correctly and trims redundant dependency atoms. Result: FF IV
+7 of 7 runs OK (4 with full UBO push, which used to hang most runs), no kbase hard-stops. Cost: BF 59.8 → 57.3 fps,
+because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59.8 relied on skipping that wait.
+SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-07: GPU hang root-caused and fixed (`rp4-g77-4o`): missing compute→graphics waits on job slot 2. FF IV OK; BF now 57.3 (was 59.8 with the race), SM3DW map 59.92, 1-1 59.96. Next: win BF back, continue the survey with FF VI.
 - 2026-12-07: ANIMAL WELL passes (59.96). FF IV found the GPU hang above; driver builds `3r`–`4d` while hunting it.
 - 2026-12-06: Celeste and Stardew Valley pass at 60 on `rp4-g77-3q`. Next: ANIMAL WELL.
 - 2026-12-06: `rp4-g77-3q`. Semaphore waits now go to the GPU (PanVK used to block the CPU inside `vkQueueSubmit()` on extra waits); atom allocation is O(n). BF 58.6 → 59.8; SM3DW + BF done.
