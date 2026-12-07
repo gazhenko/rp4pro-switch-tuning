@@ -8,10 +8,9 @@ Driver: tuned PanVK. Each row names the build its numbers came from; the current
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-07): running again.** The Retroid is reconnected. In progress: third FF IV hang run and the
-Sea of Stars check on `4t`. Then the four untested titles (Alto, Link's Awakening, Tinykin, Goose), then
-Bowser's Fury (~57) → 60 and 60 fps patches for the 30-capped games. Mario Kart 8 Deluxe still needs a
-prod.keys dump with `master_key_11`.
+**Right now (2026-12-07): library survey.** `4t` re-checks done (FF IV 3/3 OK, Sea of Stars clean). The Alto
+Collection passes. Next: Link's Awakening, Tinykin, Untitled Goose Game; then Bowser's Fury (~57) → 60 and
+60 fps patches for the 30-capped games. Mario Kart 8 Deluxe still needs a prod.keys dump with `master_key_11`.
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
@@ -24,10 +23,10 @@ prod.keys dump with `master_key_11`.
 | FINAL FANTASY VI | 0100AA001415E000 | ok | ✅ | opening **59.96**, Magitek march **59.92** (GPU 31 %), Narshe battle **59.96**; 60.0 after a 12-min soak | Found the fd leak below (presentation froze after ~9 min on `4o`). |
 | Little Kitty, Big City | 01000A4019FA2000 | ok (`_10`) | ⚠️ 30 cap | gameplay **29.93** (GPU 74 %); stock driver 29.92 (GPU 63 %) | The Switch version is capped at 30 by the game. 60 would need a cap patch and ~1.3–1.5× the GPU at 720p, so it's out of reach for now. The pale look is the game's style; the stock driver renders it the same way. |
 | Pokémon Brilliant Diamond | 0100000011D90000 | ok | ⚠️ 30 cap | intro **30.0** (GPU 39 %) | The game is capped at 30 on Switch. With 39 % GPU at 30 there's headroom, so it's a candidate for a 60 fps exefs patch (to do after the survey). |
-| Sea of Stars | 01008C0016544000 | ok | ✅ | first area **59.8** (p99 16.71 ms, GPU 59 %) | Crashed in the driver ~4 min into the opening until `4r` (push-descriptor overflow, see below). |
+| Sea of Stars | 01008C0016544000 | ok | ✅ | first area **59.8** (p99 16.71 ms, GPU 59 %); `4t`: 6-min opening run, no crash | Crashed in the driver ~4 min into the opening until `4r` (push-descriptor overflow, see below). |
 | Stardew Valley | 0100E65002BB8000 | ok | ✅ | farm **59.99** (p99 16.68 ms, GPU 25 %), farmhouse 60.02 | New save, walking on the farm with the D-pad. In character creation, two single frames had missing text labels (not yet checked against the stock driver). |
 | Super Mario Bros. Wonder | 010015100B514000 | ok (`_10` with update) | ⚠️ CPU-bound | opening **34–40** on PanVK (`4r` 35.8 / 39.4, `4t` 35.8 / 34.4), stock driver 37.5 / 43.7 | Frames land on a 33 ms cadence on both drivers, so the limit is Eden's CPU side, not the GPU driver. PanVK used ~2.5 GB of GPU memory against stock's ~1 GB; `4t` cuts that to ~0.9 GB (see below), but fps didn't change. |
-| The Alto Collection | 01006B100E44C000 | ok | ⏳ to test | | |
+| The Alto Collection | 01006B100E44C000 | ok | ✅ | Alto's Adventure **59.96** (p99 16.7 ms, GPU 18 %), Alto's Odyssey **59.89** (p99 16.7 ms, GPU 19 %) on `4t` | First run of each game, jumping every 1.5 s. |
 | The Legend of Zelda: Link's Awakening | 01006BB00C6F0000 | ok | ⏳ to test | | |
 | Tinykin | 0100A73016576000 | ok | ⏳ to test | | |
 | Untitled Goose Game | 010082400BCC6000 | ok | ⏳ to test | | |
@@ -44,7 +43,7 @@ per-command-buffer thread-local storage: ~2 MB for each heap half of each of Ede
 `4t` gives every batch one grow-only device-wide TLS buffer, as the CSF path already does: concurrent jobs use
 distinct hardware thread slots, and each batch uses that buffer's per-thread stride. TLS drops to 42 MB and
 GL mtrack to ~0.9 GB. fps is unchanged: BF 57.5 / 57.0 / 57.5, SM3DW map 59.89, 1-1 59.87, no hangs; FF IV hang
-repro 2 of 2 OK. Not yet re-checked on `4t`: the third FF IV run and Sea of Stars (the device dropped off USB).
+repro 2 of 2 OK. FF IV hang repro 3 of 3 OK and Sea of Stars' 6-min opening run clean on `4t`.
 `PANVK_V7_DEV_TLS=0` restores the old behaviour.
 
 ## Fixed: crash in Sea of Stars (driver `rp4-g77-4r`)
@@ -70,6 +69,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-07: The Alto Collection passes (Adventure 59.96, Odyssey 59.89). `4t` re-checks done: FF IV 3/3 OK, Sea of Stars clean.
 - 2026-12-07: Resumed: device reconnected; running the `4t` re-checks.
 - 2026-12-07: Paused: the Retroid disconnected from USB, so the `4t` re-checks of FF IV (third run) and Sea of Stars are still pending. Added the `4t` Bowser's Fury screenshots (57.5 / 57.0 / 57.5).
 - 2026-12-07: SMB Wonder is CPU-bound at ~34–44 fps on both drivers. `rp4-g77-4t` cuts PanVK's GPU memory from ~2.5 GB to ~0.9 GB with a device-wide TLS buffer, with no fps change elsewhere.
