@@ -476,6 +476,15 @@ actually waiting for copies before the draws that read them, which `4d` skipped.
 New debug switches: `debug.mesa.panvk.rp4.barlog=1` (histogram of compute barriers), `debug.mesa.panvk.rp4.prof=1`
 now also logs atoms per source line (`rp4 sites/s`).
 
+#### fd leak: presentation stops after ~9 minutes (fixed in `g77-4p`)
+FF VI froze after 552 s of play on `4o`; Eden's log: `AcquireNextImage: vkAcquireNextImageKHR returned
+VK_ERROR_OUT_OF_HOST_MEMORY`. The error comes from the driver's `vkAcquireImageANDROID`: importing the release
+fence `dup()`s the sync_file fd, and that fails with EMFILE. The kbase CPU sync type (`panvk_physical_device.c`)
+kept the dup in a waiter that was freed only by a later import or by destroy; a completed wait, reset, signal,
+re-arm (`panvk_kbase_sync_set_pending`) or move dropped the pointer without closing the fd. One fd per presented
+frame: 32,768 (the Android RLIMIT_NOFILE) / 60 fps ≈ 9.1 min. `4p` frees the waiter on every path that drops the
+payload. 12-minute FF VI soak on `4p`: 59.96 fps at the end, Eden overlay 60.0, no acquire errors.
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 

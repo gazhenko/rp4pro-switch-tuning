@@ -5,7 +5,7 @@ average. Updated and pushed after each title or driver milestone. Details and ra
 `results/`.
 
 Driver: tuned PanVK `rp4-g77-3q` for the numbers below unless noted; the current build is `rp4-g77-4d`
-(`panvk/0003-rp4-g77-perf-cumulative.patch`, build `rp4-g77-4o`). Metric: `bench.py`
+(`panvk/0003-rp4-g77-perf-cumulative.patch`, build `rp4-g77-4p`). Metric: `bench.py`
 (SurfaceFlinger presented frames), 30 s windows of gameplay after loading.
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
@@ -16,7 +16,7 @@ Driver: tuned PanVK `rp4-g77-3q` for the numbers below unless noted; the current
 | ANIMAL WELL | 010020D01AD24000 | ok (`_10`) | ✅ | **59.96** (p99 16.69 ms, GPU 47 %) | First room, running and jumping. |
 | Celeste | 01002B30028F6000 | ok | ✅ | **59.99** (p99 16.68 ms, GPU 17 %) | Forsaken City gameplay. Runs v1.0.0.0, because Eden doesn't apply the update in `updates/`. |
 | FINAL FANTASY IV | 01004B301415A000 | ok | ✅ | opening scene **59.83** (p99 16.68 ms) | The GPU hang in the airship-to-Baron transition is fixed in `4o` (7 of 7 runs OK). |
-| FINAL FANTASY VI | 0100AA001415E000 | ok | ⏳ to test | | |
+| FINAL FANTASY VI | 0100AA001415E000 | ok | ✅ | opening **59.96**, Magitek march **59.92** (GPU 31 %), Narshe battle **59.96**; 60.0 after a 12-min soak | Found the fd leak below (presentation froze after ~9 min on `4o`). |
 | Little Kitty, Big City | 01000A4019FA2000 | ok (`_10`) | ⏳ to test | | |
 | Pokémon Brilliant Diamond | 0100000011D90000 | ok | ⏳ to test | | |
 | Sea of Stars | 01008C0016544000 | ok | ⏳ to test | | |
@@ -32,6 +32,13 @@ Keys column: `harness/nsp_keygen.py` reads the NCA headers of each NSP (and its 
 installed keys.
 Not counted: `Cat Quest` (only a macOS `._` metadata file is on the card, no game).
 
+## Fixed: frozen picture after ~9 minutes (driver `rp4-g77-4p`)
+Every PanVK session stopped presenting after about 9 minutes: Eden logged `vkAcquireNextImageKHR returned
+VK_ERROR_OUT_OF_HOST_MEMORY`. Each frame the swapchain imports the compositor's release fence; the driver dup()ed
+the fd and closed it only on re-import or destroy, never when the fence was waited on, reset or replaced. After
+32,768 frames (~9 min at 60 fps) the process ran out of fds. `4p` closes it whenever the payload is dropped; a
+12-minute FF VI soak ends at 60.0 fps with no errors. Earlier benches were all shorter than 9 minutes.
+
 ## Fixed: GPU hang found in FF IV (driver `rp4-g77-4o`)
 FF IV's opening hung the GPU on `3q`–`4d` (a MALLOC_VERTEX job faulting or running past the watchdog, then
 `VK_ERROR_DEVICE_LOST`); BF hit it occasionally too. Cause: the job-slot-2 compute chain. A barrier after a
@@ -42,6 +49,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-07: FINAL FANTASY VI passes (59.9–60). Found and fixed an fd leak that froze every PanVK session after ~9 min (`rp4-g77-4p`). Next: Little Kitty, Big City.
 - 2026-12-07: GPU hang root-caused and fixed (`rp4-g77-4o`): missing compute→graphics waits on job slot 2. FF IV OK; BF now 57.3 (was 59.8 with the race), SM3DW map 59.92, 1-1 59.96. Next: win BF back, continue the survey with FF VI.
 - 2026-12-07: ANIMAL WELL passes (59.96). FF IV found the GPU hang above; driver builds `3r`–`4d` while hunting it.
 - 2026-12-06: Celeste and Stardew Valley pass at 60 on `rp4-g77-3q`. Next: ANIMAL WELL.

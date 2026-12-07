@@ -2896,6 +2896,57 @@ index 305a11b..2ab1d29 100644
  
     /* Some modifiers like AFBC affect some decisions we make for vkmeta, but
      * we don't want to outright prevent these modifiers. If those weren't used,
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index 06c661e..1084af6 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -717,6 +717,8 @@ kbase_cpu_sync_signal(UNUSED struct vk_device *device, struct vk_sync *sync,
+    mtx_lock(&ks->mutex);
+    ks->state = KBASE_CPU_SYNC_SIGNALED;
+    ks->result = VK_SUCCESS;
++   /* 4p: close an imported sync_file's fd (it leaked one fd per frame) */
++   kbase_sync_file_waiter_free(ks);
+    ks->pending_data = NULL;
+    ks->pending_wait = NULL;
+    u_cnd_monotonic_broadcast(&ks->cond);
+@@ -732,6 +734,7 @@ kbase_cpu_sync_reset(UNUSED struct vk_device *device, struct vk_sync *sync)
+    assert(ks->state != KBASE_CPU_SYNC_WAITING);
+    ks->state = KBASE_CPU_SYNC_RESET;
+    ks->result = VK_SUCCESS;
++   kbase_sync_file_waiter_free(ks); /* 4p */
+    ks->pending_data = NULL;
+    ks->pending_wait = NULL;
+    memset(ks->targets, 0, sizeof(ks->targets));
+@@ -761,6 +764,11 @@ panvk_kbase_sync_set_pending(
+     * (e.g. a reused WSI semaphore that was CPU-waited) is legal.  Only an
+     * in-progress wait on the old payload would be a genuine bug. */
+    assert(ks->state != KBASE_CPU_SYNC_WAITING);
++   /* 4p: a new payload replaces an imported sync_file: close its fd, unless
++    * the caller is installing that same waiter (the import path frees the
++    * old one before calling us). */
++   if (ks->pending_data != data)
++      kbase_sync_file_waiter_free(ks);
+    ks->pending_data = data;
+    ks->pending_wait = wait;
+    memcpy(ks->targets, targets, sizeof(ks->targets));
+@@ -872,6 +880,9 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
+          mtx_lock(&ks->mutex);
+          if (result == VK_SUCCESS) {
+             ks->state = KBASE_CPU_SYNC_SIGNALED;
++            /* 4p: the payload is consumed: close an imported sync_file. */
++            if (ks->pending_data == data)
++               kbase_sync_file_waiter_free(ks);
+             ks->pending_data = NULL;
+             ks->pending_wait = NULL;
+          } else if (result == VK_TIMEOUT) {
+@@ -964,6 +975,7 @@ kbase_cpu_sync_move(UNUSED struct vk_device *device, struct vk_sync *dst,
+    assert(ks_src->state != KBASE_CPU_SYNC_WAITING);
+    assert(ks_dst->state != KBASE_CPU_SYNC_WAITING);
+ 
++   kbase_sync_file_waiter_free(ks_dst); /* 4p: dst's old payload is dropped */
+    ks_dst->state = ks_src->state;
+    ks_dst->result = ks_src->result;
+    ks_dst->pending_data = ks_src->pending_data;
 diff --git a/src/panfrost/vulkan/panvk_query_pool.h b/src/panfrost/vulkan/panvk_query_pool.h
 index 26b0696..a4c234f 100644
 --- a/src/panfrost/vulkan/panvk_query_pool.h
