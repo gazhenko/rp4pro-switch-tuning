@@ -5,7 +5,7 @@ average. Updated and pushed after each title or driver milestone. Details and ra
 `results/`.
 
 Driver: tuned PanVK `rp4-g77-3q` for the numbers below unless noted; the current build is `rp4-g77-4d`
-(`panvk/0003-rp4-g77-perf-cumulative.patch`, build `rp4-g77-4p`). Metric: `bench.py`
+(`panvk/0003-rp4-g77-perf-cumulative.patch`, build `rp4-g77-4r`). Metric: `bench.py`
 (SurfaceFlinger presented frames), 30 s windows of gameplay after loading.
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
@@ -17,9 +17,9 @@ Driver: tuned PanVK `rp4-g77-3q` for the numbers below unless noted; the current
 | Celeste | 01002B30028F6000 | ok | ✅ | **59.99** (p99 16.68 ms, GPU 17 %) | Forsaken City gameplay. Runs v1.0.0.0, because Eden doesn't apply the update in `updates/`. |
 | FINAL FANTASY IV | 01004B301415A000 | ok | ✅ | opening scene **59.83** (p99 16.68 ms) | The GPU hang in the airship-to-Baron transition is fixed in `4o` (7 of 7 runs OK). |
 | FINAL FANTASY VI | 0100AA001415E000 | ok | ✅ | opening **59.96**, Magitek march **59.92** (GPU 31 %), Narshe battle **59.96**; 60.0 after a 12-min soak | Found the fd leak below (presentation froze after ~9 min on `4o`). |
-| Little Kitty, Big City | 01000A4019FA2000 | ok (`_10`) | ⏳ to test | | |
-| Pokémon Brilliant Diamond | 0100000011D90000 | ok | ⏳ to test | | |
-| Sea of Stars | 01008C0016544000 | ok | ⏳ to test | | |
+| Little Kitty, Big City | 01000A4019FA2000 | ok (`_10`) | ⚠️ 30 cap | gameplay **29.93** (GPU 74 %); stock driver 29.92 (GPU 63 %) | The Switch version is capped at 30 by the game. 60 would need a cap patch and ~1.3–1.5× the GPU at 720p, so it's out of reach for now. The pale look is the game's style; the stock driver renders it the same way. |
+| Pokémon Brilliant Diamond | 0100000011D90000 | ok | ⚠️ 30 cap | intro **30.0** (GPU 39 %) | The game is capped at 30 on Switch. With 39 % GPU at 30 there's headroom, so it's a candidate for a 60 fps exefs patch (to do after the survey). |
+| Sea of Stars | 01008C0016544000 | ok | ✅ | first area **59.8** (p99 16.71 ms, GPU 59 %) | Crashed in the driver ~4 min into the opening until `4r` (push-descriptor overflow, see below). |
 | Stardew Valley | 0100E65002BB8000 | ok | ✅ | farm **59.99** (p99 16.68 ms, GPU 25 %), farmhouse 60.02 | New save, walking on the farm with the D-pad. In character creation, two single frames had missing text labels (not yet checked against the stock driver). |
 | Super Mario Bros. Wonder | 010015100B514000 | ok (`_10` with update) | ⏳ to test | | |
 | The Alto Collection | 01006B100E44C000 | ok | ⏳ to test | | |
@@ -31,6 +31,12 @@ Keys column: `harness/nsp_keygen.py` reads the NCA headers of each NSP (and its 
 `master_key_XX` they need against prod.keys. It prints no key material. Every title's own content decrypts with the
 installed keys.
 Not counted: `Cat Quest` (only a macOS `._` metadata file is on the card, no game).
+
+## Fixed: crash in Sea of Stars (driver `rp4-g77-4r`)
+Eden pushes descriptor sets that take 34–37 internal PanVK descriptors (a combined image-sampler counts as
+2). PanVK sized push sets, and the copy it saves around internal copies and blits, at 32. The overflow corrupted
+the heap and read past the thread stack (SIGSEGV in `copy_memory_to_image_raw`). `4r` sizes them for 4 internal
+descriptors per Vulkan descriptor.
 
 ## Fixed: frozen picture after ~9 minutes (driver `rp4-g77-4p`)
 Every PanVK session stopped presenting after about 9 minutes: Eden logged `vkAcquireNextImageKHR returned
@@ -49,6 +55,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-07: Sea of Stars passes (59.8) after a driver crash fix (`rp4-g77-4r`). Little Kitty, Big City and Pokémon BD are 30 fps by design (60 needs a game patch; BD has the GPU headroom).
 - 2026-12-07: FINAL FANTASY VI passes (59.9–60). Found and fixed an fd leak that froze every PanVK session after ~9 min (`rp4-g77-4p`). Next: Little Kitty, Big City.
 - 2026-12-07: GPU hang root-caused and fixed (`rp4-g77-4o`): missing compute→graphics waits on job slot 2. FF IV OK; BF now 57.3 (was 59.8 with the race), SM3DW map 59.92, 1-1 59.96. Next: win BF back, continue the survey with FF VI.
 - 2026-12-07: ANIMAL WELL passes (59.96). FF IV found the GPU hang above; driver builds `3r`–`4d` while hunting it.

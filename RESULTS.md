@@ -485,6 +485,15 @@ re-arm (`panvk_kbase_sync_set_pending`) or move dropped the pointer without clos
 frame: 32,768 (the Android RLIMIT_NOFILE) / 60 fps ≈ 9.1 min. `4p` frees the waiter on every path that drops the
 payload. 12-minute FF VI soak on `4p`: 59.96 fps at the end, Eden overlay 60.0, no acquire errors.
 
+#### Push-descriptor overflow: Sea of Stars crash (fixed in `g77-4r`)
+Sea of Stars crashed ~4 min into its opening: SIGSEGV in `__memcpy` from `copy_memory_to_image_raw`
+(`vkCmdCopyBufferToImage`), reading past the top of Eden's VulkanWorker stack. `meta_compute_start()` saves push set 0 into
+`desc_storage[MAX_PUSH_DESCS]` on the stack and `meta_compute_end()` copies it back; the count was larger than the array.
+A logging build (`4q`) showed Eden pushing layouts with 34 and 37 internal descriptors (25 and 27 bindings; a
+combined image-sampler is a texture plus a sampler descriptor), while `struct panvk_push_set` and the meta save
+area held 32. `4r` adds `MAX_PUSH_SET_DESCS = 4 × maxPushDescriptors` for that storage. Sea of Stars then plays
+through the opening into the first area: 59.8 fps, p99 16.71 ms, GPU 59 %.
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 

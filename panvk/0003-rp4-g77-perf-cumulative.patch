@@ -2232,6 +2232,19 @@ index 6b50d5c..a5ffcad 100644
     if (queue->in_dep) {
        if (ntargets < PANVK_KBASE_SYNC_TARGET_COUNT)
           targets[ntargets++] = queue->in_dep;
+diff --git a/src/panfrost/vulkan/panvk_cmd_desc_state.h b/src/panfrost/vulkan/panvk_cmd_desc_state.h
+index 1532f3a..6dc4576 100644
+--- a/src/panfrost/vulkan/panvk_cmd_desc_state.h
++++ b/src/panfrost/vulkan/panvk_cmd_desc_state.h
+@@ -54,7 +54,7 @@ panvk_shader_res_table_count(struct panvk_shader_desc_state *shader_desc_state)
+ struct panvk_push_set {
+    struct panvk_cmd_pool_obj base;
+    struct panvk_descriptor_set set;
+-   struct panvk_opaque_desc descs[MAX_PUSH_DESCS];
++   struct panvk_opaque_desc descs[MAX_PUSH_SET_DESCS];
+ };
+ 
+ struct panvk_descriptor_state {
 diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
 index 5947c04..5819c9d 100644
 --- a/src/panfrost/vulkan/panvk_cmd_draw.h
@@ -2262,6 +2275,44 @@ index 5947c04..5819c9d 100644
     uint32_t v7_query_end_count;
  #endif
  #if PAN_ARCH >= 10
+diff --git a/src/panfrost/vulkan/panvk_cmd_meta.h b/src/panfrost/vulkan/panvk_cmd_meta.h
+index e468a38..1ec0219 100644
+--- a/src/panfrost/vulkan/panvk_cmd_meta.h
++++ b/src/panfrost/vulkan/panvk_cmd_meta.h
+@@ -24,7 +24,7 @@ struct panvk_cmd_meta_compute_save_ctx {
+    } cs;
+    const struct panvk_descriptor_set *set0;
+    struct {
+-      struct panvk_opaque_desc desc_storage[MAX_PUSH_DESCS];
++      struct panvk_opaque_desc desc_storage[MAX_PUSH_SET_DESCS];
+       uint64_t descs_dev_addr;
+       uint32_t desc_count;
+       bool dirty;
+@@ -38,7 +38,7 @@ struct panvk_cmd_meta_graphics_save_ctx {
+    const struct panvk_graphics_pipeline *pipeline;
+    const struct panvk_descriptor_set *set0;
+    struct {
+-      struct panvk_opaque_desc desc_storage[MAX_PUSH_DESCS];
++      struct panvk_opaque_desc desc_storage[MAX_PUSH_SET_DESCS];
+       uint64_t descs_dev_addr;
+       uint32_t desc_count;
+       bool dirty;
+diff --git a/src/panfrost/vulkan/panvk_descriptor_set_layout.h b/src/panfrost/vulkan/panvk_descriptor_set_layout.h
+index 35b796f..18e251b 100644
+--- a/src/panfrost/vulkan/panvk_descriptor_set_layout.h
++++ b/src/panfrost/vulkan/panvk_descriptor_set_layout.h
+@@ -23,6 +23,11 @@
+ #define MAX_DYNAMIC_UNIFORM_BUFFERS   16
+ #define MAX_DYNAMIC_STORAGE_BUFFERS   8
+ #define MAX_PUSH_DESCS                32
++/* 4r: internal descriptors of a push set: one Vulkan descriptor can take up
++ * to 4 (combined image-sampler: texture + sampler; multi-planar: one texture
++ * per plane). Sized as 32 hid Eden layouts of 34-37 internal descriptors,
++ * which overflowed the push set and the meta save area. */
++#define MAX_PUSH_SET_DESCS            (MAX_PUSH_DESCS * 4)
+ #define MAX_INLINE_UNIFORM_BLOCK_SIZE (1 << 16)
+ #define MAX_DYNAMIC_BUFFERS                                                    \
+    (MAX_DYNAMIC_UNIFORM_BUFFERS + MAX_DYNAMIC_STORAGE_BUFFERS)
 diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
 index 0801fa8..b34f74f 100644
 --- a/src/panfrost/vulkan/panvk_device.h
@@ -2964,8 +3015,42 @@ index 26b0696..a4c234f 100644
  };
  
  VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_query_pool, vk.base, VkQueryPool,
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+index 6963e7e..5529a6c 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+@@ -474,6 +474,14 @@ push_desc_set_write(struct panvk_cmd_buffer *cmd,
+ 
+    push_set->layout = set_layout;
+    push_set->desc_count = set_layout->desc_count;
++   if (unlikely(set_layout->desc_count > MAX_PUSH_SET_DESCS)) {
++      /* 4q: would overflow push_set->descs[MAX_PUSH_DESCS] */
++      static int logged;
++      if (logged++ < 4)
++         mesa_loge("rp4 push: layout %p has %u descs (max %u), %u bindings",
++                   (const void *)set_layout, set_layout->desc_count,
++                   MAX_PUSH_SET_DESCS, set_layout->binding_count);
++   }
+ 
+    for (uint32_t i = 0; i < info->descriptorWriteCount; i++)
+       panvk_per_arch(descriptor_set_write)(push_set,
+@@ -535,6 +543,14 @@ panvk_per_arch(CmdPushDescriptorSetWithTemplate2KHR)(
+ 
+    push_set->layout = set_layout;
+    push_set->desc_count = set_layout->desc_count;
++   if (unlikely(set_layout->desc_count > MAX_PUSH_SET_DESCS)) {
++      /* 4q: would overflow push_set->descs[MAX_PUSH_DESCS] */
++      static int logged;
++      if (logged++ < 4)
++         mesa_loge("rp4 push: layout %p has %u descs (max %u), %u bindings",
++                   (const void *)set_layout, set_layout->desc_count,
++                   MAX_PUSH_SET_DESCS, set_layout->binding_count);
++   }
+ 
+    panvk_per_arch(descriptor_set_write_template)(
+       push_set, template, pPushDescriptorSetWithTemplateInfo->pData, true);
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index 0255f17..8cd2187 100644
+index 0255f17..7019140 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 @@ -4,6 +4,7 @@
@@ -2976,7 +3061,45 @@ index 0255f17..8cd2187 100644
  #include "panvk_buffer.h"
  #include "panvk_cmd_meta.h"
  #include "panvk_entrypoints.h"
-@@ -436,6 +437,12 @@ panvk_per_arch(CmdCopyMemoryKHR)(VkCommandBuffer commandBuffer,
+@@ -98,7 +99,17 @@ meta_compute_start(struct panvk_cmd_buffer *cmdbuf,
+       cmdbuf->state.compute.desc_state.push_sets[0];
+ 
+    save_ctx->set0 = set0;
+-   if (push_set0 && push_set0 == set0) {
++   /* 4q: a push set holds at most MAX_PUSH_DESCS descriptors; a larger count
++    * (seen once in Sea of Stars) overflowed the save area on the stack and
++    * crashed in the restore memcpy. Log it and leave the set alone. */
++   if (push_set0 && push_set0 == set0 &&
++       unlikely(push_set0->desc_count > MAX_PUSH_SET_DESCS)) {
++      static int logged;
++      if (logged++ < 4)
++         mesa_loge("rp4 meta: push set 0 has desc_count %u (max %u), layout %p",
++                   push_set0->desc_count, MAX_PUSH_SET_DESCS,
++                   (const void *)push_set0->layout);
++   } else if (push_set0 && push_set0 == set0) {
+       save_ctx->push_set0.desc_count = push_set0->desc_count;
+       save_ctx->push_set0.descs_dev_addr = push_set0->descs.dev;
+       save_ctx->push_set0.dirty =
+@@ -173,7 +184,17 @@ meta_gfx_start(struct panvk_cmd_buffer *cmdbuf,
+       cmdbuf->state.gfx.desc_state.push_sets[0];
+ 
+    save_ctx->set0 = set0;
+-   if (push_set0 && push_set0 == set0) {
++   /* 4q: a push set holds at most MAX_PUSH_DESCS descriptors; a larger count
++    * (seen once in Sea of Stars) overflowed the save area on the stack and
++    * crashed in the restore memcpy. Log it and leave the set alone. */
++   if (push_set0 && push_set0 == set0 &&
++       unlikely(push_set0->desc_count > MAX_PUSH_SET_DESCS)) {
++      static int logged;
++      if (logged++ < 4)
++         mesa_loge("rp4 meta: push set 0 has desc_count %u (max %u), layout %p",
++                   push_set0->desc_count, MAX_PUSH_SET_DESCS,
++                   (const void *)push_set0->layout);
++   } else if (push_set0 && push_set0 == set0) {
+       save_ctx->push_set0.desc_count = push_set0->desc_count;
+       save_ctx->push_set0.descs_dev_addr = push_set0->descs.dev;
+       save_ctx->push_set0.dirty =
+@@ -436,6 +457,12 @@ panvk_per_arch(CmdCopyMemoryKHR)(VkCommandBuffer commandBuffer,
     struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
     struct panvk_cmd_meta_compute_save_ctx save = {0};
  
@@ -2989,7 +3112,7 @@ index 0255f17..8cd2187 100644
     meta_compute_start(cmdbuf, &save);
     vk_meta_copy_memory(&cmdbuf->vk, &dev->meta, pCopyMemoryInfo);
     meta_compute_end(cmdbuf, &save);
-@@ -2306,6 +2313,12 @@ panvk_per_arch(CmdCopyImageToMemoryKHR)(
+@@ -2306,6 +2333,12 @@ panvk_per_arch(CmdCopyImageToMemoryKHR)(
     struct vk_meta_copy_image_properties img_props =
        panvk_meta_copy_get_image_properties(img, false, false);
     struct panvk_cmd_meta_compute_save_ctx save = {0};
@@ -3002,7 +3125,7 @@ index 0255f17..8cd2187 100644
  
     /* csf-v11/207: no raw blocks to read (PANVK_BC_RAW=lazy), or (225)
      * raw blocks that a shadow-only copy left stale. */
-@@ -2338,6 +2351,9 @@ panvk_per_arch(CmdFillBuffer)(VkCommandBuffer commandBuffer, VkBuffer dstBuffer,
+@@ -2338,6 +2371,9 @@ panvk_per_arch(CmdFillBuffer)(VkCommandBuffer commandBuffer, VkBuffer dstBuffer,
     uint64_t range = panvk_buffer_range(buffer, dstOffset, fillSize) & ~3ULL;
     if (!range)
        return;
@@ -3012,7 +3135,7 @@ index 0255f17..8cd2187 100644
  
     const uint32_t max_wg = phys_dev->vk.properties.maxComputeWorkGroupCount[0];
     struct panvk_precomp_ctx ctx = panvk_per_arch(precomp_cs)(cmdbuf);
-@@ -2383,6 +2399,13 @@ panvk_per_arch(CmdUpdateBuffer)(VkCommandBuffer commandBuffer,
+@@ -2383,6 +2419,13 @@ panvk_per_arch(CmdUpdateBuffer)(VkCommandBuffer commandBuffer,
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
     struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
     struct panvk_cmd_meta_compute_save_ctx save = {0};
