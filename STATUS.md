@@ -8,10 +8,11 @@ Driver: tuned PanVK. Each row names the build its numbers came from; the current
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-07): survey.** Link's Awakening is fragment-bound outdoors (PanVK 37, stock 44); a
-register-spilling experiment crashed and was parked (RESULTS.md). Next: Tinykin and Untitled Goose Game, then back
-to Link's Awakening (frame breakdown, depth-of-field patch), Bowser's Fury (~57) → 60 and the 30-capped games.
-Mario Kart 8 Deluxe still needs a prod.keys dump with `master_key_11`.
+**Right now (2026-12-07): survey complete; now hill-climbing.** All 15 titles have been run. Not yet at ~60:
+Link's Awakening (37 outdoors), Bowser's Fury (57), Goose (55 on PanVK, 59 on stock), SMB Wonder (CPU-bound
+34–44), and four 30-capped games (Little Kitty, Pokémon BD, Tinykin). Next: per-game driver choice (stock where it
+wins), then PanVK fragment efficiency, which is behind stock in LA and Goose. Mario Kart 8 Deluxe still needs a
+prod.keys dump with `master_key_11`.
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
@@ -29,12 +30,13 @@ Mario Kart 8 Deluxe still needs a prod.keys dump with `master_key_11`.
 | Super Mario Bros. Wonder | 010015100B514000 | ok (`_10` with update) | ⚠️ CPU-bound | opening **34–40** on PanVK (`4r` 35.8 / 39.4, `4t` 35.8 / 34.4), stock driver 37.5 / 43.7 | Frames land on a 33 ms cadence on both drivers, so the limit is Eden's CPU side, not the GPU driver. PanVK used ~2.5 GB of GPU memory against stock's ~1 GB; `4t` cuts that to ~0.9 GB (see below), but fps didn't change. |
 | The Alto Collection | 01006B100E44C000 | ok | ✅ | Alto's Adventure **59.96** (p99 16.7 ms, GPU 18 %), Alto's Odyssey **59.89** (p99 16.7 ms, GPU 19 %) on `4t` | First run of each game, jumping every 1.5 s. |
 | The Legend of Zelda: Link's Awakening | 01006BB00C6F0000 | ok | ⚠️ GPU-bound | Mabe Village **37.2** (p50 33.4 ms, GPU 67 %), Marin's house 58.6, intro 56.7 on `4t`; stock driver village **43.7** | Fragment-bound on both drivers (~19 ms GPU per frame on PanVK, ~16 ms on stock). PanVK's big shaders run at half occupancy (40–56 registers). Details: RESULTS.md. |
-| Tinykin | 0100A73016576000 | ok | ⏳ to test | | |
-| Untitled Goose Game | 010082400BCC6000 | ok | ⏳ to test | | |
+| Tinykin | 0100A73016576000 | ok (`_0d`) | ⚠️ 30 cap | gameplay **29.99** (p50 33.4 ms, GPU 47 %) on `4t`, update v0.4.0 | Capped at 30 by the game (steady 33.3 ms frames at 47 % GPU). Needed its update: the base NSP has no ExeFS (see below). 60 would need a cap patch and ~95 % GPU. |
+| Untitled Goose Game | 010082400BCC6000 | ok | ⚠️ 55–59 | garden start, walking: PanVK `4t` **55.1 / 55.6 / 56.1** (GPU 82–86 %); stock driver **58.75** (GPU 69 %) | GPU-bound on PanVK. The stock driver is faster here, as in Link's Awakening. |
 
 Keys column: `harness/nsp_keygen.py` reads the NCA headers of each NSP (and its update) over adb and checks the highest
 `master_key_XX` they need against prod.keys. It prints no key material. Every title's own content decrypts with the
 installed keys.
+Updates: Eden's game folder had deep scan off, so nothing in `updates/` was ever applied (Celeste, FF IV/VI, etc. ran their base versions). Deep scan is now on, and `harness/title.sh` opens Eden's game list before launching so the updates get registered. Titles measured before 2026-12-07 evening ran without their updates.
 Not counted: `Cat Quest` (only a macOS `._` metadata file is on the card, no game).
 
 ## Driver memory: shared TLS (driver `rp4-g77-4t`)
@@ -70,6 +72,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-07: Survey done. Tinykin is 30-capped by the game (needed its update; Eden now applies `updates/`). Goose: PanVK 55, stock 58.75.
 - 2026-12-07: Link's Awakening: stock driver does 43.7 in the village vs PanVK 37.2; both fragment-bound. Occupancy-spill experiment (`4u`/`4v`) faults; parked.
 - 2026-12-07: Link's Awakening: Mabe Village 37.2 fps (GPU-bound, ~18 ms GPU per frame); interiors ~59. Working on it next.
 - 2026-12-07: The Alto Collection passes (Adventure 59.96, Odyssey 59.89). `4t` re-checks done: FF IV 3/3 OK, Sea of Stars clean.
