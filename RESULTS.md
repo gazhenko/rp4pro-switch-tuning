@@ -574,6 +574,36 @@ The first version (`4w`) applied this to every instruction with a split 64-bit s
 crashed in-game ~26 s after boot (bad data from a memory instruction). `4x` restricts it to texture
 instructions; no GPU faults in any run. Goose still prefers the stock driver + `stockpin` (59.9).
 
+## Speed limit 200 % for 30-capped Unity games (2026-12-07)
+
+Tinykin and Pokémon BD hold a steady 33.3 ms frame time with the GPU well under 100 %: the games present every second
+vsync. In Eden, `Core.speed_limit` scales only the emulated vsync rate (`Conductor::GetNextTicks`, 100/speed_limit).
+With `sync_core_speed=false` the guest clock (CNTPCT) is not scaled. A game that times its logic by the real clock
+(Unity `deltaTime`) and waits for 2 vsyncs then renders 60 fps at normal game speed.
+
+Game speed checks:
+- Tinykin: same walk into the Ridmi trigger at 100 % and 200 %; 0.1 s after the trigger the time-based dialog text is
+  at the same point ("You're final!" vs "You're fina"). At 2× logic it would have finished the line.
+- Pokémon BD: screen recording of the fade and camera move into the Rowan scene after the same A press: 2.1 s at both
+  100 % and 200 % (box appears at frame 27–28 of a 10 fps sampling in both). Play time on the save screen counts real
+  minutes.
+
+| Run | Driver | Speed limit | fps avg | p99 ms | GPU % | Notes |
+|---|---|---|---|---|---|---|
+| tinykin-4t | PanVK `4t` | 100 | 29.99 | 33.4 | 47 | baseline |
+| tinykin-sl200 | PanVK `4t` | 200 (global) | 57.11 | 33.36 | 84 | |
+| tinykin-pg200 | PanVK `4x` | 200 (per-game ini) | 57.58 | 33.37 | 89 | per-game config takes effect |
+| tinykin-pg200-stock | stock + `stockpin` | 200 | 59.80 | 16.70 | 52 | dialog scene |
+| tinykin-pg200-stock-walk | stock + `stockpin` | 200 | **59.80** | 16.70 | 54 | gameplay, walking after the dialog |
+| pbd intro | PanVK | 100 | 30.0 | | 39 | earlier survey |
+| pbd-room-pg200-4x | PanVK `4x` | 200 | **49.38** | 33.38 | 77 | bedroom, walking (first visit) |
+| pbd-room-pg200-stock | stock + `stockpin` | 200 | 40.10 | 66.71 | 69 | bedroom after Continue |
+| pbd-room-4x | PanVK `4x` | 200 | 46.58 | 50.03 | 78 | `run_pbd_bench.sh` (after Continue) |
+
+Per-game configs: `configs/per-game/0100A73016576000.ini` (Tinykin: speed 200 + stock `stockpin` driver) and
+`configs/per-game/0100000011D90000.ini` (BD: speed 200, global PanVK). The global speed limit stays 100.
+Not suitable for games whose logic is tied to frames or vsync (most Nintendo first-party games): they would run fast.
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 
