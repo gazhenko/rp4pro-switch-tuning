@@ -496,6 +496,41 @@ combined image-sampler is a texture plus a sampler descriptor), while `struct pa
 area held 32. `4r` adds `MAX_PUSH_SET_DESCS = 4 × maxPushDescriptors` for that storage. Sea of Stars then plays
 through the opening into the first area: 59.8 fps, p99 16.71 ms, GPU 59 %.
 
+## The Legend of Zelda: Link's Awakening (2026-12-07)
+Handheld 1.0x (720p), High Performance mode. Bench: `harness/run_la_bench.sh <label> [cfg]` loads the Autosave
+slot (Mabe Village, made on 2026-12-07) and walks around the village for 30 s.
+
+| Driver | Scene | FPS avg | p50 ms | p99 ms | GPU load |
+|---|---|---|---|---|---|
+| PanVK `4t` | intro (beach, Marin) | 56.65 | | 33.37 | 39 % |
+| PanVK `4t` | Marin's house | 58.58 | | 33.36 | 67 % |
+| PanVK `4t` | **Mabe Village** | **37.24** / 38.16 / 36.81 | 33.35 | 33.4 | 67–74 % |
+| stock Arm r32p1 | **Mabe Village** | **43.74** | 16.69 | 33.4 | 65 % |
+
+Hardware counters (`tools/malicnt`, 10 s while walking, `results/counters/la-village-*.bin`), per frame:
+
+| per frame | PanVK `4t` (37.2 fps) | stock (43.7 fps) |
+|---|---|---|
+| GPU_ACTIVE | 16.1 M cycles (~19.3 ms at 836 MHz) | 13.1 M cycles (~15.7 ms) |
+| fragment (FRAG_ACTIVE, all 9 cores) | 111 M | 83 M |
+| quads rasterised | 12.4 M (~54 full 720p screens) | 14.8 M |
+| FMA / CVT warp instructions | 25.3 M / 19.6 M | 26.5 M / 19.1 M |
+| EXEC_STARVE_ARITH | 158 M | 124 M |
+| LS_MEM_READ_SHORT | 5.0 M | 4.4 M |
+
+The village is fragment-bound on both drivers, and stock also falls short of 60 (it alternates 16.7 / 33.3 ms
+frames). PanVK spends ~33 % more fragment time for the same instruction mix, and its cores are starved more.
+Shader stats (`BIFROST_MESA_DEBUG=shaderdb`, `results/counters/la-shaderdb-4t.txt`): 42 of 112 fragment shaders
+use 40–56 registers and so run at half occupancy. The heaviest (~1,100 instructions) are load/store-bound:
+35 `LD_PKA` constant-buffer loads with runtime-computed offsets (indexed arrays), which UBO pushing can't fold.
+
+Tried: `PAN_OCC_SPILL=N` (builds `4u`/`4v`, `debug.mesa.pan.occ.spill`, off by default) spills fragment shaders
+whose register demand is at most 32+N down to 32 registers for full occupancy. With N=16 the big shaders fit
+(29 registers, 2 threads) but need 26 spills / 47 fills (estimated load/store cost 35 → 98 cycles), and the GPU
+faults (DATA_INVALID_FAULT in a fragment job) seconds after the device TLS grows. Not pursued further: the load/store
+cost likely outweighs the occupancy gain. Next ideas: per-pass breakdown of the frame, and a game patch for the
+tilt-shift depth-of-field blur.
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 
