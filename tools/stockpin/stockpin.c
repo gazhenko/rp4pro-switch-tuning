@@ -17,6 +17,8 @@
 #include <unistd.h>
 #include <android/log.h>
 #include <sys/system_properties.h>
+#include <sys/syscall.h>
+#include <errno.h>
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "stockpin", __VA_ARGS__)
 
@@ -41,6 +43,50 @@ typedef struct hw_module_t {
 #define HARDWARE_MODULE_TAG MAKE_TAG('H', 'W', 'M', 'T')
 
 static unsigned long pin_mask = 0xf0;
+static int uclamp_min = 0;           /* debug.stockpin.uclamp: 0..1024, util clamp floor for hot threads */
+static unsigned long spin_mask = 0;  /* debug.stockpin.spin: hex CPU mask of SCHED_IDLE spinners */
+
+struct sched_attr_v1 {
+   uint32_t size, sched_policy;
+   uint64_t sched_flags;
+   int32_t sched_nice;
+   uint32_t sched_priority;
+   uint64_t sched_runtime, sched_deadline, sched_period;
+   uint32_t sched_util_min, sched_util_max;
+};
+#define SF_KEEP_POLICY 0x08
+#define SF_KEEP_PARAMS 0x10
+#define SF_UCLAMP_MIN 0x20
+
+static int
+set_uclamp(int tid, int min)
+{
+   struct sched_attr_v1 a;
+   memset(&a, 0, sizeof(a));
+   a.size = sizeof(a);
+   a.sched_flags = SF_KEEP_POLICY | SF_KEEP_PARAMS | SF_UCLAMP_MIN;
+   a.sched_util_min = min;
+   return syscall(SYS_sched_setattr, tid, &a, 0);
+}
+
+static void *
+spin_thread(void *arg)
+{
+   int cpu = (int)(intptr_t)arg;
+   cpu_set_t one;
+   CPU_ZERO(&one);
+   CPU_SET(cpu, &one);
+   sched_setaffinity(0, sizeof(one), &one);
+   struct sched_param sp = {0};
+   sched_setscheduler(0, 5 /* SCHED_IDLE */, &sp);
+   char name[16];
+   snprintf(name, sizeof(name), "spin%d", cpu);
+   pthread_setname_np(pthread_self(), name);
+   volatile uint64_t x = 0;
+   for (;;)
+      x++;
+   return NULL;
+}
 
 static int
 wanted(const char *c)
@@ -64,6 +110,7 @@ pin_thread(void *arg)
       if (pin_mask & (1ul << c))
          CPU_SET(c, &set);
    int logged = 0;
+   (void)logged;
    for (;;) {
       DIR *d = opendir("/proc/self/task");
       unsigned pinned = 0;
@@ -79,8 +126,19 @@ pin_thread(void *arg)
                continue;
             if (fgets(comm, sizeof(comm), f)) {
                comm[strcspn(comm, "\n")] = 0;
-               if (wanted(comm) && sched_setaffinity(atoi(e->d_name), sizeof(set), &set) == 0)
-                  pinned++;
+               if (wanted(comm)) {
+                  int tid = atoi(e->d_name);
+                  if (pin_mask && sched_setaffinity(tid, sizeof(set), &set) == 0)
+                     pinned++;
+                  if (uclamp_min > 0) {
+                     int r = set_uclamp(tid, uclamp_min);
+                     static int uc_logged;
+                     if (!uc_logged) {
+                        uc_logged = 1;
+                        LOG("uclamp_min %d on tid %d: %s", uclamp_min, tid, r == 0 ? "ok" : strerror(errno));
+                     }
+                  }
+               }
             }
             fclose(f);
          }
@@ -126,12 +184,20 @@ shim_open(const hw_module_t *module, const char *id, struct hw_device_t **device
    char v[PROP_VALUE_MAX] = {0};
    if (__system_property_get("debug.stockpin.mask", v) > 0)
       pin_mask = strtoul(v, NULL, 16);
+   if (__system_property_get("debug.stockpin.uclamp", v) > 0)
+      uclamp_min = atoi(v);
+   if (__system_property_get("debug.stockpin.spin", v) > 0)
+      spin_mask = strtoul(v, NULL, 16);
    static int started;
-   if (!started && pin_mask) {
+   if (!started) {
       started = 1;
       pthread_t t;
-      if (pthread_create(&t, NULL, pin_thread, NULL) == 0)
+      if ((pin_mask || uclamp_min) && pthread_create(&t, NULL, pin_thread, NULL) == 0)
          pthread_detach(t);
+      for (int c = 0; c < 64; c++)
+         if ((spin_mask & (1ul << c)) && pthread_create(&t, NULL, spin_thread, (void *)(intptr_t)c) == 0)
+            pthread_detach(t);
+      LOG("mask 0x%lx uclamp_min %d spin 0x%lx", pin_mask, uclamp_min, spin_mask);
    }
    hw_module_t *r = real_module();
    if (!r)

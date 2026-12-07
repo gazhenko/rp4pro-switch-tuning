@@ -531,6 +531,28 @@ faults (DATA_INVALID_FAULT in a fragment job) seconds after the device TLS grows
 cost likely outweighs the occupancy gain. Next ideas: per-pass breakdown of the frame, and a game patch for the
 tilt-shift depth-of-field blur.
 
+## Stock driver + big-core pinning (`tools/stockpin`, 2026-12-07)
+Eden pins `CPUCore_0..3` to CPU cores 0–3 (`src/core/cpu_manager.cpp`, "aimed specifically for Snapdragon 8
+Elite"). On the Dimensity 1100 those are the Cortex-A55 little cores. Thread sampling in Link's Awakening on
+the stock driver showed `CPUCore_0`, `VulkanWorker` and Arm's `mali-cmar-backend` thread on cpu1–3. The tuned
+PanVK driver already re-pins Eden's threads to the A78s; `stockpin` does the same for the stock driver: a 10 KB
+pass-through Vulkan HAL module that adrenotools loads as a "custom driver", which starts the pinning thread and
+returns the vendor driver's device unchanged. Eden's per-game configs (`config/custom/<title id>.ini`,
+`[GpuDriver] driver_path`) select it for the games where stock wins.
+
+| Title / scene | PanVK `4t` | stock | stock + `stockpin` |
+|---|---|---|---|
+| Untitled Goose Game, garden | 55.1 / 55.6 / 56.1 | 58.75 / 58.81 | **59.83 / 59.96** (p99 16.71 ms) |
+| Link's Awakening, Mabe Village (update 1.0.1) | 37.2 | 46.2 | **47.3** |
+| SMB Wonder, Flower Kingdom opening | 34–36 | 37.5 / 43.7 | **40.7 / 42.2** |
+
+CPU clocks: during SMB Wonder the A78 cluster (cpu4–6) drops to 700–900 MHz between bursts; cpu7 is a separate
+domain. Tried from the shim (`debug.stockpin.*`): `uclamp_min` 512 (accepted by the kernel, clocks unchanged:
+MediaTek's governor ignores it, 41.2 fps); SCHED_IDLE spinners on cpu4–7 (clocks pinned at 2.6 GHz but 30.9 fps,
+GPU load drops to 42 %: the power budget takes it from the GPU); one spinner on cpu7 or cpu6 (42.3 / 42.1). The
+SMB Wonder and LA frame pattern (16.7 ms frames with a 33 ms frame every 4–5 frames, and runs of 33 ms) is not
+set by CPU clock or by shader compilation (async shaders: 41.6).
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 

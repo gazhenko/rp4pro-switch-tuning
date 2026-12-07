@@ -4,15 +4,16 @@ Goal (owner, 2026-12-06): every Switch game on the RP4 Pro (Eden v0.2.1, handhel
 average. Updated and pushed after each title or driver milestone. Details and raw data are in `RESULTS.md` and
 `results/`.
 
-Driver: tuned PanVK. Each row names the build its numbers came from; the current build is `rp4-g77-4t`
+Driver: tuned PanVK by default; games where the stock Arm driver is faster use it through `tools/stockpin` via per-game configs (`configs/per-game/`). Each row names the driver its numbers came from; the current build is `rp4-g77-4t`
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-07): survey complete; now hill-climbing.** All 15 titles have been run. Not yet at ~60:
-Link's Awakening (37 outdoors), Bowser's Fury (57), Goose (55 on PanVK, 59 on stock), SMB Wonder (CPU-bound
-34–44), and three 30-capped games (Little Kitty, Pokémon BD, Tinykin). Next: per-game driver choice (stock where it
-wins), then PanVK fragment efficiency, which is behind stock in LA and Goose. Mario Kart 8 Deluxe still needs a
-prod.keys dump with `master_key_11`.
+**Right now (2026-12-07): hill-climbing.** New tool `tools/stockpin`: the stock Arm driver loaded through a tiny
+shim that pins Eden's threads to the big cores (Eden pins its emulated CPUs to the A55 little cores). Per-game
+driver configs pick the faster driver for each game. Goose now passes (59.9). Still short: Link's Awakening (47),
+SMB Wonder (42), Bowser's Fury (57), and the 30-capped Little Kitty, Pokémon BD and Tinykin. Next: Bowser's
+Fury and the frame-pacing pattern shared by LA and SMB Wonder. Mario Kart 8 Deluxe still needs a prod.keys dump
+with `master_key_11`.
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
@@ -27,11 +28,11 @@ prod.keys dump with `master_key_11`.
 | Pokémon Brilliant Diamond | 0100000011D90000 | ok | ⚠️ 30 cap | intro **30.0** (GPU 39 %) | The game is capped at 30 on Switch. With 39 % GPU at 30 there's headroom, so it's a candidate for a 60 fps exefs patch (to do after the survey). |
 | Sea of Stars | 01008C0016544000 | ok | ✅ | first area **59.8** (p99 16.71 ms, GPU 59 %); `4t`: 6-min opening run, no crash | Crashed in the driver ~4 min into the opening until `4r` (push-descriptor overflow, see below). |
 | Stardew Valley | 0100E65002BB8000 | ok | ✅ | farm **59.99** (p99 16.68 ms, GPU 25 %), farmhouse 60.02 | New save, walking on the farm with the D-pad. In character creation, two single frames had missing text labels (not yet checked against the stock driver). |
-| Super Mario Bros. Wonder | 010015100B514000 | ok (`_10` with update) | ⚠️ CPU-bound | opening **34–40** on PanVK (`4r` 35.8 / 39.4, `4t` 35.8 / 34.4), stock driver 37.5 / 43.7 | Frames land on a 33 ms cadence on both drivers, so the limit is Eden's CPU side, not the GPU driver. PanVK used ~2.5 GB of GPU memory against stock's ~1 GB; `4t` cuts that to ~0.9 GB (see below), but fps didn't change. |
+| Super Mario Bros. Wonder | 010015100B514000 | ok (`_10` with update) | ⚠️ 42 | Flower Kingdom opening: stock + `stockpin` **40.7 / 42.2**; PanVK `4t` 34–36; plain stock 37.5 / 43.7 | Frames alternate 16.7/33.3 ms; no thread saturated, GPU ~60 %. CPU clock floors (uclamp, spinners) don't change it. Per-game driver: stock + `stockpin`. |
 | The Alto Collection | 01006B100E44C000 | ok | ✅ | Alto's Adventure **59.96** (p99 16.7 ms, GPU 18 %), Alto's Odyssey **59.89** (p99 16.7 ms, GPU 19 %) on `4t` | First run of each game, jumping every 1.5 s. |
-| The Legend of Zelda: Link's Awakening | 01006BB00C6F0000 | ok | ⚠️ GPU-bound | Mabe Village **37.2** (p50 33.4 ms, GPU 67 %), Marin's house 58.6, intro 56.7 on `4t`; stock driver village **43.7** | Fragment-bound on both drivers (~19 ms GPU per frame on PanVK, ~16 ms on stock). PanVK's big shaders run at half occupancy (40–56 registers). Details: RESULTS.md. |
+| The Legend of Zelda: Link's Awakening | 01006BB00C6F0000 | ok | ⚠️ 47 | Mabe Village: stock + `stockpin` **47.3**, plain stock 46.2 (with update 1.0.1), PanVK `4t` 37.2 | Interiors ~59. Outdoors: no single thread or the GPU is saturated on stock (GPU 58–70 %); frames alternate 16.7/33.3 ms. Per-game driver: stock + `stockpin`. |
 | Tinykin | 0100A73016576000 | ok (`_0d`) | ⚠️ 30 cap | gameplay **29.99** (p50 33.4 ms, GPU 47 %) on `4t`, update v0.4.0 | Capped at 30 by the game (steady 33.3 ms frames at 47 % GPU). Needed its update: the base NSP has no ExeFS (see below). 60 would need a cap patch and ~95 % GPU. |
-| Untitled Goose Game | 010082400BCC6000 | ok | ⚠️ 55–59 | garden start, walking: PanVK `4t` **55.1 / 55.6 / 56.1** (GPU 82–86 %); stock driver **58.75** (GPU 69 %) | GPU-bound on PanVK. The stock driver is faster here, as in Link's Awakening. |
+| Untitled Goose Game | 010082400BCC6000 | ok | ✅ | garden, walking: **59.83 / 59.96** (p99 16.71 ms, GPU 74 %) on stock driver + `stockpin`; plain stock 58.75, PanVK `4t` 55.1 | Per-game driver: `configs/per-game/010082400BCC6000.ini`. |
 
 Keys column: `harness/nsp_keygen.py` reads the NCA headers of each NSP (and its update) over adb and checks the highest
 `master_key_XX` they need against prod.keys. It prints no key material. Every title's own content decrypts with the
@@ -72,6 +73,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-07: `stockpin` shim (stock driver + big-core pinning) and per-game driver configs. Goose 59.96 ✅, LA 47.3, SMB Wonder 42.2.
 - 2026-12-07: Survey done. Tinykin is 30-capped by the game (needed its update; Eden now applies `updates/`). Goose: PanVK 55, stock 58.75.
 - 2026-12-07: Link's Awakening: stock driver does 43.7 in the village vs PanVK 37.2; both fragment-bound. Occupancy-spill experiment (`4u`/`4v`) faults; parked.
 - 2026-12-07: Link's Awakening: Mabe Village 37.2 fps (GPU-bound, ~18 ms GPU per frame); interiors ~59. Working on it next.

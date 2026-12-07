@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "name": "Stock-Mali-bigcore-pin-1",
+  "name": "Stock-Mali-bigcore-pin-2",
   "description": "Arm Mali stock driver (vendor vulkan.mali.so) loaded through a pass-through shim that pins Eden's hot threads to the big cores (rp4pro-switch-tuning tools/stockpin)",
   "author": "rp4pro-switch-tuning",
   "packageVersion": "1",
