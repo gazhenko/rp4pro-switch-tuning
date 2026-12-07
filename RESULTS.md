@@ -410,6 +410,36 @@ New knobs (Android properties `debug.mesa.<name>`, `1`/`0`):
 on). Diagnostics, default off: `panvk.batch.stats` (batch kinds, barrier histogram, scheduling reasons to
 logcat), `panvk.image.log` (render-target formats), `panvk.vtc.nodep` (unsafe, measurement only).
 
+#### GPU hang investigation (2026-12-06/07, builds `g77-3r` … `g77-4d`)
+The library survey found a hang in FINAL FANTASY IV: during the opening (airship to Baron transition) the GPU
+stops for ~4 s, then kbase reports `JS: Job Hard-Stopped (took more than 50 ticks at 100 ms/tick)` on slot 1,
+every queued atom fails with event 0x4 (TERMINATED), and Eden aborts with `VK_ERROR_DEVICE_LOST`. Repro:
+New Game, then press A every 1.5 s (≈4 min per run). Hang screenshots: `shots/ff4r-*-hang.png`.
+
+A job-chain dump added to the driver (`kbase: rp4 chain …`, on the first failed atoms; GPU addresses are
+translated through a registry of live BOs) showed the stuck job: a single MALLOC_VERTEX (IDVS) job with no
+scoreboard dependencies, still running when it was killed. A vertex job that runs for seconds suggests a
+shader loop driven by bad input data.
+
+| Experiment | FF IV runs that hung | BF | Conclusion |
+|---|---|---|---|
+| `3q` defaults | 2 of 2 (+3 of 3 on 3s/3u) | 0/3 earlier | reproduces |
+| tiler jobs chained again (`pan.no.tiler.chain=0`) | 0/1 | 1 of 3 hung, 57.1 fps | not the cause |
+| every rp4 knob off | 0/1 | | one of the changes |
+| 2 tiler heaps instead of 4 | 2 of 2 | | not the heap count |
+| **UBO push off** (`ubo.push=0`) | **0 of 11** | 0/4, **56.1 fps** | push involved |
+| push words copied on the GPU at execution time (`3v`) | 0/2 | 0/2, 52.9 fps | correct values, too slow |
+| GPU copy only for pages with pending transfer writes (`3w`) | 1/2 | 1/2 | no page ever pending |
+| words re-read at `vkQueueSubmit()` (`3x`) | 0/3 | 0/3, 42.5 fps | no word changed between record and submit |
+| + pages bound as storage buffers (`3y`) | 0/3 | 0/3, 59.6 | no overlap found |
+| + writes by earlier command buffers in the same submit (`3z`) | 0/3 | 2/3 | none found |
+| + CPU cache invalidate before reading (`4a`/`4b`) | 1/8 | 0/5, 59.8 | sources are not CPU-cached |
+| push for fragment shaders only (`4d`) | being measured | 0/3, **59.8** | |
+
+So far the pushed values were never found to differ from memory, yet with UBO push on the hang rate is far higher.
+The cause is still open. Note: the harness counted `didn't signal` (a fence wait over 1 s) as a hang; only runs
+with `JM atom … failed` lines are confirmed GPU hangs. The 4d runs are being re-checked with that rule.
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 
