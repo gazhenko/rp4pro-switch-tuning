@@ -4,9 +4,11 @@ Device: RP4 Pro, Android 13, fw V1.0.0.164. Emulator: Eden v0.2.1, stock Arm Mal
 Metric: display-presented frames from SurfaceFlinger (`bench.py`), 35–40 s windows after shaders settle. Panel is 60 Hz.
 Raw data (every frame time) in `results/`, screenshots of each run in `shots/`.
 
-> **Current best (2026-12-06, late): tuned PanVK driver `rp4-g77-3q` (see "Driver-level work on PanVK"), handheld 1.0x (720p).**
-> SM3DW 1-1 gameplay **60.02 fps** (p99 16.68 ms). SM3DW World 1 map **59.93 fps** (p99 16.7 ms).
-> Bowser's Fury **59.86 / 59.76 / 59.70 fps** (30 s windows). Stock Arm driver, same harness: 55.8 / 48.9 / 33.3 fps. MK8D is on hold (needs keys).
+> **Current best (2026-12-07): tuned PanVK driver `rp4-g77-4t` (see "Driver-level work on PanVK"), handheld 1.0x (720p).**
+> SM3DW 1-1 gameplay **59.87–59.96 fps** (p99 16.7 ms). SM3DW World 1 map **59.89–59.92 fps**.
+> Bowser's Fury **57.0–57.5 fps** (30 s windows). Stock Arm driver, same harness: 55.8 / 48.9 / 33.3 fps.
+> (`rp4-g77-3q`'s BF 59.8 relied on a missing GPU wait that could hang; fixed in `4o`, see "GPU hang investigation".)
+> MK8D is on hold (needs a prod.keys dump with `master_key_11`).
 > Status of every title on the device: `STATUS.md`.
 
 ## Device settings
