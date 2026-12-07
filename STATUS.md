@@ -8,10 +8,10 @@ Driver: tuned PanVK. Each row names the build its numbers came from; the current
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-07): paused.** The Retroid has been disconnected from USB since the last FF IV runs, so no
-device work is possible. Waiting on: (1) the device reconnected; (2) a prod.keys dump with `master_key_11` for
-Mario Kart 8 Deluxe. Next when it's back: re-check FF IV and Sea of Stars on `4t`, then push Bowser's Fury
-(~57) and SM3DW (~59.9) to a solid 60, then the four untested titles.
+**Right now (2026-12-07): running again.** The Retroid is reconnected. In progress: third FF IV hang run and the
+Sea of Stars check on `4t`. Then the four untested titles (Alto, Link's Awakening, Tinykin, Goose), then
+Bowser's Fury (~57) → 60 and 60 fps patches for the 30-capped games. Mario Kart 8 Deluxe still needs a
+prod.keys dump with `master_key_11`.
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
@@ -70,6 +70,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-07: Resumed: device reconnected; running the `4t` re-checks.
 - 2026-12-07: Paused: the Retroid disconnected from USB, so the `4t` re-checks of FF IV (third run) and Sea of Stars are still pending. Added the `4t` Bowser's Fury screenshots (57.5 / 57.0 / 57.5).
 - 2026-12-07: SMB Wonder is CPU-bound at ~34–44 fps on both drivers. `rp4-g77-4t` cuts PanVK's GPU memory from ~2.5 GB to ~0.9 GB with a device-wide TLS buffer, with no fps change elsewhere.
 - 2026-12-07: Sea of Stars passes (59.8) after a driver crash fix (`rp4-g77-4r`). Little Kitty, Big City and Pokémon BD are 30 fps by design (60 needs a game patch; BD has the GPU headroom).
