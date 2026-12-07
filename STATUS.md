@@ -4,7 +4,7 @@ Goal (owner, 2026-12-06): every Switch game on the RP4 Pro (Eden v0.2.1, handhel
 average. Updated and pushed after each title or driver milestone. Details and raw data are in `RESULTS.md` and
 `results/`.
 
-Driver: tuned PanVK by default; games where the stock Arm driver is faster use it through `tools/stockpin` via per-game configs (`configs/per-game/`). Each row names the driver its numbers came from; the current build is `rp4-g77-4t`
+Driver: tuned PanVK by default; games where the stock Arm driver is faster use it through `tools/stockpin` via per-game configs (`configs/per-game/`). Each row names the driver its numbers came from; the current build is `rp4-g77-4x`
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
@@ -73,6 +73,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-07: PanVK `rp4-g77-4x`: constant texture handles read from FAU (fewer moves per texture fetch). Goose on PanVK 55 → 57.6, BF ~57.5, no regressions.
 - 2026-12-07: `stockpin` shim (stock driver + big-core pinning) and per-game driver configs. Goose 59.96 ✅, LA 47.3, SMB Wonder 42.2.
 - 2026-12-07: Survey done. Tinykin is 30-capped by the game (needed its update; Eden now applies `updates/`). Goose: PanVK 55, stock 58.75.
 - 2026-12-07: Link's Awakening: stock driver does 43.7 in the village vs PanVK 37.2; both fragment-bound. Occupancy-spill experiment (`4u`/`4v`) faults; parked.

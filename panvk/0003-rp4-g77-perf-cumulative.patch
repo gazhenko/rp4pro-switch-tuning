@@ -47,6 +47,42 @@ index 35d15f2..513eb55 100644
        bi_pick_blend_constants(ctx, &analysis);
  
     ctx->ubo_reloc.start = fau->count;
+diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifrost/bi_ra.c
+index 9987f20..de88dd5 100644
+--- a/src/panfrost/compiler/bifrost/bi_ra.c
++++ b/src/panfrost/compiler/bifrost/bi_ra.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include "util/u_memory.h"
++#include "util/os_misc.h"
+ #include "bi_debug.h"
+ #include "bi_builder.h"
+ #include "compiler.h"
+@@ -1910,6 +1911,23 @@ bi_register_allocate(bi_context *ctx)
+          bi_print_shader(ctx, stderr);
+       }
+       unsigned register_demand = bi_calc_register_demand(ctx);
++
++      /* rp4pro: on Valhall a shader using more than 32 work registers runs at
++       * half occupancy. PAN_OCC_SPILL=N (Android: debug.mesa.pan.occ.spill)
++       * spills shaders whose demand is at most 32+N down to 32 registers to
++       * keep full occupancy, trading some TLS traffic for latency hiding.
++       */
++      static int occ_spill = -1;
++      if (occ_spill < 0) {
++         const char *v = os_get_option("PAN_OCC_SPILL");
++         occ_spill = v ? atoi(v) : 0;
++      }
++      if (ctx->arch >= 9 && occ_spill > 0 && !ctx->inputs->is_blend &&
++          ctx->stage == MESA_SHADER_FRAGMENT &&
++          regs_to_use == BI_MAX_REGS && register_demand > 32 &&
++          register_demand <= 32 + (unsigned)occ_spill)
++         regs_to_use = 32;
++
+       if (register_demand > regs_to_use) {
+          /* spill registers if we can */
+          if (ctx->inputs->is_blend)
 diff --git a/src/panfrost/compiler/bifrost/bifrost_compile.c b/src/panfrost/compiler/bifrost/bifrost_compile.c
 index 4c61608..cddb994 100644
 --- a/src/panfrost/compiler/bifrost/bifrost_compile.c
@@ -61,6 +97,94 @@ index 4c61608..cddb994 100644
            "can't mix push constant forms");
  
     nir_src *offset = &instr->src[0];
+diff --git a/src/panfrost/compiler/bifrost/valhall/va_lower_constants.c b/src/panfrost/compiler/bifrost/valhall/va_lower_constants.c
+index 086ba04..f3a928d 100644
+--- a/src/panfrost/compiler/bifrost/valhall/va_lower_constants.c
++++ b/src/panfrost/compiler/bifrost/valhall/va_lower_constants.c
+@@ -250,11 +250,83 @@ va_resolve_swizzles(bi_context *ctx, bi_instr *I, unsigned s)
+    return value;
+ }
+ 
++/* rp4pro: a 64-bit source given as two constant halves (e.g. a constant
++ * texture handle) is otherwise lowered to two 32-bit constants and then
++ * copied into an aligned register pair before every use (va_lower_split_64bit).
++ * Put the pair in one aligned 64-bit FAU slot instead, which the instruction
++ * reads directly. PAN_CONST64_FAU=0 (debug.mesa.pan.const64.fau) disables. */
++#include "util/os_misc.h"
++static bool
++va_const64_fau_enabled(void)
++{
++   static int on = -1;
++   if (on < 0) {
++      const char *v = os_get_option("PAN_CONST64_FAU");
++      on = !(v && v[0] == '0');
++   }
++   return on;
++}
++
++static void
++va_lower_const64_pairs(bi_context *ctx, bi_instr *I)
++{
++   struct pan_fau_layout *fau = ctx->info.fau;
++   if (!fau || !ctx->inputs->fau.promote_immediates || !va_const64_fau_enabled())
++      return;
++   /* Only texture instructions: their 64-bit handle source is known to read a
++    * 64-bit FAU slot. Other split-64 users (memory ops) broke Link's Awakening. */
++   switch (I->op) {
++   case BI_OPCODE_TEX_SINGLE:
++   case BI_OPCODE_TEX_FETCH:
++   case BI_OPCODE_TEX_GATHER:
++   case BI_OPCODE_TEX_GRADIENT:
++      break;
++   default:
++      return;
++   }
++
++   bi_foreach_src(I, s) {
++      if (s >= 3 || bi_is_null(I->src[s]))
++         continue;
++      struct va_src_info info = va_src_info(I->op, s);
++      if (info.size != VA_SIZE_64 || bi_count_read_registers(I, s) != 1)
++         continue;
++      bi_index lo = I->src[s], hi = I->src[s + 1];
++      if (lo.type != BI_INDEX_CONSTANT || hi.type != BI_INDEX_CONSTANT ||
++          lo.neg || hi.neg || lo.abs || hi.abs ||
++          lo.swizzle != BI_SWIZZLE_H01 || hi.swizzle != BI_SWIZZLE_H01)
++         continue;
++
++      int idx = -1;
++      for (unsigned i = ALIGN_POT(fau->reserved, 2); i + 1 < fau->count; i += 2) {
++         if (BITSET_TEST(fau->is_const, i) && BITSET_TEST(fau->is_const, i + 1) &&
++             fau->words[i].constant == lo.value &&
++             fau->words[i + 1].constant == hi.value) {
++            idx = i;
++            break;
++         }
++      }
++      if (idx < 0) {
++         unsigned pad = fau->count & 1;
++         if (pan_fau_available(fau) < 2 + pad)
++            continue;
++         if (pad)
++            pan_fau_emit_const(fau, 0);
++         idx = pan_fau_emit_const(fau, lo.value);
++         pan_fau_emit_const(fau, hi.value);
++      }
++      I->src[s] = bi_fau((enum bir_fau)(BIR_FAU_UNIFORM | (idx >> 1)), false);
++      I->src[s + 1] = bi_fau((enum bir_fau)(BIR_FAU_UNIFORM | (idx >> 1)), true);
++   }
++}
++
+ void
+ va_lower_constants(bi_context *ctx, bi_instr *I, struct hash_table_u64 *counts, uint32_t min_fau_count)
+ {
+    bi_builder b = bi_init_builder(ctx, bi_before_instr(I));
+ 
++   va_lower_const64_pairs(ctx, I);
++
+    bi_foreach_src(I, s) {
+       if (I->src[s].type == BI_INDEX_CONSTANT) {
+          /* abs(#c) is pointless, but -#c occurs in transcendental sequences */
 diff --git a/src/panfrost/compiler/pan_compiler.h b/src/panfrost/compiler/pan_compiler.h
 index b71fac1..a611d4b 100644
 --- a/src/panfrost/compiler/pan_compiler.h

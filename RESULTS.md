@@ -553,6 +553,27 @@ GPU load drops to 42 %: the power budget takes it from the GPU); one spinner on 
 SMB Wonder and LA frame pattern (16.7 ms frames with a 33 ms frame every 4–5 frames, and runs of 33 ms) is not
 set by CPU clock or by shader compilation (async shaders: 41.6).
 
+## Driver `rp4-g77-4x`: constant texture handles from FAU (2026-12-07)
+Goose was slower on PanVK than on stock even though its fragment shaders run at full occupancy (45 of 46 use
+≤ 32 registers, `results/counters/goose-shaderdb-4t.txt`), so occupancy isn't the general gap. Its heaviest
+shaders were CVT-bound: 155 of 704 and 159 of 544 instructions were `MOV.i32`. Most of them set up texture
+instructions: Valhall's `TEX_*` take a 64-bit descriptor handle as one aligned register pair or 64-bit FAU
+slot. Eden's handles are constants (e.g. `0x08020803, 0`), but constant lowering put the two halves in separate
+places (one FAU word, one immediate), so every texture instruction got `MOV r14, u5.w1; MOV r15, #imm`.
+`4x` places constant handle pairs into one aligned FAU slot that the instruction reads directly.
+
+| | `4t` | `4x` |
+|---|---|---|
+| Goose shader A / B (instructions, est. cycles) | 704 / 13.2, 544 / 10.8 | 637 / 11.1, 457 / 8.8 |
+| Goose, PanVK | 54.6 / 55.1 / 55.6 / 56.1 | **57.0 / 57.6 / 57.8** |
+| Bowser's Fury | 57.0–57.5 | 57.2 / 57.6 / 57.7 / 57.8 |
+| Link's Awakening, village (update 1.0.1) | 39.2 | 39.5 |
+| SM3DW map / 1-1 | 59.89 / 59.87 | 59.77 / 59.96 |
+
+The first version (`4w`) applied this to every instruction with a split 64-bit source; Link's Awakening then
+crashed in-game ~26 s after boot (bad data from a memory instruction). `4x` restricts it to texture
+instructions; no GPU faults in any run. Goose still prefers the stock driver + `stockpin` (59.9).
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 

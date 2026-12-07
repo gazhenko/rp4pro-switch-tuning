@@ -41,7 +41,7 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 `debug.mesa.panvk.kbase.import.sync 0` disables the per-submit dma-buf clean (no measurable effect in BF).
 
 ## Performance patch for the Mali-G77: `0003-rp4-g77-perf-cumulative.patch`
-`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-3q` (re-exported 2026-12-06; the `rp4-g77-1` numbers below are for the earlier build). Results are in
+`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-4x` (re-exported 2026-12-07; the `rp4-g77-1` numbers below are for the earlier build). Results are in
 `../RESULTS.md` ("Driver-level work on PanVK"): SM3DW 1-1 60.0 fps and Bowser's Fury 47.4 fps at 720p, vs
 55.8 / 33.3 on the stock Arm driver.
 
@@ -57,6 +57,8 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 | Early-ZS mode from the fragment shader's `earlyzs_lut` (v9 draw descriptor) | `jm/panvk_vX_cmd_draw.c` | `debug.mesa.panvk.earlyzs.lut` (default on) |
 | Submit path: semaphore waits joined on the GPU instead of waited on the CPU in `vkQueueSubmit()`; single-pass kbase atom allocation; fewer dependency-only atoms | `jm/panvk_vX_gpu_queue.c`, `lib/kmod/kbase_kmod.c` | part of `panvk.rp4.sched` |
 | CPU profile of driver entry points and submit internals | `jm/panvk_cmd_buffer.h`, `jm/panvk_vX_gpu_queue.c`, `panvk_image.c`, `lib/kmod/kbase_kmod.c` | `debug.mesa.panvk.rp4.prof` (default off) |
+| Constant 64-bit texture handles read straight from one aligned FAU slot instead of being copied into a register pair before every texture instruction (`va_lower_const64_pairs`, texture ops only) | compiler `valhall/va_lower_constants.c` | `debug.mesa.pan.const64.fau` (default on) |
+| Occupancy experiment: spill fragment shaders with register demand ≤ 32+N down to 32 registers (faults; see RESULTS.md) | compiler `bi_ra.c` | `debug.mesa.pan.occ.spill` (default 0 = off) |
 | Diagnostics: batch/barrier/scheduling stats, render-target log | `jm/panvk_vX_gpu_queue.c`, `jm/panvk_vX_cmd_buffer.c`, `jm/panvk_vX_cmd_query.c`, `panvk_image.c` | `panvk.batch.stats`, `panvk.image.log` (default off) |
 | Compiler stderr to a file | `panvk_vX_device.c` | `debug.mesa.panvk.stderr` path |
 | ADPF hint session, SCHED_IDLE spinners, no frag→frag dependency (experiments, no gain) | `panvk_vX_device.c`, `vk_android.[ch]`, `jm/panvk_vX_gpu_queue.c` | `panvk.adpf`, `panvk.cpu.spin`, `panvk.frag.nodep` (default off) |
