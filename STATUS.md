@@ -10,7 +10,7 @@ of gameplay after loading.
 
 **Right now (2026-12-07): survey complete; now hill-climbing.** All 15 titles have been run. Not yet at ~60:
 Link's Awakening (37 outdoors), Bowser's Fury (57), Goose (55 on PanVK, 59 on stock), SMB Wonder (CPU-bound
-34–44), and four 30-capped games (Little Kitty, Pokémon BD, Tinykin). Next: per-game driver choice (stock where it
+34–44), and three 30-capped games (Little Kitty, Pokémon BD, Tinykin). Next: per-game driver choice (stock where it
 wins), then PanVK fragment efficiency, which is behind stock in LA and Goose. Mario Kart 8 Deluxe still needs a
 prod.keys dump with `master_key_11`.
 
