@@ -1026,8 +1026,26 @@ Counters over the run: 0 untracked submits, 0 storage-buffer bindings of that me
 | `pin-4` (cached + invalidate) | **30.0** | 33.36 / **50.05** | 65 % | 6.6 % | **0** |
 
 Screenshots (`shots/pm-cachedl1.png` vs `pm-sp3-prof.png`) render identically. After the opening dialogue (12 held A
-presses) the screen goes black at 0 fps for 2+ minutes with `CPUCore_0` busy. This happens on `pin-4` with the fix
-off as well (`shots/pm-nocdl-play*.png`), so the fix doesn't cause it. Still open.
+presses) the screen goes black at 0 fps for 5+ minutes with `CPUCore_0` busy. This happens on `pin-4` with the fix
+off as well (`shots/pm-nocdl-play*.png`), so the fix doesn't cause it.
+
+**The black screen is an NCE fault loop.** The shim sampler on the hung game (`CPUCore_0`, 4,998 samples) shows
+61 % self time at the entry of `ArmNce::GuestAccessFaultSignalHandler` (kernel signal-delivery cost lands on the
+handler's first instruction), 34 % in guest code, and ~5 % in `Memory::InvalidateNCE` →
+`HeapTracker::DeferredMapSeparateHeap`. `munmap`/rebuild time is negligible, so it isn't heap-map thrashing. The
+guest re-faults on an access that `InvalidateNCE` reports as handled. Dynarmic doesn't use host page faults for
+guest memory:
+
+| PM, stock `pin-4` | NCE | Dynarmic (per-game `cpu_backend=0`) |
+|---|---|---|
+| Opening cutscene | 30.0 / 29.84 | 28.45, 29.95 |
+| After the opening dialogue | black, 0 fps (5+ min) | festival town (`shots/pm-final-play3.png`) |
+| Town, standing / walking | — | 27.58 / 29.08 |
+| Castle cutscene (camera on Peach's Castle) | — | 23.95 (GPU 77 %, 50 ms frames need 52 ms of GPU) |
+
+PM's per-game config is now stock `pin-4` + Dynarmic. One launch crashed with a SIGSEGV in
+`HID::NPad::ControllerUpdate` called from `VirtualGamepad` motion input on the UI thread, before the game
+started: an Eden startup race with the motion sensor. A relaunch was fine.
 
 Other titles: `GPUFencingThread` is 0–3 % in every other capture (`results/gtl`), so PM is the one title with heavy
 downloads. PanVK exposes its own memory types (not checked yet).
