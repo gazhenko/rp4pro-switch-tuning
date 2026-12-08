@@ -8,12 +8,14 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-07, 23:45): ⛔ paused, the RP4 Pro dropped off USB** at 23:39, right after a clean Pokémon BD
-run. adb sees no device, so it may be off, out of battery, or unplugged. Work resumes when it is reconnected.
-Latest driver `rp4-g77-5h3`: Bowser's Fury **59.96 / 59.89** ✅, SMB Wonder on PanVK 43.9 → **48.3**, Pokémon BD
-**51.8**. All three gains come from sending fewer kernel job atoms: dispatches share atoms, and occlusion-query
-begins and resets no longer get their own. Next: the remaining ~75 render passes and ~170 compute atoms per frame in
-SMB Wonder, then LA (47) and BD. Mario Kart 8 Deluxe still needs `master_key_11`.
+**Right now (2026-12-08, ~01:00): LA flashing fixed; adding the laptop's and Nextcloud's Switch games to the device.**
+- The Link's Awakening flashing came from Eden's async GPU emulation, on both drivers. LA's per-game config now
+  turns it off: 0 flashes and 48.75 fps.
+- New titles are being copied to a new folder on the device's internal storage (`/sdcard/Games/switch`):
+  FINAL FANTASY I/II/III/V/VII/VIII, Cat Quest, Octopath Traveler, BLANC, Pokémon Let's Go Pikachu, Hades, Kirby
+  and the Forgotten Land, Paper Mario: TTYD, LEGO Horizon Adventures and Animal Crossing: NH.
+- Next: add that folder in Eden, then survey and tune each new title.
+- The device is shared with a Skyrim benchmarking thread (lock file `/data/local/tmp/bench.lock`).
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
@@ -30,7 +32,7 @@ SMB Wonder, then LA (47) and BD. Mario Kart 8 Deluxe still needs `master_key_11`
 | Stardew Valley | 0100E65002BB8000 | ok | ✅ | farm **59.99** (p99 16.68 ms, GPU 25 %), farmhouse 60.02 | New save, walking on the farm with the D-pad. In character creation, two single frames had missing text labels (not yet checked against the stock driver). |
 | Super Mario Bros. Wonder | 010015100B514000 | ok (`_10` with update) | ⚠️ 48 | Flower Kingdom opening: PanVK `5h` **48.34 / 48.23**, `5g` 46.47 / 46.92, `5d` 43.86 / 43.95 (GPU 75 %), `5a` 43.0–43.2; stock + `stockpin` 40.7 / 42.2; plain stock 37.5 / 43.7 | Frames alternate 16.7/33.3 ms; no stage saturated (GPU 68 %, `VulkanWorker` 35 %); the frame chain is latency-bound. UBO push off: 38.4. Uses the global PanVK driver since `5d` (stockpin override dropped). |
 | The Alto Collection | 01006B100E44C000 | ok | ✅ | Alto's Adventure **59.96** (p99 16.7 ms, GPU 18 %), Alto's Odyssey **59.89** (p99 16.7 ms, GPU 19 %) on `4t` | First run of each game, jumping every 1.5 s. |
-| The Legend of Zelda: Link's Awakening | 01006BB00C6F0000 | ok | ⚠️ 47 | Mabe Village: stock + `stockpin` **47.3**, plain stock 46.2 (with update 1.0.1), PanVK `4t` 37.2 | Interiors ~59. Outdoors: no single thread or the GPU is saturated on stock (GPU 58–70 %); frames alternate 16.7/33.3 ms. Per-game driver: stock + `stockpin`. |
+| The Legend of Zelda: Link's Awakening | 01006BB00C6F0000 | ok | ⚠️ 48 | Mabe Village: stock + `stockpin` + async GPU off **48.75 / 46.3**, 0 flashes; with async GPU on 46–48 but ~3–4 dark frames per 100 | **Flashing fixed (2026-12-08):** the dark frames came from Eden's async GPU emulation (the auto-exposure value was consumed out of step), on both drivers. Per-game config: stock + `stockpin`, async GPU emulation off. Interiors ~59. |
 | Tinykin | 0100A73016576000 | ok (`_0d`) | ✅ | gameplay, walking: **59.80** (p99 16.70 ms, GPU 54 %) on stock + `stockpin` with per-game speed limit 200 %; PanVK `4x` 57.6 at 200 %; 29.99 at the default 100 % | The game caps itself at 30 by waiting for 2 vsyncs. Eden's speed limit scales only the emulated vsync rate, and the game times its logic by the real clock, so at 200 % it renders 60 at normal game speed (checked: dialog text and walk timing match 100 %). Per-game config `configs/per-game/0100A73016576000.ini`. Needed its update v0.4.0 (the base NSP has no ExeFS). |
 | Untitled Goose Game | 010082400BCC6000 | ok | ✅ | garden, walking: **59.83 / 59.96** (p99 16.71 ms, GPU 74 %) on stock driver + `stockpin`; plain stock 58.75, PanVK `4t` 55.1 | Per-game driver: `configs/per-game/010082400BCC6000.ini`. |
 
@@ -73,6 +75,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-08: LA flashing traced to async GPU emulation (both drivers); per-game fix, 0 flashes, 48.75 fps. Started copying 16 new titles from the laptop and Nextcloud.
 - 2026-12-07: `5h`: query resets folded into the render pass (Eden resets inside passes, each one split the pass). SMB Wonder 48.3, BF 59.96, BD 51.8; regression set clean. Device dropped off USB at 23:39.
 - 2026-12-07: `5f` (consecutive dispatches share a kernel atom) and `5g` (occlusion-query begin without its own atom): SMB Wonder 43.9 → 46.9. `5d` regression set: BF 59.77 / 59.76, SM3DW 59.96, BD 49.0, sweep titles 59.2–60 (FF VI's 20 s sweep window catches the same load hitch on every build).
 - 2026-12-07: `5b` batched kbase job submission (ioctls 22 K/s → 1.3 K/s) and `5d` UBO-push copy cache. SMB Wonder on PanVK 43.1 → 43.9, now ahead of stock (42.2); per-game override dropped. Sweep on `5d` running.

@@ -769,6 +769,30 @@ Regression set on `5g` and `5h` (screenshots checked):
 SMB Wonder's per-game config now uses the global PanVK driver (the stockpin override is kept on the device as
 `010015100B514000.ini.stockpin`).
 
+## Link's Awakening: flashing (dark frames) fixed (2026-12-08)
+Reported by the owner: flashing and artifacts in Link's Awakening. Reproduced with screen recordings of the Mabe
+Village walk (`REC=1 harness/run_la_bench.sh`, 25 s) and `tools/flashcount.py`, which counts single-frame
+brightness dips or spikes (> 25 luma against both neighbours). In a dark frame the 3D scene is at ~⅓ brightness
+(mean luma 150 → 48) while the HUD hearts are unchanged (95 → 85). The game's tone-map ran with a wrong
+auto-exposure value; the HUD is drawn after it.
+
+| Config (LA village walk) | fps | flashes per 100 frames |
+|---|---|---|
+| PanVK `5h3`, async GPU on (global default) | 46.9 | 4.5 |
+| PanVK `5a` / `5d` / `5f` | 40.9 / 39.9 / 44.0 | 1.0 / 4.0 / 3.4 |
+| stock + `stockpin` (old per-game choice) | 46.0 | 3.2 |
+| `5h3` + reactive flushing on | 44.7 (stock) | 3.8 |
+| `5h3` + GPU accuracy High | 42.1 | 13.9 (stock + High froze at spawn) |
+| `5h3` + DMA accuracy Safe / buffer history / sync memory ops | 43.0 / 42.9 / 44.0 | 6.1 / 4.5 / 4.3 |
+| `5h3` + async presentation off | 39.9 | **0** |
+| `5h3` + **async GPU emulation off** | 43.0 | **0** |
+| **stock + `stockpin` + async GPU emulation off** | **48.75**, 46.3 | **0** |
+
+The stock driver flashes too, so this isn't a driver bug. It comes from Eden's asynchronous GPU emulation: the
+exposure the game computes on the GPU is occasionally consumed out of step. With synchronous GPU emulation it never
+happens, and fps doesn't drop (stock + `stockpin` 48.75 vs 46–48 with async). LA's per-game config
+(`configs/per-game/01006BB00C6F0000.ini`) is now stock + `stockpin` with async GPU emulation off.
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 
