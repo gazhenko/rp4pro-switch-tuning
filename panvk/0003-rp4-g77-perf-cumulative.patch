@@ -277,7 +277,7 @@ index b71fac1..a611d4b 100644
        bool promote_immediates;
     } fau;
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index aad56a3..fabf101 100644
+index aad56a3..32d85d1 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
 @@ -152,8 +152,101 @@ struct kbase_atom_slot {
@@ -462,7 +462,25 @@ index aad56a3..fabf101 100644
        };
        if (ioctl(kbase_dev->dma_heap_fd, KBASE_ION_IOC_ALLOC, &ia)) {
           mesa_loge("kbase: ION_IOC_ALLOC failed: %s", strerror(errno));
-@@ -3096,6 +3212,8 @@ retry_alloc:;
+@@ -2864,7 +2980,17 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
+    struct kbase_kmod_dev *kbase_dev =
+       container_of(dev, struct kbase_kmod_dev, base);
+ 
++   /* rp4 5n: debug.mesa.panvk.rp4.native.gpuonly=1 gives GPU-only BOs
++    * (NO_MMAP: TLS/WLS, varyings) native kbase memory instead of an
++    * ION/dma-heap import. */
++   static int native_gpuonly = -1;
++   if (native_gpuonly < 0) {
++      const char *e = os_get_option("PANVK_RP4_NATIVE_GPUONLY");
++      native_gpuonly = e && e[0] == 0x31;
++      mesa_logi("rp4 native gpu-only BOs: %d", native_gpuonly);
++   }
+    if (!exclusive_vm &&
++       !(native_gpuonly && (kmod_flags & PAN_KMOD_BO_FLAG_NO_MMAP)) &&
+        !(kmod_flags & (PAN_KMOD_BO_FLAG_EXECUTABLE |
+                        PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT |
+                        PAN_KMOD_BO_FLAG_CSF_EVENT))) {
+@@ -3096,6 +3222,8 @@ retry_alloc:;
     kbase_bo->cpu_ptr = cpu_ptr;
     kbase_bo->gpu_mapping = cpu_ptr;
     kbase_bo->gpu_va = kbase_bo->same_va ? (uintptr_t)cpu_ptr : alloc_gpu_va;
@@ -471,7 +489,7 @@ index aad56a3..fabf101 100644
  
     if (commit_pages && !(kmod_flags & PAN_KMOD_BO_FLAG_NO_ZERO)) {
        memset(cpu_ptr, 0, commit_pages * page_size);
-@@ -3150,6 +3268,7 @@ kbase_kmod_bo_free(struct pan_kmod_bo *bo)
+@@ -3150,6 +3278,7 @@ kbase_kmod_bo_free(struct pan_kmod_bo *bo)
        list_del(&kbase_bo->nc_link);
        simple_mtx_unlock(&kbase_dev->nc_lock);
     }
@@ -479,7 +497,7 @@ index aad56a3..fabf101 100644
  
     pan_kmod_bo_cleanup(bo);
  
-@@ -3311,11 +3430,19 @@ kbase_kmod_cs_event_signal(struct pan_kmod_dev *dev)
+@@ -3311,11 +3440,19 @@ kbase_kmod_cs_event_signal(struct pan_kmod_dev *dev)
     return 0;
  }
  
@@ -499,7 +517,7 @@ index aad56a3..fabf101 100644
        struct kbase_kmod_bo *kbase_bo =
           container_of(sync->bo, struct kbase_kmod_bo, base);
  
-@@ -3476,24 +3603,34 @@ kbase_atom_alloc_try(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
+@@ -3476,24 +3613,34 @@ kbase_atom_alloc_try(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
                        uint32_t nbo, uint32_t core_req, bool no_waiter)
  {
     simple_mtx_lock(&kd->atoms_lock);
@@ -523,14 +541,14 @@ index aad56a3..fabf101 100644
     for (unsigned attempt = 0; attempt < 255; attempt++) {
        uint64_t num = (kd->next_atom_number++ % 255) + 1;
 -      bool used = false;
--
+ 
 -      for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++) {
 -         if (kd->atoms[i].atom_number == num) {
 -            used = true;
 -            break;
 -         }
 -      }
- 
+-
 -      if (used)
 +      if (used_nums[num >> 6] & (1ull << (num & 63)))
           continue;
@@ -546,7 +564,7 @@ index aad56a3..fabf101 100644
              s->completed = s->errored = false;
              s->waiters = no_waiter ? 0 : 1;
              s->core_req = core_req;
-@@ -3511,6 +3648,7 @@ kbase_atom_alloc_try(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
+@@ -3511,6 +3658,7 @@ kbase_atom_alloc_try(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
     }
  
     simple_mtx_unlock(&kd->atoms_lock);
@@ -554,7 +572,7 @@ index aad56a3..fabf101 100644
     return NULL;
  }
  
-@@ -3535,9 +3673,11 @@ kbase_atom_process_event_locked(struct kbase_kmod_dev *kd,
+@@ -3535,9 +3683,11 @@ kbase_atom_process_event_locked(struct kbase_kmod_dev *kd,
              if (!--kd->busy_inflight)
                 kd->busy_ns += os_time_get_nano() - kd->busy_start_ns;
           }
@@ -567,7 +585,7 @@ index aad56a3..fabf101 100644
           if (s->waiters == 0)
              s->atom_number = 0;
           return;
-@@ -3549,9 +3689,56 @@ kbase_atom_process_event_locked(struct kbase_kmod_dev *kd,
+@@ -3549,9 +3699,56 @@ kbase_atom_process_event_locked(struct kbase_kmod_dev *kd,
                  num, ev->event_code);
  }
  
@@ -624,7 +642,7 @@ index aad56a3..fabf101 100644
     struct pollfd pfd = { .fd = kd->base.fd, .events = POLLIN };
     int ret = poll(&pfd, 1, timeout_ms);
     if (ret <= 0)
-@@ -3632,6 +3819,7 @@ kbase_atom_alloc(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
+@@ -3632,6 +3829,7 @@ kbase_atom_alloc(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
           kbase_atom_alloc_try(kd, bos, nbo, core_req, no_waiter);
        if (s)
           return s;
@@ -632,7 +650,7 @@ index aad56a3..fabf101 100644
        if (kbase_drain_events(kd, 0) < 0)
           return NULL;
        if (!kbase_reclaim_completed(kd) && kbase_drain_events(kd, 1) < 0)
-@@ -3655,6 +3843,7 @@ kbase_wait_atom(struct kbase_kmod_dev *kd, uint64_t atom_num,
+@@ -3655,6 +3853,7 @@ kbase_wait_atom(struct kbase_kmod_dev *kd, uint64_t atom_num,
  
     int64_t deadline = timeout_ns < 0 ? -1 :
                        os_time_get_absolute_timeout(timeout_ns);
@@ -640,7 +658,7 @@ index aad56a3..fabf101 100644
     if (kbase_drain_events(kd, 0) < 0)
        return false;
  
-@@ -3780,6 +3969,7 @@ kbase_kmod_job_submit(struct pan_kmod_dev *dev, uint64_t jc,
+@@ -3780,6 +3979,7 @@ kbase_kmod_job_submit(struct pan_kmod_dev *dev, uint64_t jc,
        .core_req = core_req,
        .atom_number = (uint8_t)slot->atom_number,
     };
@@ -648,7 +666,7 @@ index aad56a3..fabf101 100644
     if (ext_res && next_res) {
        atom.extres_list = (uintptr_t)ext_res;
        atom.nr_extres = (uint16_t)next_res;
-@@ -3796,6 +3986,8 @@ kbase_kmod_job_submit(struct pan_kmod_dev *dev, uint64_t jc,
+@@ -3796,6 +3996,8 @@ kbase_kmod_job_submit(struct pan_kmod_dev *dev, uint64_t jc,
        .stride = kd->atom_stride,
     };
     kbase_busy_begin(kd, slot);
@@ -657,7 +675,7 @@ index aad56a3..fabf101 100644
     if (ioctl(dev->fd, KBASE_IOCTL_JOB_SUBMIT, &sub) < 0) {
        mesa_loge("kbase: JOB_SUBMIT failed: %s", strerror(errno));
        simple_mtx_lock(&kd->atoms_lock);
-@@ -3812,6 +4004,18 @@ kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
+@@ -3812,6 +4014,18 @@ kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
                            uint32_t core_req, struct pan_kmod_bo **bos,
                            uint32_t nbo, uint64_t dep0, uint8_t dep0_type,
                            uint64_t dep1, uint8_t dep1_type, bool no_waiter)
@@ -676,7 +694,7 @@ index aad56a3..fabf101 100644
  {
     struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
     if (kd->is_csf) {
-@@ -3829,6 +4033,11 @@ kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
+@@ -3829,6 +4043,11 @@ kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
        .core_req = core_req,
        .atom_number = (uint8_t)slot->atom_number,
     };
@@ -688,7 +706,7 @@ index aad56a3..fabf101 100644
     uint64_t deps[2] = { dep0, dep1 };
     uint8_t types[2] = { dep0_type, dep1_type };
     if (deps[1] == deps[0])
-@@ -3849,6 +4058,9 @@ kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
+@@ -3849,6 +4068,9 @@ kbase_kmod_job_submit_dep(struct pan_kmod_dev *dev, uint64_t jc,
        .stride = kd->atom_stride,
     };
     kbase_busy_begin(kd, slot);
@@ -698,7 +716,7 @@ index aad56a3..fabf101 100644
     if (ioctl(dev->fd, KBASE_IOCTL_JOB_SUBMIT, &sub) < 0) {
        mesa_loge("kbase: JOB_SUBMIT(dep) failed: %s", strerror(errno));
        simple_mtx_lock(&kd->atoms_lock);
-@@ -3956,6 +4168,48 @@ kbase_kmod_wait_atom(struct pan_kmod_dev *dev, uint64_t atom_number,
+@@ -3956,6 +4178,48 @@ kbase_kmod_wait_atom(struct pan_kmod_dev *dev, uint64_t atom_number,
     return kbase_wait_atom(kd, atom_number, timeout_ns);
  }
  
@@ -1669,10 +1687,10 @@ index e5239dc..b2bb1b5 100644
     vk_free(&dev->vk.alloc, cmdbuf);
  }
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
-index d60f4f2..ea7125f 100644
+index d60f4f2..0101040 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
-@@ -52,10 +52,14 @@ panvk_per_arch(cmd_dispatch_prepare_tls)(
+@@ -52,10 +52,28 @@ panvk_per_arch(cmd_dispatch_prepare_tls)(
        unsigned core_id_range =
           pan_query_core_id_range(&phys_dev->kmod.dev->props);
  
@@ -1685,13 +1703,46 @@ index d60f4f2..ea7125f 100644
 +         pan_calc_wls_instances(&cs->cs.local_size,
 +                                &phys_dev->kmod.dev->props,
 +                                indirect ? NULL : dim));
++      {
++         static int logged;
++         const char *e = os_get_option("PANVK_RP4_DISPLOG");
++         if (e && e[0] == 0x31 && logged < 4) {
++            logged++;
++            const struct pan_kmod_dev_props *pp = &phys_dev->kmod.dev->props;
++            mesa_logi("rp4 disp wls: thr/core %u tasks/core %u thr/wg %u regs %u tls_inst %u core_id_range %u; local %ux%ux%u wls %u -> instances %u total %u",
++                      pp->max_threads_per_core, pp->max_tasks_per_core, pp->max_threads_per_wg,
++                      pp->num_registers_per_core, pp->max_tls_instance_per_core, core_id_range,
++                      cs->cs.local_size.x, cs->cs.local_size.y, cs->cs.local_size.z,
++                      batch->tlsinfo.wls.size, batch->tlsinfo.wls.instances,
++                      pan_calc_total_wls_size(batch->tlsinfo.wls.size, batch->tlsinfo.wls.instances, core_id_range));
++         }
++      }
 +      batch->wls_total_size = MAX2(batch->wls_total_size,
 +         pan_calc_total_wls_size(batch->tlsinfo.wls.size,
 +                                 batch->tlsinfo.wls.instances, core_id_range));
     }
  
     return batch->tls.gpu;
-@@ -178,7 +182,81 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+@@ -169,6 +187,18 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+     * nothing still has invocations. */
+    pstats_dispatch(cmdbuf, cs, info);
+ 
++   {
++      /* rp4 5n diagnostic: debug.mesa.panvk.rp4.skip.bin=<binary size>
++       * drops dispatches of that shader (rendering is wrong; timing only). */
++      static int skip_bin = -1;
++      if (skip_bin < 0) {
++         const char *e = os_get_option("PANVK_RP4_SKIP_BIN");
++         skip_bin = e ? atoi(e) : 0;
++      }
++      if (skip_bin && cs->bin_size == (uint32_t)skip_bin)
++         return;
++   }
++
+    /* If there's no compute shader, we can skip the dispatch. */
+ #if PAN_ARCH < 9
+    if (!panvk_priv_mem_check_alloc(cs->rsd))
+@@ -178,7 +208,81 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
        return;
  
     panvk_per_arch(cmd_close_batch)(cmdbuf);
@@ -1774,7 +1825,53 @@ index d60f4f2..ea7125f 100644
  
     const struct panvk_shader_desc_info *cs_desc_info =
        &cmdbuf->state.compute.shader->desc_info;
-@@ -354,14 +432,22 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+@@ -193,6 +297,45 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+       info->direct.wg_count.z,
+    };
+    bool indirect = info->indirect.buffer_dev_addr != 0;
++   {
++      /* rp4 5n: debug.mesa.panvk.rp4.displog=1 aggregates dispatches per
++       * shader (binary size + local size) and logs them every 400. */
++      static int dl = -1;
++      if (dl < 0) {
++         const char *e = os_get_option("PANVK_RP4_DISPLOG");
++         dl = e && e[0] == '1';
++      }
++      if (dl) {
++         struct dle { uint32_t bin, lx, ly, lz, wls, tls, n, ind; uint64_t wgs; };
++         static struct dle t[48];
++         static unsigned nt, total;
++         unsigned i;
++         for (i = 0; i < nt; i++)
++            if (t[i].bin == cs->bin_size && t[i].lx == cs->cs.local_size.x &&
++                t[i].ly == cs->cs.local_size.y && t[i].lz == cs->cs.local_size.z)
++               break;
++         if (i == nt && nt < 48) {
++            t[nt] = (struct dle){cs->bin_size, cs->cs.local_size.x,
++                                 cs->cs.local_size.y, cs->cs.local_size.z,
++                                 cs->info.wls_size, cs->info.tls_size};
++            nt++;
++         }
++         if (i < 48) {
++            t[i].n++;
++            if (indirect) t[i].ind++;
++            else t[i].wgs += (uint64_t)wg_count.x * wg_count.y * wg_count.z;
++         }
++         if (++total == 400) {
++            for (unsigned j = 0; j < nt; j++)
++               if (t[j].n)
++                  mesa_logi("rp4 disp bin %u local %ux%ux%u wls %u tls %u: n %u ind %u wgs/disp %llu",
++                            t[j].bin, t[j].lx, t[j].ly, t[j].lz, t[j].wls, t[j].tls, t[j].n, t[j].ind,
++                            (unsigned long long)(t[j].n > t[j].ind ? t[j].wgs / (t[j].n - t[j].ind) : 0));
++            memset(t, 0, sizeof(t));
++            nt = total = 0;
++         }
++      }
++   }
+    uint64_t tsd = panvk_per_arch(cmd_dispatch_prepare_tls)(cmdbuf, cs,
+                                                            &wg_count, indirect);
+ 
+@@ -354,14 +497,22 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
  
     unsigned copy_desc_dep =
        copy_desc_job.gpu
@@ -1800,7 +1897,7 @@ index d60f4f2..ea7125f 100644
     panvk_per_arch(cmd_close_batch)(cmdbuf);
     clear_dirty_after_dispatch(cmdbuf);
  }
-@@ -373,6 +459,7 @@ panvk_per_arch(CmdDispatchBase)(VkCommandBuffer commandBuffer,
+@@ -373,6 +524,7 @@ panvk_per_arch(CmdDispatchBase)(VkCommandBuffer commandBuffer,
                                  uint32_t groupCountY, uint32_t groupCountZ)
  {
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);

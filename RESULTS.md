@@ -951,3 +951,38 @@ shuffle can be a single instruction. Change: on v9+, `.lower_shuffle = false` (p
 
 Rendering is unchanged (`shots/blanc-5l-ns0.png` / `-ns1.png`: same sketch lines and shading; the native run is
 further into the cutscene because it runs faster). No crashes.
+
+## Paper Mario: The Origami King and Pokémon Let's Go: input, not stalls (2026-12-08)
+Both titles looked stuck in the first survey. The cause was the harness:
+- `adb shell input keyevent` sends key down and up within a few ms. Paper Mario's "Press any button" (13 fps on
+  PanVK, 24 on stock) and Let's Go's controller screen miss such taps. `harness/pad.sh a 0.4` holds the button
+  through evdev and works on the first press. The earlier PM "stall after OpenSaveDataFileSystem" was a long first
+  load. With held presses the game reaches the opening cutscene on both drivers.
+- Let's Go only accepts single Joy-Con, Poké Ball Plus or handheld. Eden's Handheld type on player 1 still got no
+  input (the handheld npad is a separate slot). **Player 1 = single right Joy-Con (`player_0_type=3`) works.** Bedroom
+  gameplay on `5m`: **29.98 fps**, p50 33.36 ms, GPU 19 %: the 30 fps cap. Eden's controller type is global, so the
+  setting was restored to Pro Controller.
+
+Paper Mario (opening cutscene, `harness/run_pm_bench.sh`, 15 s):
+
+| Driver / config | fps | p50 / p99 ms | GPU |
+|---|---|---|---|
+| stock, async GPU off | 24.73 | 33.36 / 100.1 | 56 % |
+| stock, async GPU on (kept) | 25.8 / 25.24 / 25.25 | 33.36 / 100.1 | 47–55 % |
+| stock, async on, 200 % speed limit | 26.21 | 33.36 / 100.1 | 62 % |
+| PanVK `5m` | 12.12, mostly black frame | 83.4 / 200.2 | 79 % |
+
+PM is a 30 fps game. On stock the frame times bunch (17/67/83 ms, `results/gtl/pm-stock-open`) with the GPU 60 %
+busy and no CPU thread saturated; `GPUFencingThread` uses 63 % of a core.
+
+PanVK title screen (12–13 fps, stock 26.7) counters per frame vs stock (`results/counters/pm-ab-base.bin`,
+`pm-title-stock.bin`): fragment slot active 5.4x, `JS0_WAIT_FINISH` 108x, attribute-unit instructions 15x, blend
+shader calls 28.7k vs 0. Shader-core fragment and compute activity per frame are close to stock's, so the
+slots are "active" with idle cores. Ruled out, each with no fps change (`5n` diagnostics):
+- Compute: the hottest dispatch (16x16 workgroups, 13.5 KB shared, 2952 groups, twice a frame) and the small
+  64-wide one dropped entirely (`debug.mesa.panvk.rp4.skip.bin`): 13.2 / 13.0.
+- Dispatch merging off (`rp4.cmp.merge=0`) 13.2; compute on JS1 (`rp4.js2=0`) 13.1.
+- WLS sizing: 4 instances per core (1024 threads), as intended.
+- TLS/WLS from native kbase memory instead of ION (`rp4.native.gpuonly=1`): 13.2.
+- No GPU MMU faults (IRQ 395 at 0/s).
+Left open (stock is 2x faster and renders correctly): blend shaders and the fragment-side wait.

@@ -8,15 +8,18 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~06:00): BLANC fixed (27 → 52 in gameplay scenes); next Hades (57) and the 48–54 group.**
-- Driver `5m`: subgroup shuffles compile to one `CLPER` instruction instead of Mesa's lane-by-lane loop. BLANC
-  27.3 → 51.6 (it's a 30 fps game on Switch). Regression set clean: BF 59.7, BD 53.9, Animal Crossing 30.0 (cap),
-  SMB Wonder 48, sweep titles 59.5–60; BLANC's end frame is identical to the old driver's.
-- Driver `5k`: the register spiller keeps 4 registers in reserve instead of 8: Animal Crossing 18.2 → 30.0 (cap).
-- Open: Paper Mario TOK stalls on a loading screen after the intro (both drivers); Pokémon Let's Go doesn't accept
-  input on its controller-select screen (Pro / Handheld / dual Joy-Con tried; setting restored); FF I–III need
-  automated name entry. LEGO Horizon and MK8D need `master_key_11`.
-- The device is shared with a Skyrim benchmarking thread (lock file `/data/local/tmp/bench.lock`).
+**Right now (2026-12-08, ~08:00): Paper Mario TOK and Pokémon Let's Go both play now. Both "blockers" were the
+harness: `input keyevent` taps last a few ms and these games miss them, so presses go through `pad.sh` (held).
+Next: Hades (57) and the 48–54 group.**
+- Paper Mario TOK: not stalled, just a long load; it reaches gameplay on both drivers. Stock driver (async GPU on)
+  **25.3–26.2** in the opening (30 fps game). PanVK renders it mostly black at 12 fps, so it gets a per-game stock
+  config. Diagnostics so far in RESULTS.md.
+- Pokémon Let's Go Pikachu: needs player 1 set to a **single right Joy-Con** (the game rejects the Pro
+  Controller). Bedroom gameplay **29.98** (30 fps game, GPU 19 %) on PanVK `5m`. Eden's controller type is a
+  global setting, so it's back on Pro Controller; switch it in Eden's input settings before playing.
+- FF VIII field 30.8 and Octopath 29.96 even at a 200 % speed limit: both are the games' own 30 fps caps.
+- Driver `5m`: subgroup shuffles compile to one `CLPER`: BLANC 27.3 → 51.6. `5k`: Animal Crossing 18.2 → 30.0.
+- Open: FF I–III need automated name entry. LEGO Horizon and MK8D need `master_key_11`.
 - The device is shared with a Skyrim benchmarking thread (lock file `/data/local/tmp/bench.lock`).
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
@@ -42,14 +45,14 @@ of gameplay after loading.
 | FINAL FANTASY III | 01002E2014158000 | ok | 🔄 | name entry 59.96 | New (laptop). |
 | FINAL FANTASY V | 0100AA201415C000 | ok | ✅ | opening scene **59.96** (p99 16.70 ms, GPU 38 %) | New (laptop). |
 | FINAL FANTASY VII | 0100A5B00BDC6000 | ok | ✅ native rate | Midgar opening: field 30 (median frame 33.4 ms), battle ~15, GPU 20 % | New (laptop). The game's own rates (as on PS1/Switch). |
-| FINAL FANTASY VIII Remastered | 01008B900DC0A000 | ok | 🔄 | load menu 60.0 | New (laptop). |
+| FINAL FANTASY VIII Remastered | 01008B900DC0A000 | ok | ✅ native 30 | field **30.79** (p50 33.36 ms, GPU 14.5 %) | 30 fps game (field). |
 | Cat Quest | 0100A2F006FBE000 | ok | ✅ | opening scene **59.96** (GPU 12 %) | New (laptop). Its update is an `.nsz`. |
 | BLANC | 010039501405E000 | ok | ✅ | opening cutscene **51.6** on `5m` (GPU 77 %), 48.4 with caches off; `5k` 27.3 (GPU 93 %); gameplay (wolf cub in the snow) 26.1 on `5k` | New. 30 fps game on Switch (drops below 30 in handheld per reviews). Fixed by native subgroup shuffle (`5m`). |
 | Hades | 0100535012974000 | ok | ⚠️ 57 (CPU) | first room, running and attacking: 56.3 / 56.8 on `5m`; standing 59.65; stock + `stockpin` 36.0; speed limit 200 %: 51.4 | CPU-bound: the emulated main core thread (`CPUCore_0`) uses 16.1 ms per 16.7 ms frame (31 ms in the dropped ones) on a 2.6 GHz A78; GPU ~12 ms. NCE backend, big cores already. | New. 60 fps game on Switch. |
 | Kirby and the Forgotten Land | 01004D300C5AE000 | ok | ⚠️ 27–29.5 (30 cap) | first island, running: 29.46 / 29.41 (GPU 84–87 %) from the start point; 27.1 / 25.8 further in (median 33.4 ms, p99 67–83 ms) | New. 30 fps game on Switch. GPU-bound on vertex work: ~920 K triangles/frame, vertex shaders spill ~2,900 values (fragment 0). Spill reserve 0 vs 4: no change. |
-| Paper Mario: The Origami King | 0100A3900C3E2000 | ok | ❌ stalls | title 59.9; stalls on a loading screen after the intro (both drivers) | New. Crashed PanVK's compiler until `5i`. |
-| Pokémon: Let's Go, Pikachu! | 010003F003A34000 | ok | ❌ input | controller-select screen 30.0 | New. 30 fps game. Rejects the Pro Controller; with Handheld or dual Joy-Con it still ignores button presses on the controller-select screen. |
-| Octopath Traveler | 010057D006492000 | ok | ⚠️ 30 cap | traveler select 29.98 (GPU 32 %) | New. 30 fps game on Switch (UE4 cap). |
+| Paper Mario: The Origami King | 0100A3900C3E2000 | ok | ⚠️ 26 (30 cap) | opening **25.3–26.2** (p50 33.4 ms, p99 100 ms) on the stock driver; PanVK 12 and mostly black | Per-game stock config. Not a stall: the first load is long and taps were too short. Crashed PanVK's compiler until `5i`. |
+| Pokémon: Let's Go, Pikachu! | 010003F003A34000 | ok | ✅ native 30 | bedroom **29.98** (p50 33.36 ms, GPU 19 %) on `5m` | 30 fps game. Set player 1 to **single right Joy-Con** in Eden (the game rejects the Pro Controller). |
+| Octopath Traveler | 010057D006492000 | ok | ✅ native 30 | traveler select 29.98 (GPU 32 %); 29.96 at a 200 % speed limit | 30 fps game on Switch (UE4 cap, real-time limiter). |
 | Animal Crossing: New Horizons | 01006F8002326000 | ok | ✅ 30 (game cap) | intro (Nook Inc. counter): **29.98** on `5k` (GPU 53 %); 18.2–18.4 on `5i` (GPU 89 %) | New (Nextcloud). 30 fps game on Switch. Crashes on the stock driver. Fixed by the `5k` spill-reserve change (RESULTS.md). Island gameplay not reached yet. |
 | LEGO Horizon Adventures | 010073C01AF34000 | needs `_11` | ⛔ blocked | — | New. Same key problem as MK8D. |
 
@@ -97,6 +100,7 @@ SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang inves
 - 2026-12-08: `5k` (spill reserve 8 → 4): Animal Crossing 18.2 → 30.0 (game cap); regression set clean. FF VII at native rates. Hades: stock 36 vs PanVK 57.
 - 2026-12-08: First survey of 15 new titles (FF I/II/III/V/VII/VIII, Cat Quest, BLANC, Hades, Kirby, Paper Mario TOK, Pokémon Let's Go, Octopath, Animal Crossing, LEGO Horizon). `5i` fixes a PanVK compiler crash in Paper Mario. Found the global speed limit left at 200 %; restored to 100 %, SMB Wonder gets a per-game 200 %.
 - 2026-12-08: LA flashing traced to async GPU emulation (both drivers); per-game fix, 0 flashes, 48.75 fps. Started copying 16 new titles from the laptop and Nextcloud.
+- 2026-12-08: Paper Mario TOK and Pokémon Let's Go unblocked: held presses (`pad.sh`) instead of `input keyevent` taps; Let's Go needs a single right Joy-Con. PM goes to the stock driver (26 vs PanVK 12 + black frames). `5n` = `5m` + three off-by-default PanVK diagnostics (per-shader dispatch log, dispatch skip, native GPU-only BOs).
 - 2026-12-07: `5h`: query resets folded into the render pass (Eden resets inside passes, each one split the pass). SMB Wonder 48.3, BF 59.96, BD 51.8; regression set clean. Device dropped off USB at 23:39.
 - 2026-12-07: `5f` (consecutive dispatches share a kernel atom) and `5g` (occlusion-query begin without its own atom): SMB Wonder 43.9 → 46.9. `5d` regression set: BF 59.77 / 59.76, SM3DW 59.96, BD 49.0, sweep titles 59.2–60 (FF VI's 20 s sweep window catches the same load hitch on every build).
 - 2026-12-07: `5b` batched kbase job submission (ioctls 22 K/s → 1.3 K/s) and `5d` UBO-push copy cache. SMB Wonder on PanVK 43.1 → 43.9, now ahead of stock (42.2); per-game override dropped. Sweep on `5d` running.
