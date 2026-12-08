@@ -84,4 +84,9 @@ edit(u, '''        } else {
             continue;
         } else {
             DecompressBCn(input_offset, output.subspan(output_offset), copy, info.format);''')
+# Device: query the transcode targets' format properties (otherwise IsFormatSupported asserts "Unimplemented format").
+edit('src/video_core/vulkan_common/vulkan_device.cpp', '        VK_FORMAT_BC7_UNORM_BLOCK,\n        VK_FORMAT_D16_UNORM,\n',
+     '        VK_FORMAT_BC7_UNORM_BLOCK,\n        // rp4-tuning: BCn transcode targets\n        VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK,\n'
+     '        VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK,\n        VK_FORMAT_EAC_R11_UNORM_BLOCK,\n        VK_FORMAT_EAC_R11G11_UNORM_BLOCK,\n'
+     '        VK_FORMAT_D16_UNORM,\n')
 print('applied')

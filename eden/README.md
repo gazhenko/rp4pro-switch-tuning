@@ -14,5 +14,18 @@ Source: `git clone --filter=blob:none --branch v0.2.1 https://git.eden-emu.dev/e
    memory-starved (RESULTS.md). The fork re-encodes after Eden's decode to formats the GPU samples natively:
    BC1/2/3/7 → ETC2 RGBA8, BC4 → EAC R11, BC5 → EAC RG11. `debug.eden.bc2etc=0` turns it off.
 
+3. Frame-pipeline tracer (`rp4_trace.{h,cpp}` in `src/common`, markers via `apply_trace.py` plus the Composite
+   markers in `rp4-tuning.diff`). Off unless armed: `adb shell setprop debug.eden.trace 1` records
+   `debug.eden.trace.secs` (default 10) seconds into `files/rp4-trace.bin`; `TRACE=1 harness/run_la_bench.sh` does it
+   for the LA walk, and `tools/edentrace/analyze.py` reads it.
+4. Applet capture blit (`renderer_vulkan.cpp`): Eden renders a copy of every frame for the system-applet capture
+   buffer through a `BlitScreen` with **one** image, so `Layer::ConfigureDraw` waited for the previous frame's GPU work
+   on every frame (LA: ~6.7 ms on 6 of 10 frames, on Eden's GPU thread, which the guest waits on in sync-GPU mode).
+   It now rotates 3 images. `debug.eden.capture_every=N` refreshes the capture only every Nth frame (default 1).
+5. ETC2/EAC added to the device's format-property table (`vulkan_device.cpp`).
+
+`rp4-tuning.diff` is the full diff of the tree against v0.2.1 (new files listed above are copied in separately;
+etcpak is cloned into `externals/etcpak`).
+
 Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.13676358, CMake 3.22.1, Homebrew
 `pkgconf` and `glslang`): `eden/build_eden.sh` → `src/android/app/build/outputs/apk/mainline/release/`.

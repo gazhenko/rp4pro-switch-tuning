@@ -1143,3 +1143,31 @@ the owner's constraint is 720p.
 Also checked: v9 tiles are already the hardware maximum (16x16); anisotropic filtering is already off; the most
 common Hades sprite shader (86 instructions, 1.5 cycles) is the game's alpha test + HSV colour math, with no
 translation overhead to remove.
+
+## Eden RP4 (modified Eden): Link's Awakening pipeline trace (2026-12-08)
+Side-by-side build `dev.eden.eden_emulator.rp4` (see `eden/README.md`). Same per-game config as the official app
+(stock `pin-2`, async GPU off). Mabe Village walk, `harness/run_la_bench.sh`:
+
+| Build | fps |
+|---|---|
+| official Eden v0.2.1 | 50.21 / 49.84 |
+| RP4, unmodified | 49.86 |
+| RP4 + BCn → ETC2/EAC transcode | 49.41 (47.47 while screen-recording); visuals unchanged. Only 99 MB of LA's textures are BC (33.7 MB after transcoding); the rest is ASTC, which the G77 samples natively |
+| RP4 + transcode + 3-image applet capture | 49.5 / 50.03 / 49.6 / 49.52 |
+| … + capture refreshed every 8th frame | 50.28 / 49.39 |
+
+Frame tracer (`TRACE=1`, `tools/edentrace/analyze.py`, 10 s of the walk):
+
+- Guest frames (QueueBuffer to QueueBuffer) median 18.5 ms; the emulated vsync repeats a frame on ~1 in 5 ticks.
+- In sync-GPU mode the game's `nvservices` thread blocks on Eden's `GPU` thread for every GPFIFO submit (~5.9 ms per
+  frame).
+- Before the fix, the `GPU` thread spent 21 % of its time in `MasterSemaphore::Wait`, all of it inside
+  `RenderAppletCaptureLayer`: the applet capture `BlitScreen` had one image, so `Layer::ConfigureDraw` waited for
+  the previous frame's tick (6.7 ms on 6 of 10 frames).
+- With 3 images those waits only happen when the GPU is a full 3 frames behind (the waited tick is the latest one
+  submitted). The capture blit no longer serializes anything, but fps doesn't move: in the heavy stretches the
+  host GPU itself takes more than 16.7 ms per frame.
+
+So LA at 720p is now GPU-throughput-bound in its slow frames. The serialization fix is kept: it applies to every game.
+One run of the first capture-fix build froze after spawning; that run logged a guest access fault at address 0,
+and every thread went idle with no traced span still open. It didn't recur in 6 later runs. Watching for it.

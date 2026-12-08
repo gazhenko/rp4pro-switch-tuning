@@ -7,7 +7,8 @@ normal frames how long the guest was blocked on the GPU thread, on DequeueBuffer
 import collections, os, statistics, struct, sys
 
 EV = ['Vsync', 'HwcAcquire', 'ReqComposite', 'GpuCmd', 'PushWait', 'RvComposite', 'GetFrame', 'PresentCopy',
-      'AcquireImage', 'QueuePresent', 'Submit', 'SemWait', 'Dequeue', 'Queue', 'WorkerWait']
+      'AcquireImage', 'QueuePresent', 'Submit', 'SemWait', 'Dequeue', 'Queue', 'WorkerWait', 'LayerWait', 'Finish',
+      'AdaptDraw', 'AppletCapture', 'Screenshot', 'CompFlush']
 d = sys.argv[1]
 raw = open(os.path.join(d, 'rp4-trace.bin'), 'rb').read()
 recs = sorted(struct.iter_unpack('<QIHHII', raw))

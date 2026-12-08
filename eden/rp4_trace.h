@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// rp4-tuning: tiny frame-pipeline tracer. Off unless armed: `adb shell setprop debug.eden.trace 1` records
+// debug.eden.trace.secs (default 10) seconds of begin/end events into files/rp4-trace.bin (+ rp4-trace-threads.txt).
+// Set the property back to 0 to re-arm.
+
+#pragma once
+
+#include <cstdint>
+
+namespace Common::Rp4Trace {
+
+enum class Ev : uint16_t {
+    Vsync = 0,         // emulated vsync: compose on display (B/E)
+    HwcAcquire = 1,    // instant, arg = CacheStatus (0 none, 1 acquired new, 2 reused)
+    ReqComposite = 2,  // nvdisp Composite -> GPU::RequestComposite (B/E)
+    GpuCmd = 3,        // GPU thread command (B/E), arg = command type
+    PushWait = 4,      // caller blocked in ThreadManager::PushCommand (B/E)
+    RvComposite = 5,   // RendererVulkan::Composite (B/E)
+    GetFrame = 6,      // PresentManager::GetRenderFrame (B/E)
+    PresentCopy = 7,   // PresentManager::CopyToSwapchain (B/E)
+    AcquireImage = 8,  // Swapchain::AcquireNextImage (B/E)
+    QueuePresent = 9,  // Swapchain::Present (B/E)
+    Submit = 10,       // MasterSemaphore::SubmitQueue (B/E), arg = host tick
+    SemWait = 11,      // MasterSemaphore::Wait slow path (B/E), arg = tick
+    Dequeue = 12,      // BufferQueueProducer::DequeueBuffer (B/E)
+    Queue = 13,        // BufferQueueProducer::QueueBuffer (instant)
+    WorkerWait = 14,   // Scheduler::WaitWorker (B/E)
+    LayerWait = 15,    // present Layer::ConfigureDraw resource wait (B/E), arg = image_count << 16 | image_index
+    Finish = 16,       // Scheduler::Finish (B/E)
+    AdaptDraw = 17,    // window_adapt->Draw in BlitScreen::DrawToFrame (B/E)
+    AppletCapture = 18,// RenderAppletCaptureLayer (B/E)
+    Screenshot = 19,   // RenderScreenshot (B/E)
+    CompFlush = 20,    // scheduler.Flush(render_ready) in Composite (B/E)
+};
+
+void Emit(Ev ev, uint16_t phase, uint32_t arg);
+
+inline void Begin(Ev ev, uint32_t arg = 0) { Emit(ev, 0, arg); }
+inline void End(Ev ev, uint32_t arg = 0) { Emit(ev, 1, arg); }
+inline void Instant(Ev ev, uint32_t arg = 0) { Emit(ev, 2, arg); }
+
+struct Scope {
+    Ev ev;
+    uint32_t arg;
+    explicit Scope(Ev ev_, uint32_t arg_ = 0) : ev{ev_}, arg{arg_} { Begin(ev, arg); }
+    ~Scope() { End(ev, arg); }
+};
+
+} // namespace Common::Rp4Trace

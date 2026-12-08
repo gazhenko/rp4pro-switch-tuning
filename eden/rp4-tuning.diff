@@ -1,0 +1,555 @@
+diff --git a/src/android/app/build.gradle.kts b/src/android/app/build.gradle.kts
+index ccc5b3cab..dbd4505c5 100644
+--- a/src/android/app/build.gradle.kts
++++ b/src/android/app/build.gradle.kts
+@@ -139,7 +139,9 @@ android {
+                 applicationIdSuffix = ".nightly"
+                 manifestPlaceholders += mapOf("appNameSuffix" to " Nightly")
+             } else {
+-                manifestPlaceholders += mapOf("appNameSuffix" to "")
++                // rp4-tuning: install next to the official app
++                applicationIdSuffix = ".rp4"
++                manifestPlaceholders += mapOf("appNameSuffix" to " RP4")
+             }
+ 
+             isMinifyEnabled = true
+diff --git a/src/common/CMakeLists.txt b/src/common/CMakeLists.txt
+index fb2bdda14..469f6cfa2 100644
+--- a/src/common/CMakeLists.txt
++++ b/src/common/CMakeLists.txt
+@@ -37,6 +37,8 @@ add_library(
+     common_funcs.h
+     common_types.h
+     concepts.h
++    rp4_trace.cpp
++    rp4_trace.h
+     container_hash.h
+     demangle.cpp
+     demangle.h
+diff --git a/src/core/hle/service/nvdrv/devices/nvdisp_disp0.cpp b/src/core/hle/service/nvdrv/devices/nvdisp_disp0.cpp
+index f26f5347e..30e3363e6 100644
+--- a/src/core/hle/service/nvdrv/devices/nvdisp_disp0.cpp
++++ b/src/core/hle/service/nvdrv/devices/nvdisp_disp0.cpp
+@@ -4,6 +4,7 @@
+ // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "common/rp4_trace.h"
+ #include <boost/container/small_vector.hpp>
+ 
+ #include "common/assert.h"
+@@ -83,7 +84,9 @@ void nvdisp_disp0::Composite(std::span<const Nvnflinger::HwcLayer> sorted_layers
+         }
+     }
+ 
++    Common::Rp4Trace::Begin(Common::Rp4Trace::Ev::ReqComposite);
+     system.GPU().RequestComposite(std::move(output_layers), std::move(output_fences));
++    Common::Rp4Trace::End(Common::Rp4Trace::Ev::ReqComposite);
+     system.SpeedLimiter().DoSpeedLimiting(system.CoreTiming().GetGlobalTimeUs());
+     system.GetPerfStats().EndSystemFrame();
+     system.GetPerfStats().BeginSystemFrame();
+diff --git a/src/core/hle/service/nvnflinger/buffer_queue_producer.cpp b/src/core/hle/service/nvnflinger/buffer_queue_producer.cpp
+index 927bd1d62..ff6c0f56e 100644
+--- a/src/core/hle/service/nvnflinger/buffer_queue_producer.cpp
++++ b/src/core/hle/service/nvnflinger/buffer_queue_producer.cpp
+@@ -7,6 +7,7 @@
+ // Parts of this implementation were based on:
+ // https://cs.android.com/android/platform/superproject/+/android-5.1.1_r38:frameworks/native/libs/gui/BufferQueueProducer.cpp
+ 
++#include "common/rp4_trace.h"
+ #include "common/assert.h"
+ #include "common/logging.h"
+ #include "common/settings.h"
+@@ -226,6 +227,7 @@ Status BufferQueueProducer::WaitForFreeSlotThenRelock(bool async, s32* found, St
+ 
+ Status BufferQueueProducer::DequeueBuffer(s32* out_slot, Fence* out_fence, bool async, u32 width,
+                                           u32 height, PixelFormat format, u32 usage) {
++    Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::Dequeue};
+     LOG_DEBUG(Service_Nvnflinger, "async={} w={} h={} format={}, usage={}",
+               async ? "true" : "false", width, height, format, usage);
+ 
+@@ -430,6 +432,7 @@ Status BufferQueueProducer::AttachBuffer(s32* out_slot,
+ }
+ 
+ Status BufferQueueProducer::QueueBuffer(s32 slot, const QueueBufferInput& input, QueueBufferOutput* output) {
++    Common::Rp4Trace::Instant(Common::Rp4Trace::Ev::Queue);
+     s64 timestamp{};
+     bool is_auto_timestamp{};
+     Common::Rectangle<s32> crop;
+diff --git a/src/core/hle/service/nvnflinger/hardware_composer.cpp b/src/core/hle/service/nvnflinger/hardware_composer.cpp
+index cfd999497..ff58c3097 100644
+--- a/src/core/hle/service/nvnflinger/hardware_composer.cpp
++++ b/src/core/hle/service/nvnflinger/hardware_composer.cpp
+@@ -4,6 +4,7 @@
+ // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
++#include "common/rp4_trace.h"
+ #include <optional>
+ 
+ #include <boost/container/small_vector.hpp>
+@@ -98,6 +99,7 @@ u32 HardwareComposer::ComposeLocked(f32* out_speed_scale, Display& display,
+                 ? CacheStatus::CachedBufferReused
+                 : CacheStatus::NoBufferAvailable);
+ 
++        if (!layer->is_overlay) Common::Rp4Trace::Instant(Common::Rp4Trace::Ev::HwcAcquire, static_cast<uint32_t>(result));
+         // If we failed, skip this layer.
+         if (result == CacheStatus::NoBufferAvailable) {
+             continue;
+diff --git a/src/core/hle/service/vi/conductor.cpp b/src/core/hle/service/vi/conductor.cpp
+index 801a135dd..bb10e6c74 100644
+--- a/src/core/hle/service/vi/conductor.cpp
++++ b/src/core/hle/service/vi/conductor.cpp
+@@ -4,6 +4,7 @@
+ // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "common/rp4_trace.h"
+ #include "common/settings.h"
+ #include "core/core.h"
+ #include "core/core_timing.h"
+@@ -69,7 +70,9 @@ void Conductor::UnlinkVsyncEvent(u64 display_id, Event* event) {
+ 
+ void Conductor::ProcessVsync() {
+     for (auto& [display_id, manager] : m_vsync_managers) {
++        Common::Rp4Trace::Begin(Common::Rp4Trace::Ev::Vsync);
+         m_container.ComposeOnDisplay(&m_swap_interval, &m_compose_speed_scale, display_id);
++        Common::Rp4Trace::End(Common::Rp4Trace::Ev::Vsync, static_cast<uint32_t>(m_swap_interval));
+         manager.SignalVsync();
+     }
+ }
+diff --git a/src/video_core/CMakeLists.txt b/src/video_core/CMakeLists.txt
+index be53b7139..39428f2a8 100644
+--- a/src/video_core/CMakeLists.txt
++++ b/src/video_core/CMakeLists.txt
+@@ -225,6 +225,8 @@ add_library(video_core STATIC
+     texture_cache/accelerated_swizzle.cpp
+     texture_cache/accelerated_swizzle.h
+     texture_cache/decode_bc.cpp
++    texture_cache/bc_transcode.cpp
++    texture_cache/bc_transcode.h
+     texture_cache/decode_bc.h
+     texture_cache/descriptor_table.h
+     texture_cache/formatter.cpp
+@@ -333,6 +335,12 @@ if (YUZU_USE_EXTERNAL_FFMPEG)
+ endif()
+ 
+ target_include_directories(video_core PRIVATE ${FFmpeg_INCLUDE_DIR})
++# rp4-tuning: etcpak (BSD-3) for BCn -> ETC2/EAC transcoding
++set(ETCPAK_DIR ${PROJECT_SOURCE_DIR}/externals/etcpak)
++target_sources(video_core PRIVATE ${ETCPAK_DIR}/ProcessRGB.cpp ${ETCPAK_DIR}/Tables.cpp ${ETCPAK_DIR}/Dither.cpp)
++target_include_directories(video_core PRIVATE ${ETCPAK_DIR})
++set_source_files_properties(${ETCPAK_DIR}/ProcessRGB.cpp ${ETCPAK_DIR}/Tables.cpp ${ETCPAK_DIR}/Dither.cpp
++    PROPERTIES COMPILE_OPTIONS "-w;-O3")
+ 
+ target_link_libraries(video_core PRIVATE ${FFmpeg_LIBRARIES})
+ target_link_options(video_core PRIVATE ${FFmpeg_LDFLAGS})
+diff --git a/src/video_core/gpu_thread.cpp b/src/video_core/gpu_thread.cpp
+index d7c8ac391..9e3dde8e1 100644
+--- a/src/video_core/gpu_thread.cpp
++++ b/src/video_core/gpu_thread.cpp
+@@ -4,6 +4,7 @@
+ // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "common/rp4_trace.h"
+ #include "common/assert.h"
+ #include "common/scope_exit.h"
+ #include "common/settings.h"
+@@ -38,6 +39,8 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
+             if (stop_token.stop_requested()) {
+                 break;
+             }
++            const auto rp4_type = static_cast<uint32_t>(next.data.index());
++            Common::Rp4Trace::Begin(Common::Rp4Trace::Ev::GpuCmd, rp4_type);
+             if (auto* submit_list = std::get_if<SubmitListCommand>(&next.data)) {
+                 scheduler.Push(submit_list->channel, std::move(submit_list->entries));
+             } else if (std::holds_alternative<GPUTickCommand>(next.data)) {
+@@ -49,6 +52,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
+             } else {
+                 ASSERT(false);
+             }
++            Common::Rp4Trace::End(Common::Rp4Trace::Ev::GpuCmd, rp4_type);
+             state.signaled_fence.store(next.fence);
+             if (next.block) {
+                 // We have to lock the write_lock to ensure that the condition_variable wait not get a
+@@ -105,6 +109,7 @@ u64 ThreadManager::PushCommand(CommandData&& command_data, bool block) {
+     state.queue.EmplaceWait(std::move(command_data), fence, block);
+ 
+     if (block) {
++        Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::PushWait};
+         state.cv.wait(lk, thread.get_stop_token(), [this, fence] {
+             return fence <= state.signaled_fence.load(std::memory_order_relaxed);
+         });
+diff --git a/src/video_core/renderer_vulkan/maxwell_to_vk.cpp b/src/video_core/renderer_vulkan/maxwell_to_vk.cpp
+index 930f06daf..91f46d4d3 100644
+--- a/src/video_core/renderer_vulkan/maxwell_to_vk.cpp
++++ b/src/video_core/renderer_vulkan/maxwell_to_vk.cpp
+@@ -13,6 +13,7 @@
+ #include "video_core/engines/maxwell_3d.h"
+ #include "video_core/renderer_vulkan/maxwell_to_vk.h"
+ #include "video_core/surface.h"
++#include "video_core/texture_cache/bc_transcode.h"
+ #include "video_core/vulkan_common/vulkan_device.h"
+ #include "video_core/vulkan_common/vulkan_wrapper.h"
+ 
+@@ -255,7 +256,14 @@ FormatInfo SurfaceFormat(const Device& device, FormatType format_type, bool with
+     }
+     // Transcode on hardware that doesn't support BCn natively
+     if (!device.IsOptimalBcnSupported() && VideoCore::Surface::IsPixelFormatBCn(pixel_format)) {
+-        if (pixel_format == PixelFormat::BC4_SNORM) {
++        const auto bc_target = VideoCommon::GetBcTranscodeTarget(pixel_format);
++        if (bc_target == VideoCommon::BcTranscodeTarget::Etc2Rgba) {
++            tuple.format = is_srgb ? VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK : VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
++        } else if (bc_target == VideoCommon::BcTranscodeTarget::EacR) {
++            tuple.format = VK_FORMAT_EAC_R11_UNORM_BLOCK;
++        } else if (bc_target == VideoCommon::BcTranscodeTarget::EacRg) {
++            tuple.format = VK_FORMAT_EAC_R11G11_UNORM_BLOCK;
++        } else if (pixel_format == PixelFormat::BC4_SNORM) {
+             tuple.format = VK_FORMAT_R8_SNORM;
+         } else if (pixel_format == PixelFormat::BC4_UNORM) {
+             tuple.format = VK_FORMAT_R8_UNORM;
+diff --git a/src/video_core/renderer_vulkan/present/layer.cpp b/src/video_core/renderer_vulkan/present/layer.cpp
+index b462c672c..40fee6543 100644
+--- a/src/video_core/renderer_vulkan/present/layer.cpp
++++ b/src/video_core/renderer_vulkan/present/layer.cpp
+@@ -4,6 +4,7 @@
+ // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "common/rp4_trace.h"
+ #include <variant>
+ #include "video_core/present.h"
+ #include "video_core/renderer_vulkan/present/anti_alias_pass.h"
+@@ -89,7 +90,10 @@ void Layer::ConfigureDraw(PresentPushConstants* out_push_constants,
+ 
+     // Finish any pending renderpass
+     scheduler.RequestOutsideRenderPassOperationContext();
+-    scheduler.Wait(resource_ticks[image_index]);
++    {
++        Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::LayerWait, static_cast<uint32_t>(image_count << 16 | image_index)};
++        scheduler.Wait(resource_ticks[image_index]);
++    }
+     SCOPE_EXIT {
+         resource_ticks[image_index] = scheduler.CurrentTick();
+     };
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+index 2deec13ac..14249c911 100644
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+@@ -4,6 +4,11 @@
+ // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "common/rp4_trace.h"
++#ifdef __ANDROID__
++#include <sys/system_properties.h>
++#endif
++#include <cstdlib>
+ #include <algorithm>
+ #include <array>
+ #include <cstring>
+@@ -180,24 +185,49 @@ RendererVulkan::~RendererVulkan() {
+ }
+ 
+ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebuffers) {
++    Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::RvComposite};
+     SCOPE_EXIT {
+         render_window.OnFrameDisplayed();
+     };
+ 
+-    RenderAppletCaptureLayer(framebuffers);
++    {
++        // rp4-tuning: the applet capture copy is only read when an applet asks for it
++        // (GetAppletCaptureBuffer), so refresh it every Nth frame (debug.eden.capture_every, default 1).
++        static const u32 capture_every = [] {
++            u32 n = 1;
++#ifdef __ANDROID__
++            char v[PROP_VALUE_MAX] = {};
++            if (__system_property_get("debug.eden.capture_every", v) > 0) {
++                n = static_cast<u32>(std::max(1, std::atoi(v)));
++            }
++#endif
++            return n;
++        }();
++        static u32 capture_counter = 0;
++        if (capture_counter++ % capture_every == 0) {
++            Common::Rp4Trace::Scope rp4_s1{Common::Rp4Trace::Ev::AppletCapture};
++            RenderAppletCaptureLayer(framebuffers);
++        }
++    }
+ 
+     if (!render_window.IsShown()) {
+         return;
+     }
+ 
+-    RenderScreenshot(framebuffers);
++    {
++        Common::Rp4Trace::Scope rp4_s2{Common::Rp4Trace::Ev::Screenshot};
++        RenderScreenshot(framebuffers);
++    }
+     Frame* frame = present_manager.GetRenderFrame();
+ 
+     scheduler.RequestOutsideRenderPassOperationContext();
+     blit_swapchain.DrawToFrame(rasterizer, frame, framebuffers,
+                                render_window.GetFramebufferLayout(), swapchain.GetImageCount(),
+                                swapchain.GetImageViewFormat());
+-    scheduler.Flush(*frame->render_ready);
++    {
++        Common::Rp4Trace::Scope rp4_s3{Common::Rp4Trace::Ev::CompFlush};
++        scheduler.Flush(*frame->render_ready);
++    }
+ 
+     present_manager.Present(frame);
+ 
+@@ -296,6 +326,8 @@ std::vector<u8> RendererVulkan::GetAppletCaptureBuffer() {
+     return out;
+ }
+ 
++static constexpr size_t AppletCaptureImageCount = 3;
++
+ void RendererVulkan::RenderAppletCaptureLayer(
+     std::span<const Tegra::FramebufferConfig> framebuffers) {
+     if (!applet_frame.image) {
+@@ -306,8 +338,11 @@ void RendererVulkan::RenderAppletCaptureLayer(
+     }
+ 
+     scheduler.RequestOutsideRenderPassOperationContext();
+-    blit_applet.DrawToFrame(rasterizer, &applet_frame, framebuffers, VideoCore::Capture::Layout, 1,
+-                            CaptureFormat);
++    // rp4-tuning: rotate 3 sets of layer resources. With 1, Layer::ConfigureDraw waits every frame for the
++    // previous frame's GPU work (the descriptor set / raw image being reused), which serializes the GPU thread,
++    // and in synchronous GPU mode the guest, with the host GPU.
++    blit_applet.DrawToFrame(rasterizer, &applet_frame, framebuffers, VideoCore::Capture::Layout,
++                            AppletCaptureImageCount, CaptureFormat);
+ }
+ 
+ } // namespace Vulkan
+diff --git a/src/video_core/renderer_vulkan/vk_blit_screen.cpp b/src/video_core/renderer_vulkan/vk_blit_screen.cpp
+index 75a8c3bf9..cda3cc60f 100644
+--- a/src/video_core/renderer_vulkan/vk_blit_screen.cpp
++++ b/src/video_core/renderer_vulkan/vk_blit_screen.cpp
+@@ -7,6 +7,7 @@
+ // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "common/rp4_trace.h"
+ #include <vulkan/vulkan_core.h>
+ #include <mutex>
+ #include "video_core/framebuffer_config.h"
+@@ -133,7 +134,10 @@ void BlitScreen::DrawToFrame(RasterizerVulkan& rasterizer, Frame* frame,
+         }
+     }
+ 
+-    window_adapt->Draw(rasterizer, scheduler, image_index, layers, framebuffers, layout, frame);
++    {
++        Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::AdaptDraw, static_cast<uint32_t>(image_count << 16 | image_index)};
++        window_adapt->Draw(rasterizer, scheduler, image_index, layers, framebuffers, layout, frame);
++    }
+ 
+     if (++image_index >= image_count) {
+         image_index = 0;
+diff --git a/src/video_core/renderer_vulkan/vk_master_semaphore.cpp b/src/video_core/renderer_vulkan/vk_master_semaphore.cpp
+index b535097b3..25c1b2fd7 100644
+--- a/src/video_core/renderer_vulkan/vk_master_semaphore.cpp
++++ b/src/video_core/renderer_vulkan/vk_master_semaphore.cpp
+@@ -4,6 +4,7 @@
+ // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "common/rp4_trace.h"
+ #include <thread>
+ 
+ #include <ranges>
+@@ -103,6 +104,7 @@ void MasterSemaphore::Wait(u64 tick) {
+         return;
+     }
+ 
++    Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::SemWait, static_cast<uint32_t>(tick)};
+     // If none of the above is hit, fallback to a regular wait
+     while (!semaphore.Wait(tick)) {
+     }
+@@ -113,6 +115,7 @@ void MasterSemaphore::Wait(u64 tick) {
+ VkResult MasterSemaphore::SubmitQueue(vk::CommandBuffer& cmdbuf, vk::CommandBuffer& upload_cmdbuf,
+                                       VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
+                                       u64 host_tick) {
++    Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::Submit, static_cast<uint32_t>(host_tick)};
+     if (semaphore) {
+         return SubmitQueueTimeline(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore,
+                                    host_tick);
+diff --git a/src/video_core/renderer_vulkan/vk_present_manager.cpp b/src/video_core/renderer_vulkan/vk_present_manager.cpp
+index de854554c..d386a9eae 100644
+--- a/src/video_core/renderer_vulkan/vk_present_manager.cpp
++++ b/src/video_core/renderer_vulkan/vk_present_manager.cpp
+@@ -4,6 +4,7 @@
+ // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "common/rp4_trace.h"
+ #include "common/settings.h"
+ #include "common/thread.h"
+ #include "core/frontend/emu_window.h"
+@@ -149,6 +150,7 @@ PresentManager::PresentManager(const vk::Instance& instance_,
+ PresentManager::~PresentManager() = default;
+ 
+ Frame* PresentManager::GetRenderFrame() {
++    Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::GetFrame};
+ 
+     // Wait for free presentation frames
+     std::unique_lock lock{free_mutex};
+@@ -303,6 +305,7 @@ void PresentManager::SetImageCount() {
+ }
+ 
+ void PresentManager::CopyToSwapchain(Frame* frame) {
++    Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::PresentCopy};
+     bool requires_recreation = false;
+ 
+     while (true) {
+diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+index fdaf9baac..b1249d7bb 100644
+--- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -4,6 +4,7 @@
+ // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "common/rp4_trace.h"
+ #include <memory>
+ #include <mutex>
+ #include <thread>
+@@ -72,6 +73,7 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
+ }
+ 
+ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
++    Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::Finish};
+     // When finishing, we need to wait for the submission to have executed on the device.
+     const u64 presubmit_tick = CurrentTick();
+     SubmitExecution(signal_semaphore, wait_semaphore);
+@@ -80,6 +82,7 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore)
+ }
+ 
+ void Scheduler::WaitWorker() {
++    Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::WorkerWait};
+     DispatchWork();
+ 
+     // Ensure the queue is drained.
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+index 7e31f9cf6..16751225b 100644
+--- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
++++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+@@ -4,6 +4,7 @@
+ // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include "common/rp4_trace.h"
+ #include <algorithm>
+ #include <array>
+ #include <limits>
+@@ -156,6 +157,7 @@ void Swapchain::Create(
+ }
+ 
+ bool Swapchain::AcquireNextImage() {
++    Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::AcquireImage};
+     const VkResult result = device.GetLogical().AcquireNextImageKHR(
+         *swapchain, (std::numeric_limits<u64>::max)(), *present_semaphores[frame_index],
+         VK_NULL_HANDLE, &image_index);
+@@ -212,6 +214,7 @@ bool Swapchain::AcquireNextImage() {
+ }
+ 
+ void Swapchain::Present(VkSemaphore render_semaphore) {
++    Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::QueuePresent};
+     const auto present_queue{device.GetPresentQueue()};
+     const VkPresentInfoKHR present_info{
+         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.cpp b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
+index f099db74c..ab9d79ac6 100644
+--- a/src/video_core/renderer_vulkan/vk_texture_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
+@@ -27,6 +27,7 @@
+ #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+ #include "video_core/surface.h"
+ #include "video_core/texture_cache/formatter.h"
++#include "video_core/texture_cache/bc_transcode.h"
+ #include "video_core/texture_cache/samples_helper.h"
+ #include "video_core/texture_cache/util.h"
+ #include "video_core/vulkan_common/vulkan_device.h"
+@@ -880,6 +881,7 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
+     : device{device_}, scheduler{scheduler_}, memory_allocator{memory_allocator_},
+       staging_buffer_pool{staging_buffer_pool_}, blit_image_helper{blit_image_helper_},
+       render_pass_cache{render_pass_cache_}, resolution{Settings::values.resolution_info} {
++    VideoCommon::SetBcTranscodeSupported(!device.IsOptimalBcnSupported() && device.IsEtc2Supported());
+     if (Settings::values.accelerate_astc.GetValue() == Settings::AstcDecodeMode::Gpu) {
+         astc_decoder_pass.emplace(device, scheduler, descriptor_pool, staging_buffer_pool,
+                                   compute_pass_descriptor_queue, memory_allocator);
+diff --git a/src/video_core/texture_cache/util.cpp b/src/video_core/texture_cache/util.cpp
+index e55d0752e..0f25b0901 100644
+--- a/src/video_core/texture_cache/util.cpp
++++ b/src/video_core/texture_cache/util.cpp
+@@ -34,6 +34,7 @@
+ #include "video_core/texture_cache/samples_helper.h"
+ #include "video_core/texture_cache/util.h"
+ #include "video_core/textures/astc.h"
++#include "video_core/texture_cache/bc_transcode.h"
+ #include "video_core/textures/bcn.h"
+ #include "video_core/textures/decoders.h"
+ 
+@@ -608,6 +609,16 @@ u32 CalculateConvertedSizeBytes(const ImageInfo& info) noexcept {
+         return info.size.width * BytesPerBlock(info.format);
+     }
+     static constexpr Extent2D TILE_SIZE{1, 1};
++    if (const auto bc_target = GetBcTranscodeTarget(info.format); bc_target != BcTranscodeTarget::None) {
++        const u32 block_bytes = BcTranscodeBlockBytes(bc_target);
++        u32 output_size = 0;
++        for (s32 i = 0; i < info.resources.levels; i++) {
++            const auto mip_size = AdjustMipSize(info.size, i);
++            const u32 blocks = Common::DivCeil(mip_size.width, 4U) * Common::DivCeil(mip_size.height, 4U);
++            output_size += blocks * block_bytes * mip_size.depth * info.resources.layers;
++        }
++        return output_size;
++    }
+     if (IsPixelFormatASTC(info.format) && Settings::values.astc_recompression.GetValue() !=
+                                               Settings::AstcRecompression::Uncompressed) {
+         const u32 bpp_div =
+@@ -982,6 +993,10 @@ void ConvertImage(std::span<const u8> input, const ImageInfo& info, std::span<u8
+                 (aligned_plane_dim * copy.image_extent.depth * copy.image_subresource.num_layers) /
+                 bpp_div;
+             output_offset += static_cast<u32>(copy.buffer_size);
++        } else if (GetBcTranscodeTarget(info.format) != BcTranscodeTarget::None) {
++            // rp4-tuning: sets buffer_size / row length / image height for the compressed output.
++            output_offset += TranscodeBCn(input_offset, output.subspan(output_offset), copy, info.format);
++            continue;
+         } else {
+             DecompressBCn(input_offset, output.subspan(output_offset), copy, info.format);
+             output_offset += copy.image_extent.width * copy.image_extent.height *
+diff --git a/src/video_core/vulkan_common/vulkan_device.cpp b/src/video_core/vulkan_common/vulkan_device.cpp
+index 6e5530607..a9cf0e452 100644
+--- a/src/video_core/vulkan_common/vulkan_device.cpp
++++ b/src/video_core/vulkan_common/vulkan_device.cpp
+@@ -208,6 +208,11 @@ ankerl::unordered_dense::map<VkFormat, VkFormatProperties> GetFormatProperties(v
+         VK_FORMAT_BC6H_UFLOAT_BLOCK,
+         VK_FORMAT_BC7_SRGB_BLOCK,
+         VK_FORMAT_BC7_UNORM_BLOCK,
++        // rp4-tuning: BCn transcode targets
++        VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK,
++        VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK,
++        VK_FORMAT_EAC_R11_UNORM_BLOCK,
++        VK_FORMAT_EAC_R11G11_UNORM_BLOCK,
+         VK_FORMAT_D16_UNORM,
+         VK_FORMAT_D16_UNORM_S8_UINT,
+         VK_FORMAT_X8_D24_UNORM_PACK32,
+diff --git a/src/video_core/vulkan_common/vulkan_device.h b/src/video_core/vulkan_common/vulkan_device.h
+index 13fe1b371..67c4641e2 100644
+--- a/src/video_core/vulkan_common/vulkan_device.h
++++ b/src/video_core/vulkan_common/vulkan_device.h
+@@ -363,6 +363,11 @@ public:
+         return features.features.textureCompressionBC;
+     }
+ 
++    /// rp4-tuning: ETC2 / EAC sampled natively (BCn transcode target).
++    bool IsEtc2Supported() const {
++        return features.features.textureCompressionETC2;
++    }
++
+     /// Returns true if descriptor aliasing is natively supported.
+     bool IsDescriptorAliasingSupported() const {
+         return GetDriverID() != VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
