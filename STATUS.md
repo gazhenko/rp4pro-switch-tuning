@@ -45,8 +45,8 @@ of gameplay after loading.
 | FINAL FANTASY VIII Remastered | 01008B900DC0A000 | ok | 🔄 | load menu 60.0 | New (laptop). |
 | Cat Quest | 0100A2F006FBE000 | ok | ✅ | opening scene **59.96** (GPU 12 %) | New (laptop). Its update is an `.nsz`. |
 | BLANC | 010039501405E000 | ok | ✅ | opening cutscene **51.6** on `5m` (GPU 77 %), 48.4 with caches off; `5k` 27.3 (GPU 93 %); gameplay (wolf cub in the snow) 26.1 on `5k` | New. 30 fps game on Switch (drops below 30 in handheld per reviews). Fixed by native subgroup shuffle (`5m`). |
-| Hades | 0100535012974000 | ok | ⚠️ 57 | first room, gameplay: 58.2 / 57.6 / 56.6 on `5i`–`5k` (p99 33.4 ms, GPU 80–82 %); stock + `stockpin` 36.0; speed limit 200 %: 51.4 | New. 60 fps game on Switch. |
-| Kirby and the Forgotten Land | 01004D300C5AE000 | ok | 🔄 | online-prompt dialog 59.96 | New. 30 fps game on Switch. |
+| Hades | 0100535012974000 | ok | ⚠️ 57 (CPU) | first room, running and attacking: 56.3 / 56.8 on `5m`; standing 59.65; stock + `stockpin` 36.0; speed limit 200 %: 51.4 | CPU-bound: the emulated main core thread (`CPUCore_0`) uses 16.1 ms per 16.7 ms frame (31 ms in the dropped ones) on a 2.6 GHz A78; GPU ~12 ms. NCE backend, big cores already. | New. 60 fps game on Switch. |
+| Kirby and the Forgotten Land | 01004D300C5AE000 | ok | ⚠️ 27–29.5 (30 cap) | first island, running: 29.46 / 29.41 (GPU 84–87 %) from the start point; 27.1 / 25.8 further in (median 33.4 ms, p99 67–83 ms) | New. 30 fps game on Switch. GPU-bound on vertex work: ~920 K triangles/frame, vertex shaders spill ~2,900 values (fragment 0). Spill reserve 0 vs 4: no change. |
 | Paper Mario: The Origami King | 0100A3900C3E2000 | ok | ❌ stalls | title 59.9; stalls on a loading screen after the intro (both drivers) | New. Crashed PanVK's compiler until `5i`. |
 | Pokémon: Let's Go, Pikachu! | 010003F003A34000 | ok | ❌ input | controller-select screen 30.0 | New. 30 fps game. Rejects the Pro Controller; with Handheld or dual Joy-Con it still ignores button presses on the controller-select screen. |
 | Octopath Traveler | 010057D006492000 | ok | ⚠️ 30 cap | traveler select 29.98 (GPU 32 %) | New. 30 fps game on Switch (UE4 cap). |
@@ -92,6 +92,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-08: Kirby gameplay 27–29.5 (30 cap, vertex-bound); Hades CPU-bound at ~56.5; BD shaders don't spill (FMA-bound), 53.9.
 - 2026-12-08: `5m` native subgroup shuffle: BLANC 27 → 52; regression set clean. LA on PanVK `5m` 39.6 vs stock 50 (stays on stock). Pokémon Let's Go controller screen unresolved.
 - 2026-12-08: `5k` (spill reserve 8 → 4): Animal Crossing 18.2 → 30.0 (game cap); regression set clean. FF VII at native rates. Hades: stock 36 vs PanVK 57.
 - 2026-12-08: First survey of 15 new titles (FF I/II/III/V/VII/VIII, Cat Quest, BLANC, Hades, Kirby, Paper Mario TOK, Pokémon Let's Go, Octopath, Animal Crossing, LEGO Horizon). `5i` fixes a PanVK compiler crash in Paper Mario. Found the global speed limit left at 200 %; restored to 100 %, SMB Wonder gets a per-game 200 %.
