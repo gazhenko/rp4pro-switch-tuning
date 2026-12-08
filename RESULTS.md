@@ -1010,3 +1010,20 @@ fills at 64 registers, 81 `load_ubo`s with the 128-word push (FAU) budget full. 
 (`debug.mesa.pan.vs.out.temps=0`: vertex outputs stored where written instead of lowered to temporaries and
 stored at the end): varying spills 2,666 → 2,664, 29.81 fps (start point; 29.46 / 29.41 before). The pre-RA pressure
 scheduler and `nir_opt_sink` / `nir_opt_move` already run. Kirby stays at 29.5–29.8 at the start point, 26–27 further in.
+
+## `fast_gpu_time` and present-path knobs on the open titles (2026-12-08)
+Eden's `[Renderer] fast_gpu_time` changes the GPU timing the game sees. Global value stays 0 (best for SM3DW).
+
+| Title (scene) | fast_gpu_time 0 | 1 | 2 |
+|---|---|---|---|
+| SMB Wonder (Flower Kingdom opening, 200 % limit) | 47.73 / 47.85 | **50.0 / 50.15**, per-game ini 50.02 | 49.97 |
+| Hades (first room, combat) | 56.48 | 56.75 | |
+| Kirby (first island) | 29.43 | 25.8 | |
+| Paper Mario (opening, stock driver) | 25.73 | 25.18 | |
+
+SMB Wonder's per-game config (`configs/per-game/010015100B514000.ini`) now sets `fast_gpu_time=1`; rendering
+unchanged (`shots/smbw-fgt1-end.png`).
+
+Paper Mario on stock (opening cutscene, 25.2–25.8 base): vsync FIFO-relaxed 25.5, mailbox 24.9, async presentation
+off 23.35 (p50 50 ms), GPU accuracy high 24.77. None helps; GPU 46–62 % busy and no thread saturated, so the
+limit is still unidentified.
