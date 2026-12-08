@@ -8,12 +8,13 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~10:30): every title on the device now reaches gameplay except MK8D / LEGO Horizon
-(keys). Remaining gaps are GPU-throughput limits at 720p: half resolution (diagnostic only) brings Hades to 59.8 and
-SMB Wonder to 59.8. SMB Wonder 48 → 50 with `fast_gpu_time=1` (per-game). Paper Mario (26 of 30) is on the stock driver; Kirby is at 29.5–29.8 of its 30 cap.**
-- Paper Mario TOK: not stalled, just a long load; it reaches gameplay on both drivers. Stock driver (async GPU on)
-  **25.3–26.2** in the opening (30 fps game). PanVK renders it mostly black at 12 fps, so it gets a per-game stock
-  config. Diagnostics so far in RESULTS.md.
+**Right now (2026-12-08, ~11:30): Paper Mario reaches its 30 fps cap (25.7 → 30.0). The stock-driver shim now puts
+Eden's GPU→CPU download buffers in CPU-cached memory (`tools/stockpin/cachedl.cpp`, driver `Stock-Mali-bigcore-pin-4`).
+Next: a black screen after PM's opening dialogue (same with and without the fix), then the other stock-driver titles
+on `pin-4`. Remaining gaps at 720p: Hades 57, SMB Wonder 50, Link's Awakening 50, Kirby 29.5 of 30.**
+- Paper Mario TOK: opening **30.0** (p99 50 ms, was 25.7 / p99 100 ms) on stock + `pin-4`. Eden's fence thread
+  spent 63 % of a core in `memcpy` from uncached memory (0.7 GB/s vs 12 GB/s cached); see RESULTS.md. After the
+  opening dialogue the screen goes black at 0 fps for 2+ minutes with and without the fix (investigating).
 - Pokémon Let's Go Pikachu: needs player 1 set to a **single right Joy-Con** (the game rejects the Pro
   Controller). Bedroom gameplay **29.98** (30 fps game, GPU 19 %) on PanVK `5m`. Eden's controller type is a
   global setting, so it's back on Pro Controller; switch it in Eden's input settings before playing.
@@ -51,7 +52,7 @@ SMB Wonder to 59.8. SMB Wonder 48 → 50 with `fast_gpu_time=1` (per-game). Pape
 | BLANC | 010039501405E000 | ok | ✅ | opening cutscene **51.6** on `5m` (GPU 77 %), 48.4 with caches off; `5k` 27.3 (GPU 93 %); gameplay (wolf cub in the snow) 26.1 on `5k` | New. 30 fps game on Switch (drops below 30 in handheld per reviews). Fixed by native subgroup shuffle (`5m`). |
 | Hades | 0100535012974000 | ok | ⚠️ 57 (GPU) | first room, running and attacking: 57.15 / 56.3 / 56.8 on `5m`; standing 59.65–60.0; at 0.5x resolution (diagnostic only) **59.77**; stock + `stockpin` 36.0; speed limit 200 %: 51.4 | **GPU-bound, not CPU-bound** (corrected 2026-12-08): `CPUCore_0` is 98 % guest code, 42 % of it on one instruction, a spin-wait on the GPU. Combat frames rasterize ~21.5 M quads (≈90 screens of alpha layers) at ~790 MHz. | New. 60 fps game on Switch. |
 | Kirby and the Forgotten Land | 01004D300C5AE000 | ok | ⚠️ 27–29.5 (30 cap) | first island, running: 29.46 / 29.41 (GPU 84–87 %) from the start point; 27.1 / 25.8 further in (median 33.4 ms, p99 67–83 ms) | New. 30 fps game on Switch. GPU-bound on vertex work: ~920 K triangles/frame, vertex shaders spill ~2,900 values (fragment 0). Spill reserve 0 vs 4: no change. |
-| Paper Mario: The Origami King | 0100A3900C3E2000 | ok | ⚠️ 26 (30 cap) | opening **25.3–26.2** (p50 33.4 ms, p99 100 ms) on the stock driver; PanVK 12 and mostly black | Per-game stock config. Not a stall: the first load is long and taps were too short. Crashed PanVK's compiler until `5i`. |
+| Paper Mario: The Origami King | 0100A3900C3E2000 | ok | ✅ 30 (30 cap) | opening **30.0** (p99 50 ms) on stock + `pin-4` (cached download memory); stock `pin-2` 25.3–26.2 (p99 100 ms); PanVK 12 and mostly black | Per-game stock config (`pin-4`). Black screen after the opening dialogue on both shim builds (open). Not a stall: the first load is long and taps were too short. Crashed PanVK's compiler until `5i`. |
 | Pokémon: Let's Go, Pikachu! | 010003F003A34000 | ok | ✅ native 30 | bedroom **29.98** (p50 33.36 ms, GPU 19 %) on `5m` | 30 fps game. Set player 1 to **single right Joy-Con** in Eden (the game rejects the Pro Controller). |
 | Octopath Traveler | 010057D006492000 | ok | ✅ native 30 | traveler select 29.98 (GPU 32 %); 29.96 at a 200 % speed limit | 30 fps game on Switch (UE4 cap, real-time limiter). |
 | Animal Crossing: New Horizons | 01006F8002326000 | ok | ✅ 30 (game cap) | island (Dodo Airlines dock, walking): **29.96** on `5m` (p50 33.36 ms, GPU 76 %); intro (Nook Inc. counter): **29.98** on `5k` (GPU 53 %); 18.2–18.4 on `5i` (GPU 89 %) | New (Nextcloud). 30 fps game on Switch. Crashes on the stock driver. Fixed by the `5k` spill-reserve change (RESULTS.md). Island gameplay not reached yet. |
@@ -109,6 +110,7 @@ SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang inves
 - 2026-12-08: SMB Wonder re-checked: 0.5x gives 59.8 (1.0x 47.85, GPU 77 % at a steady 836 MHz per the Mali sysfs `clock` node), so it's GPU-throughput-bound, not latency-bound. Hardware-counter cycle totals undercount in this game (GPU powers down between frames under `coarse_demand`).
 - 2026-12-08: Link's Awakening at 0.5x (diagnostic only, stock + stockpin + async off): 57.39 (GPU 41 %) vs 50.2 at 1.0x. Partly GPU-bound, with a second non-GPU limit just under 60.
 - 2026-12-08: `fast_gpu_time=1`: SMB Wonder 47.8 → 50.1 (per-game ini), Hades / Paper Mario unchanged, Kirby worse (25.8). Paper Mario vsync / async-presentation / GPU-accuracy variants: no gain. `LIBRARY.md`: every laptop + Nextcloud title is on the device.
+- 2026-12-08: Paper Mario 25.7 → **30.0**: the stock driver's only cached host memory type is non-coherent, so VMA put Eden's download staging in uncached memory. `Stock-Mali-bigcore-pin-4` reports the cached type as coherent and invalidates the GPU-written ranges when Eden observes the submit's timeline value. Also: `debug.stockpin.prof` sampler in the shim, `tools/gtl/gaps.py`.
 - 2026-12-08: Owner decision: keep 720p for every title. The 0.75x exception (Hades 59.8, SMB Wonder 59.7, Kirby 30.0) was declined.
 - 2026-12-07: `5h`: query resets folded into the render pass (Eden resets inside passes, each one split the pass). SMB Wonder 48.3, BF 59.96, BD 51.8; regression set clean. Device dropped off USB at 23:39.
 - 2026-12-07: `5f` (consecutive dispatches share a kernel atom) and `5g` (occlusion-query begin without its own atom): SMB Wonder 43.9 → 46.9. `5d` regression set: BF 59.77 / 59.76, SM3DW 59.96, BD 49.0, sweep titles 59.2–60 (FF VI's 20 s sweep window catches the same load hitch on every build).

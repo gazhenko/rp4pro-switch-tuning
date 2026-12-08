@@ -52,4 +52,5 @@ def main():
             f = (recs[k][5][i] - recs[k - 1][5][i]) / dt; cells.append('  %s   ' % bar(f))
         print('%6.1f  %3.0f%% %3.0f %3.0f | %s%s' % (tm, 100 * recs[k][1] / cyc, 100 * recs[k][2] / cyc, 100 * recs[k][3] / cyc, ' '.join(cells), mark))
 
-main()
+if __name__ == '__main__':
+    main()

@@ -5,6 +5,8 @@
  * CPU threads to cores 0-3, which are the A55 little cores on the Dimensity 1100), then loads
  * the real Arm Mali driver and hands its hwvulkan device back to the loader unchanged.
  * Knob: Android property debug.stockpin.mask (hex CPU mask, default f0, 0 = no pinning).
+ * debug.stockpin.prof: in-process sampling profiler (see prof_thread).
+ * debug.stockpin.cachedl (default 1): download staging memory in CPU-cached memory (see cachedl.cpp).
  */
 #include <dirent.h>
 #include <dlfcn.h>
@@ -153,6 +155,134 @@ pin_thread(void *arg)
    return NULL;
 }
 
+
+/* debug.stockpin.prof=<comm prefix>[,...]: in-process sampling profiler (same format as PanVK's
+ * debug.mesa.panvk.prof, symbolize with tools/prof/symbolize.py). After debug.stockpin.prof.delay s (default 30)
+ * SIGPROF every 250 us of each matching thread's CPU time for debug.stockpin.prof.secs s (default 10); pc, lr and
+ * frame-pointer return addresses go to /sdcard/Android/data/dev.eden.eden_emulator/files/stockpin-prof.txt. */
+#include <signal.h>
+#include <time.h>
+#include <ucontext.h>
+#include <inttypes.h>
+#define PROF_DEPTH 10
+#define PROF_MAX (1 << 18)
+struct prof_sample { int32_t tid; int32_t n; uint64_t a[PROF_DEPTH]; };
+static struct prof_sample *prof_buf;
+static uint32_t prof_count;
+static char prof_spec[PROP_VALUE_MAX];
+static unsigned prof_delay = 30, prof_secs = 10;
+
+static void
+prof_handler(int sig, siginfo_t *si, void *uc_)
+{
+   (void)sig; (void)si;
+   ucontext_t *uc = uc_;
+   uint32_t i = __atomic_fetch_add(&prof_count, 1, __ATOMIC_RELAXED);
+   if (i >= PROF_MAX)
+      return;
+   struct prof_sample *s = &prof_buf[i];
+   s->tid = (int32_t)syscall(SYS_gettid);
+   uint64_t sp = uc->uc_mcontext.sp, fp = uc->uc_mcontext.regs[29];
+   int n = 0;
+   s->a[n++] = uc->uc_mcontext.pc;
+   s->a[n++] = uc->uc_mcontext.regs[30];
+   while (n < PROF_DEPTH && fp >= sp && fp - sp < (1u << 20) && !(fp & 7)) {
+      const uint64_t *f = (const uint64_t *)(uintptr_t)fp;
+      uint64_t next = f[0], ret = f[1];
+      if (!ret)
+         break;
+      s->a[n++] = ret;
+      if (next <= fp)
+         break;
+      fp = next;
+   }
+   s->n = n;
+}
+
+static void *
+prof_thread(void *arg)
+{
+   (void)arg;
+   const char *out = "/sdcard/Android/data/dev.eden.eden_emulator/files/stockpin-prof.txt";
+   sleep(prof_delay);
+   prof_buf = calloc(PROF_MAX, sizeof(*prof_buf));
+   if (!prof_buf)
+      return NULL;
+   struct sigaction sa = {0};
+   sa.sa_sigaction = prof_handler;
+   sa.sa_flags = SA_SIGINFO | SA_RESTART;
+   sigemptyset(&sa.sa_mask);
+   sigaction(SIGPROF, &sa, NULL);
+   timer_t timers[64]; int tids[64]; char comms[64][16]; unsigned nt = 0;
+   DIR *d = opendir("/proc/self/task");
+   struct dirent *e;
+   while (d && (e = readdir(d)) && nt < 64) {
+      if (e->d_name[0] < '0' || e->d_name[0] > '9')
+         continue;
+      char path[64], comm[32] = {0};
+      snprintf(path, sizeof(path), "/proc/self/task/%s/comm", e->d_name);
+      FILE *f = fopen(path, "r");
+      if (!f)
+         continue;
+      if (fgets(comm, sizeof(comm), f)) {
+         comm[strcspn(comm, "\n")] = 0;
+         int want = 0;
+         for (const char *p = prof_spec; *p && !want; ) {
+            size_t len = strcspn(p, ",");
+            if (len && !strncmp(comm, p, len))
+               want = 1;
+            p += len + (p[len] == ',');
+         }
+         if (want) {
+            int tid = atoi(e->d_name);
+            struct sigevent sev = {0};
+            sev.sigev_notify = SIGEV_THREAD_ID;
+            sev.sigev_signo = SIGPROF;
+            sev._sigev_un._tid = tid;
+            clockid_t clk = (clockid_t)((~(unsigned)tid << 3) | 6);
+            if (timer_create(clk, &sev, &timers[nt]) == 0) {
+               struct itimerspec its = { { 0, 250000 }, { 0, 250000 } };
+               timer_settime(timers[nt], 0, &its, NULL);
+               tids[nt] = tid;
+               snprintf(comms[nt], 16, "%s", comm);
+               nt++;
+            }
+         }
+      }
+      fclose(f);
+   }
+   if (d)
+      closedir(d);
+   LOG("prof: %u threads, %u s -> %s", nt, prof_secs, out);
+   sleep(prof_secs);
+   for (unsigned i = 0; i < nt; i++)
+      timer_delete(timers[i]);
+   usleep(100000);
+   FILE *o = fopen(out, "w");
+   if (o) {
+      for (unsigned i = 0; i < nt; i++)
+         fprintf(o, "T %d %s\n", tids[i], comms[i]);
+      FILE *m = fopen("/proc/self/maps", "r");
+      char line[512];
+      while (m && fgets(line, sizeof(line), m))
+         fprintf(o, "M %s", line);
+      if (m)
+         fclose(m);
+      uint32_t n = prof_count < PROF_MAX ? prof_count : PROF_MAX;
+      for (uint32_t i = 0; i < n; i++) {
+         fprintf(o, "S %d", prof_buf[i].tid);
+         for (int k = 0; k < prof_buf[i].n; k++)
+            fprintf(o, " %" PRIx64, prof_buf[i].a[k]);
+         fputc('\n', o);
+      }
+      fclose(o);
+   }
+   LOG("prof: wrote %u samples", prof_count < PROF_MAX ? prof_count : PROF_MAX);
+   return NULL;
+}
+
+void cachedl_wrap(void **device); /* cachedl.cpp */
+
 static hw_module_t *
 real_module(void)
 {
@@ -188,6 +318,12 @@ shim_open(const hw_module_t *module, const char *id, struct hw_device_t **device
       uclamp_min = atoi(v);
    if (__system_property_get("debug.stockpin.spin", v) > 0)
       spin_mask = strtoul(v, NULL, 16);
+   if (__system_property_get("debug.stockpin.prof", prof_spec) <= 0)
+      prof_spec[0] = 0;
+   if (__system_property_get("debug.stockpin.prof.delay", v) > 0)
+      prof_delay = atoi(v);
+   if (__system_property_get("debug.stockpin.prof.secs", v) > 0)
+      prof_secs = atoi(v);
    static int started;
    if (!started) {
       started = 1;
@@ -197,12 +333,18 @@ shim_open(const hw_module_t *module, const char *id, struct hw_device_t **device
       for (int c = 0; c < 64; c++)
          if ((spin_mask & (1ul << c)) && pthread_create(&t, NULL, spin_thread, (void *)(intptr_t)c) == 0)
             pthread_detach(t);
+      if (prof_spec[0] && pthread_create(&t, NULL, prof_thread, NULL) == 0)
+         pthread_detach(t);
       LOG("mask 0x%lx uclamp_min %d spin 0x%lx", pin_mask, uclamp_min, spin_mask);
    }
    hw_module_t *r = real_module();
    if (!r)
       return -1;
-   return r->methods->open(r, id, device);
+   int ret = r->methods->open(r, id, device);
+   /* on by default; debug.stockpin.cachedl=0 turns it off */
+   if (ret == 0 && !(__system_property_get("debug.stockpin.cachedl", v) > 0 && v[0] == '0'))
+      cachedl_wrap((void **)device);
+   return ret;
 }
 
 static hw_module_methods_t shim_methods = {.open = shim_open};

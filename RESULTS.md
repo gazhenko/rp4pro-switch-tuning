@@ -987,6 +987,51 @@ slots are "active" with idle cores. Ruled out, each with no fps change (`5n` dia
 - No GPU MMU faults (IRQ 395 at 0/s).
 Left open (stock is 2x faster and renders correctly): blend shaders and the fragment-side wait.
 
+## Paper Mario: download staging in uncached memory (2026-12-08)
+On the stock driver PM ran 25.3–26.2 fps of its 30 cap with the GPU 55–60 % busy. `tools/gtl/gaps.py` on
+`results/gtl/pm-stock-open` shows 519 ms of the 3 s capture in GPU-idle gaps of 10 ms or more. In those gaps
+`GPUFencingThread` is on-CPU 96 % of the time and nothing else runs.
+
+`stockpin` now has the same in-process sampler as PanVK (`debug.stockpin.prof=<thread prefixes>`,
+`.prof.delay`, `.prof.secs`; output `files/stockpin-prof.txt`, symbolize with `tools/prof/symbolize.py`). For
+`GPUFencingThread` (2,350 samples), 99.4 % is libc `memcpy` under
+`FenceManager::ReleaseThreadFunc → BufferCache::PopAsyncBuffers → DeviceMemoryManager::WriteBlockUnsafe`: copying
+GPU buffer downloads into guest memory. utime 68 %, stime ~0 (no page faults).
+
+The stock driver's host-visible memory types (`tools/stockpin` test program, 32 MB `memcpy` reads, A78 cores):
+
+| Type | Flags | Read bandwidth |
+|---|---|---|
+| 0 | DEVICE_LOCAL, HOST_VISIBLE, HOST_COHERENT | **0.68 GB/s** (uncached) |
+| 1 | DEVICE_LOCAL, HOST_VISIBLE, HOST_CACHED | **12.3 GB/s** |
+
+Eden asks VMA for HOST_CACHED | HOST_COHERENT download memory. Each type misses one bit, VMA takes the first
+(type 0), and every downloaded byte is read uncached. PM downloads ~490 MB/s in the opening. Eden never
+invalidates download buffers (it treats them as coherent), so reordering the types alone would return stale cache
+lines.
+
+Fix (`tools/stockpin/cachedl.cpp`, in `Stock-Mali-bigcore-pin-4`, on by default, `debug.stockpin.cachedl=0`
+turns it off): the shim wraps `GetInstanceProcAddr` / `GetDeviceProcAddr`.
+- It reports type 1 as coherent, so downloads land there.
+- It records the ranges that copy commands write into that memory.
+- At `vkQueueSubmit` it attaches those ranges to the timeline value the submit signals.
+- It invalidates them inside `vkGetSemaphoreCounterValue` / `vkWaitSemaphores` / fence waits, before Eden sees
+  the value.
+
+Counters over the run: 0 untracked submits, 0 storage-buffer bindings of that memory, 0 fallbacks.
+
+| PM opening, stock driver | fps | p50 / p99 ms | GPU | `GPUFencingThread` | GPU idle gaps ≥ 10 ms |
+|---|---|---|---|---|---|
+| `pin-2`/`pin-3` (uncached downloads) | 25.72 / 25.43 | 33.36 / 100.1 | 55 % | 67 % of a core | 25, 519 ms in 3 s |
+| `pin-4` (cached + invalidate) | **30.0** | 33.36 / **50.05** | 65 % | 6.6 % | **0** |
+
+Screenshots (`shots/pm-cachedl1.png` vs `pm-sp3-prof.png`) render identically. After the opening dialogue (12 held A
+presses) the screen goes black at 0 fps for 2+ minutes with `CPUCore_0` busy. This happens on `pin-4` with the fix
+off as well (`shots/pm-nocdl-play*.png`), so the fix doesn't cause it. Still open.
+
+Other titles: `GPUFencingThread` is 0–3 % in every other capture (`results/gtl`), so PM is the one title with heavy
+downloads. PanVK exposes its own memory types (not checked yet).
+
 ## Hades: GPU-bound, not CPU-bound (2026-12-08)
 The earlier "CPU-bound" call came from `CPUCore_0` using a full core. The in-process sampler
 (`debug.mesa.panvk.prof=CPUCore_0`, 15 s, 3,612 samples) shows 98.3 % of that thread in guest code (NCE), and

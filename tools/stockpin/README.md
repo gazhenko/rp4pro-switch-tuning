@@ -12,9 +12,20 @@ device unchanged. All Vulkan calls go straight to Arm's driver.
 
 Knob: `adb shell setprop debug.stockpin.mask <hex>` (default `f0`; `0` = load the stock driver without pinning).
 
+Since `pin-4` it also fixes the download memory type (`cachedl.cpp`): the stock driver's cached host memory is
+non-coherent, so Eden's VMA put GPU→CPU download staging in uncached memory (0.7 vs 12 GB/s reads). The shim
+reports the cached type as coherent and invalidates the GPU-written ranges when Eden observes the submit's
+timeline value. Paper Mario 25.7 → 30.0. `debug.stockpin.cachedl=0` turns it off.
+
+`debug.stockpin.prof=<thread prefixes>` (+ `.prof.delay`, `.prof.secs`) is an in-process sampler; output
+`files/stockpin-prof.txt`, symbolize with `tools/prof/symbolize.py`. `memtypes.c` lists the driver's memory types
+and their read bandwidth.
+
 Build (NDK r28c):
 
-    aarch64-linux-android29-clang -O2 -shared -fPIC -fvisibility=hidden -o libvulkan_stockpin.so stockpin.c -ldl -llog
+    aarch64-linux-android29-clang -O2 -fPIC -fvisibility=hidden -c stockpin.c
+    aarch64-linux-android29-clang++ -O2 -fPIC -fvisibility=hidden -std=c++17 -c cachedl.cpp
+    aarch64-linux-android29-clang++ -shared -s -static-libstdc++ -o libvulkan_stockpin.so stockpin.o cachedl.o -ldl -llog
 
 Package: zip `libvulkan_stockpin.so` with a `meta.json` whose `libraryName` is `libvulkan_stockpin.so`
 (see `meta.json` here), copy to Eden's `gpu_drivers/`, and select it globally or per game
