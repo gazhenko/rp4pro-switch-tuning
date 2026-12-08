@@ -4,19 +4,18 @@ Goal (owner, 2026-12-06): every Switch game on the RP4 Pro (Eden v0.2.1, handhel
 average. Updated and pushed after each title or driver milestone. Details and raw data are in `RESULTS.md` and
 `results/`.
 
-Driver: tuned PanVK by default; games where the stock Arm driver is faster use it through `tools/stockpin` via per-game configs (`configs/per-game/`). Each row names the driver its numbers came from; the current build is `rp4-g77-5k`
+Driver: tuned PanVK by default; games where the stock Arm driver is faster use it through `tools/stockpin` via per-game configs (`configs/per-game/`). Each row names the driver its numbers came from; the current build is `rp4-g77-5m`
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~04:30): Animal Crossing fixed to its native 30; next BLANC (27) and Hades (57).**
-- Driver `5k`: the shader compiler's register spiller now keeps 4 registers in reserve instead of 8. Animal Crossing
-  went from 18.2 to 30.0 fps (the game's own cap), with the GPU 53 % busy instead of 89 %. Regression set clean:
-  BF 59.8, BD 52.8, SMB Wonder 48.1, sweep titles 59.5–59.9.
-- `5i` fixed a compiler crash in Paper Mario: The Origami King; the game still stalls on a loading screen after its
-  intro on both drivers (Eden-level, not investigated further yet).
-- The global speed limit was left at 200 % by an earlier test; it's back to 100 %. SMB Wonder has a per-game 200 %.
-- FF VII runs at its native rates (field 30, battles 15). FF I–III get stuck in automated name entry; their menus
-  run at 60 and they share FF IV–VI's engine.
+**Right now (2026-12-08, ~06:00): BLANC fixed (27 → 52 in gameplay scenes); next Hades (57) and the 48–54 group.**
+- Driver `5m`: subgroup shuffles compile to one `CLPER` instruction instead of Mesa's lane-by-lane loop. BLANC
+  27.3 → 51.6 (it's a 30 fps game on Switch). Regression set clean: BF 59.7, BD 53.9, Animal Crossing 30.0 (cap),
+  SMB Wonder 48, sweep titles 59.5–60; BLANC's end frame is identical to the old driver's.
+- Driver `5k`: the register spiller keeps 4 registers in reserve instead of 8: Animal Crossing 18.2 → 30.0 (cap).
+- Open: Paper Mario TOK stalls on a loading screen after the intro (both drivers); Pokémon Let's Go doesn't accept
+  input on its controller-select screen (Pro / Handheld / dual Joy-Con tried; setting restored); FF I–III need
+  automated name entry. LEGO Horizon and MK8D need `master_key_11`.
 - The device is shared with a Skyrim benchmarking thread (lock file `/data/local/tmp/bench.lock`).
 - The device is shared with a Skyrim benchmarking thread (lock file `/data/local/tmp/bench.lock`).
 
@@ -35,7 +34,7 @@ of gameplay after loading.
 | Stardew Valley | 0100E65002BB8000 | ok | ✅ | farm **59.99** (p99 16.68 ms, GPU 25 %), farmhouse 60.02 | New save, walking on the farm with the D-pad. In character creation, two single frames had missing text labels (not yet checked against the stock driver). |
 | Super Mario Bros. Wonder | 010015100B514000 | ok (`_10` with update) | ⚠️ 48 | Flower Kingdom opening: PanVK `5i` with per-game speed limit 200 % **47.76 / 47.82** (400 %: 49.2, unlimited: 48.8; 100 %: 42.5 / 43.1); `5h` 48.34 / 48.23 (global limit was 200 %), `5g` 46.47 / 46.92, `5d` 43.86 / 43.95 (GPU 75 %), `5a` 43.0–43.2; stock + `stockpin` 40.7 / 42.2; plain stock 37.5 / 43.7 | Frames alternate 16.7/33.3 ms; no stage saturated (GPU 68 %, `VulkanWorker` 35 %); the frame chain is latency-bound. UBO push off: 38.4. Uses the global PanVK driver since `5d` (stockpin override dropped). Per-game config `configs/per-game/010015100B514000.ini` (speed limit 200 %). |
 | The Alto Collection | 01006B100E44C000 | ok | ✅ | Alto's Adventure **59.96** (p99 16.7 ms, GPU 18 %), Alto's Odyssey **59.89** (p99 16.7 ms, GPU 19 %) on `4t` | First run of each game, jumping every 1.5 s. |
-| The Legend of Zelda: Link's Awakening | 01006BB00C6F0000 | ok | ⚠️ 48 | Mabe Village: stock + `stockpin` + async GPU off **50.21** at speed limit 100 % (48.75 / 46.3 when the global limit was 200 %), 0 flashes; with async GPU on 46–48 but ~3–4 dark frames per 100 | **Flashing fixed (2026-12-08):** the dark frames came from Eden's async GPU emulation (the auto-exposure value was consumed out of step), on both drivers. Per-game config: stock + `stockpin`, async GPU emulation off. Interiors ~59. |
+| The Legend of Zelda: Link's Awakening | 01006BB00C6F0000 | ok | ⚠️ 50 | Mabe Village: stock + `stockpin` + async GPU off **50.21** at speed limit 100 % (48.75 / 46.3 when the global limit was 200 %), 0 flashes; with async GPU on 46–48 but ~3–4 dark frames per 100 | **Flashing fixed (2026-12-08):** the dark frames came from Eden's async GPU emulation (the auto-exposure value was consumed out of step), on both drivers. Per-game config: stock + `stockpin`, async GPU emulation off. Interiors ~59. PanVK `5m` + async off: 39.6 / 39.6, 0 flashes. |
 | Tinykin | 0100A73016576000 | ok (`_0d`) | ✅ | gameplay, walking: **59.80** (p99 16.70 ms, GPU 54 %) on stock + `stockpin` with per-game speed limit 200 %; PanVK `4x` 57.6 at 200 %; 29.99 at the default 100 % | The game caps itself at 30 by waiting for 2 vsyncs. Eden's speed limit scales only the emulated vsync rate, and the game times its logic by the real clock, so at 200 % it renders 60 at normal game speed (checked: dialog text and walk timing match 100 %). Per-game config `configs/per-game/0100A73016576000.ini`. Needed its update v0.4.0 (the base NSP has no ExeFS). |
 | Untitled Goose Game | 010082400BCC6000 | ok | ✅ | garden, walking: **59.83 / 59.96** (p99 16.71 ms, GPU 74 %) on stock driver + `stockpin`; plain stock 58.75, PanVK `4t` 55.1 | Per-game driver: `configs/per-game/010082400BCC6000.ini`. |
 | FINAL FANTASY I | 01000EA014150000 | ok | 🔄 | name entry 59.96 | New (laptop). Gameplay not reached yet (the name screen needs names). |
@@ -45,11 +44,11 @@ of gameplay after loading.
 | FINAL FANTASY VII | 0100A5B00BDC6000 | ok | ✅ native rate | Midgar opening: field 30 (median frame 33.4 ms), battle ~15, GPU 20 % | New (laptop). The game's own rates (as on PS1/Switch). |
 | FINAL FANTASY VIII Remastered | 01008B900DC0A000 | ok | 🔄 | load menu 60.0 | New (laptop). |
 | Cat Quest | 0100A2F006FBE000 | ok | ✅ | opening scene **59.96** (GPU 12 %) | New (laptop). Its update is an `.nsz`. |
-| BLANC | 010039501405E000 | ok | ⚠️ 27 | opening cutscene 27.3 (GPU 93 %, shaders still compiling) | New. 30 fps game on Switch (with drops in handheld per reviews), so the target is a steady 30. |
+| BLANC | 010039501405E000 | ok | ✅ | opening cutscene **51.6** on `5m` (GPU 77 %), 48.4 with caches off; `5k` 27.3 (GPU 93 %); gameplay (wolf cub in the snow) 26.1 on `5k` | New. 30 fps game on Switch (drops below 30 in handheld per reviews). Fixed by native subgroup shuffle (`5m`). |
 | Hades | 0100535012974000 | ok | ⚠️ 57 | first room, gameplay: 58.2 / 57.6 / 56.6 on `5i`–`5k` (p99 33.4 ms, GPU 80–82 %); stock + `stockpin` 36.0; speed limit 200 %: 51.4 | New. 60 fps game on Switch. |
 | Kirby and the Forgotten Land | 01004D300C5AE000 | ok | 🔄 | online-prompt dialog 59.96 | New. 30 fps game on Switch. |
 | Paper Mario: The Origami King | 0100A3900C3E2000 | ok | ❌ stalls | title 59.9; stalls on a loading screen after the intro (both drivers) | New. Crashed PanVK's compiler until `5i`. |
-| Pokémon: Let's Go, Pikachu! | 010003F003A34000 | ok | 🔄 | controller-select screen 59.96 | New. Rejects the emulated controller type; needs Handheld input. 30 fps game. |
+| Pokémon: Let's Go, Pikachu! | 010003F003A34000 | ok | ❌ input | controller-select screen 30.0 | New. 30 fps game. Rejects the Pro Controller; with Handheld or dual Joy-Con it still ignores button presses on the controller-select screen. |
 | Octopath Traveler | 010057D006492000 | ok | ⚠️ 30 cap | traveler select 29.98 (GPU 32 %) | New. 30 fps game on Switch (UE4 cap). |
 | Animal Crossing: New Horizons | 01006F8002326000 | ok | ✅ 30 (game cap) | intro (Nook Inc. counter): **29.98** on `5k` (GPU 53 %); 18.2–18.4 on `5i` (GPU 89 %) | New (Nextcloud). 30 fps game on Switch. Crashes on the stock driver. Fixed by the `5k` spill-reserve change (RESULTS.md). Island gameplay not reached yet. |
 | LEGO Horizon Adventures | 010073C01AF34000 | needs `_11` | ⛔ blocked | — | New. Same key problem as MK8D. |
@@ -93,6 +92,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-08: `5m` native subgroup shuffle: BLANC 27 → 52; regression set clean. LA on PanVK `5m` 39.6 vs stock 50 (stays on stock). Pokémon Let's Go controller screen unresolved.
 - 2026-12-08: `5k` (spill reserve 8 → 4): Animal Crossing 18.2 → 30.0 (game cap); regression set clean. FF VII at native rates. Hades: stock 36 vs PanVK 57.
 - 2026-12-08: First survey of 15 new titles (FF I/II/III/V/VII/VIII, Cat Quest, BLANC, Hades, Kirby, Paper Mario TOK, Pokémon Let's Go, Octopath, Animal Crossing, LEGO Horizon). `5i` fixes a PanVK compiler crash in Paper Mario. Found the global speed limit left at 200 %; restored to 100 %, SMB Wonder gets a per-game 200 %.
 - 2026-12-08: LA flashing traced to async GPU emulation (both drivers); per-game fix, 0 flashes, 48.75 fps. Started copying 16 new titles from the laptop and Nextcloud.
