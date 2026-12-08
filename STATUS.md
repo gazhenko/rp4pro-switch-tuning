@@ -4,26 +4,26 @@ Goal (owner, 2026-12-06): every Switch game on the RP4 Pro (Eden v0.2.1, handhel
 average. Updated and pushed after each title or driver milestone. Details and raw data are in `RESULTS.md` and
 `results/`.
 
-Driver: tuned PanVK by default; games where the stock Arm driver is faster use it through `tools/stockpin` via per-game configs (`configs/per-game/`). Each row names the driver its numbers came from; the current build is `rp4-g77-4x`
+Driver: tuned PanVK by default; games where the stock Arm driver is faster use it through `tools/stockpin` via per-game configs (`configs/per-game/`). Each row names the driver its numbers came from; the current build is `rp4-g77-5a`
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-07): hill-climbing.** New lever: Eden's speed limit. Unity games that cap themselves at 30
-by waiting for 2 vsyncs render 60 at a per-game speed limit of 200 %, at normal game speed. Tinykin now passes
-(59.8); Pokémon BD went from 30 to 47–49 and is now GPU-bound. Next: Little Kitty, Big City at 200 %, then
-Bowser's Fury, Link's Awakening (47) and SMB Wonder (42). Mario Kart 8 Deluxe still needs a prod.keys dump with
-`master_key_11`.
+**Right now (2026-12-07): hill-climbing.** New profilers: `tools/gtl` (1 ms GPU-busy + thread timeline) and an
+in-driver CPU sampler. They found a per-submit cache clean that cost 21 % of Eden's render thread; fixed in
+`rp4-g77-4z`: Bowser's Fury 57.5 → 59.0. Tinykin passes at a 200 % speed limit (59.8); Pokémon BD 30 → 48.
+Remaining gaps are GPU-side: LA (47, stock) and SMB Wonder (42) lose ~25 % of GPU time to sub-ms gaps between
+dependent jobs; BD makes ~450 kernel atoms per frame. Mario Kart 8 Deluxe still needs `master_key_11`.
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
 | Super Mario 3D World | 010028600EBDA000 | ok | ✅ | 1-1 **59.96** (p99 16.70 ms), World 1 map **59.92** on `4o` | |
-| Bowser's Fury | 010028600EBDA000 | ok | ⚠️ 57 | **57.38 / 57.26 / 57.02** on `4o` | Uses the handheld 60 fps patch, `patches/bf-handheld-60fps.pchtxt`. Was 59.8 on `4d`, which could hang (see below). |
+| Bowser's Fury | 010028600EBDA000 | ok | ⚠️ 59 | **58.89 / 59.06 / 59.03** on `4z`, 58.8–58.9 on `5a` (was 57.3–57.8 on `4o`–`4x`) | Uses the handheld 60 fps patch, `patches/bf-handheld-60fps.pchtxt`. GPU-bound now (90 % busy). |
 | Mario Kart 8 Deluxe | 0100152000022000 | ok | ⛔ blocked | — | The game's own keys are fine. The firmware 18.1 dump needs `master_key_11`; prod.keys stops at `_10` (RESULTS.md). |
 | ANIMAL WELL | 010020D01AD24000 | ok (`_10`) | ✅ | **59.96** (p99 16.69 ms, GPU 47 %) | First room, running and jumping. |
 | Celeste | 01002B30028F6000 | ok | ✅ | **59.99** (p99 16.68 ms, GPU 17 %) | Forsaken City gameplay. Runs v1.0.0.0, because Eden doesn't apply the update in `updates/`. |
 | FINAL FANTASY IV | 01004B301415A000 | ok | ✅ | opening scene **59.83** (p99 16.68 ms) | The GPU hang in the airship-to-Baron transition is fixed in `4o` (7 of 7 runs OK). |
 | FINAL FANTASY VI | 0100AA001415E000 | ok | ✅ | opening **59.96**, Magitek march **59.92** (GPU 31 %), Narshe battle **59.96**; 60.0 after a 12-min soak | Found the fd leak below (presentation froze after ~9 min on `4o`). |
-| Little Kitty, Big City | 01000A4019FA2000 | ok (`_10`) | ⚠️ 30 cap | gameplay **29.93** (GPU 74 %); stock driver 29.92 (GPU 63 %) | The Switch version is capped at 30 by the game. 60 would need a cap patch and ~1.3–1.5× the GPU at 720p, so it's out of reach for now. The pale look is the game's style; the stock driver renders it the same way. |
+| Little Kitty, Big City | 01000A4019FA2000 | ok (`_10`) | ⚠️ 30 cap | gameplay **29.93** at 100 %; at speed limit 200 %: PanVK 31.1 (GPU 85 %), stock + `stockpin` 35.2 (GPU 76 %, CPU 87 °C) | 2-vsync cap like Tinykin, but GPU-bound at 720p: 60 needs ~1.7× the GPU. Per-game config: stock + `stockpin`, speed 100 % (200 % gives uneven 30/60 pacing and its game speed is unverified). |
 | Pokémon Brilliant Diamond | 0100000011D90000 | ok | ⚠️ 47–49 | Lucas's bedroom, walking: PanVK `4x` **46.6 / 49.4** (GPU 77 %) with per-game speed limit 200 %; stock + `stockpin` 40.1; intro 30.0 at 100 % | Same 2-vsync cap as Tinykin, lifted the same way (the fade into the Rowan scene takes 2.1 s at both 100 % and 200 %; play time counts real minutes). Now GPU-bound on PanVK. Per-game config `configs/per-game/0100000011D90000.ini`; bench `harness/run_pbd_bench.sh` (needs a bedroom save). |
 | Sea of Stars | 01008C0016544000 | ok | ✅ | first area **59.8** (p99 16.71 ms, GPU 59 %); `4t`: 6-min opening run, no crash | Crashed in the driver ~4 min into the opening until `4r` (push-descriptor overflow, see below). |
 | Stardew Valley | 0100E65002BB8000 | ok | ✅ | farm **59.99** (p99 16.68 ms, GPU 25 %), farmhouse 60.02 | New save, walking on the farm with the D-pad. In character creation, two single frames had missing text labels (not yet checked against the stock driver). |
@@ -74,6 +74,7 @@ SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang inves
 ## Log
 - 2026-12-07: PanVK `rp4-g77-4x`: constant texture handles read from FAU (fewer moves per texture fetch). Goose on PanVK 55 → 57.6, BF ~57.5, no regressions.
 - 2026-12-07: `stockpin` shim (stock driver + big-core pinning) and per-game driver configs. Goose 59.96 ✅, LA 47.3, SMB Wonder 42.2.
+- 2026-12-07: `tools/gtl` + in-driver profiler. `4z` (ION upload buffers uncached, no per-submit clean): BF 59.0. `5a`: UBO push bulk reads. LKBC at 200 %: GPU-bound at 31–35.
 - 2026-12-07: Speed-limit lever: Tinykin passes (59.8, stock + `stockpin`, per-game 200 %). Pokémon BD 30 → 47–49 (PanVK, per-game 200 %).
 - 2026-12-07: Survey done. Tinykin is 30-capped by the game (needed its update; Eden now applies `updates/`). Goose: PanVK 55, stock 58.75.
 - 2026-12-07: Link's Awakening: stock driver does 43.7 in the village vs PanVK 37.2; both fragment-bound. Occupancy-spill experiment (`4u`/`4v`) faults; parked.

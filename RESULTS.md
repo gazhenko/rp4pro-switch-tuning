@@ -632,6 +632,40 @@ Link's Awakening, Mabe Village, walking (2 s captures, `results/gtl/la-*.bin`):
   won't download modified game files. Building our own would mean extracting the 6.3 GB NSP and editing Maxwell shader
   binaries inside a bfsha archive; parked.
 
+## In-driver CPU profiler and builds `4z` / `5a` (2026-12-07)
+`debug.mesa.panvk.prof=<thread prefixes>` (driver build `4y`+) samples the named threads in-process: one
+per-thread CPU-time timer each, a SIGPROF handler that records pc, lr and the frame-pointer chain, then a dump with
+`/proc/self/maps`. `tools/prof/symbolize.py` resolves it against the unstripped driver and Eden's
+`libyuzu-android.so` (53 K exported symbols). The kernel's CPU-time timers tick at 250 Hz, so 15 s gives ~1,000
+samples per busy thread. No root and no debuggable app needed.
+
+Bowser's Fury, PanVK `4y`, 15 s (`results/prof-bf-4y-symbolized.txt`):
+- `VulkanWorker` (Eden's command recording thread): 38 % in `vkQueueSubmit`, of which **21 % was
+  `kbase_kmod_jm_clean_imports`**: a full `DMA_BUF_IOCTL_SYNC` of every host-visible buffer (Eden's upload buffers)
+  on every submit, because the ION system heap was allocated CPU-cached and the GPU doesn't snoop. 22 % in
+  `prepare_push_uniforms` (UBO push reading Eden's constant buffers).
+- `GPU` (Eden's GPU command processor): Eden code (DmaPusher, Maxwell3D, buffer/texture cache); the driver is ~1 %.
+- `CPUCore_0`: 74 % guest code. Eden's logging (`Common::Log::FmtLogMessageImpl` + liblog) is ~7 %.
+
+Builds:
+- `4z`: HOST_COHERENT buffers without WB_MMAP come from ION uncached (write-combined CPU mapping, like the
+  system-uncached heap on CSF), so they no longer need the per-submit clean. `VulkanWorker` CPU −16 %.
+- `5a`: the UBO push copies each UBO's used span once with wide loads instead of one 4-byte read per word.
+
+| Run | `4x` | `4z` | `5a` |
+|---|---|---|---|
+| Bowser's Fury opening | 57.5–57.8 | **58.89 / 59.06 / 59.03** | 58.81 / 58.92 |
+| Pokémon BD bedroom (200 %) | 46.6 | 47.9 / 48.5 | |
+| Link's Awakening village (PanVK) | 41.3 | 41.75 | |
+
+BF is now GPU-bound (90 % busy, `results/gtl/bf-4x.bin`): ~14.3 ms of GPU work per 16.7 ms frame plus a
+1.5–3 ms gap at each frame start while Eden's `GPU` thread and `VulkanWorker` produce the first batch.
+
+Pokémon BD (`results/counters/pbd-room-4z.bin`, driver stats `debug.mesa.panvk.rp4.prof=1`): ~85 render passes,
+~160 compute/transfer batches and ~450 kbase atoms per frame; 1,040 atom-allocation stalls per second (kbase allows
+256 atoms in flight per context). The GPU is 76 % busy with the idle time spread across hundreds of sub-ms hand-offs
+between dependent atoms.
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 

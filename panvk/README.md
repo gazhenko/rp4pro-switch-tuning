@@ -62,6 +62,9 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 | Diagnostics: batch/barrier/scheduling stats, render-target log | `jm/panvk_vX_gpu_queue.c`, `jm/panvk_vX_cmd_buffer.c`, `jm/panvk_vX_cmd_query.c`, `panvk_image.c` | `panvk.batch.stats`, `panvk.image.log` (default off) |
 | Compiler stderr to a file | `panvk_vX_device.c` | `debug.mesa.panvk.stderr` path |
 | ADPF hint session, SCHED_IDLE spinners, no frag→frag dependency (experiments, no gain) | `panvk_vX_device.c`, `vk_android.[ch]`, `jm/panvk_vX_gpu_queue.c` | `panvk.adpf`, `panvk.cpu.spin`, `panvk.frag.nodep` (default off) |
+| ION upload buffers uncached: HOST_COHERENT BOs without WB_MMAP come from ION with the cached flag off (write-combined CPU mapping), so they are no longer cleaned with `DMA_BUF_IOCTL_SYNC` on every `vkQueueSubmit()` (that clean was 21 % of Eden's `VulkanWorker` thread in Bowser's Fury) | `lib/kmod/kbase_kmod.c` | `debug.mesa.panvk.kbase.ion.uncached` (default on, `4z`) |
+| UBO push reads each UBO's used span once with wide loads into a stack copy (the source is now write-combined memory, where each 4-byte read is a DRAM round trip) | `vulkan/panvk_vX_cmd_push_constant.c` | `debug.mesa.panvk.rp4.ubo.bulk` (default on, `5a`) |
+| In-process sampling profiler: per-thread CPU-time timers, SIGPROF handler records pc/lr/frame-pointer chain; writes samples + `/proc/self/maps` for `tools/prof/symbolize.py` | `vulkan/panvk_vX_device.c` | `debug.mesa.panvk.prof=<thread prefixes>`, `.prof.delay`, `.prof.secs`, `.prof.us`, `.prof.out` (off by default) |
 
 The UBO push trusts that set-0 uniform buffers the app has host-mapped are written by the CPU before
 the draw is recorded. That holds for Eden, which copies each guest constant buffer of 4 KB or less into a host-visible ring at bind time.
