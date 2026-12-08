@@ -8,7 +8,7 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~15:20): Eden RP4 (my modified Eden, installed next to the official app as `dev.eden.eden_emulator.rp4`) fixes a per-frame stall in the applet-capture blit: Hades 56.2 → 57.7–58.2. LA (50) and SMB Wonder (51) are GPU-bound. The tracer shows the GPU loads ~30 full screens of render-target data per frame in LA. 37 % of that is passes that start with a full clear, so the next build turns those clears into `LOAD_OP_CLEAR`. It's built. The Retroid dropped off USB during install, so I'm waiting for it to reconnect. Remaining gaps at 720p: SMB Wonder 51, LA 50, Hades 58, Kirby 26–29.5 (30 cap), PM 22–24 in its heaviest cutscene; MK8D and LEGO Horizon blocked on keys.**
+**Right now (2026-12-08, ~18:40): waiting for the Retroid. It has been off USB (and not on Wi-Fi debugging) since ~15:10, so nothing has run since. Queued for when it's back: Eden RP4 build `lc2` with clear-on-begin (`debug.eden.lazy_clear=1`), which turns full clears at the start of a pass into `LOAD_OP_CLEAR` so the GPU skips loading 37 % of LA's render-target data per frame (15 % in SMB Wonder). The run covers LA ×2, SMB Wonder, a recorded LA run that rechecks the flashing, and an LA run with the change off. Remaining gaps at 720p: SMB Wonder 51, LA 50, Hades 58 (Eden RP4), Kirby 26–29.5 (30 cap), PM 22–24 in its heaviest cutscene; MK8D and LEGO Horizon blocked on keys.**
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
