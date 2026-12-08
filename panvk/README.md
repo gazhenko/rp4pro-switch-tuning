@@ -37,11 +37,15 @@ means no release fence for SurfaceFlinger. Fallback when no binary type can expo
 VkFence, CPU-wait it, return fd -1. `debug.mesa.anb.release.mode` = 0 fence wait (default) / 1 queue idle /
 2 no wait (measurement only; may tear). Measured: release wait costs ≈ nothing in Bowser's Fury.
 
+`5i` (compiler fix): `bi_opt_push_ubo` no longer pushes UBO loads with constant offsets ≥ 64 KiB. Paper Mario: The
+Origami King has a load at offset 0xe8000010; the rewrite loop indexed the 64 KiB per-block bitset with it and
+segfaulted in `VkPipelineBuild`.
+
 Runtime knobs (Android system properties, settable with `adb shell setprop`):
 `debug.mesa.panvk.kbase.import.sync 0` disables the per-submit dma-buf clean (no measurable effect in BF).
 
 ## Performance patch for the Mali-G77: `0003-rp4-g77-perf-cumulative.patch`
-`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-5h3` (re-exported 2026-12-07; the `rp4-g77-1` numbers below are for the earlier build). Results are in
+`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-5i` (re-exported 2026-12-08; the `rp4-g77-1` numbers below are for the earlier build). Results are in
 `../RESULTS.md` ("Driver-level work on PanVK"): SM3DW 1-1 60.0 fps and Bowser's Fury 47.4 fps at 720p, vs
 55.8 / 33.3 on the stock Arm driver.
 

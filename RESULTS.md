@@ -858,3 +858,44 @@ correctly. Eden v0.2.1, SM3DW 60 fps config (0.5x, async GPU, High Performance m
 Bowser's Fury is latency-bound, not throughput-bound, on both drivers: GPU load 44–64 %, Eden's busiest
 threads (GPU, VulkanWorker, CPUCore_0) at 13–20 % of a core, frame times quantized at 33/50/66 ms.
 Scene variance between BF runs (where Mario ends up, rain/Fury state) is a few fps.
+
+## New titles: first survey pass (2026-12-08)
+15 titles copied from the laptop and the Nextcloud backup to `/sdcard/Games/switch` (updates in `updates/`).
+`harness/survey_new.sh`: boot, 6 × A (a software keyboard gets a name typed in), 20 s bench with stick movement,
+screenshots in `shots/sv-<pass>-<key>-*.png`. Driver `5h3` (Paper Mario rerun on `5i`).
+
+| Title | Where the generic input ended | fps | GPU % | Notes |
+|---|---|---|---|---|
+| FF I / II / III | name entry | 59.96 | 10 | gameplay pass needed |
+| FF V | opening scene | 59.96 | 38 | ✅ |
+| FF VII | title menu | 59.96 | 16 | |
+| FF VIII Remastered | load menu | 59.96 | 21 | |
+| Cat Quest | opening scene | 59.96 | 12 | ✅ |
+| BLANC | opening cutscene | 27.31 (p99 83 ms) | 93 | GPU-bound; 30 fps game |
+| Hades | first room (gameplay) | 58.22 (p99 33 ms) | 81 | |
+| Kirby and the Forgotten Land | "connect online?" dialog | 59.96 | 20 | 30 fps game |
+| Paper Mario: The Origami King | crash (`5h3`) / loading stall (`5i`) | — | — | see below |
+| Pokémon: Let's Go, Pikachu! | controller select | 59.96 | 20 | "Controller type 3 is not supported" |
+| Octopath Traveler | traveler select | 29.98 | 32 | game's 30 cap |
+| Animal Crossing: NH | birthday entry (intro) | 18.35 | 89 | GPU-bound; 30 fps game |
+| LEGO Horizon Adventures | — | — | — | needs `master_key_11` |
+
+**Paper Mario: The Origami King, compiler crash (fixed in `5i`).** SIGSEGV (SEGV_ACCERR) in the `VkPipelineBuild`
+thread, `bi_opt_push_ubo+1124`. From the registers: a UBO load with the constant offset 0xe8000010
+(`x21`). `bi_analyze_ranges` skips words ≥ 4096, but the rewrite loop calls `BITSET_TEST(pushed, offset / 4)`
+unchecked, 0x7400000 bytes past the 64 KiB array. Fix: `bi_is_pushable_ubo` rejects offsets ≥ 64 KiB, so the
+load stays a real UBO load. With `5i` the game gets through the intro cutscene but then sits on a loading screen with
+all emulator threads idle. The stock driver does the same, so that part is not the driver.
+
+**Correction: global speed limit.** `harness/title.sh` set the global `Core.speed_limit` to 200 during the Tinykin
+work (2026-12-07) and it was never set back. Every run since then had a 200 % limit. Titles at 60 fps are
+unaffected (the presentation blocks at the display's 60 Hz). Re-measured at 100 % (`5i`):
+
+| Title | 100 % | 200 % | Notes |
+|---|---|---|---|
+| SMB Wonder (Flower Kingdom opening) | 42.49 / 43.11 | 47.76 / 47.82 (per-game) | 400 %: 49.23, unlimited: 48.77 / 48.89 |
+| LA (Mabe Village, stock + `stockpin`, async GPU off) | 50.21 | 48.75 / 46.3 (earlier) | |
+
+SMB Wonder's logic advances per frame and output can't exceed 60, so a higher limit only lets emulation catch up
+after a slow frame; the game can't run fast. It gets a per-game 200 % (`configs/per-game/010015100B514000.ini`);
+400 % and unlimited are within noise of it. The global limit stays 100 %.
