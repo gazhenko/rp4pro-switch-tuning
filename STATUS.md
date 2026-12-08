@@ -8,13 +8,15 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~01:00): LA flashing fixed; adding the laptop's and Nextcloud's Switch games to the device.**
+**Right now (2026-12-08, ~02:00): surveying the 14 new titles (first pass: boot, A presses, 20 s bench).**
 - The Link's Awakening flashing came from Eden's async GPU emulation, on both drivers. LA's per-game config now
   turns it off: 0 flashes and 48.75 fps.
-- New titles are being copied to a new folder on the device's internal storage (`/sdcard/Games/switch`):
-  FINAL FANTASY I/II/III/V/VII/VIII, Cat Quest, Octopath Traveler, BLANC, Pokémon Let's Go Pikachu, Hades, Kirby
-  and the Forgotten Land, Paper Mario: TTYD, LEGO Horizon Adventures and Animal Crossing: NH.
-- Next: add that folder in Eden, then survey and tune each new title.
+- New titles copied to the device's internal storage (`/sdcard/Games/switch`, added in Eden): FINAL FANTASY
+  I/II/III/V/VII/VIII, Cat Quest, Octopath Traveler, BLANC, Pokémon Let's Go Pikachu, Hades, Kirby and the Forgotten
+  Land, Paper Mario: The Origami King and LEGO Horizon Adventures. Animal Crossing: NH is still copying.
+- LEGO Horizon Adventures is blocked like MK8D: it needs `master_key_11`.
+- FF I: name-entry screen 59.9 so far; gameplay not reached yet.
+- The device is shared with a Skyrim benchmarking thread (lock file `/data/local/tmp/bench.lock`).
 - The device is shared with a Skyrim benchmarking thread (lock file `/data/local/tmp/bench.lock`).
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
