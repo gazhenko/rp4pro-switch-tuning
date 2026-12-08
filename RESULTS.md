@@ -1020,6 +1020,7 @@ Eden's `[Renderer] fast_gpu_time` changes the GPU timing the game sees. Global v
 | Hades (first room, combat) | 56.48 | 56.75 | |
 | Kirby (first island) | 29.43 | 25.8 | |
 | Paper Mario (opening, stock driver) | 25.73 | 25.18 | |
+| Link's Awakening (Mabe Village, stock + stockpin) | 49.66 | 49.75 | |
 
 SMB Wonder's per-game config (`configs/per-game/010015100B514000.ini`) now sets `fast_gpu_time=1`; rendering
 unchanged (`shots/smbw-fgt1-end.png`).
