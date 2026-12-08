@@ -1058,6 +1058,33 @@ Other stock-driver titles on `pin-4`:
 Other titles: `GPUFencingThread` is 0–3 % in every other capture (`results/gtl`), so PM is the one title with heavy
 downloads. PanVK exposes its own memory types (not checked yet).
 
+## Link's Awakening: a serial chain, not one saturated stage (2026-12-08)
+Shim sampler on Mabe Village (stock `pin-4`, async GPU off, 20 s, 49.6 fps). Each thread's CPU per frame:
+
+| Thread | ms per frame |
+|---|---|
+| Eden `GPU` (command processing) | 3.1 |
+| `CPUCore_0` (guest, 83 % guest code) | 3.0 |
+| `mali-cmar-backend` (driver submit) | 2.8 |
+| `VulkanWorker` (61 % in the driver) | 1.75 |
+| GPU | 12 (16.7 ms frames) |
+
+None of these threads is near saturation. In the `GPU` thread, 40 % is the indirect-draw macro fallback, ~6 % CPU BCn
+decoding (Mali has no BC formats), and ~6 % each in texture-cache insert / join / upload. Slow frames (about 1 in 5,
+irregular) are frames where this serial chain goes past 16.7 ms. Settings that don't change it:
+
+| LA, Mabe Village | fps |
+|---|---|
+| baseline: stock `pin-2`, FIFO, shim mask `f0` | 50.21 / 49.84 |
+| `pin-4` (cached downloads) | 49.72 / 49.56 |
+| Mailbox / FIFO-relaxed | 49.67 / 49.54 |
+| shim pins hot threads to all 8 cores (`mask ff`) | 42.79 |
+| shim pins to cpu4–6 only (`mask 70`) | 50.07 |
+
+The A78 cluster sits at 1.74 GHz while LA runs (cpu7 at 2.6). Holding it at 2.6 GHz with spinners was already
+shown not to help (CPU-clock section above). Getting LA to 60 at 720p needs Eden-side work: the indirect-draw macro
+fallback, BCn decoding, and texture-cache churn.
+
 ## Hades: GPU-bound, not CPU-bound (2026-12-08)
 The earlier "CPU-bound" call came from `CPUCore_0` using a full core. The in-process sampler
 (`debug.mesa.panvk.prof=CPUCore_0`, 15 s, 3,612 samples) shows 98.3 % of that thread in guest code (NCE), and
