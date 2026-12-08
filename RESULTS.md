@@ -711,6 +711,38 @@ Profile of `VulkanWorker` on `5a`: ~70 % in `KBASE_IOCTL_JOB_SUBMIT` kernel time
 | `5d`, batched submit off | 43.34 / 43.58 | 72 |
 | stock + `stockpin` (previous per-game choice) | 40.7 / 42.2 | |
 
+Regression set on `5d` (`harness/sweep.sh`, 20 s each; screenshots checked):
+
+| Title | fps | Notes |
+|---|---|---|
+| Bowser's Fury opening | **59.77 / 59.76** | p99 16.71 ms, GPU 90 %. `5a` was 58.8–58.9: the UBO cache shortens the frame-start gap |
+| SM3DW 1-1 | 59.96 | |
+| Pokémon BD bedroom (200 %) | 49.03 | |
+| ANIMAL WELL / Celeste / FF IV / Sea of Stars / Alto | 59.86 / 59.91 / 59.96 / 59.86 / 59.96 | |
+| Stardew Valley | 59.21, 59.54 | one 83–100 ms load frame |
+| FINAL FANTASY VI | 55.8 / 56.5 / 57.1 | the 20 s sweep window catches a scene load (frames of 133–517 ms at 5–8 s) on every build, `5a` too (57.2); steady-state FF VI was 59.96 |
+
+Kernel atoms per frame, next step. The driver's per-site counters showed ~290 compute atoms per frame against
+~72 render passes. Upstream PanVK JM closes the batch after every dispatch, so each dispatch (including every
+`vk_meta` buffer/image copy) becomes its own atom. Logging who opens the non-render batches
+(`__builtin_return_address` in `cmd_open_batch`) gave: `cmd_dispatch` 46 %, `vkCmdBeginQuery` 27 %,
+`vkCmdResetQueryPool` 27 %.
+
+- `5e` (skip a join atom when one side has already completed): only 89 of 5,856 joins/s qualified. No gain, dropped.
+- `5f`: a direct dispatch recorded right after another dispatch, with only barriers in between, reopens that
+  batch. Each barrier becomes a cache-flush job (LS clean + invalidate, other caches invalidate) with the job-barrier
+  bit. Barriers that wait on fragment work still split. 62 % of dispatches merge; the rest follow a fragment wait.
+- `5g`: occlusion-query begin no longer writes a zero (the reset kernel already zeroes the report, and host reset
+  now does too), so it no longer creates a batch of its own. That zero write also ran on the compute slot unordered
+  with the render pass counting into the same report.
+
+| SMB Wonder, PanVK | fps | driver stats |
+|---|---|---|
+| `5d` | 43.86 / 43.95 | batches 17.5 K/s, alloc stalls ~900/s |
+| `5e` (join skip) | 43.64 / 43.74 | |
+| `5f` (dispatch merge) | 45.74 / 45.33 / 45.40 / 45.45 | batches 16.6 K/s |
+| `5g` (+ occlusion begin without a batch) | **46.47 / 46.92** | batches 14.0 K/s, submit 552 → 276 ms/s, alloc stalls 433/s |
+
 SMB Wonder's per-game config now uses the global PanVK driver (the stockpin override is kept on the device as
 `010015100B514000.ini.stockpin`).
 

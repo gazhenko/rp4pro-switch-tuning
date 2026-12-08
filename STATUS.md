@@ -4,21 +4,20 @@ Goal (owner, 2026-12-06): every Switch game on the RP4 Pro (Eden v0.2.1, handhel
 average. Updated and pushed after each title or driver milestone. Details and raw data are in `RESULTS.md` and
 `results/`.
 
-Driver: tuned PanVK by default; games where the stock Arm driver is faster use it through `tools/stockpin` via per-game configs (`configs/per-game/`). Each row names the driver its numbers came from; the current build is `rp4-g77-5d`
+Driver: tuned PanVK by default; games where the stock Arm driver is faster use it through `tools/stockpin` via per-game configs (`configs/per-game/`). Each row names the driver its numbers came from; the current build is `rp4-g77-5g`
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-07, evening): hill-climbing SMB Wonder on PanVK; regression sweep of `rp4-g77-5d` running.**
-PanVK now beats the stock driver in SMB Wonder: `5d` 43.9 vs stock + `stockpin` 42.2, so its per-game override is
-dropped. `5b` batches kernel job submissions (22 K → 1.3 K ioctls/s). `5d` caches the UBO-push reads of Eden's
-constant buffers (48 % were repeats). The frame chain (guest → `GPU` thread → `VulkanWorker` → GPU) is
-latency-bound, with no stage saturated. Next: cut `VulkanWorker`'s remaining per-draw cost, then LA (47) and BD
-(48). Mario Kart 8 Deluxe still needs `master_key_11`.
+**Right now (2026-12-07, late evening): regression sweep of `rp4-g77-5g` running (all passing titles, BF, SM3DW, BD, LA).**
+SMB Wonder on PanVK 43.9 → **46.5–46.9**. Two driver changes cut kernel job atoms: consecutive compute dispatches
+now share one atom (`5f`), and occlusion-query begins no longer create one each (`5g`). Before that, `5d` took
+Bowser's Fury to **59.8** (UBO-push read cache). Next: query-reset atoms, then LA (47) and BD (49). Mario Kart 8
+Deluxe still needs `master_key_11`.
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
 | Super Mario 3D World | 010028600EBDA000 | ok | ✅ | 1-1 **59.96** (p99 16.70 ms), World 1 map **59.92** on `4o` | |
-| Bowser's Fury | 010028600EBDA000 | ok | ⚠️ 59 | **58.89 / 59.06 / 59.03** on `4z`, 58.8–58.9 on `5a` (was 57.3–57.8 on `4o`–`4x`) | Uses the handheld 60 fps patch, `patches/bf-handheld-60fps.pchtxt`. GPU-bound now (90 % busy). |
+| Bowser's Fury | 010028600EBDA000 | ok | ✅ | **59.77 / 59.76** on `5d` (p99 16.71 ms, 1 % low 59.85), 58.89 / 59.06 / 59.03 on `4z` (was 57.3–57.8 on `4o`–`4x`) | Uses the handheld 60 fps patch, `patches/bf-handheld-60fps.pchtxt`. GPU-bound now (90 % busy). |
 | Mario Kart 8 Deluxe | 0100152000022000 | ok | ⛔ blocked | — | The game's own keys are fine. The firmware 18.1 dump needs `master_key_11`; prod.keys stops at `_10` (RESULTS.md). |
 | ANIMAL WELL | 010020D01AD24000 | ok (`_10`) | ✅ | **59.96** (p99 16.69 ms, GPU 47 %) | First room, running and jumping. |
 | Celeste | 01002B30028F6000 | ok | ✅ | **59.99** (p99 16.68 ms, GPU 17 %) | Forsaken City gameplay. Runs v1.0.0.0, because Eden doesn't apply the update in `updates/`. |
@@ -28,7 +27,7 @@ latency-bound, with no stage saturated. Next: cut `VulkanWorker`'s remaining per
 | Pokémon Brilliant Diamond | 0100000011D90000 | ok | ⚠️ 47–49 | Lucas's bedroom, walking: PanVK `4x` **46.6 / 49.4** (GPU 77 %) with per-game speed limit 200 %; stock + `stockpin` 40.1; intro 30.0 at 100 % | Same 2-vsync cap as Tinykin, lifted the same way (the fade into the Rowan scene takes 2.1 s at both 100 % and 200 %; play time counts real minutes). Now GPU-bound on PanVK. Per-game config `configs/per-game/0100000011D90000.ini`; bench `harness/run_pbd_bench.sh` (needs a bedroom save). |
 | Sea of Stars | 01008C0016544000 | ok | ✅ | first area **59.8** (p99 16.71 ms, GPU 59 %); `4t`: 6-min opening run, no crash | Crashed in the driver ~4 min into the opening until `4r` (push-descriptor overflow, see below). |
 | Stardew Valley | 0100E65002BB8000 | ok | ✅ | farm **59.99** (p99 16.68 ms, GPU 25 %), farmhouse 60.02 | New save, walking on the farm with the D-pad. In character creation, two single frames had missing text labels (not yet checked against the stock driver). |
-| Super Mario Bros. Wonder | 010015100B514000 | ok (`_10` with update) | ⚠️ 44 | Flower Kingdom opening: PanVK `5d` **43.86 / 43.95** (GPU 75 %), `5a` 43.0–43.2; stock + `stockpin` 40.7 / 42.2; plain stock 37.5 / 43.7 | Frames alternate 16.7/33.3 ms; no stage saturated (GPU 68 %, `VulkanWorker` 35 %); the frame chain is latency-bound. UBO push off: 38.4. Uses the global PanVK driver since `5d` (stockpin override dropped). |
+| Super Mario Bros. Wonder | 010015100B514000 | ok (`_10` with update) | ⚠️ 47 | Flower Kingdom opening: PanVK `5g` **46.47 / 46.92**, `5d` 43.86 / 43.95 (GPU 75 %), `5a` 43.0–43.2; stock + `stockpin` 40.7 / 42.2; plain stock 37.5 / 43.7 | Frames alternate 16.7/33.3 ms; no stage saturated (GPU 68 %, `VulkanWorker` 35 %); the frame chain is latency-bound. UBO push off: 38.4. Uses the global PanVK driver since `5d` (stockpin override dropped). |
 | The Alto Collection | 01006B100E44C000 | ok | ✅ | Alto's Adventure **59.96** (p99 16.7 ms, GPU 18 %), Alto's Odyssey **59.89** (p99 16.7 ms, GPU 19 %) on `4t` | First run of each game, jumping every 1.5 s. |
 | The Legend of Zelda: Link's Awakening | 01006BB00C6F0000 | ok | ⚠️ 47 | Mabe Village: stock + `stockpin` **47.3**, plain stock 46.2 (with update 1.0.1), PanVK `4t` 37.2 | Interiors ~59. Outdoors: no single thread or the GPU is saturated on stock (GPU 58–70 %); frames alternate 16.7/33.3 ms. Per-game driver: stock + `stockpin`. |
 | Tinykin | 0100A73016576000 | ok (`_0d`) | ✅ | gameplay, walking: **59.80** (p99 16.70 ms, GPU 54 %) on stock + `stockpin` with per-game speed limit 200 %; PanVK `4x` 57.6 at 200 %; 29.99 at the default 100 % | The game caps itself at 30 by waiting for 2 vsyncs. Eden's speed limit scales only the emulated vsync rate, and the game times its logic by the real clock, so at 200 % it renders 60 at normal game speed (checked: dialog text and walk timing match 100 %). Per-game config `configs/per-game/0100A73016576000.ini`. Needed its update v0.4.0 (the base NSP has no ExeFS). |
@@ -73,6 +72,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-07: `5f` (consecutive dispatches share a kernel atom) and `5g` (occlusion-query begin without its own atom): SMB Wonder 43.9 → 46.9. `5d` regression set: BF 59.77 / 59.76, SM3DW 59.96, BD 49.0, sweep titles 59.2–60 (FF VI's 20 s sweep window catches the same load hitch on every build).
 - 2026-12-07: `5b` batched kbase job submission (ioctls 22 K/s → 1.3 K/s) and `5d` UBO-push copy cache. SMB Wonder on PanVK 43.1 → 43.9, now ahead of stock (42.2); per-game override dropped. Sweep on `5d` running.
 - 2026-12-07: PanVK `rp4-g77-4x`: constant texture handles read from FAU (fewer moves per texture fetch). Goose on PanVK 55 → 57.6, BF ~57.5, no regressions.
 - 2026-12-07: `stockpin` shim (stock driver + big-core pinning) and per-game driver configs. Goose 59.96 ✅, LA 47.3, SMB Wonder 42.2.

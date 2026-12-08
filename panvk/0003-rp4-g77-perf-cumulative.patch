@@ -771,7 +771,7 @@ index c828b25..280a9ca 100644
  /* The workgroup count is derived from the copy size on the command stream
   * and may be capped, so each thread loops until the whole size is covered.
 diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
-index 6c46f16..773daf5 100644
+index 6c46f16..865cf74 100644
 --- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
 @@ -6,6 +6,75 @@
@@ -850,7 +850,7 @@ index 6c46f16..773daf5 100644
  #ifndef PAN_ARCH
  #error "PAN_ARCH must be defined"
  #endif
-@@ -45,6 +114,28 @@ struct panvk_batch {
+@@ -45,6 +114,34 @@ struct panvk_batch {
      * of earlier batches count into (occlusion, pipeline statistics): it
      * never takes the PANVK_OVERLAP path (jm-v7 023). */
     bool after_frag;
@@ -862,6 +862,12 @@ index 6c46f16..773daf5 100644
 +   bool rp4_wait_cmp;
 +   /* 4k: that barrier also has graphics stages in its second scope */
 +   bool rp4_wait_cmp_gfx;
++   /* rp4 5f: a direct-dispatch batch a following dispatch may join, and
++    * the command buffer's barrier count when it was last closed. */
++   bool rp4_cmp_mergeable;
++   uintptr_t rp4_opener; /* debug: caller of cmd_open_batch */
++   uint32_t rp4_cmp_bar_seq;
++   uint32_t rp4_cmp_merged;
 +   /* rp4pro (PANVK_RP4_JS2): holds only vkCmdResetQueryPool clears. */
 +   bool rp4_reset_only;
 +   /* rp4pro: occlusion queries whose availability this batch's fragment
@@ -879,7 +885,7 @@ index 6c46f16..773daf5 100644
     struct util_dynarray event_ops;
     struct pan_jc vtc_jc;
     struct pan_jc frag_jc;
-@@ -115,7 +206,18 @@ struct panvk_cmd_buffer {
+@@ -115,7 +212,19 @@ struct panvk_cmd_buffer {
     struct {
        uint64_t tls_ptr, wls_ptr;
        uint64_t tls_size, wls_size;
@@ -891,6 +897,7 @@ index 6c46f16..773daf5 100644
 +   bool rp4_pending_cmp;
 +   bool rp4_pending_cmp_gfx;
 +   bool rp4_tail_cmp; /* 4f: a compute barrier with no batch after it */
++   uint32_t rp4_bar_seq; /* 5f: vkCmdPipelineBarrier2() calls recorded */
 +   /* rp4pro: transfer writes recorded in this command buffer
 +    * (panvk_rp4_gpu_write), released on reset/destroy. */
 +   struct util_dynarray rp4_writes;
@@ -948,10 +955,15 @@ index 2c8665a..a52b748 100644
     uint64_t stats_busy_ns;
  #if PAN_ARCH == 9
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
-index e5239dc..5de5454 100644
+index e5239dc..38962ee 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
-@@ -15,6 +15,7 @@
+@@ -1,3 +1,4 @@
++#include <dlfcn.h>
+ /*
+  * Copyright © 2021 Collabora Ltd.
+  *
+@@ -15,6 +16,7 @@
  #include "panvk_buffer.h"
  #include "panvk_cmd_alloc.h"
  #include "panvk_cmd_buffer.h"
@@ -959,7 +971,7 @@ index e5239dc..5de5454 100644
  #include "panvk_v7_knobs.h"
  #include "util/log.h"
  #include "panvk_cmd_desc_state.h"
-@@ -92,10 +93,136 @@ panvk_cmd_prepare_fragment_job(struct panvk_cmd_buffer *cmdbuf, uint64_t fbd)
+@@ -92,10 +94,136 @@ panvk_cmd_prepare_fragment_job(struct panvk_cmd_buffer *cmdbuf, uint64_t fbd)
  
  static void cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf);
  
@@ -1097,7 +1109,7 @@ index e5239dc..5de5454 100644
     /* jm-v7 100: availability of the occlusion queries ended in this batch,
      * in an after_frag batch of its own so it follows the fragment job that
      * finished counting.
-@@ -103,11 +230,24 @@ panvk_per_arch(cmd_close_batch)(struct panvk_cmd_buffer *cmdbuf)
+@@ -103,11 +231,24 @@ panvk_per_arch(cmd_close_batch)(struct panvk_cmd_buffer *cmdbuf)
     const uint32_t n = cmdbuf->state.gfx.v7_query_end_count;
     if (n && cmdbuf->cur_batch) {
        uint64_t ends[PANVK_V7_MAX_DEFERRED_QUERY_ENDS];
@@ -1122,7 +1134,7 @@ index e5239dc..5de5454 100644
        struct panvk_batch *batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
        batch->after_frag = true;
        for (uint32_t i = 0; i < n; i++) {
-@@ -140,12 +280,19 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+@@ -140,12 +281,19 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
     if (!batch)
        return;
  
@@ -1142,7 +1154,40 @@ index e5239dc..5de5454 100644
           vk_free(&cmdbuf->vk.pool->alloc, batch);
        } else {
           /* Batch has no jobs but is needed for synchronization, let's add a
-@@ -183,8 +330,11 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+@@ -174,6 +322,32 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+ 
+    list_addtail(&batch->node, &cmdbuf->batches);
+ 
++   if (!batch->fb.desc.gpu && panvk_rp4_prof_on()) {
++      /* debug: which callers open the compute/transfer batches */
++      static uintptr_t who[32];
++      static uint32_t cnt[32], tot;
++      unsigned k;
++      for (k = 0; k < 32 && who[k] && who[k] != batch->rp4_opener; k++)
++         ;
++      if (k < 32) {
++         who[k] = batch->rp4_opener;
++         cnt[k]++;
++      }
++      if (++tot == 20000) {
++         Dl_info di;
++         uintptr_t base = dladdr((void *)batch->rp4_opener, &di) ? (uintptr_t)di.dli_fbase : 0;
++         char buf[640];
++         int o = 0;
++         for (k = 0; k < 32 && who[k] && o < 600; k++)
++            o += snprintf(buf + o, sizeof(buf) - o, " %lx:%u",
++                          (unsigned long)(who[k] - base), cnt[k]);
++         mesa_logi("rp4 batch openers /20000 (merged re-closes included):%s", buf);
++         memset(who, 0, sizeof(who));
++         memset(cnt, 0, sizeof(cnt));
++         tot = 0;
++      }
++   }
++
+    if (batch->tlsinfo.tls.size) {
+       unsigned thread_tls_alloc =
+          pan_query_thread_tls_alloc(&phys_dev->kmod.dev->props);
+@@ -183,8 +357,11 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
        unsigned size = pan_get_total_stack_size(batch->tlsinfo.tls.size,
                                                 thread_tls_alloc, core_id_range);
        /* jm-v7 107: reuse this half's buffer when it is large enough. */
@@ -1156,7 +1201,7 @@ index e5239dc..5de5454 100644
            cmdbuf->tls_half[h].tls_size >= size) {
           batch->tlsinfo.tls.ptr = cmdbuf->tls_half[h].tls_ptr;
        } else {
-@@ -206,7 +356,7 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+@@ -206,7 +383,7 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
  
     if (batch->tlsinfo.wls.size) {
        assert(batch->wls_total_size);
@@ -1165,7 +1210,7 @@ index e5239dc..5de5454 100644
        if (panvk_v7_tls_share() && cmdbuf->tls_half[h].wls_ptr &&
            cmdbuf->tls_half[h].wls_size >= batch->wls_total_size) {
           batch->tlsinfo.wls.ptr = cmdbuf->tls_half[h].wls_ptr;
-@@ -419,9 +569,11 @@ panvk_per_arch(cmd_prepare_tiler_context)(struct panvk_cmd_buffer *cmdbuf,
+@@ -419,9 +596,11 @@ panvk_per_arch(cmd_prepare_tiler_context)(struct panvk_cmd_buffer *cmdbuf,
         * first top-side allocation (bmdhacks/malisx2, MIT). */
        if (panvk_overlap_enabled()) { /* v67b */
           static unsigned next_half;
@@ -1178,7 +1223,13 @@ index e5239dc..5de5454 100644
           batch->heap_half ? dev->tiler_heap2 : dev->tiler_heap;
        cfg.size = pan_kmod_bo_size(heap->bo);
        cfg.base = heap->addr.dev;
-@@ -512,6 +664,16 @@ panvk_per_arch(cmd_open_batch)(struct panvk_cmd_buffer *cmdbuf)
+@@ -507,11 +686,22 @@ panvk_per_arch(cmd_open_batch)(struct panvk_cmd_buffer *cmdbuf)
+       vk_zalloc(&cmdbuf->vk.pool->alloc, sizeof(*cmdbuf->cur_batch), 8,
+                 VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+    cmdbuf->cur_batch->jobs = UTIL_DYNARRAY_INIT;
++   cmdbuf->cur_batch->rp4_opener = (uintptr_t)__builtin_return_address(0);
+ #if PAN_ARCH == 9
+    cmdbuf->cur_batch->malloc_vertex_jobs = UTIL_DYNARRAY_INIT;
  #endif
     cmdbuf->cur_batch->event_ops = UTIL_DYNARRAY_INIT;
     cmdbuf->cur_batch->vary_infos = UTIL_DYNARRAY_INIT;
@@ -1195,7 +1246,7 @@ index e5239dc..5de5454 100644
     /* jm-v7 106: with per-half indirect varying buffers, every batch takes
      * its own allocator, in the buffer of its heap half. */
  #if PAN_ARCH < 9
-@@ -528,17 +690,180 @@ panvk_per_arch(EndCommandBuffer)(VkCommandBuffer commandBuffer)
+@@ -528,17 +718,180 @@ panvk_per_arch(EndCommandBuffer)(VkCommandBuffer commandBuffer)
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
  
     panvk_per_arch(cmd_close_batch)(cmdbuf);
@@ -1376,7 +1427,12 @@ index e5239dc..5de5454 100644
  
     /* Caches are flushed/invalidated at batch boundaries for now, nothing to do
      * for memory barriers assuming we implement barriers with the creation of a
-@@ -550,6 +875,75 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+@@ -546,10 +899,80 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+     * FIXME: We can probably do better with a CacheFlush job that has the
+     * barrier flag set to true.
+     */
++   cmdbuf->rp4_bar_seq++;
+    if (cmdbuf->cur_batch) {
        panvk_per_arch(cmd_close_batch)(cmdbuf);
        panvk_per_arch(cmd_open_batch)(cmdbuf);
     }
@@ -1452,7 +1508,7 @@ index e5239dc..5de5454 100644
  
     /* BC emulation: an image leaving VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT
      * has zero blocks, whose decoded texels are not zero (BC1 decodes them
-@@ -567,6 +961,7 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
+@@ -567,6 +990,7 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
        container_of(vk_cmdbuf, struct panvk_cmd_buffer, vk);
  
     vk_command_buffer_reset(&cmdbuf->vk);
@@ -1460,7 +1516,7 @@ index e5239dc..5de5454 100644
  
     list_for_each_entry_safe(struct panvk_batch, batch, &cmdbuf->batches, node) {
        list_del(&batch->node);
-@@ -588,6 +983,11 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
+@@ -588,6 +1012,11 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
     panvk_cmd_buffer_obj_list_reset(cmdbuf, push_sets);
  
     memset(&cmdbuf->state, 0, sizeof(cmdbuf->state));
@@ -1472,7 +1528,7 @@ index e5239dc..5de5454 100644
  }
  
  static void
-@@ -618,6 +1018,8 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
+@@ -618,6 +1047,8 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
     panvk_pool_cleanup(&cmdbuf->varying_pool);
     panvk_pool_cleanup(&cmdbuf->gs_pool);
     panvk_cmd_buffer_obj_list_cleanup(cmdbuf, push_sets);
@@ -1482,10 +1538,137 @@ index e5239dc..5de5454 100644
     vk_free(&dev->vk.alloc, cmdbuf);
  }
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
-index d60f4f2..a327b13 100644
+index d60f4f2..7b2b3aa 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
-@@ -373,6 +373,7 @@ panvk_per_arch(CmdDispatchBase)(VkCommandBuffer commandBuffer,
+@@ -52,10 +52,14 @@ panvk_per_arch(cmd_dispatch_prepare_tls)(
+       unsigned core_id_range =
+          pan_query_core_id_range(&phys_dev->kmod.dev->props);
+ 
+-      batch->tlsinfo.wls.instances = pan_calc_wls_instances(
+-         &cs->cs.local_size, &phys_dev->kmod.dev->props, indirect ? NULL : dim);
+-      batch->wls_total_size = pan_calc_total_wls_size(
+-         batch->tlsinfo.wls.size, batch->tlsinfo.wls.instances, core_id_range);
++      /* rp4 5f: a batch can hold several dispatches; size for the largest. */
++      batch->tlsinfo.wls.instances = MAX2(batch->tlsinfo.wls.instances,
++         pan_calc_wls_instances(&cs->cs.local_size,
++                                &phys_dev->kmod.dev->props,
++                                indirect ? NULL : dim));
++      batch->wls_total_size = MAX2(batch->wls_total_size,
++         pan_calc_total_wls_size(batch->tlsinfo.wls.size,
++                                 batch->tlsinfo.wls.instances, core_id_range));
+    }
+ 
+    return batch->tls.gpu;
+@@ -178,7 +182,80 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+       return;
+ 
+    panvk_per_arch(cmd_close_batch)(cmdbuf);
+-   struct panvk_batch *batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
++   /* rp4 5f: a direct dispatch recorded right after another one (only
++    * barriers in between) joins that dispatch's batch, so both go to the
++    * kernel as one atom. A barrier in between becomes a cache flush job
++    * (shader core load/store clean + invalidate, other caches invalidate)
++    * with the job barrier bit, and this dispatch's first job also has the
++    * barrier bit, which is what the atom boundary gave. Barriers that wait
++    * for fragment work still start a new batch. */
++   static int cmp_merge = -1;
++   if (cmp_merge < 0)
++      cmp_merge = debug_get_num_option("PANVK_RP4_CMP_MERGE", 64);
++   struct panvk_batch *batch = NULL;
++   bool rp4_bar = false;
++   /* why: 0 merged, 1 indirect, 2 fragment wait, 3 no batch, 4 prev render
++    * pass, 5 prev other compute/transfer, 6 prev with events/queries, 7 cap */
++   static uint32_t why[8], nwhy;
++   if (cmp_merge > 0) {
++      unsigned w;
++      if (info->indirect.buffer_dev_addr) w = 1;
++      else if (cmdbuf->rp4_pending_wait) w = 2;
++      else if (list_is_empty(&cmdbuf->batches)) w = 3;
++      else {
++         struct panvk_batch *pv =
++            list_last_entry(&cmdbuf->batches, struct panvk_batch, node);
++         if (pv->rp4_cmp_mergeable)
++            w = (pv->rp4_cmp_merged + 1 < (unsigned)cmp_merge) ? 0 : 7;
++         else if (pv->fb.desc.gpu || pv->frag_jc.first_job) w = 4;
++         else if (pv->after_frag || pv->timestamps || pv->rp4_reset_only ||
++                  util_dynarray_num_elements(&pv->event_ops,
++                                             struct panvk_cmd_event_op)) w = 6;
++         else w = 5;
++      }
++      why[w]++;
++      if (++nwhy == 20000) {
++         if (panvk_rp4_prof_on())
++            mesa_logi("rp4 cmp merge /20000: merged %u indirect %u fragwait %u nobatch %u after-rp %u after-other %u after-ev/q %u cap %u",
++                      why[0], why[1], why[2], why[3], why[4], why[5], why[6], why[7]);
++         memset(why, 0, sizeof(why));
++         nwhy = 0;
++      }
++   }
++   if (cmp_merge > 0 && !info->indirect.buffer_dev_addr &&
++       !cmdbuf->rp4_pending_wait && !list_is_empty(&cmdbuf->batches)) {
++      struct panvk_batch *prev =
++         list_last_entry(&cmdbuf->batches, struct panvk_batch, node);
++      if (prev->rp4_cmp_mergeable && !prev->issued &&
++          prev->rp4_cmp_merged + 1 < (unsigned)cmp_merge &&
++          prev->vtc_jc.job_index < 60000) {
++         rp4_bar = prev->rp4_cmp_bar_seq != cmdbuf->rp4_bar_seq;
++         if (rp4_bar) {
++            struct pan_ptr flush =
++               pan_pool_alloc_desc(&cmdbuf->desc_pool.base, CACHE_FLUSH_JOB);
++            if (flush.gpu) {
++               pan_section_pack(flush.cpu, CACHE_FLUSH_JOB, PAYLOAD, cfg) {
++                  cfg.clean_shader_core_ls = true;
++                  cfg.invalidate_shader_core_ls = true;
++                  cfg.invalidate_shader_core_other = true;
++               }
++               pan_jc_add_job(&prev->vtc_jc, MALI_JOB_TYPE_CACHE_FLUSH, true,
++                              false, 0, 0, &flush, false);
++               util_dynarray_append(&prev->jobs, flush.cpu);
++            } else {
++               prev = NULL;
++            }
++         }
++         if (prev) {
++            list_del(&prev->node);
++            prev->rp4_cmp_merged++;
++            cmdbuf->cur_batch = prev;
++            batch = prev;
++         }
++      }
++   }
++   if (!batch)
++      batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
+ 
+    const struct panvk_shader_desc_info *cs_desc_info =
+       &cmdbuf->state.compute.shader->desc_info;
+@@ -354,14 +431,22 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+ 
+    unsigned copy_desc_dep =
+       copy_desc_job.gpu
+-         ? pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_COMPUTE, false,
++         ? pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_COMPUTE, rp4_bar,
+                           indirect, 0, indirect_dep, &copy_desc_job, false)
+          : indirect_dep;
+ 
+    pan_jc_add_job(&batch->vtc_jc,
+                   indirect ? MALI_JOB_TYPE_NOT_STARTED : MALI_JOB_TYPE_COMPUTE,
+-                  false, false, 0, copy_desc_dep, &job, false);
+-
++                  rp4_bar && !copy_desc_job.gpu, false, 0, copy_desc_dep, &job,
++                  false);
++
++   batch->rp4_cmp_mergeable =
++      cmp_merge > 0 && !indirect && !batch->fb.desc.gpu &&
++      !batch->frag_jc.first_job && !batch->after_frag && !batch->timestamps &&
++      !batch->rp4_reset_only &&
++      util_dynarray_num_elements(&batch->event_ops,
++                                 struct panvk_cmd_event_op) == 0;
++   batch->rp4_cmp_bar_seq = cmdbuf->rp4_bar_seq;
+    panvk_per_arch(cmd_close_batch)(cmdbuf);
+    clear_dirty_after_dispatch(cmdbuf);
+ }
+@@ -373,6 +458,7 @@ panvk_per_arch(CmdDispatchBase)(VkCommandBuffer commandBuffer,
                                  uint32_t groupCountY, uint32_t groupCountZ)
  {
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
@@ -1638,7 +1821,7 @@ index b9d56a2..c03a26c 100644
  
     if (!(cmdbuf->state.gfx.render.flags & VK_RENDERING_SUSPENDING_BIT)) {
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
-index 4d88ee7..c9797f3 100644
+index 4d88ee7..78ae7af 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
 @@ -20,6 +20,7 @@
@@ -1798,11 +1981,28 @@ index 4d88ee7..c9797f3 100644
  
  #if PAN_ARCH <= 9
     /* Barrier write jobs: after every earlier job of the chain, the GPU
-@@ -276,9 +353,10 @@ panvk_per_arch(CmdBeginQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+@@ -276,9 +353,27 @@ panvk_per_arch(CmdBeginQueryIndexedEXT)(VkCommandBuffer commandBuffer,
  {
     VK_FROM_HANDLE(panvk_cmd_buffer, cmd, commandBuffer);
     VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
 +   rp4_qstat(2, pool->vk.query_type, cmd->cur_batch != NULL);
++
++   /* rp4 5g: an occlusion query's report is zero after any reset (GPU reset
++    * kernel or host reset), and a query must be reset before each use, so
++    * beginning one only points the draws at it. The old zero write got a
++    * batch (a kernel atom) of its own when no batch was open, ~30 per frame
++    * in SMB Wonder. PANVK_RP4_OQ_NOZERO=0: old behaviour. */
++   static int oq_nozero = -1;
++   if (oq_nozero < 0)
++      oq_nozero = debug_get_bool_option("PANVK_RP4_OQ_NOZERO", true);
++   if (oq_nozero && pool->vk.query_type == VK_QUERY_TYPE_OCCLUSION) {
++      cmd->state.gfx.occlusion_query.ptr = panvk_query_report_dev_addr(pool, query);
++      cmd->state.gfx.occlusion_query.mode = flags & VK_QUERY_CONTROL_PRECISE_BIT
++                                               ? MALI_OCCLUSION_MODE_COUNTER
++                                               : MALI_OCCLUSION_MODE_PREDICATE;
++      gfx_state_set_dirty(cmd, OQ);
++      return;
++   }
  
     bool had_batch;
 -#if PAN_ARCH < 9
@@ -1810,7 +2010,7 @@ index 4d88ee7..c9797f3 100644
     struct panvk_batch *batch =
        open_batch_flags(cmd, &had_batch, panvk_v7_begin_query_serial());
  #else
-@@ -380,8 +458,9 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+@@ -380,8 +475,9 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
  {
     VK_FROM_HANDLE(panvk_cmd_buffer, cmd, commandBuffer);
     VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
@@ -1821,7 +2021,7 @@ index 4d88ee7..c9797f3 100644
     /* jm-v7 100: an occlusion query ended in an open batch (usually the
      * render pass batch holding its draws) no longer splits it. Draws count
      * through their own DCD pointer, so turning the counter off here is
-@@ -391,7 +470,7 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+@@ -391,7 +487,7 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
      */
     static int end_defer = -1;
     if (end_defer < 0) {
@@ -1830,7 +2030,7 @@ index 4d88ee7..c9797f3 100644
        end_defer = !(e && e[0] == '0');
     }
     if (end_defer && pool->vk.query_type == VK_QUERY_TYPE_OCCLUSION &&
-@@ -401,6 +480,8 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+@@ -401,6 +497,8 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
        cmd->state.gfx.occlusion_query.mode = MALI_OCCLUSION_MODE_DISABLED;
        gfx_state_set_dirty(cmd, OQ);
        pstats_take_oq(cmd);
@@ -1839,7 +2039,7 @@ index 4d88ee7..c9797f3 100644
        cmd->state.gfx.v7_query_ends[cmd->state.gfx.v7_query_end_count++] =
           panvk_query_available_dev_addr(pool, query);
        return;
-@@ -573,6 +654,9 @@ panvk_per_arch(CmdCopyQueryPoolResults)(
+@@ -573,6 +671,9 @@ panvk_per_arch(CmdCopyQueryPoolResults)(
     VK_FROM_HANDLE(panvk_cmd_buffer, cmd, commandBuffer);
     VK_FROM_HANDLE(panvk_query_pool, pool, queryPool);
     VK_FROM_HANDLE(panvk_buffer, dst_buffer, dstBuffer);
@@ -4297,10 +4497,25 @@ index 468659b..431229f 100644
      panvk_device_cleanup_tls(device);
      panvk_priv_bo_unref(device->gpu_prerast_syncs);
 diff --git a/src/panfrost/vulkan/panvk_vX_query_pool.c b/src/panfrost/vulkan/panvk_vX_query_pool.c
-index 9ea833a..b163b14 100644
+index 9ea833a..2129fa1 100644
 --- a/src/panfrost/vulkan/panvk_vX_query_pool.c
 +++ b/src/panfrost/vulkan/panvk_vX_query_pool.c
-@@ -166,6 +166,12 @@ panvk_per_arch(CreateQueryPool)(VkDevice _device,
+@@ -32,6 +32,14 @@ reset_query_pool(struct panvk_query_pool *pool, uint32_t firstQuery,
+                               struct panvk_query_available_obj, queryCount,
+                               available)
+       memset(available, 0, queryCount * sizeof(*available));
++#if PAN_ARCH <= 9
++   /* rp4 5g: zero the reports as the GPU reset (panlib_clear_query_result)
++    * does, so vkCmdBeginQuery() can rely on them being zero. */
++   panvk_priv_mem_write_array(pool->mem, panvk_query_offset(pool, firstQuery),
++                              uint8_t, (size_t)queryCount * pool->query_stride,
++                              reports)
++      memset(reports, 0, (size_t)queryCount * pool->query_stride);
++#endif
+ }
+ 
+ VKAPI_ATTR VkResult VKAPI_CALL
+@@ -166,6 +174,12 @@ panvk_per_arch(CreateQueryPool)(VkDevice _device,
     if (pCreateInfo->flags & VK_QUERY_POOL_CREATE_RESET_BIT_KHR)
        reset_query_pool(pool, 0, pool->vk.query_count);
  
@@ -4313,7 +4528,7 @@ index 9ea833a..b163b14 100644
     *pQueryPool = panvk_query_pool_to_handle(pool);
  
     return VK_SUCCESS;
-@@ -183,6 +189,7 @@ panvk_per_arch(DestroyQueryPool)(VkDevice _device, VkQueryPool queryPool,
+@@ -183,6 +197,7 @@ panvk_per_arch(DestroyQueryPool)(VkDevice _device, VkQueryPool queryPool,
  
     panvk_pool_free_mem(&pool->mem);
     panvk_pool_free_mem(&pool->available_mem);

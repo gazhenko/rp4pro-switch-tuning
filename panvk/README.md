@@ -41,7 +41,7 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 `debug.mesa.panvk.kbase.import.sync 0` disables the per-submit dma-buf clean (no measurable effect in BF).
 
 ## Performance patch for the Mali-G77: `0003-rp4-g77-perf-cumulative.patch`
-`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-5d` (re-exported 2026-12-07; the `rp4-g77-1` numbers below are for the earlier build). Results are in
+`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-5g` (re-exported 2026-12-07; the `rp4-g77-1` numbers below are for the earlier build). Results are in
 `../RESULTS.md` ("Driver-level work on PanVK"): SM3DW 1-1 60.0 fps and Bowser's Fury 47.4 fps at 720p, vs
 55.8 / 33.3 on the stock Arm driver.
 
@@ -66,6 +66,8 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 | UBO push reads each UBO's used span once with wide loads into a stack copy (the source is now write-combined memory, where each 4-byte read is a DRAM round trip) | `vulkan/panvk_vX_cmd_push_constant.c` | `debug.mesa.panvk.rp4.ubo.bulk` (default on, `5a`) |
 | Batched job submission: atoms are queued and sent in one multi-atom `KBASE_IOCTL_JOB_SUBMIT` at the end of each `vkQueueSubmit()`, before any wait, and when the atom table fills (job ioctls 22 K/s → 1.3 K/s in SMB Wonder; +0.4 fps there) | `lib/kmod/kbase_kmod.[ch]`, `jm/panvk_vX_gpu_queue.c` | `debug.mesa.panvk.kbase.submit.batch` (default on, `5b`) |
 | UBO push copy cache: the last copied range of each UBO address is kept in a 128-slot per-thread cache until the next queue submit, so ranges re-read by later draws (VS then FS, constant buffers bound across draws) skip the write-combined read (copies 220 K/s → 139 K/s; SMB Wonder 42.8 → 43.9) | `vulkan/panvk_vX_cmd_push_constant.c`, `panvk_device_memory.c`, `jm/panvk_vX_gpu_queue.c` | `debug.mesa.panvk.rp4.ubo.cache` (default on, `5d`) |
+| Consecutive compute dispatches share one kernel atom: a direct dispatch recorded right after another (only barriers in between) reopens that dispatch's batch; a barrier in between becomes a cache-flush job (LS clean + invalidate, other caches invalidate) with the job-barrier bit, and the next job also has the barrier bit. Barriers that wait for fragment work still split. 62 % of SMB Wonder's dispatches merge (43.9 → 45.5) | `jm/panvk_vX_cmd_dispatch.c`, `jm/panvk_vX_cmd_buffer.c`, `jm/panvk_cmd_buffer.h` | `debug.mesa.panvk.rp4.cmp.merge` = max dispatches per batch (default 64, 0 = off, `5f`) |
+| Occlusion-query begin without a zero write: reports are already zero after the GPU reset kernel, and host `vkResetQueryPool()` now zeroes them too, so `vkCmdBeginQuery()` only points the draws at the report. Before, each begin outside a render pass got a batch (kernel atom) of its own, ~30 per frame in SMB Wonder (45.5 → 46.5–46.9) | `jm/panvk_vX_cmd_query.c`, `panvk_vX_query_pool.c` | `debug.mesa.panvk.rp4.oq.nozero` (default on, `5g`) |
 | In-process sampling profiler: per-thread CPU-time timers, SIGPROF handler records pc/lr/frame-pointer chain; writes samples + `/proc/self/maps` for `tools/prof/symbolize.py` | `vulkan/panvk_vX_device.c` | `debug.mesa.panvk.prof=<thread prefixes>`, `.prof.delay`, `.prof.secs`, `.prof.us`, `.prof.out` (off by default) |
 
 The UBO push trusts that set-0 uniform buffers the app has host-mapped are written by the CPU before
