@@ -925,3 +925,29 @@ Same scene, identical rendering (`shots/acnh-5j-r*.png`). The static stats don't
 per frame (49 → 18 ms), so the win is dynamic (likely spills inside a hot loop in one of the big shaders); 30 is the
 game's own cap. `5k` makes 4 the default. A new driver build changes the pipeline-cache UUID, so cached binaries are
 recompiled with the new setting.
+
+## BLANC — native subgroup shuffle (driver `5m`, 2026-12-08)
+BLANC (a 30 fps game on Switch) ran at 26–28 fps on `5k`, GPU 92–94 % busy, both in the opening cutscene and in
+gameplay (the wolf cub in the snow: 26.06, median frame 33.4 ms, p99 66.7 ms). No register spills. Counters
+(`results/counters/blanc-5k.bin`): ~900 K triangles per frame, CVT instructions 2.3× FMA, divergent-instruction
+counter about as high as total FMA+CVT. Shader stats: the hottest fragment shaders (~950 instructions) were
+**SFU-bound** (21.9 cycles vs 11.6 FMA).
+
+Disassembly of the hottest one: 212 `BRANCHZ`, 72 `CLPER`, 18 `WMASK`, 18 `CLZ` around 19 texture fetches. In NIR these are
+loops of `ballot` / `ufind_msb` / `read_invocation`: Mesa's `nir_lower_subgroups` `.lower_shuffle` turns every
+subgroup shuffle into a loop that serves one lane per iteration (up to 16 iterations on a 16-wide warp). Eden emits
+shuffles for Maxwell `SHFL` (the NVN compiler uses it for quad/derivative math). On Valhall (v9) `CLPER`, `CLZ`, the shifts and
+`MUX` all issue on the SFU, so these loops were the bottleneck.
+
+Valhall's `CLPER.i32` takes a per-lane lane index ("selects the value of A in the subgroup lane given by B"), so a
+shuffle can be a single instruction. Change: on v9+, `.lower_shuffle = false` (plus `.lower_shuffle_to_32bit`) and
+`nir_intrinsic_shuffle` → `CLPER.i32` (inactive lanes read 0). Knob `PAN_NATIVE_SHUFFLE` /
+`debug.mesa.pan.native.shuffle` (`5m`: default on; 0 = old loop).
+
+| BLANC opening cutscene (`harness/sdb.sh`, caches off, 15 s) | fps | GPU % | Σ fragment static cycles |
+|---|---|---|---|
+| `5l`, native shuffle off | 28.46 | 92 | 855 |
+| `5l`, native shuffle on | **48.44** | 82 | 614 |
+
+Rendering is unchanged (`shots/blanc-5l-ns0.png` / `-ns1.png`: same sketch lines and shading; the native run is
+further into the cutscene because it runs faster). No crashes.

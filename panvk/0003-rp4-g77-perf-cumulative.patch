@@ -106,7 +106,7 @@ index 9987f20..21449d4 100644
  
           /* By default, we use packed TLS addressing on Valhall.
 diff --git a/src/panfrost/compiler/bifrost/bifrost_compile.c b/src/panfrost/compiler/bifrost/bifrost_compile.c
-index 4c61608..cddb994 100644
+index 4c61608..04073e8 100644
 --- a/src/panfrost/compiler/bifrost/bifrost_compile.c
 +++ b/src/panfrost/compiler/bifrost/bifrost_compile.c
 @@ -885,7 +885,8 @@ bi_emit_load_ubo(bi_builder *b, nir_intrinsic_instr *instr)
@@ -119,6 +119,60 @@ index 4c61608..cddb994 100644
            "can't mix push constant forms");
  
     nir_src *offset = &instr->src[0];
+@@ -2020,6 +2021,20 @@ bi_emit_intrinsic(bi_builder *b, nir_intrinsic_instr *instr)
+       break;
+    }
+ 
++   case nir_intrinsic_shuffle: {
++      /* rp4pro: native shuffle on v9+ (see PAN_NATIVE_SHUFFLE in
++       * bifrost_nir.c). Per-lane lane index; reading an inactive lane
++       * returns 0 (undefined in the APIs). */
++      assert(b->shader->arch >= 9);
++      assert(instr->src[0].ssa->bit_size <= 32);
++      enum bi_subgroup sg =
++         bi_subgroup_from_cluster_size(pan_subgroup_size(b->shader->arch));
++      bi_clper_i32_to(b, dst, bi_src_index(&instr->src[0]),
++                      bi_byte(bi_src_index(&instr->src[1]), 0),
++                      BI_INACTIVE_RESULT_ZERO, BI_LANE_OP_NONE, sg);
++      break;
++   }
++
+    case nir_intrinsic_read_invocation: {
+       assert(instr->src[0].ssa->bit_size <= 32);
+       enum bi_inactive_result inactive_result = BI_INACTIVE_RESULT_ZERO;
+diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler/bifrost/bifrost_nir.c
+index 4237378..428f31b 100644
+--- a/src/panfrost/compiler/bifrost/bifrost_nir.c
++++ b/src/panfrost/compiler/bifrost/bifrost_nir.c
+@@ -1224,6 +1224,18 @@ bifrost_postprocess_nir(nir_shader *nir,
+     * we can implement reductions and scans on f16vec2 values without splitting
+     * to scalar first.
+     */
++   /* rp4pro: Valhall CLPER.i32 takes a per-lane lane index ("selects the
++    * value of A in the subgroup lane given by B"), so subgroup shuffles can
++    * be one instruction instead of nir_lower_shuffle's lane-by-lane loop
++    * (up to 16 iterations). Eden emits shuffles for Maxwell SHFL; BLANC's
++    * hot fragment shaders run 18 such loops. PAN_NATIVE_SHUFFLE
++    * (debug.mesa.pan.native.shuffle) = 0 disables it (default on, v9+). BLANC 28.5 -> 48.4 fps. */
++   static int native_shuffle = -1;
++   if (native_shuffle < 0) {
++      const char *v = os_get_option("PAN_NATIVE_SHUFFLE");
++      native_shuffle = v ? atoi(v) : 1;
++   }
++   const bool lower_shuffle = !(native_shuffle && pan_arch(gpu_id) >= 9);
+    const nir_lower_subgroups_options lower_subgroup_opts = {
+       .subgroup_size = pan_subgroup_size(gpu_arch),
+       .ballot_bit_size = 32,
+@@ -1236,7 +1248,8 @@ bifrost_postprocess_nir(nir_shader *nir,
+       .lower_read_first_invocation = true,
+       .lower_subgroup_masks = true,
+       .lower_relative_shuffle = true,
+-      .lower_shuffle = true,
++      .lower_shuffle = lower_shuffle,
++      .lower_shuffle_to_32bit = !lower_shuffle,
+       .lower_quad = true,
+       .lower_quad_broadcast_dynamic = true,
+       .lower_quad_vote = true,
 diff --git a/src/panfrost/compiler/bifrost/valhall/va_lower_constants.c b/src/panfrost/compiler/bifrost/valhall/va_lower_constants.c
 index 086ba04..f3a928d 100644
 --- a/src/panfrost/compiler/bifrost/valhall/va_lower_constants.c
