@@ -8,10 +8,11 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~11:50): Paper Mario is playable past the opening at its 30 fps cap. Two fixes: the stock-driver
-shim puts Eden's GPU→CPU downloads in CPU-cached memory (`Stock-Mali-bigcore-pin-4`: 25.7 → 30.0), and PM runs on
-Dynarmic per game because NCE loops in its guest-fault handler after the opening dialogue (black screen). Next: the other
-stock-driver titles on `pin-4`. Remaining gaps at 720p: Hades 57, SMB Wonder 50, Link's Awakening 50, Kirby 29.5 of 30.**
+**Right now (2026-12-08, ~12:20): Paper Mario is playable at its 30 fps cap through the opening (stock `pin-4` with cached
+download memory, plus per-game Dynarmic to get past an NCE hang). Checked since: `pin-4` doesn't help Link's
+Awakening (49.7 vs 50.2). The stock driver crashes on Kirby, with or without the shim. Mailbox / FIFO-relaxed don't
+help LA (49.7 / 49.5). Remaining gaps at 720p are GPU-bound: Hades 57 (combat spikes), SMB Wonder 50, LA 50,
+Kirby 26–29.5 of 30, PM 22–24 in the heaviest cutscene. MK8D / LEGO Horizon still need `master_key_11`.**
 - Paper Mario TOK: opening **29.95–30.0** (p99 50–67 ms, was 25.7 / p99 100 ms) on stock + `pin-4`, per-game
   Dynarmic. Festival town: 27.6 standing, 29.1 walking; story scenes with the castle in view drop to 22–24, GPU-bound
   (GPU 77–80 %). On NCE the game loops in Eden's guest-fault handler after the opening dialogue (black screen, 0 fps,
@@ -113,6 +114,7 @@ SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang inves
 - 2026-12-08: `fast_gpu_time=1`: SMB Wonder 47.8 → 50.1 (per-game ini), Hades / Paper Mario unchanged, Kirby worse (25.8). Paper Mario vsync / async-presentation / GPU-accuracy variants: no gain. `LIBRARY.md`: every laptop + Nextcloud title is on the device.
 - 2026-12-08: Paper Mario 25.7 → **30.0**: the stock driver's only cached host memory type is non-coherent, so VMA put Eden's download staging in uncached memory. `Stock-Mali-bigcore-pin-4` reports the cached type as coherent and invalidates the GPU-written ranges when Eden observes the submit's timeline value. Also: `debug.stockpin.prof` sampler in the shim, `tools/gtl/gaps.py`.
 - 2026-12-08: Paper Mario hangs after the opening dialogue on NCE (`CPUCore_0` loops in `GuestAccessFaultSignalHandler` → `InvalidateNCE`; same without the shim fix). Per-game `cpu_backend=0` (Dynarmic) gets through to the festival town: opening 29.95, town 27.6–29.1.
+- 2026-12-08: `pin-4` on LA: 49.72 (no change; LA stays on `pin-2`). Kirby on the stock driver crashes in `libGLES_mali.so` ~45 s in, with or without the shim. LA Mailbox 49.67, FIFO-relaxed 49.54 (FIFO 50.2).
 - 2026-12-08: Owner decision: keep 720p for every title. The 0.75x exception (Hades 59.8, SMB Wonder 59.7, Kirby 30.0) was declined.
 - 2026-12-07: `5h`: query resets folded into the render pass (Eden resets inside passes, each one split the pass). SMB Wonder 48.3, BF 59.96, BD 51.8; regression set clean. Device dropped off USB at 23:39.
 - 2026-12-07: `5f` (consecutive dispatches share a kernel atom) and `5g` (occlusion-query begin without its own atom): SMB Wonder 43.9 → 46.9. `5d` regression set: BF 59.77 / 59.76, SM3DW 59.96, BD 49.0, sweep titles 59.2–60 (FF VI's 20 s sweep window catches the same load hitch on every build).
