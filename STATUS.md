@@ -74,6 +74,7 @@ SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang inves
 ## Log
 - 2026-12-07: PanVK `rp4-g77-4x`: constant texture handles read from FAU (fewer moves per texture fetch). Goose on PanVK 55 → 57.6, BF ~57.5, no regressions.
 - 2026-12-07: `stockpin` shim (stock driver + big-core pinning) and per-game driver configs. Goose 59.96 ✅, LA 47.3, SMB Wonder 42.2.
+- 2026-12-07: Regression sweep on `5a`: SM3DW, ANIMAL WELL, Celeste, FF IV, FF VI, Sea of Stars, Stardew, Alto all 59.6–60 with correct rendering.
 - 2026-12-07: `tools/gtl` + in-driver profiler. `4z` (ION upload buffers uncached, no per-submit clean): BF 59.0. `5a`: UBO push bulk reads. LKBC at 200 %: GPU-bound at 31–35.
 - 2026-12-07: Speed-limit lever: Tinykin passes (59.8, stock + `stockpin`, per-game 200 %). Pokémon BD 30 → 47–49 (PanVK, per-game 200 %).
 - 2026-12-07: Survey done. Tinykin is 30-capped by the game (needed its update; Eden now applies `updates/`). Goose: PanVK 55, stock 58.75.

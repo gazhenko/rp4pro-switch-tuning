@@ -666,6 +666,21 @@ Pokémon BD (`results/counters/pbd-room-4z.bin`, driver stats `debug.mesa.panvk.
 256 atoms in flight per context). The GPU is 76 % busy with the idle time spread across hundreds of sub-ms hand-offs
 between dependent atoms.
 
+### Regression sweep on `5a` (2026-12-07, `harness/sweep.sh`)
+`4z` changed how host-visible memory is mapped (write-combined), so every passing PanVK title was re-checked
+(20–30 s, screenshots checked for rendering):
+
+| Title | fps | p99 ms | Notes |
+|---|---|---|---|
+| SM3DW 1-1 | 59.96 | 16.72 | `run_sm3dw_play.sh` |
+| ANIMAL WELL | 59.82 | 16.72 | |
+| Celeste | 59.86 | 16.70 | |
+| FINAL FANTASY IV | 59.96 | 16.70 | airship scene |
+| FINAL FANTASY VI | 59.96 | 16.69 | max 16.7 ms; the 20 s sweep run (57.2) caught a load hitch |
+| Sea of Stars | 59.69 | 16.74 | new-game prologue (Great Archives) |
+| Stardew Valley | 59.63 | 16.69 | farmhouse |
+| The Alto Collection | 59.96 | 16.69 | |
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 
