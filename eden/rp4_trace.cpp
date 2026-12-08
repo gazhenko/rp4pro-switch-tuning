@@ -58,6 +58,7 @@ void Dump(size_t count) {
         tids.insert(g_buf[i].tid);
     }
     if (FILE* f = std::fopen((dir + "/rp4-trace-threads.txt").c_str(), "w")) {
+        std::fprintf(f, "# emit %p\n", reinterpret_cast<const void*>(&Emit));
         for (uint32_t tid : tids) {
             char path[64], name[64] = {};
             std::snprintf(path, sizeof(path), "/proc/self/task/%u/comm", tid);
@@ -116,5 +117,20 @@ void Emit(Ev ev, uint16_t phase, uint32_t arg) {
 #else
 void Emit(Ev, uint16_t, uint32_t) {}
 #endif
+
+bool PropFlag(const char* name, bool def) {
+#ifdef __ANDROID__
+    char v[PROP_VALUE_MAX] = {};
+    if (__system_property_get(name, v) > 0) {
+        return v[0] == '1';
+    }
+#endif
+    (void)name;
+    return def;
+}
+
+uint32_t CodeOffset(const void* addr) {
+    return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(addr) - reinterpret_cast<uintptr_t>(&Emit));
+}
 
 } // namespace Common::Rp4Trace

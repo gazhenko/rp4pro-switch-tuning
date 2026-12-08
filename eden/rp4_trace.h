@@ -31,9 +31,21 @@ enum class Ev : uint16_t {
     AppletCapture = 18,// RenderAppletCaptureLayer (B/E)
     Screenshot = 19,   // RenderScreenshot (B/E)
     CompFlush = 20,    // scheduler.Flush(render_ready) in Composite (B/E)
+    RpBegin = 21,      // Scheduler::RequestRenderpass began a new render pass (instant), arg = framebuffer handle
+    RpEnd = 22,        // Scheduler::EndRenderPass ended one (instant), arg = reason: 1 framebuffer switch,
+                       // 0 other (submit etc.), else caller address relative to &Emit (see CodeOffset)
+    RpArea = 23,       // with RpBegin: arg = width | height << 14 | num_images << 28
+    ClearOp = 24,      // RasterizerVulkan::Clear (instant), arg bits: 0 no draw yet in this pass, 1 full render
+                       // area, 2 color RGBA, 3 depth/stencil, 4 masked color (blit path)
 };
 
 void Emit(Ev ev, uint16_t phase, uint32_t arg);
+
+/// Android system property as a flag ("1" = true), read each call; `def` when unset or off-Android.
+bool PropFlag(const char* name, bool def);
+
+/// Code address relative to Emit(), for symbolizing caller addresses (rp4-trace-threads.txt records &Emit).
+uint32_t CodeOffset(const void* addr);
 
 inline void Begin(Ev ev, uint32_t arg = 0) { Emit(ev, 0, arg); }
 inline void End(Ev ev, uint32_t arg = 0) { Emit(ev, 1, arg); }

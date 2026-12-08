@@ -349,6 +349,31 @@ index 75a8c3bf9..cda3cc60f 100644
  
      if (++image_index >= image_count) {
          image_index = 0;
+diff --git a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+index 43fbefe42..5dad6fdc3 100644
+--- a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -513,6 +513,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
+     texture_cache.UpdateRenderTargets(false);
+     texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{views.data(),
+                                                                                  views.size()});
++    // rp4-tuning: a deferred fragment barrier (lazy_fb) takes effect only if this draw reads a render target.
++    if (scheduler.HasPendingFragmentBarrier() &&
++        texture_cache.ViewsReadRenderTargets(
++            std::span<const VideoCommon::ImageViewInOut>{views.data(), views.size()})) {
++        scheduler.RequestOutsideRenderPassOperationContext();
++    }
+     ConfigureDraw(rescaling, render_area);
+ 
+     return true;
+@@ -521,6 +527,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
+ void GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
+                                      const RenderAreaPushConstant& render_area) {
+     scheduler.RequestRenderpass(texture_cache.GetFramebuffer());
++    scheduler.rp4_pass_has_draws = true;
+     if (!is_built.load(std::memory_order::relaxed)) {
+         // Wait for the pipeline to be built
+         scheduler.Record([this](vk::CommandBuffer) {
 diff --git a/src/video_core/renderer_vulkan/vk_master_semaphore.cpp b/src/video_core/renderer_vulkan/vk_master_semaphore.cpp
 index b535097b3..25c1b2fd7 100644
 --- a/src/video_core/renderer_vulkan/vk_master_semaphore.cpp
@@ -405,8 +430,214 @@ index de854554c..d386a9eae 100644
      bool requires_recreation = false;
  
      while (true) {
+diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+index 3c3367cfd..6b4848de2 100644
+--- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -4,6 +4,10 @@
+ // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#ifdef __ANDROID__
++#include "common/rp4_trace.h"
++#include <sys/system_properties.h>
++#endif
+ #include <algorithm>
+ #include <array>
+ #include <memory>
+@@ -473,6 +477,41 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+     if (!clamp_rect_to_render_area(clear_rect.rect)) {
+         return;
+     }
++    {
++        const bool full = clear_rect.rect.offset.x == 0 && clear_rect.rect.offset.y == 0 &&
++                          clear_rect.rect.extent.width == render_area.width &&
++                          clear_rect.rect.extent.height == render_area.height;
++        const bool rgba = regs.clear_surface.R && regs.clear_surface.G && regs.clear_surface.B &&
++                          regs.clear_surface.A;
++        Common::Rp4Trace::Instant(Common::Rp4Trace::Ev::ClearOp, (scheduler.rp4_pass_has_draws ? 0u : 1u) | (full ? 2u : 0u) |
++                                   (use_color && rgba ? 4u : 0u) | (use_depth || use_stencil ? 8u : 0u) |
++                                   (use_color && !rgba ? 16u : 0u));
++    }
++
++    // rp4-tuning: debug.eden.lazy_clear=1 turns a full-area clear that comes before anything else in
++    // the render pass into a LOAD_OP_CLEAR of that attachment (tilers then skip loading it from memory).
++    static const bool lazy_clear = Common::Rp4Trace::PropFlag("debug.eden.lazy_clear", false);
++    const bool clear_covers_all =
++        clear_rect.rect.offset.x == 0 && clear_rect.rect.offset.y == 0 &&
++        clear_rect.rect.extent.width == render_area.width &&
++        clear_rect.rect.extent.height == render_area.height && clear_rect.baseArrayLayer == 0 &&
++        clear_rect.layerCount >= framebuffer->Layers();
++    const auto clear_on_begin = [&](u16 bits, u32 attachment_index, const VkClearValue& value) {
++        if (!lazy_clear || !clear_covers_all) {
++            return false;
++        }
++        auto* const begin = scheduler.Rp4PatchableBegin();
++        if (!begin) {
++            return false;
++        }
++        RenderPassKey key = framebuffer->Key();
++        key.clear_mask = static_cast<u16>(begin->clear_mask | bits);
++        begin->renderpass = render_pass_cache.Get(key);
++        begin->clear_mask = key.clear_mask;
++        begin->clears[attachment_index] = value;
++        begin->clear_count = (std::max)(begin->clear_count, attachment_index + 1);
++        return true;
++    };
+ 
+     const u32 color_attachment = regs.clear_surface.RT;
+     if (use_color && framebuffer->HasAspectColorBit(color_attachment)) {
+@@ -492,14 +531,18 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+         }
+ 
+         if (regs.clear_surface.R && regs.clear_surface.G && regs.clear_surface.B && regs.clear_surface.A) {
+-            scheduler.Record([color_attachment, clear_value, clear_rect](vk::CommandBuffer cmdbuf) {
+-                const VkClearAttachment attachment{
+-                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+-                    .colorAttachment = color_attachment,
+-                    .clearValue = clear_value,
+-                };
+-                cmdbuf.ClearAttachments(attachment, clear_rect);
+-            });
++            if (!clear_on_begin(static_cast<u16>(1u << color_attachment),
++                                framebuffer->AttachmentIndex(color_attachment), clear_value)) {
++                scheduler.Record([color_attachment, clear_value, clear_rect](vk::CommandBuffer cmdbuf) {
++                    const VkClearAttachment attachment{
++                        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
++                        .colorAttachment = color_attachment,
++                        .clearValue = clear_value,
++                    };
++                    cmdbuf.ClearAttachments(attachment, clear_rect);
++                });
++                scheduler.rp4_pass_has_draws = true;
++            }
+         } else {
+             u8 color_mask = u8(regs.clear_surface.R | regs.clear_surface.G << 1 | regs.clear_surface.B << 2 | regs.clear_surface.A << 3);
+             Region2D dst_region = {
+@@ -507,6 +550,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+                 Offset2D{.x = clear_rect.rect.offset.x + s32(clear_rect.rect.extent.width),
+                          .y = clear_rect.rect.offset.y + s32(clear_rect.rect.extent.height)}};
+             blit_image.ClearColor(framebuffer, color_mask, regs.clear_color, dst_region);
++            scheduler.rp4_pass_has_draws = true;
+         }
+     }
+ 
+@@ -533,7 +577,17 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+         blit_image.ClearDepthStencil(framebuffer, use_depth, regs.clear_depth,
+                                      u8(regs.stencil_front_mask), regs.clear_stencil,
+                                      regs.stencil_front_func_mask, dst_region);
++        scheduler.rp4_pass_has_draws = true;
+     } else {
++        VkClearValue ds_value{};
++        ds_value.depthStencil.depth = regs.clear_depth;
++        ds_value.depthStencil.stencil = regs.clear_stencil;
++        const u16 ds_bits = static_cast<u16>(((aspect_flags & VK_IMAGE_ASPECT_DEPTH_BIT) ? 0x100u : 0u) |
++                                             ((aspect_flags & VK_IMAGE_ASPECT_STENCIL_BIT) ? 0x200u : 0u));
++        if (clear_on_begin(ds_bits, framebuffer->NumColorBuffers(), ds_value)) {
++            return;
++        }
++        scheduler.rp4_pass_has_draws = true;
+         scheduler.Record([clear_depth = regs.clear_depth, clear_stencil = regs.clear_stencil,
+                           clear_rect, aspect_flags](vk::CommandBuffer cmdbuf) {
+             VkClearAttachment attachment;
+@@ -813,6 +867,14 @@ void RasterizerVulkan::WaitForIdle() {
+ 
+     query_cache.NotifyWFI();
+ 
++    // rp4-tuning: debug.eden.lazy_wfi=1 keeps the current render pass open across a guest WFI (ending
++    // it costs a full tile store + reload on tilers) and records the barrier when the pass ends.
++    static const bool lazy_wfi = Common::Rp4Trace::PropFlag("debug.eden.lazy_wfi", false);
++    if (lazy_wfi && scheduler.DeferWfiBarrier(*wfi_event, flags)) {
++        fence_manager.SignalOrdering();
++        return;
++    }
++
+     scheduler.RequestOutsideRenderPassOperationContext();
+     scheduler.Record([event = *wfi_event, flags](vk::CommandBuffer cmdbuf) {
+         cmdbuf.SetEvent(event, flags);
+@@ -822,6 +884,11 @@ void RasterizerVulkan::WaitForIdle() {
+ }
+ 
+ void RasterizerVulkan::FragmentBarrier() {
++    // rp4-tuning: debug.eden.lazy_fb=1 defers the render pass end until a draw samples a render target.
++    static const bool lazy_fb = Common::Rp4Trace::PropFlag("debug.eden.lazy_fb", false);
++    if (lazy_fb && scheduler.DeferFragmentBarrier()) {
++        return;
++    }
+     // We already put barriers when a render pass finishes
+     scheduler.RequestOutsideRenderPassOperationContext();
+ }
+diff --git a/src/video_core/renderer_vulkan/vk_render_pass_cache.cpp b/src/video_core/renderer_vulkan/vk_render_pass_cache.cpp
+index 118b2a083..33531b309 100644
+--- a/src/video_core/renderer_vulkan/vk_render_pass_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_render_pass_cache.cpp
+@@ -44,7 +44,8 @@ using VideoCore::Surface::SurfaceType;
+         }
+ 
+         VkAttachmentDescription AttachmentDescription(const Device& device, PixelFormat format,
+-                                                      VkSampleCountFlagBits samples) {
++                                                      VkSampleCountFlagBits samples,
++                                                      bool clear = false, bool clear_stencil = false) {
+             using MaxwellToVK::SurfaceFormat;
+ 
+             const SurfaceType surface_type = GetSurfaceType(format);
+@@ -55,9 +56,10 @@ using VideoCore::Surface::SurfaceType;
+                 .flags = {},
+                 .format = SurfaceFormat(device, FormatType::Optimal, true, format).format,
+                 .samples = samples,
+-                .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
++                .loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
+                 .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+-                .stencilLoadOp = has_stencil ? VK_ATTACHMENT_LOAD_OP_LOAD
++                .stencilLoadOp = has_stencil ? (clear_stencil ? VK_ATTACHMENT_LOAD_OP_CLEAR
++                                                              : VK_ATTACHMENT_LOAD_OP_LOAD)
+                                                  : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                 .stencilStoreOp = has_stencil ? VK_ATTACHMENT_STORE_OP_STORE
+                                                   : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+@@ -87,7 +89,8 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
+             .layout = VK_IMAGE_LAYOUT_GENERAL,
+         };
+         if (is_valid) {
+-            descriptions.push_back(AttachmentDescription(*device, format, key.samples));
++            descriptions.push_back(AttachmentDescription(*device, format, key.samples,
++                                                         (key.clear_mask >> index) & 1));
+             num_attachments = static_cast<u32>(index + 1);
+             ++num_colors;
+         }
+@@ -99,7 +102,9 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
+             .attachment = num_colors,
+             .layout = VK_IMAGE_LAYOUT_GENERAL,
+         };
+-        descriptions.push_back(AttachmentDescription(*device, key.depth_format, key.samples));
++        descriptions.push_back(AttachmentDescription(*device, key.depth_format, key.samples,
++                                                     (key.clear_mask >> 8) & 1,
++                                                     (key.clear_mask >> 9) & 1));
+     }
+     const VkSubpassDescription subpass{
+         .flags = 0,
+diff --git a/src/video_core/renderer_vulkan/vk_render_pass_cache.h b/src/video_core/renderer_vulkan/vk_render_pass_cache.h
+index 5c7b3c2ae..6bed99ce2 100644
+--- a/src/video_core/renderer_vulkan/vk_render_pass_cache.h
++++ b/src/video_core/renderer_vulkan/vk_render_pass_cache.h
+@@ -20,6 +20,8 @@ struct RenderPassKey {
+     std::array<VideoCore::Surface::PixelFormat, 8> color_formats;
+     VideoCore::Surface::PixelFormat depth_format;
+     VkSampleCountFlagBits samples;
++    /// rp4-tuning: attachments whose load op is CLEAR (bit i: color RT i, bit 8: depth, bit 9: stencil).
++    u16 clear_mask = 0;
+ };
+ 
+ } // namespace Vulkan
+@@ -30,6 +32,7 @@ struct hash<Vulkan::RenderPassKey> {
+     [[nodiscard]] size_t operator()(const Vulkan::RenderPassKey& key) const noexcept {
+         size_t value = static_cast<size_t>(key.depth_format) << 48;
+         value ^= static_cast<size_t>(key.samples) << 52;
++        value ^= static_cast<size_t>(key.clear_mask) << 38;
+         for (size_t i = 0; i < key.color_formats.size(); ++i) {
+             value ^= static_cast<size_t>(key.color_formats[i]) << (i * 6);
+         }
 diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
-index fdaf9baac..b1249d7bb 100644
+index fdaf9baac..bb0db6d6d 100644
 --- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
 +++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
 @@ -4,6 +4,7 @@
@@ -433,6 +664,169 @@ index fdaf9baac..b1249d7bb 100644
      DispatchWork();
  
      // Ensure the queue is drained.
+@@ -100,10 +103,15 @@ void Scheduler::DispatchWork() {
+         std::scoped_lock ql{queue_mutex};
+         work_queue.push(std::move(chunk));
+     }
++    ++dispatch_serial;
+     event_cv.notify_all();
+     AcquireNewChunk();
+ }
+ 
++namespace {
++thread_local uint32_t rp4_end_reason = 0;
++}
++
+ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+     const VkRenderPass renderpass = framebuffer->RenderPass();
+     const VkFramebuffer framebuffer_handle = framebuffer->Handle();
+@@ -113,9 +121,14 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+         render_area.height == state.render_area.height) {
+         return;
+     }
++    rp4_end_reason = 1;
+     EndRenderPass();
+     state.renderpass = renderpass;
+     state.framebuffer = framebuffer_handle;
++    Common::Rp4Trace::Instant(Common::Rp4Trace::Ev::RpBegin, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(framebuffer_handle)));
++    Common::Rp4Trace::Instant(Common::Rp4Trace::Ev::RpArea, (render_area.width & 0x3fff) | (render_area.height & 0x3fff) << 14 |
++                              (static_cast<uint32_t>(framebuffer->NumImages()) & 0xf) << 28);
++    rp4_pass_has_draws = false;
+     state.render_area = render_area;
+ 
+     // Log render pass begin
+@@ -127,19 +140,22 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+         GPU::Logging::GPULogger::GetInstance().LogRenderPassBegin(render_pass_info);
+     }
+ 
+-    Record([renderpass, framebuffer_handle, render_area](vk::CommandBuffer cmdbuf) {
++    rp4_begin = std::make_shared<Rp4Begin>();
++    rp4_begin->renderpass = renderpass;
++    rp4_begin_serial = dispatch_serial;
++    Record([begin = rp4_begin, framebuffer_handle, render_area](vk::CommandBuffer cmdbuf) {
+         const VkRenderPassBeginInfo renderpass_bi{
+             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+             .pNext = nullptr,
+-            .renderPass = renderpass,
++            .renderPass = begin->renderpass,
+             .framebuffer = framebuffer_handle,
+             .renderArea =
+                 {
+                     .offset = {.x = 0, .y = 0},
+                     .extent = render_area,
+                 },
+-            .clearValueCount = 0,
+-            .pClearValues = nullptr,
++            .clearValueCount = begin->clear_count,
++            .pClearValues = begin->clear_count ? begin->clears.data() : nullptr,
+         };
+         cmdbuf.BeginRenderPass(renderpass_bi, VK_SUBPASS_CONTENTS_INLINE);
+     });
+@@ -149,6 +165,7 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+ }
+ 
+ void Scheduler::RequestOutsideRenderPassOperationContext() {
++    rp4_end_reason = Common::Rp4Trace::CodeOffset(__builtin_return_address(0));
+     EndRenderPass();
+ }
+ 
+@@ -321,8 +338,11 @@ void Scheduler::EndPendingOperations() {
+ void Scheduler::EndRenderPass()
+     {
+         if (!state.renderpass) {
++            rp4_end_reason = 0;
+             return;
+         }
++        Common::Rp4Trace::Instant(Common::Rp4Trace::Ev::RpEnd, rp4_end_reason);
++        rp4_end_reason = 0;
+ 
+         query_cache->CounterClose(VideoCommon::QueryType::StreamingByteCount);
+ 
+@@ -379,6 +399,16 @@ void Scheduler::EndRenderPass()
+                                    0, nullptr, nullptr, vk::Span(barriers.data(), num_images));
+         });
+ 
++        if (pending_wfi_event) {
++            Record([event = pending_wfi_event, flags = pending_wfi_flags](vk::CommandBuffer cmdbuf) {
++                cmdbuf.SetEvent(event, flags);
++                cmdbuf.WaitEvents(event, flags, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, {}, {}, {});
++            });
++            pending_wfi_event = VkEvent{};
++            pending_wfi_flags = 0;
++        }
++
++        pending_fragment_barrier = false;
+         state.renderpass = VkRenderPass{};
+         num_renderpass_images = 0;
+     }
+diff --git a/src/video_core/renderer_vulkan/vk_scheduler.h b/src/video_core/renderer_vulkan/vk_scheduler.h
+index 0709c3a37..4f2a65a42 100644
+--- a/src/video_core/renderer_vulkan/vk_scheduler.h
++++ b/src/video_core/renderer_vulkan/vk_scheduler.h
+@@ -63,6 +63,46 @@ public:
+     /// of a renderpass.
+     void RequestOutsideRenderPassOperationContext();
+ 
++    /// rp4-tuning (lazy WFI): if a render pass is active, keep it open and record the wait-for-idle
++    /// event barrier right after the pass ends instead. Returns false (nothing deferred) otherwise.
++    bool DeferWfiBarrier(VkEvent event, VkPipelineStageFlags flags) {
++        if (state.renderpass == VK_NULL_HANDLE) {
++            return false;
++        }
++        pending_wfi_event = event;
++        pending_wfi_flags |= flags;
++        return true;
++    }
++
++    /// rp4-tuning (lazy fragment barrier): inside a render pass, only note the barrier; the pass is
++    /// ended before a later draw in it samples one of its render targets. False if no pass is active.
++    bool DeferFragmentBarrier() {
++        if (state.renderpass == VK_NULL_HANDLE) {
++            return false;
++        }
++        pending_fragment_barrier = true;
++        return true;
++    }
++    bool HasPendingFragmentBarrier() const {
++        return pending_fragment_barrier;
++    }
++
++    /// rp4-tuning (lazy clear): the current pass's begin info, still patchable while its command chunk
++    /// hasn't been handed to the worker and nothing has drawn into the pass.
++    struct Rp4Begin {
++        VkRenderPass renderpass{};
++        std::array<VkClearValue, 9> clears{};
++        u32 clear_count = 0;
++        u16 clear_mask = 0;
++    };
++    Rp4Begin* Rp4PatchableBegin() {
++        if (state.renderpass == VK_NULL_HANDLE || rp4_pass_has_draws || !rp4_begin ||
++            dispatch_serial != rp4_begin_serial) {
++            return nullptr;
++        }
++        return rp4_begin.get();
++    }
++
+     /// Returns true when a render pass is currently active in the scheduler state.
+     bool IsRenderPassActive() const {
+         return state.renderpass != VK_NULL_HANDLE;
+@@ -241,6 +281,16 @@ private:
+         alignas(std::max_align_t) std::array<u8, 0x8000> data{};
+     };
+ 
++    bool pending_fragment_barrier = false;
++    std::shared_ptr<Rp4Begin> rp4_begin;
++    u64 dispatch_serial = 0;
++    u64 rp4_begin_serial = 0;
++public:
++    bool rp4_pass_has_draws = false; // rp4-tuning trace: a draw was recorded in the current pass
++private:
++    VkEvent pending_wfi_event{};
++    VkPipelineStageFlags pending_wfi_flags{};
++
+     struct State {
+         VkRenderPass renderpass{};
+         VkFramebuffer framebuffer{};
 diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
 index 7e31f9cf6..16751225b 100644
 --- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
@@ -462,7 +856,7 @@ index 7e31f9cf6..16751225b 100644
      const VkPresentInfoKHR present_info{
          .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
 diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.cpp b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
-index f099db74c..ab9d79ac6 100644
+index f099db74c..1fe255031 100644
 --- a/src/video_core/renderer_vulkan/vk_texture_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
 @@ -27,6 +27,7 @@
@@ -481,6 +875,98 @@ index f099db74c..ab9d79ac6 100644
      if (Settings::values.accelerate_astc.GetValue() == Settings::AstcDecodeMode::Gpu) {
          astc_decoder_pass.emplace(device, scheduler, descriptor_pool, staging_buffer_pool,
                                    compute_pass_descriptor_queue, memory_allocator);
+@@ -2456,6 +2458,8 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
+     renderpass_key.samples = samples;
+ 
+     renderpass = runtime.render_pass_cache.Get(renderpass_key);
++    rp_key = renderpass_key;
++    num_layers_ = static_cast<u32>((std::max)(num_layers, 1));
+     render_area.width = (std::min)(render_area.width, width);
+     render_area.height = (std::min)(render_area.height, height);
+ 
+diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.h b/src/video_core/renderer_vulkan/vk_texture_cache.h
+index 4bb9687ab..7c297ab59 100644
+--- a/src/video_core/renderer_vulkan/vk_texture_cache.h
++++ b/src/video_core/renderer_vulkan/vk_texture_cache.h
+@@ -12,6 +12,7 @@
+ 
+ #include "shader_recompiler/shader_info.h"
+ #include "video_core/renderer_vulkan/vk_compute_pass.h"
++#include "video_core/renderer_vulkan/vk_render_pass_cache.h"
+ #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+ #include "video_core/texture_cache/image_view_base.h"
+ #include "video_core/vulkan_common/vulkan_memory_allocator.h"
+@@ -209,6 +210,17 @@ public:
+         return is_rescaled;
+     }
+ 
++    /// rp4-tuning: render pass key (for LOAD_OP_CLEAR variants), layer count, attachment index of RT i.
++    [[nodiscard]] const RenderPassKey& Key() const noexcept {
++        return rp_key;
++    }
++    [[nodiscard]] u32 Layers() const noexcept {
++        return num_layers_;
++    }
++    [[nodiscard]] u32 AttachmentIndex(size_t rt) const noexcept {
++        return static_cast<u32>(rt_map[rt]);
++    }
++
+ private:
+     vk::Framebuffer framebuffer;
+     VkRenderPass renderpass{};
+@@ -219,6 +231,8 @@ private:
+     std::array<VkImage, 9> images{};
+     std::array<VkImageSubresourceRange, 9> image_ranges{};
+     std::array<size_t, NUM_RT> rt_map{};
++    RenderPassKey rp_key{};
++    u32 num_layers_ = 1;
+     bool has_depth{};
+     bool has_stencil{};
+     bool is_rescaled{};
+diff --git a/src/video_core/texture_cache/texture_cache.h b/src/video_core/texture_cache/texture_cache.h
+index 5a1c68083..0cb7834d7 100644
+--- a/src/video_core/texture_cache/texture_cache.h
++++ b/src/video_core/texture_cache/texture_cache.h
+@@ -227,6 +227,25 @@ void TextureCache<P>::FillComputeImageViews(std::span<ImageViewInOut> views) {
+                          views);
+ }
+ 
++template <class P>
++bool TextureCache<P>::ViewsReadRenderTargets(std::span<const ImageViewInOut> views) const {
++    for (const auto& view : views) {
++        if (!view.id) {
++            continue;
++        }
++        const ImageId image = slot_image_views[view.id].image_id;
++        for (size_t i = 0; i < rt_image_id.size(); ++i) {
++            if ((rt_active_mask & (1u << i)) && image == rt_image_id[i]) {
++                return true;
++            }
++        }
++        if (rt_depth_image_id && image == rt_depth_image_id) {
++            return true;
++        }
++    }
++    return false;
++}
++
+ template <class P>
+ void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views) {
+     if (!Settings::values.barrier_feedback_loops.GetValue()) {
+diff --git a/src/video_core/texture_cache/texture_cache_base.h b/src/video_core/texture_cache/texture_cache_base.h
+index 47f52c5c9..51490bb95 100644
+--- a/src/video_core/texture_cache/texture_cache_base.h
++++ b/src/video_core/texture_cache/texture_cache_base.h
+@@ -177,6 +177,9 @@ public:
+     /// Handle feedback loops during draws.
+     void CheckFeedbackLoop(std::span<const ImageViewInOut> views);
+ 
++    /// rp4-tuning: true if any of the views samples an image that is a current render target.
++    [[nodiscard]] bool ViewsReadRenderTargets(std::span<const ImageViewInOut> views) const;
++
+     /// Get the sampler from the graphics descriptor table in the specified index
+     Sampler* GetGraphicsSampler(u32 index);
+ 
 diff --git a/src/video_core/texture_cache/util.cpp b/src/video_core/texture_cache/util.cpp
 index e55d0752e..0f25b0901 100644
 --- a/src/video_core/texture_cache/util.cpp

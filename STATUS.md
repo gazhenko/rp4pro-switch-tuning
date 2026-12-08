@@ -8,7 +8,7 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~13:50): working on Link's Awakening in "Eden RP4", my modified Eden (v0.2.1 + RP4 changes), installed next to the official app as `dev.eden.eden_emulator.rp4` (the official app and its data are untouched). The BC→ETC2 texture transcode works but gives LA nothing (49.4 vs 49.9; only 99 MB of LA's textures are BC). A new frame-pipeline tracer in the build shows the real limit: Eden's present blit on the GPU thread waits for the previous frame's GPU work (~6.7 ms on 6 of 10 frames), and in sync-GPU mode the game waits on that thread. Narrowing down the exact wait now. Remaining gaps at 720p: Hades 57, SMB Wonder 50, LA 50, Kirby 26–29.5 (30 cap), PM 22–24 in its heaviest cutscene; MK8D and LEGO Horizon blocked on keys.**
+**Right now (2026-12-08, ~15:20): Eden RP4 (my modified Eden, installed next to the official app as `dev.eden.eden_emulator.rp4`) fixes a per-frame stall in the applet-capture blit: Hades 56.2 → 57.7–58.2. LA (50) and SMB Wonder (51) are GPU-bound. The tracer shows the GPU loads ~30 full screens of render-target data per frame in LA. 37 % of that is passes that start with a full clear, so the next build turns those clears into `LOAD_OP_CLEAR`. It's built. The Retroid dropped off USB during install, so I'm waiting for it to reconnect. Remaining gaps at 720p: SMB Wonder 51, LA 50, Hades 58, Kirby 26–29.5 (30 cap), PM 22–24 in its heaviest cutscene; MK8D and LEGO Horizon blocked on keys.**
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
@@ -83,6 +83,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-08: Eden RP4 applet-capture fix (3 images instead of 1): Hades 56.2 → 58.2 / 57.7; LA and SMBW unchanged (GPU-bound). Render-pass tracing: LA 42 passes / 27 M px loaded per frame; lazy WFI / fragment barrier give nothing; clear-on-begin (`debug.eden.lazy_clear`) built.
 - 2026-12-08: Eden RP4 build 2 (BC→ETC2/EAC transcode via etcpak): LA 49.4 (no gain; visuals OK). Build 3 adds a frame tracer (`debug.eden.trace`, `tools/edentrace/analyze.py`): guest frames every 18.9 ms median; the GPU thread spends 21 % of its time in `Composite()` waiting for GPU ticks one frame old.
 - 2026-12-08: "Eden RP4" side-by-side build (`eden/` in this repo): same package code, app id suffix `.rp4`, data copied on the device. Baseline LA 49.9 (official 50.2). Setup gotcha: the copied config.ini needed `Paths\gamedirs\size=1` before the game list appeared.
 - 2026-12-08: Kirby gameplay 27–29.5 (30 cap, vertex-bound); Hades CPU-bound at ~56.5; BD shaders don't spill (FMA-bound), 53.9.
