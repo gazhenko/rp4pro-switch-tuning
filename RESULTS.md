@@ -681,6 +681,39 @@ between dependent atoms.
 | Stardew Valley | 59.63 | 16.69 | farmhouse |
 | The Alto Collection | 59.96 | 16.69 | |
 
+## Super Mario Bros. Wonder on PanVK: builds `5b` / `5d` (2026-12-07)
+On `5a`, PanVK beat stock + `stockpin` in SMB Wonder for the first time: **43.18 / 43.05 / 42.95** vs 40.7 / 42.2
+(Flower Kingdom opening, `harness/run_smbw_bench.sh`, rendering correct). The gtl timeline (`results/gtl/smbw-5a`)
+shows no saturated stage: GPU 68 % busy, `VulkanWorker` 35 %, `GPU` 21 %, guest cores 11–16 %. Frames go
+33/17/17 ms (~23 ms per game frame) and the GPU idles while `VulkanWorker` records and submits, so that thread's
+latency is on the critical path.
+
+Profile of `VulkanWorker` on `5a`: ~70 % in `KBASE_IOCTL_JOB_SUBMIT` kernel time (one ioctl per atom, ~22 K/s).
+
+- `5b`: atoms are queued and sent as one multi-atom `JOB_SUBMIT` per `vkQueueSubmit()` (also flushed before any
+  wait and when the 256-atom table fills). Job ioctls 22 K/s → 1.3 K/s. fps 42.74 / 42.83: no change on its own.
+  The re-profile showed why: the per-atom kernel cost stays (the batched ioctl is still 15.5 % of the thread), and
+  **15.5 % now sat in `memcpy` under `prepare_push_uniforms`**, reading Eden's constant buffers back from
+  write-combined memory for the UBO push.
+- UBO push off (`debug.mesa.panvk.ubo.push 0`) for comparison: **38.4**, so pushing is still worth ~4.5 fps on the GPU.
+- Driver counters: 220 K UBO range copies/s (~10 per draw, avg 329 B), so the cost is per-read DRAM latency, not
+  bandwidth. 48 % of the copies repeated a range copied within the previous 16.
+- `5d`: per-thread 128-slot cache of the last copied range per UBO address, valid until the next queue submit (the
+  app can only reuse memory a recorded draw reads after that draw's submit has completed). Copies 220 K/s → 139 K/s,
+  98 K/s cache hits.
+
+| SMB Wonder, PanVK | fps | GPU % |
+|---|---|---|
+| `5a` | 43.18 / 43.05 / 42.95 | 76 |
+| `5b` (batched submit) | 42.74 / 42.83 / 42.87 | 76 |
+| `5b`, UBO push off | 38.42 | 78 |
+| `5d` (batched submit + UBO copy cache) | **43.86 / 43.95** | 74–76 |
+| `5d`, batched submit off | 43.34 / 43.58 | 72 |
+| stock + `stockpin` (previous per-game choice) | 40.7 / 42.2 | |
+
+SMB Wonder's per-game config now uses the global PanVK driver (the stockpin override is kept on the device as
+`010015100B514000.ini.stockpin`).
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 

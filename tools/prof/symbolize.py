@@ -81,3 +81,14 @@ for tn, sts in sorted(by_thread.items(), key=lambda x: -len(x[1])):
         for s in seen: inc[s] += 1
     print('  inclusive:')
     for k, v in inc.most_common(top): print('   %5.1f%%  %s' % (100 * v / n, k))
+    # samples whose pc is in libc (syscalls, memcpy, locks): attribute to the first caller outside libc
+    lc = collections.Counter()
+    for st in sts:
+        if not name(st[0], True).startswith('libc'): continue
+        for k, a in enumerate(st[1:], 1):
+            nm = name(a, False)
+            if not nm.startswith('libc'): lc[nm] += 1; break
+        else: lc['(libc only)'] += 1
+    if lc:
+        print('  libc self-time by first non-libc caller:')
+        for k, v in lc.most_common(top): print('   %5.1f%%  %s' % (100 * v / n, k))
