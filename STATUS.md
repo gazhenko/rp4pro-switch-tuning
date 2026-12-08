@@ -4,18 +4,19 @@ Goal (owner, 2026-12-06): every Switch game on the RP4 Pro (Eden v0.2.1, handhel
 average. Updated and pushed after each title or driver milestone. Details and raw data are in `RESULTS.md` and
 `results/`.
 
-Driver: tuned PanVK by default; games where the stock Arm driver is faster use it through `tools/stockpin` via per-game configs (`configs/per-game/`). Each row names the driver its numbers came from; the current build is `rp4-g77-5i`
+Driver: tuned PanVK by default; games where the stock Arm driver is faster use it through `tools/stockpin` via per-game configs (`configs/per-game/`). Each row names the driver its numbers came from; the current build is `rp4-g77-5k`
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~03:00): first survey pass of the 15 new titles is done; following up on the ones below 60.**
-- New driver `5i` fixes a compiler crash in Paper Mario: The Origami King (out-of-range UBO offset in the push pass).
-  The game now stalls on a loading screen after its intro, on both drivers; this is an Eden-level problem.
-- Correction: the global speed limit had been left at 200 % by an earlier test (since 2026-12-07). It's back to 100 %.
-  At 100 % SMB Wonder drops to 42.5–43.1, so it now has its own per-game 200 % config (47.8 / 47.8); LA is 50.2 at
-  100 %. 60 fps titles are unaffected (the display caps them).
-- Next: get FF I/II/III/VII/VIII, Kirby, Pokémon Let's Go and Animal Crossing into gameplay, then Hades (58.2),
-  BLANC (27, a 30 fps game on Switch) and Octopath (30, capped by the game).
+**Right now (2026-12-08, ~04:30): Animal Crossing fixed to its native 30; next BLANC (27) and Hades (57).**
+- Driver `5k`: the shader compiler's register spiller now keeps 4 registers in reserve instead of 8. Animal Crossing
+  went from 18.2 to 30.0 fps (the game's own cap), with the GPU 53 % busy instead of 89 %. Regression set clean:
+  BF 59.8, BD 52.8, SMB Wonder 48.1, sweep titles 59.5–59.9.
+- `5i` fixed a compiler crash in Paper Mario: The Origami King; the game still stalls on a loading screen after its
+  intro on both drivers (Eden-level, not investigated further yet).
+- The global speed limit was left at 200 % by an earlier test; it's back to 100 %. SMB Wonder has a per-game 200 %.
+- FF VII runs at its native rates (field 30, battles 15). FF I–III get stuck in automated name entry; their menus
+  run at 60 and they share FF IV–VI's engine.
 - The device is shared with a Skyrim benchmarking thread (lock file `/data/local/tmp/bench.lock`).
 - The device is shared with a Skyrim benchmarking thread (lock file `/data/local/tmp/bench.lock`).
 
@@ -41,16 +42,16 @@ of gameplay after loading.
 | FINAL FANTASY II | 01006B7014156000 | ok | 🔄 | name entry 59.96 | New (laptop). |
 | FINAL FANTASY III | 01002E2014158000 | ok | 🔄 | name entry 59.96 | New (laptop). |
 | FINAL FANTASY V | 0100AA201415C000 | ok | ✅ | opening scene **59.96** (p99 16.70 ms, GPU 38 %) | New (laptop). |
-| FINAL FANTASY VII | 0100A5B00BDC6000 | ok | 🔄 | title menu 59.96 | New (laptop). |
+| FINAL FANTASY VII | 0100A5B00BDC6000 | ok | ✅ native rate | Midgar opening: field 30 (median frame 33.4 ms), battle ~15, GPU 20 % | New (laptop). The game's own rates (as on PS1/Switch). |
 | FINAL FANTASY VIII Remastered | 01008B900DC0A000 | ok | 🔄 | load menu 60.0 | New (laptop). |
 | Cat Quest | 0100A2F006FBE000 | ok | ✅ | opening scene **59.96** (GPU 12 %) | New (laptop). Its update is an `.nsz`. |
 | BLANC | 010039501405E000 | ok | ⚠️ 27 | opening cutscene 27.3 (GPU 93 %, shaders still compiling) | New. 30 fps game on Switch (with drops in handheld per reviews), so the target is a steady 30. |
-| Hades | 0100535012974000 | ok | ⚠️ 58 | first room, gameplay: 58.2 (p99 33.4 ms, GPU 81 %) | New. 60 fps game on Switch. |
+| Hades | 0100535012974000 | ok | ⚠️ 57 | first room, gameplay: 58.2 / 57.6 / 56.6 on `5i`–`5k` (p99 33.4 ms, GPU 80–82 %); stock + `stockpin` 36.0; speed limit 200 %: 51.4 | New. 60 fps game on Switch. |
 | Kirby and the Forgotten Land | 01004D300C5AE000 | ok | 🔄 | online-prompt dialog 59.96 | New. 30 fps game on Switch. |
 | Paper Mario: The Origami King | 0100A3900C3E2000 | ok | ❌ stalls | title 59.9; stalls on a loading screen after the intro (both drivers) | New. Crashed PanVK's compiler until `5i`. |
 | Pokémon: Let's Go, Pikachu! | 010003F003A34000 | ok | 🔄 | controller-select screen 59.96 | New. Rejects the emulated controller type; needs Handheld input. 30 fps game. |
 | Octopath Traveler | 010057D006492000 | ok | ⚠️ 30 cap | traveler select 29.98 (GPU 32 %) | New. 30 fps game on Switch (UE4 cap). |
-| Animal Crossing: New Horizons | 01006F8002326000 | ok | 🔄 | intro (birthday entry) 18.4 at GPU 89 % | New (Nextcloud). 30 fps game on Switch. |
+| Animal Crossing: New Horizons | 01006F8002326000 | ok | ✅ 30 (game cap) | intro (Nook Inc. counter): **29.98** on `5k` (GPU 53 %); 18.2–18.4 on `5i` (GPU 89 %) | New (Nextcloud). 30 fps game on Switch. Crashes on the stock driver. Fixed by the `5k` spill-reserve change (RESULTS.md). Island gameplay not reached yet. |
 | LEGO Horizon Adventures | 010073C01AF34000 | needs `_11` | ⛔ blocked | — | New. Same key problem as MK8D. |
 
 Keys column: `harness/nsp_keygen.py` reads the NCA headers of each NSP (and its update) over adb and checks the highest
@@ -92,6 +93,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-08: `5k` (spill reserve 8 → 4): Animal Crossing 18.2 → 30.0 (game cap); regression set clean. FF VII at native rates. Hades: stock 36 vs PanVK 57.
 - 2026-12-08: First survey of 15 new titles (FF I/II/III/V/VII/VIII, Cat Quest, BLANC, Hades, Kirby, Paper Mario TOK, Pokémon Let's Go, Octopath, Animal Crossing, LEGO Horizon). `5i` fixes a PanVK compiler crash in Paper Mario. Found the global speed limit left at 200 %; restored to 100 %, SMB Wonder gets a per-game 200 %.
 - 2026-12-08: LA flashing traced to async GPU emulation (both drivers); per-game fix, 0 flashes, 48.75 fps. Started copying 16 new titles from the laptop and Nextcloud.
 - 2026-12-07: `5h`: query resets folded into the render pass (Eden resets inside passes, each one split the pass). SMB Wonder 48.3, BF 59.96, BD 51.8; regression set clean. Device dropped off USB at 23:39.
