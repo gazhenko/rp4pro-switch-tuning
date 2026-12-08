@@ -14,6 +14,8 @@ raw = open(os.path.join(d, 'rp4-trace.bin'), 'rb').read()
 recs = sorted(struct.iter_unpack('<QIHHII', raw))
 names = {}
 for line in open(os.path.join(d, 'rp4-trace-threads.txt')):
+    if line.startswith('#'):
+        continue
     tid, _, name = line.strip().partition(' ')
     names[int(tid)] = name or tid
 t0, t1 = recs[0][0], recs[-1][0]

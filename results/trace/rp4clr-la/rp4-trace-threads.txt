@@ -1,0 +1,8 @@
+# emit 0x71b534ff54
+7747 VulkanWorker
+7748 VulkanPresent
+7760 GPUFencingThrea
+7773 nvservices
+7775 vi
+7778 GPU
+7788 VSyncThread

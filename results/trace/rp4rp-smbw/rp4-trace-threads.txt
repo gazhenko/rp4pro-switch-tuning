@@ -1,0 +1,7 @@
+# emit 0x71b5395b44
+29360 VulkanWorker
+29361 VulkanPresent
+29368 GPUFencingThrea
+29381 vi
+29384 GPU
+29402 VSyncThread

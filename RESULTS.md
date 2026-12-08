@@ -1171,3 +1171,20 @@ Frame tracer (`TRACE=1`, `tools/edentrace/analyze.py`, 10 s of the walk):
 So LA at 720p is now GPU-throughput-bound in its slow frames. The serialization fix is kept: it applies to every game.
 One run of the first capture-fix build froze after spawning; that run logged a guest access fault at address 0,
 and every thread went idle with no traced span still open. It didn't recur in 6 later runs. Watching for it.
+
+### Render passes on the tiler (Eden RP4 tracer, `tools/edentrace/renderpasses.py`)
+| | LA (Mabe Village) | SMB Wonder (opening) |
+|---|---|---|
+| render passes per guest frame | 42 | 54 |
+| passes ending on a guest barrier (before) | 27 WFI | 44 fragment barrier |
+| attachment pixels loaded at pass begin, per frame | 27.2 M (~30 screens) | 23.8 M |
+| clears per frame / first op of the pass and full area | 10.9 / 10.9 | 27.3 / 24.3 |
+| loads a first-op full clear could skip | 10.2 M px (37 %) | 3.6 M px (15 %) |
+
+- **Lazy WFI / lazy fragment barrier** (`debug.eden.lazy_wfi`, `debug.eden.lazy_fb`; keep the pass open, end it only
+  if a later draw samples a current render target): pass count unchanged (54 / 42). The barriers sit right before
+  real framebuffer switches, so they cost nothing extra. fps: SMBW 51.15, LA 49.6 (no change). Left in, off by default.
+- **Clear on begin** (`debug.eden.lazy_clear`): Eden begins every render pass with `LOAD_OP_LOAD`, then clears with
+  `vkCmdClearAttachments`. On a tiler the attachment is read from memory first anyway (PanVK implements the clear as a
+  draw). When the clear covers the whole render area and comes before anything else in the pass, the fork patches the
+  not-yet-submitted begin to a `LOAD_OP_CLEAR` variant of the render pass (load ops don't affect compatibility).

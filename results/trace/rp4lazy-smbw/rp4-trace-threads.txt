@@ -1,0 +1,7 @@
+# emit 0x71b7596f44
+2176 VulkanWorker
+2177 VulkanPresent
+2184 GPUFencingThrea
+2199 vi
+2202 GPU
+2216 VSyncThread

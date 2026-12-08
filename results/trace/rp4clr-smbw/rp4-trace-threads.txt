@@ -1,0 +1,7 @@
+# emit 0x71b4770f54
+9742 VulkanWorker
+9743 VulkanPresent
+9750 GPUFencingThrea
+9763 vi
+9767 GPU
+9781 VSyncThread
