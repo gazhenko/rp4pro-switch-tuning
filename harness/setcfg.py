@@ -7,7 +7,7 @@ PKG = os.environ.get("EDEN_PKG", "dev.eden.eden_emulator")
 REMOTE = f"/sdcard/Android/data/{PKG}/files/config/config.ini"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def adb(*a): return subprocess.run(["adb", *a], check=True, capture_output=True, text=True).stdout
-adb("shell", "am force-stop dev.eden.eden_emulator; am force-stop com.miHoYo.Yuanshen")  # only one Eden may run at a time
+adb("shell", "am force-stop dev.eden.eden_emulator; am force-stop dev.eden.eden_emulator.rp4; am force-stop com.miHoYo.Yuanshen")  # only one Eden may run at a time
 lines = adb("shell", f"cat {REMOTE}").splitlines()
 args = sys.argv[1:]
 if args and args[0] == "--snapshot":

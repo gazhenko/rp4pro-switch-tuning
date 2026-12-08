@@ -8,23 +8,7 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~12:20): Paper Mario is playable at its 30 fps cap through the opening (stock `pin-4` with cached
-download memory, plus per-game Dynarmic to get past an NCE hang). Checked since: `pin-4` doesn't help Link's
-Awakening (49.7 vs 50.2). The stock driver crashes on Kirby, with or without the shim. Mailbox / FIFO-relaxed don't
-help LA (49.7 / 49.5). Remaining gaps at 720p are GPU-bound: Hades 57 (combat spikes), SMB Wonder 50, LA 50,
-Kirby 26–29.5 of 30, PM 22–24 in the heaviest cutscene. MK8D / LEGO Horizon still need `master_key_11`.**
-- Paper Mario TOK: opening **29.95–30.0** (p99 50–67 ms, was 25.7 / p99 100 ms) on stock + `pin-4`, per-game
-  Dynarmic. Festival town: 27.6 standing, 29.1 walking; story scenes with the castle in view drop to 22–24, GPU-bound
-  (GPU 77–80 %). On NCE the game loops in Eden's guest-fault handler after the opening dialogue (black screen, 0 fps,
-  5+ min); Dynarmic gets past it.
-- Pokémon Let's Go Pikachu: needs player 1 set to a **single right Joy-Con** (the game rejects the Pro
-  Controller). Bedroom gameplay **29.98** (30 fps game, GPU 19 %) on PanVK `5m`. Eden's controller type is a
-  global setting, so it's back on Pro Controller; switch it in Eden's input settings before playing.
-- FF VIII field 30.8 and Octopath 29.96 even at a 200 % speed limit: both are the games' own 30 fps caps.
-- Driver `5m`: subgroup shuffles compile to one `CLPER`: BLANC 27.3 → 51.6. `5k`: Animal Crossing 18.2 → 30.0.
-- FF I / II / III reach gameplay now (held presses + fixed `kbname.sh`): **59.96 / 59.96 / 59.96** walking, 59.1 in battles.
-- Open: LEGO Horizon and MK8D need `master_key_11`.
-- The device is shared with a Skyrim benchmarking thread (lock file `/data/local/tmp/bench.lock`).
+**Right now (2026-12-08, ~13:20): building a modified Eden (v0.2.1 + RP4 changes) installed next to the official app as "Eden RP4" (`dev.eden.eden_emulator.rp4`; the official app and its data are untouched). The unmodified build matches the official app (LA 49.9 vs 50.2). First change being built: transcode BCn textures to ETC2/EAC (the G77 has no BCn, so Eden uploads them as RGBA8 at 4–8x the size, and LA is memory-bandwidth-starved). Remaining gaps at 720p: Hades 57, SMB Wonder 50, LA 50, Kirby 26–29.5 (30 cap), PM 22–24 in its heaviest cutscene; MK8D and LEGO Horizon blocked on keys.**
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
@@ -99,6 +83,7 @@ because the draws now really wait for Eden's ~3,000 copies per second; `4d`'s 59
 SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang investigation".
 
 ## Log
+- 2026-12-08: "Eden RP4" side-by-side build (`eden/` in this repo): same package code, app id suffix `.rp4`, data copied on the device. Baseline LA 49.9 (official 50.2). Setup gotcha: the copied config.ini needed `Paths\gamedirs\size=1` before the game list appeared.
 - 2026-12-08: Kirby gameplay 27–29.5 (30 cap, vertex-bound); Hades CPU-bound at ~56.5; BD shaders don't spill (FMA-bound), 53.9.
 - 2026-12-08: `5m` native subgroup shuffle: BLANC 27 → 52; regression set clean. LA on PanVK `5m` 39.6 vs stock 50 (stays on stock). Pokémon Let's Go controller screen unresolved.
 - 2026-12-08: `5k` (spill reserve 8 → 4): Animal Crossing 18.2 → 30.0 (game cap); regression set clean. FF VII at native rates. Hades: stock 36 vs PanVK 57.
