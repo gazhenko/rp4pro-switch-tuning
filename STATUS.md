@@ -19,7 +19,8 @@ Next: Hades (57) and the 48–54 group.**
   global setting, so it's back on Pro Controller; switch it in Eden's input settings before playing.
 - FF VIII field 30.8 and Octopath 29.96 even at a 200 % speed limit: both are the games' own 30 fps caps.
 - Driver `5m`: subgroup shuffles compile to one `CLPER`: BLANC 27.3 → 51.6. `5k`: Animal Crossing 18.2 → 30.0.
-- Open: FF I–III need automated name entry. LEGO Horizon and MK8D need `master_key_11`.
+- FF I / II / III reach gameplay now (held presses + fixed `kbname.sh`): **59.96 / 59.96 / 59.96** walking, 59.1 in battles.
+- Open: LEGO Horizon and MK8D need `master_key_11`.
 - The device is shared with a Skyrim benchmarking thread (lock file `/data/local/tmp/bench.lock`).
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
@@ -40,9 +41,9 @@ Next: Hades (57) and the 48–54 group.**
 | The Legend of Zelda: Link's Awakening | 01006BB00C6F0000 | ok | ⚠️ 50 | Mabe Village: stock + `stockpin` + async GPU off **50.21** at speed limit 100 % (48.75 / 46.3 when the global limit was 200 %), 0 flashes; with async GPU on 46–48 but ~3–4 dark frames per 100 | **Flashing fixed (2026-12-08):** the dark frames came from Eden's async GPU emulation (the auto-exposure value was consumed out of step), on both drivers. Per-game config: stock + `stockpin`, async GPU emulation off. Interiors ~59. PanVK `5m` + async off: 39.6 / 39.6, 0 flashes. |
 | Tinykin | 0100A73016576000 | ok (`_0d`) | ✅ | gameplay, walking: **59.80** (p99 16.70 ms, GPU 54 %) on stock + `stockpin` with per-game speed limit 200 %; PanVK `4x` 57.6 at 200 %; 29.99 at the default 100 % | The game caps itself at 30 by waiting for 2 vsyncs. Eden's speed limit scales only the emulated vsync rate, and the game times its logic by the real clock, so at 200 % it renders 60 at normal game speed (checked: dialog text and walk timing match 100 %). Per-game config `configs/per-game/0100A73016576000.ini`. Needed its update v0.4.0 (the base NSP has no ExeFS). |
 | Untitled Goose Game | 010082400BCC6000 | ok | ✅ | garden, walking: **59.83 / 59.96** (p99 16.71 ms, GPU 74 %) on stock driver + `stockpin`; plain stock 58.75, PanVK `4t` 55.1 | Per-game driver: `configs/per-game/010082400BCC6000.ini`. |
-| FINAL FANTASY I | 01000EA014150000 | ok | 🔄 | name entry 59.96 | New (laptop). Gameplay not reached yet (the name screen needs names). |
-| FINAL FANTASY II | 01006B7014156000 | ok | 🔄 | name entry 59.96 | New (laptop). |
-| FINAL FANTASY III | 01002E2014158000 | ok | 🔄 | name entry 59.96 | New (laptop). |
+| FINAL FANTASY I | 01000EA014150000 | ok | ✅ | world map walking **59.96** (p99 16.69 ms, GPU 24 %) on `5m` | Names via `kbname.sh` / Y (Suggested Names). |
+| FINAL FANTASY II | 01006B7014156000 | ok | ✅ | opening battle **59.11** (p99 16.7 ms), Altair throne room **59.96** on `5m` | |
+| FINAL FANTASY III | 01002E2014158000 | ok | ✅ | first battle **59.05**, Altar Cave walking **59.96** (p99 16.7 ms) on `5m` | |
 | FINAL FANTASY V | 0100AA201415C000 | ok | ✅ | opening scene **59.96** (p99 16.70 ms, GPU 38 %) | New (laptop). |
 | FINAL FANTASY VII | 0100A5B00BDC6000 | ok | ✅ native rate | Midgar opening: field 30 (median frame 33.4 ms), battle ~15, GPU 20 % | New (laptop). The game's own rates (as on PS1/Switch). |
 | FINAL FANTASY VIII Remastered | 01008B900DC0A000 | ok | ✅ native 30 | field **30.79** (p50 33.36 ms, GPU 14.5 %) | 30 fps game (field). |
@@ -101,6 +102,7 @@ SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang inves
 - 2026-12-08: First survey of 15 new titles (FF I/II/III/V/VII/VIII, Cat Quest, BLANC, Hades, Kirby, Paper Mario TOK, Pokémon Let's Go, Octopath, Animal Crossing, LEGO Horizon). `5i` fixes a PanVK compiler crash in Paper Mario. Found the global speed limit left at 200 %; restored to 100 %, SMB Wonder gets a per-game 200 %.
 - 2026-12-08: LA flashing traced to async GPU emulation (both drivers); per-game fix, 0 flashes, 48.75 fps. Started copying 16 new titles from the laptop and Nextcloud.
 - 2026-12-08: Paper Mario TOK and Pokémon Let's Go unblocked: held presses (`pad.sh`) instead of `input keyevent` taps; Let's Go needs a single right Joy-Con. PM goes to the stock driver (26 vs PanVK 12 + black frames). `5n` = `5m` + three off-by-default PanVK diagnostics (per-shader dispatch log, dispatch skip, native GPU-only BOs).
+- 2026-12-08: FF I–III gameplay: 59.96 walking in all three (battles 59.05–59.11). `kbname.sh` now focuses the swkbd field, types, taps the full-screen IME's DONE, then Submit; the remaining names use Y (Suggested Names).
 - 2026-12-07: `5h`: query resets folded into the render pass (Eden resets inside passes, each one split the pass). SMB Wonder 48.3, BF 59.96, BD 51.8; regression set clean. Device dropped off USB at 23:39.
 - 2026-12-07: `5f` (consecutive dispatches share a kernel atom) and `5g` (occlusion-query begin without its own atom): SMB Wonder 43.9 → 46.9. `5d` regression set: BF 59.77 / 59.76, SM3DW 59.96, BD 49.0, sweep titles 59.2–60 (FF VI's 20 s sweep window catches the same load hitch on every build).
 - 2026-12-07: `5b` batched kbase job submission (ioctls 22 K/s → 1.3 K/s) and `5d` UBO-push copy cache. SMB Wonder on PanVK 43.1 → 43.9, now ahead of stock (42.2); per-game override dropped. Sweep on `5d` running.
