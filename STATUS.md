@@ -10,7 +10,7 @@ of gameplay after loading.
 
 **Right now (2026-12-08, ~09:00): Paper Mario TOK, Pokémon Let's Go and FF I–III all reach gameplay now. All
 "blockers" were the harness: `input keyevent` taps last a few ms and these games miss them, so presses go through
-`pad.sh` (held). Next: Animal Crossing island gameplay (only the intro was measured), then Kirby / Hades.**
+`pad.sh` (held). Animal Crossing island gameplay 29.96 (cap). Next: Kirby (27–29.5 of 30) and Hades (57).**
 - Paper Mario TOK: not stalled, just a long load; it reaches gameplay on both drivers. Stock driver (async GPU on)
   **25.3–26.2** in the opening (30 fps game). PanVK renders it mostly black at 12 fps, so it gets a per-game stock
   config. Diagnostics so far in RESULTS.md.
@@ -54,7 +54,7 @@ of gameplay after loading.
 | Paper Mario: The Origami King | 0100A3900C3E2000 | ok | ⚠️ 26 (30 cap) | opening **25.3–26.2** (p50 33.4 ms, p99 100 ms) on the stock driver; PanVK 12 and mostly black | Per-game stock config. Not a stall: the first load is long and taps were too short. Crashed PanVK's compiler until `5i`. |
 | Pokémon: Let's Go, Pikachu! | 010003F003A34000 | ok | ✅ native 30 | bedroom **29.98** (p50 33.36 ms, GPU 19 %) on `5m` | 30 fps game. Set player 1 to **single right Joy-Con** in Eden (the game rejects the Pro Controller). |
 | Octopath Traveler | 010057D006492000 | ok | ✅ native 30 | traveler select 29.98 (GPU 32 %); 29.96 at a 200 % speed limit | 30 fps game on Switch (UE4 cap, real-time limiter). |
-| Animal Crossing: New Horizons | 01006F8002326000 | ok | ✅ 30 (game cap) | intro (Nook Inc. counter): **29.98** on `5k` (GPU 53 %); 18.2–18.4 on `5i` (GPU 89 %) | New (Nextcloud). 30 fps game on Switch. Crashes on the stock driver. Fixed by the `5k` spill-reserve change (RESULTS.md). Island gameplay not reached yet. |
+| Animal Crossing: New Horizons | 01006F8002326000 | ok | ✅ 30 (game cap) | island (Dodo Airlines dock, walking): **29.96** on `5m` (p50 33.36 ms, GPU 76 %); intro (Nook Inc. counter): **29.98** on `5k` (GPU 53 %); 18.2–18.4 on `5i` (GPU 89 %) | New (Nextcloud). 30 fps game on Switch. Crashes on the stock driver. Fixed by the `5k` spill-reserve change (RESULTS.md). Island gameplay not reached yet. |
 | LEGO Horizon Adventures | 010073C01AF34000 | needs `_11` | ⛔ blocked | — | New. Same key problem as MK8D. |
 
 Keys column: `harness/nsp_keygen.py` reads the NCA headers of each NSP (and its update) over adb and checks the highest
@@ -103,6 +103,7 @@ SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang inves
 - 2026-12-08: LA flashing traced to async GPU emulation (both drivers); per-game fix, 0 flashes, 48.75 fps. Started copying 16 new titles from the laptop and Nextcloud.
 - 2026-12-08: Paper Mario TOK and Pokémon Let's Go unblocked: held presses (`pad.sh`) instead of `input keyevent` taps; Let's Go needs a single right Joy-Con. PM goes to the stock driver (26 vs PanVK 12 + black frames). `5n` = `5m` + three off-by-default PanVK diagnostics (per-shader dispatch log, dispatch skip, native GPU-only BOs).
 - 2026-12-08: FF I–III gameplay: 59.96 walking in all three (battles 59.05–59.11). `kbname.sh` now focuses the swkbd field, types, taps the full-screen IME's DONE, then Submit; the remaining names use Y (Suggested Names).
+- 2026-12-08: Animal Crossing new game played through to the island (name, birthday, character via held presses; the game's own keyboard). Island walking 29.96 (30 cap, GPU 76 %).
 - 2026-12-07: `5h`: query resets folded into the render pass (Eden resets inside passes, each one split the pass). SMB Wonder 48.3, BF 59.96, BD 51.8; regression set clean. Device dropped off USB at 23:39.
 - 2026-12-07: `5f` (consecutive dispatches share a kernel atom) and `5g` (occlusion-query begin without its own atom): SMB Wonder 43.9 → 46.9. `5d` regression set: BF 59.77 / 59.76, SM3DW 59.96, BD 49.0, sweep titles 59.2–60 (FF VI's 20 s sweep window catches the same load hitch on every build).
 - 2026-12-07: `5b` batched kbase job submission (ioctls 22 K/s → 1.3 K/s) and `5d` UBO-push copy cache. SMB Wonder on PanVK 43.1 → 43.9, now ahead of stock (42.2); per-game override dropped. Sweep on `5d` running.
