@@ -986,3 +986,20 @@ slots are "active" with idle cores. Ruled out, each with no fps change (`5n` dia
 - TLS/WLS from native kbase memory instead of ION (`rp4.native.gpuonly=1`): 13.2.
 - No GPU MMU faults (IRQ 395 at 0/s).
 Left open (stock is 2x faster and renders correctly): blend shaders and the fragment-side wait.
+
+## Hades: GPU-bound, not CPU-bound (2026-12-08)
+The earlier "CPU-bound" call came from `CPUCore_0` using a full core. The in-process sampler
+(`debug.mesa.panvk.prof=CPUCore_0`, 15 s, 3,612 samples) shows 98.3 % of that thread in guest code (NCE), and
+**42 % of all samples on one guest PC** (9.5 % on a second): a spin-wait, not work. Eden host code is <2 %. With
+Eden logging at `*:Critical`: 56.55 vs 57.15 at `*:Info` (no change).
+
+| Run (first room, running + attacking, `5m`) | fps | p99 ms | GPU |
+|---|---|---|---|
+| 1.0x | 57.15 | 33.4 | 78 % |
+| 0.5x (diagnostic only; target stays 720p) | **59.77** | 16.7 | 48 % |
+
+Per combat frame (`results/counters/hades-5m-run.bin`): fragment slot 91 % of GPU time, shader cores 78 % busy,
+~21.5 M quads rasterized (≈90 screens of alpha-blended layers), 17 M texture filter ops, CVT-pipe instructions
+2.5x FMA. Fragment shaders are small (median ~1.5 cycles, mostly varying-bound); one 3,621-instruction shader (72.7 CVT
+cycles, 64 texture ops) is the only large one. GPU clock ≈ 790 MHz from counters (DVFS controls are
+system-only). Standing still holds 60.0 (`results/gtl/hades-5m-run`, GPU 69 %).

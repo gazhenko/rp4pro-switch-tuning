@@ -10,7 +10,7 @@ of gameplay after loading.
 
 **Right now (2026-12-08, ~09:00): Paper Mario TOK, Pokémon Let's Go and FF I–III all reach gameplay now. All
 "blockers" were the harness: `input keyevent` taps last a few ms and these games miss them, so presses go through
-`pad.sh` (held). Animal Crossing island gameplay 29.96 (cap). Next: Kirby (27–29.5 of 30) and Hades (57).**
+`pad.sh` (held). Animal Crossing island gameplay 29.96 (cap). Hades re-diagnosed: GPU-bound (0.5x gives 59.8), not CPU. Next: Kirby (27–29.5 of 30).**
 - Paper Mario TOK: not stalled, just a long load; it reaches gameplay on both drivers. Stock driver (async GPU on)
   **25.3–26.2** in the opening (30 fps game). PanVK renders it mostly black at 12 fps, so it gets a per-game stock
   config. Diagnostics so far in RESULTS.md.
@@ -49,7 +49,7 @@ of gameplay after loading.
 | FINAL FANTASY VIII Remastered | 01008B900DC0A000 | ok | ✅ native 30 | field **30.79** (p50 33.36 ms, GPU 14.5 %) | 30 fps game (field). |
 | Cat Quest | 0100A2F006FBE000 | ok | ✅ | opening scene **59.96** (GPU 12 %) | New (laptop). Its update is an `.nsz`. |
 | BLANC | 010039501405E000 | ok | ✅ | opening cutscene **51.6** on `5m` (GPU 77 %), 48.4 with caches off; `5k` 27.3 (GPU 93 %); gameplay (wolf cub in the snow) 26.1 on `5k` | New. 30 fps game on Switch (drops below 30 in handheld per reviews). Fixed by native subgroup shuffle (`5m`). |
-| Hades | 0100535012974000 | ok | ⚠️ 57 (CPU) | first room, running and attacking: 56.3 / 56.8 on `5m`; standing 59.65; stock + `stockpin` 36.0; speed limit 200 %: 51.4 | CPU-bound: the emulated main core thread (`CPUCore_0`) uses 16.1 ms per 16.7 ms frame (31 ms in the dropped ones) on a 2.6 GHz A78; GPU ~12 ms. NCE backend, big cores already. | New. 60 fps game on Switch. |
+| Hades | 0100535012974000 | ok | ⚠️ 57 (GPU) | first room, running and attacking: 57.15 / 56.3 / 56.8 on `5m`; standing 59.65–60.0; at 0.5x resolution (diagnostic only) **59.77**; stock + `stockpin` 36.0; speed limit 200 %: 51.4 | **GPU-bound, not CPU-bound** (corrected 2026-12-08): `CPUCore_0` is 98 % guest code, 42 % of it on one instruction, a spin-wait on the GPU. Combat frames rasterize ~21.5 M quads (≈90 screens of alpha layers) at ~790 MHz. | New. 60 fps game on Switch. |
 | Kirby and the Forgotten Land | 01004D300C5AE000 | ok | ⚠️ 27–29.5 (30 cap) | first island, running: 29.46 / 29.41 (GPU 84–87 %) from the start point; 27.1 / 25.8 further in (median 33.4 ms, p99 67–83 ms) | New. 30 fps game on Switch. GPU-bound on vertex work: ~920 K triangles/frame, vertex shaders spill ~2,900 values (fragment 0). Spill reserve 0 vs 4: no change. |
 | Paper Mario: The Origami King | 0100A3900C3E2000 | ok | ⚠️ 26 (30 cap) | opening **25.3–26.2** (p50 33.4 ms, p99 100 ms) on the stock driver; PanVK 12 and mostly black | Per-game stock config. Not a stall: the first load is long and taps were too short. Crashed PanVK's compiler until `5i`. |
 | Pokémon: Let's Go, Pikachu! | 010003F003A34000 | ok | ✅ native 30 | bedroom **29.98** (p50 33.36 ms, GPU 19 %) on `5m` | 30 fps game. Set player 1 to **single right Joy-Con** in Eden (the game rejects the Pro Controller). |
@@ -104,6 +104,7 @@ SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang inves
 - 2026-12-08: Paper Mario TOK and Pokémon Let's Go unblocked: held presses (`pad.sh`) instead of `input keyevent` taps; Let's Go needs a single right Joy-Con. PM goes to the stock driver (26 vs PanVK 12 + black frames). `5n` = `5m` + three off-by-default PanVK diagnostics (per-shader dispatch log, dispatch skip, native GPU-only BOs).
 - 2026-12-08: FF I–III gameplay: 59.96 walking in all three (battles 59.05–59.11). `kbname.sh` now focuses the swkbd field, types, taps the full-screen IME's DONE, then Submit; the remaining names use Y (Suggested Names).
 - 2026-12-08: Animal Crossing new game played through to the island (name, birthday, character via held presses; the game's own keyboard). Island walking 29.96 (30 cap, GPU 76 %).
+- 2026-12-08: Hades re-diagnosed as GPU-bound: the in-process sampler shows `CPUCore_0` 98 % in guest code with 42 % on a single PC (spin-wait); at 0.5x it holds 59.77. Logging off (`*:Critical`): no change.
 - 2026-12-07: `5h`: query resets folded into the render pass (Eden resets inside passes, each one split the pass). SMB Wonder 48.3, BF 59.96, BD 51.8; regression set clean. Device dropped off USB at 23:39.
 - 2026-12-07: `5f` (consecutive dispatches share a kernel atom) and `5g` (occlusion-query begin without its own atom): SMB Wonder 43.9 → 46.9. `5d` regression set: BF 59.77 / 59.76, SM3DW 59.96, BD 49.0, sweep titles 59.2–60 (FF VI's 20 s sweep window catches the same load hitch on every build).
 - 2026-12-07: `5b` batched kbase job submission (ioctls 22 K/s → 1.3 K/s) and `5d` UBO-push copy cache. SMB Wonder on PanVK 43.1 → 43.9, now ahead of stock (42.2); per-game override dropped. Sweep on `5d` running.
