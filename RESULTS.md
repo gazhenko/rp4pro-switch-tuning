@@ -899,3 +899,29 @@ unaffected (the presentation blocks at the display's 60 Hz). Re-measured at 100 
 SMB Wonder's logic advances per frame and output can't exceed 60, so a higher limit only lets emulation catch up
 after a slow frame; the game can't run fast. It gets a per-game 200 % (`configs/per-game/010015100B514000.ini`);
 400 % and unlimited are within noise of it. The global limit stays 100 %.
+
+## Animal Crossing: New Horizons — register spilling (driver `5k`, 2026-12-08)
+Animal Crossing crashes on the stock driver (SIGSEGV in Eden's `VulkanWorker`, null pointer), so it runs on PanVK.
+On `5i` the intro (Nook Inc. counter) ran at 18.2–18.4 fps with the GPU 89 % busy. The game runs at 30 on Switch.
+
+Hardware counters (`results/counters/acnh-nook-5i.bin`, 8 s): fragment job slot busy 98 % of GPU time; per frame
+~112 M FMA warp instructions (LA village: 25 M), 37 M attribute instructions, and EXEC_INSTR_DIVERGED ≈ FMA count.
+Shader stats (`BIFROST_MESA_DEBUG=shaderdb`, `harness/acnh_sdb.sh`, Eden's and Mesa's pipeline caches off):
+~20 big fragment shaders (900–1,300 instructions) use 55–64 registers (one thread per core) and still spill
+9–37 values each; they are load/store-bound (61–144 cycles, vs ~22 FMA cycles). The spilled values are mostly
+FMA results computed early and used late (453 of 650), plus loop-carried phis; none are rematerializable.
+
+The SSA spiller is given `k = 64 − reserve`, where `reserve` (8, an rp4pro change from the earlier `4x` work) leaves
+room for the spill pass's parallel copies; LCRA then allocates the result. New knob `PAN_SPILL_RESERVE`
+(`debug.mesa.pan.spill.reserve`):
+
+| reserve | fps (Nook counter, 15 s) | GPU % | fragment spills : fills (sum over 209 shaders) | Σ static cycles |
+|---|---|---|---|---|
+| 8 (old) | 18.17, 18.30 | 89 | 647 : 693 | 2021 |
+| **4** | **30.03, 29.95** | 52–55 | 528 : 676 | 1886 |
+| 0 | 29.98 | 53 | 415 : 625 | 1724 |
+
+Same scene, identical rendering (`shots/acnh-5j-r*.png`). The static stats don't explain a 2.8× drop in GPU time
+per frame (49 → 18 ms), so the win is dynamic (likely spills inside a hot loop in one of the big shaders); 30 is the
+game's own cap. `5k` makes 4 the default. A new driver build changes the pipeline-cache UUID, so cached binaries are
+recompiled with the new setting.

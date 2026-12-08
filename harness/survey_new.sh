@@ -20,7 +20,7 @@ declare -A FILE=(
   [acnh]="Animal Crossing New Horizons [01006F8002326000][v0](eShop).nsp"
 )
 for k in ${@:-ff1 ff2 ff3 ff5 ff7 ff8 catq blanc hades kirby pmok lgp octo}; do
-  bash $H/devlock.sh take survey-$k
+  bash $H/devlock.sh take survey-$k; adb logcat -c
   bash $H/title.sh sv-$TAG-$k "${FILE[$k]}" ${BOOT_S:-60} >/dev/null
   for i in $(seq 1 ${PRESSES:-6}); do bash $H/pad.sh a 0.2; sleep 7
     # software keyboard (name entry etc.): type a name and confirm
@@ -29,6 +29,10 @@ for k in ${@:-ff1 ff2 ff3 ff5 ff7 ff8 catq blanc hades kirby pmok lgp octo}; do
   done
   bash $H/shot.sh sv-$TAG-$k-pre >/dev/null
   (for i in 1 2 3; do bash $H/pad.sh stick 32000 0 2; bash $H/pad.sh a 0.2; bash $H/pad.sh stick -32000 0 2; bash $H/pad.sh stick 0 32000 1; done) >/dev/null 2>&1 &
+  # guard: if the title crashed, the A presses can start another game from Eden's list
+  want=$(echo "${FILE[$k]}" | grep -oiE '0100[0-9a-f]{12}' | head -1 | tr a-f A-F)
+  got=$(adb logcat -d | grep -oE 'core.cpp:[0-9]+:Load: Loading .*\(0100[0-9A-F]{12}\)' | tail -1 | grep -oE '0100[0-9A-F]{12}')
+  [ "$want" = "$got" ] || echo "$k: WRONG TITLE running ($got, wanted $want; crashed?)"
   echo "$k: $(python3 -I $H/bench.py sv-$TAG-$k 20 2>&1 | grep -oE '"(fps_avg|ft_ms_p99|gpu_load_pct_avg)": [0-9.]+' | tr '\n' ' ')"
   wait; bash $H/shot.sh sv-$TAG-$k-end >/dev/null
   adb shell am force-stop dev.eden.eden_emulator

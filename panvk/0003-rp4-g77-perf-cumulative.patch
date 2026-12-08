@@ -54,7 +54,7 @@ index 35d15f2..ae8718e 100644
  
     ctx->ubo_reloc.start = fau->count;
 diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifrost/bi_ra.c
-index 9987f20..de88dd5 100644
+index 9987f20..21449d4 100644
 --- a/src/panfrost/compiler/bifrost/bi_ra.c
 +++ b/src/panfrost/compiler/bifrost/bi_ra.c
 @@ -4,6 +4,7 @@
@@ -89,6 +89,22 @@ index 9987f20..de88dd5 100644
        if (register_demand > regs_to_use) {
           /* spill registers if we can */
           if (ctx->inputs->is_blend)
+@@ -1920,7 +1938,14 @@ bi_register_allocate(bi_context *ctx)
+           * k = 64 left ~87 registers of demand and LCRA had to spill the
+           * rest one RA pass at a time. Leave room for the reservation.
+           */
+-         bi_spill_ssa(ctx, MAX2(regs_to_use - 8, 16));
++         /* rp4pro: PAN_SPILL_RESERVE (debug.mesa.pan.spill.reserve) sets the
++          * reservation (default 4; 8 upstream-equivalent). Animal Crossing intro: 8 -> 18.3 fps, 4 -> 30.0. */
++         static int spill_reserve = -1;
++         if (spill_reserve < 0) {
++            const char *v = os_get_option("PAN_SPILL_RESERVE");
++            spill_reserve = v ? atoi(v) : 4;
++         }
++         bi_spill_ssa(ctx, MAX2((int)regs_to_use - spill_reserve, 16));
+          spill_count += bi_lower_spill(ctx, spill_count);
+ 
+          /* By default, we use packed TLS addressing on Valhall.
 diff --git a/src/panfrost/compiler/bifrost/bifrost_compile.c b/src/panfrost/compiler/bifrost/bifrost_compile.c
 index 4c61608..cddb994 100644
 --- a/src/panfrost/compiler/bifrost/bifrost_compile.c
