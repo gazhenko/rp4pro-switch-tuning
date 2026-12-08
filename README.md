@@ -68,6 +68,8 @@ package (an empty stub), ADPF hints, CPU spinners, and frag→frag dependency re
   - `nsp_keygen.py`, `nca_keygen.py`: report which `master_key_XX` each game or firmware file needs. They print no key material.
   - `stage_mod.sh`, `re/`: game data mod tooling.
 - `tools/malicnt`: rootless Mali hardware-counter reader (`/dev/mali0`) plus a decoder.
+- `tools/gtl`: 1 ms GPU-busy and per-thread CPU timeline (no root), aligned with SurfaceFlinger present times.
+- `tools/stockpin`: pass-through Vulkan HAL shim that runs the stock Arm driver with Eden's threads pinned to big cores.
 
 ## Method
 1. Force-stop Eden, apply one change (setting, patch or driver build), launch the game and drive it to the

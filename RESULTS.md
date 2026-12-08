@@ -604,6 +604,34 @@ Per-game configs: `configs/per-game/0100A73016576000.ini` (Tinykin: speed 200 + 
 `configs/per-game/0100000011D90000.ini` (BD: speed 200, global PanVK). The global speed limit stays 100.
 Not suitable for games whose logic is tied to frames or vsync (most Nintendo first-party games): they would run fast.
 
+## GPU/thread timeline (`tools/gtl`, 2026-12-07)
+New tool: `tools/gtl/gtl` samples, every 1 ms, the Mali front-end counters (GPU_ACTIVE, job slot 0/1/2 active cycles)
+and every Eden thread's on-CPU time (`/proc/<pid>/task/*/schedstat`), with no root. `capture.sh` also grabs the
+SurfaceFlinger present times. `gtl.py` prints an ASCII timeline; `perframe.py` groups the data by frame interval.
+
+Link's Awakening, Mabe Village, walking (2 s captures, `results/gtl/la-*.bin`):
+
+| | stock + `stockpin` (49.8 fps in window) | PanVK `4x` (40.6 fps) |
+|---|---|---|
+| GPU busy (GPU_ACTIVE / 836 MHz) | 70 % | 76 % |
+| GPU active per presented frame | ~14 ms | ~18.7 ms |
+| GPU idle in gaps > 1 ms | 47 ms of 2000 | 70 ms of 2000 |
+| 16.7 ms intervals: GPU ms | 12.0 | 14.1 |
+| 33.3 ms intervals: GPU ms | 22.3 | 24.0 |
+| busiest threads | GPU 28 %, CPUCore_0 27 %, mali-cmar-backend 24 %, VulkanWorker 16 % | VulkanWorker 29 %, CPUCore_0 22 %, GPU 20 % |
+
+- No CPU thread is saturated. The GPU's duty cycle is the same in 16.7 and 33.3 ms intervals, so the dropped frames
+  are frames whose GPU work (active + gaps) doesn't fit in 16.7 ms.
+- Stock: ~25 % of GPU time is lost to sub-millisecond gaps between dependent jobs (job slots idle between passes).
+  Its CPU-side dependency handling runs in Arm's `mali-cmar-backend` thread (24 % CPU).
+- PanVK: the frame starts with 3–5 ms of GPU idle while `VulkanWorker` records and submits (12 ms of VulkanWorker CPU
+  in the 33 ms intervals), then a ~10 ms solid fragment block, then a tail of small passes at ~50–60 % duty. Even with
+  perfect feeding its ~18.7 ms of GPU work per frame is over budget (fragment cost, see above).
+- Both drivers end the frame with a chain of small post-processing passes. A community mod removes the tilt-shift/DoF
+  blur by replacing `romfs/region_common/shader/postprocess.bfsha`, a modified copy of Nintendo's shader archive. We
+  won't download modified game files. Building our own would mean extracting the 6.3 GB NSP and editing Maxwell shader
+  binaries inside a bfsha archive; parked.
+
 ## Mario Kart 8 Deluxe (v1.0.0 base, no update, no firmware): crash investigation
 MK8D is an AArch32 title, so the NCE backend does not apply (Dynarmic A32 runs regardless of `cpu_backend`).
 
