@@ -1003,3 +1003,10 @@ Per combat frame (`results/counters/hades-5m-run.bin`): fragment slot 91 % of GP
 2.5x FMA. Fragment shaders are small (median ~1.5 cycles, mostly varying-bound); one 3,621-instruction shader (72.7 CVT
 cycles, 64 texture ops) is the only large one. GPU clock ≈ 790 MHz from counters (DVFS controls are
 system-only). Standing still holds 60.0 (`results/gtl/hades-5m-run`, GPU 69 %).
+
+## Kirby: vertex spills are real register demand (2026-12-08)
+Hottest IDVS varying shader (`kirby-hotvs`): 1,576 instructions, 318 cycles, all load/store-bound, 66 spills / 145
+fills at 64 registers, 81 `load_ubo`s with the 128-word push (FAU) budget full. Tried on `5o`
+(`debug.mesa.pan.vs.out.temps=0`: vertex outputs stored where written instead of lowered to temporaries and
+stored at the end): varying spills 2,666 → 2,664, 29.81 fps (start point; 29.46 / 29.41 before). The pre-RA pressure
+scheduler and `nir_opt_sink` / `nir_opt_move` already run. Kirby stays at 29.5–29.8 at the start point, 26–27 further in.

@@ -4926,7 +4926,7 @@ index 9ea833a..2129fa1 100644
  }
  
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 55e2a6f..0132544 100644
+index 55e2a6f..4fca687 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
 @@ -14,6 +14,7 @@
@@ -4937,7 +4937,26 @@ index 55e2a6f..0132544 100644
  #include "panvk_instance.h"
  #include "panvk_mempool.h"
  #include "panvk_nir.h"
-@@ -2650,6 +2651,10 @@ panvk_hash_state(struct vk_physical_device *device,
+@@ -723,7 +724,17 @@ panvk_preprocess_nir(struct vk_physical_device *vk_pdev,
+    if (nir->info.stage == MESA_SHADER_FRAGMENT)
+       NIR_PASS(_, nir, nir_opt_vectorize_io_vars, nir_var_shader_out);
+ 
+-   if (nir->info.stage != MESA_SHADER_TESS_CTRL)
++   /* rp4 5o: PAN_VS_OUT_TEMPS=0 (debug.mesa.pan.vs.out.temps) keeps vertex
++    * output stores where the shader writes them on Valhall instead of
++    * deferring them all to the end, which keeps every output live across
++    * the shader (Kirby: ~2,700 spills in IDVS varying shaders). */
++   static int vs_out_temps = -1;
++   if (vs_out_temps < 0) {
++      const char *v = os_get_option("PAN_VS_OUT_TEMPS");
++      vs_out_temps = v ? atoi(v) : 1;
++   }
++   if (nir->info.stage != MESA_SHADER_TESS_CTRL &&
++       !(PAN_ARCH >= 9 && nir->info.stage == MESA_SHADER_VERTEX && !vs_out_temps))
+       NIR_PASS(_, nir, nir_lower_io_vars_to_temporaries,
+                nir_shader_get_entrypoint(nir), nir_var_shader_out);
+ 
+@@ -2650,6 +2661,10 @@ panvk_hash_state(struct vk_physical_device *device,
     const uint32_t gpu_prerast_abi = PANVK_GPU_PRERAST_ABI_VERSION;
     _mesa_blake3_update(&blake3_ctx, &gpu_prerast_abi, sizeof(gpu_prerast_abi));
  #endif
@@ -4948,7 +4967,7 @@ index 55e2a6f..0132544 100644
  #if PAN_ARCH >= 9
     const bool robust_ssbo_vec = PANVK_DEBUG(ROBUST_SSBO_VEC);
     _mesa_blake3_update(&blake3_ctx, &robust_ssbo_vec, sizeof(robust_ssbo_vec));
-@@ -3597,6 +3602,10 @@ panvk_lower_nir_io(nir_shader *nir)
+@@ -3597,6 +3612,10 @@ panvk_lower_nir_io(nir_shader *nir)
     pan_nir_lower_mediump_io(nir);
  }
  
@@ -4959,7 +4978,7 @@ index 55e2a6f..0132544 100644
  static VkResult
  panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
                    VkShaderCreateFlagsEXT shader_flags,
-@@ -3634,6 +3643,17 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
+@@ -3634,6 +3653,17 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
      * promoted constants. */
     input.fau.reserved = shader->fau.total_count * 2;
     input.fau.promote_immediates = true;
@@ -4977,7 +4996,7 @@ index 55e2a6f..0132544 100644
  
     struct util_dynarray binary = UTIL_DYNARRAY_INIT;
     pan_shader_compile(nir, &input, &binary, &shader->info);
-@@ -3704,6 +3724,13 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
+@@ -3704,6 +3734,13 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
     /* Pad the total to the 64-bit-aligned FAU count; it's used to initialize the
      * RSD in pan_shader_prepare_rsd().
      */
@@ -4991,7 +5010,7 @@ index 55e2a6f..0132544 100644
     shader->info.fau.count = shader->fau.total_count * 2;
  
  #if PAN_ARCH < 9
-@@ -5042,9 +5069,11 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -5042,9 +5079,11 @@ panvk_compile_shader(struct panvk_device *dev,
           const bool merge_wg = gpu_lower && panvk_gpu_prerast_merge_wg(nir);
  #endif
  
@@ -5003,7 +5022,7 @@ index 55e2a6f..0132544 100644
  
  #if PAN_ARCH >= 9
           if (result == VK_SUCCESS && merge_wg)
-@@ -5497,9 +5526,11 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -5497,9 +5536,11 @@ panvk_compile_shader(struct panvk_device *dev,
  
        variant->own_bin = true;
  

@@ -105,6 +105,7 @@ SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang inves
 - 2026-12-08: FF I–III gameplay: 59.96 walking in all three (battles 59.05–59.11). `kbname.sh` now focuses the swkbd field, types, taps the full-screen IME's DONE, then Submit; the remaining names use Y (Suggested Names).
 - 2026-12-08: Animal Crossing new game played through to the island (name, birthday, character via held presses; the game's own keyboard). Island walking 29.96 (30 cap, GPU 76 %).
 - 2026-12-08: Hades re-diagnosed as GPU-bound: the in-process sampler shows `CPUCore_0` 98 % in guest code with 42 % on a single PC (spin-wait); at 0.5x it holds 59.77. Logging off (`*:Critical`): no change.
+- 2026-12-08: `5o` = `5n` + `debug.mesa.pan.vs.out.temps` (off by default). Kirby vertex spills unchanged with it (2,664 vs 2,666), 29.81. Global driver stays `5m`.
 - 2026-12-07: `5h`: query resets folded into the render pass (Eden resets inside passes, each one split the pass). SMB Wonder 48.3, BF 59.96, BD 51.8; regression set clean. Device dropped off USB at 23:39.
 - 2026-12-07: `5f` (consecutive dispatches share a kernel atom) and `5g` (occlusion-query begin without its own atom): SMB Wonder 43.9 → 46.9. `5d` regression set: BF 59.77 / 59.76, SM3DW 59.96, BD 49.0, sweep titles 59.2–60 (FF VI's 20 s sweep window catches the same load hitch on every build).
 - 2026-12-07: `5b` batched kbase job submission (ioctls 22 K/s → 1.3 K/s) and `5d` UBO-push copy cache. SMB Wonder on PanVK 43.1 → 43.9, now ahead of stock (42.2); per-game override dropped. Sweep on `5d` running.
