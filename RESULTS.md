@@ -1047,6 +1047,14 @@ PM's per-game config is now stock `pin-4` + Dynarmic. One launch crashed with a 
 `HID::NPad::ControllerUpdate` called from `VirtualGamepad` motion input on the UI thread, before the game
 started: an Eden startup race with the motion sensor. A relaunch was fine.
 
+Other stock-driver titles on `pin-4`:
+- Link's Awakening, Mabe Village: 49.72 vs 50.21 on `pin-2` (no change; its fence thread is at 2 %). It stays
+  on `pin-2`.
+- Kirby (never tried on stock before) crashes in the stock driver ~45 s after boot: SIGSEGV, null deref at
+  `libGLES_mali.so+0x6bf7a4` on `VulkanWorker`. It crashes the same way with `debug.stockpin.cachedl=0`, so the
+  shim isn't the cause. Kirby stays on PanVK. After the crash, Eden relaunched the last game (ANIMAL WELL), and the
+  harness kept pressing A in it (no save was touched).
+
 Other titles: `GPUFencingThread` is 0–3 % in every other capture (`results/gtl`), so PM is the one title with heavy
 downloads. PanVK exposes its own memory types (not checked yet).
 
