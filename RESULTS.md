@@ -743,6 +743,29 @@ Kernel atoms per frame, next step. The driver's per-site counters showed ~290 co
 | `5f` (dispatch merge) | 45.74 / 45.33 / 45.40 / 45.45 | batches 16.6 K/s |
 | `5g` (+ occlusion begin without a batch) | **46.47 / 46.92** | batches 14.0 K/s, submit 552 → 276 ms/s, alloc stalls 433/s |
 
+- `5h`: query resets. After `5g`, the remaining non-render batches came from `cmd_dispatch` and from
+  `vkCmdResetQueryPool`. A flush counter showed every pending reset was flushed by a draw: Eden resets queries
+  inside render passes. The old path closed the render-pass batch there, which costs an extra fragment job (tile
+  write-back and reload) per reset, then put the clear in a batch of its own. Now the clear goes into the open
+  render-pass batch's vertex chain, which finishes before that batch's fragment job counts, unless one of the reset
+  queries already ended in that batch. Batches 14.0 K/s → 11.8 K/s.
+
+| SMB Wonder, PanVK | fps |
+|---|---|
+| `5g` | 46.47 / 46.92 |
+| `5h` (resets folded into the render pass) | **48.34 / 48.23** (GPU 77 %) |
+
+Regression set on `5g` and `5h` (screenshots checked):
+
+| Title | `5g` | `5h` |
+|---|---|---|
+| Bowser's Fury opening | 59.77 / 59.89 | **59.96** (max 16.75 ms) / **59.89** |
+| SM3DW 1-1 | 59.93 | 59.96 |
+| Pokémon BD bedroom (200 %) | 50.83 | **51.78** |
+| Link's Awakening village, PanVK | 42.82 (stock + `stockpin` 47–48.6) | not run (device went offline) |
+| ANIMAL WELL / Celeste / FF IV / Sea of Stars / Stardew / Alto | 59.96 / 59.91 / 59.96 / 59.96 / 59.63 / 59.96 | 59.96 / 59.96 / 59.96 / 59.77 / 59.63 / 59.96 |
+| FINAL FANTASY VI (sweep window with the scene load) | 56.57 | 56.52 |
+
 SMB Wonder's per-game config now uses the global PanVK driver (the stockpin override is kept on the device as
 `010015100B514000.ini.stockpin`).
 
