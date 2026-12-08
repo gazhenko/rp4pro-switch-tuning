@@ -1028,3 +1028,20 @@ unchanged (`shots/smbw-fgt1-end.png`).
 Paper Mario on stock (opening cutscene, 25.2–25.8 base): vsync FIFO-relaxed 25.5, mailbox 24.9, async presentation
 off 23.35 (p50 50 ms), GPU accuracy high 24.77. None helps; GPU 46–62 % busy and no thread saturated, so the
 limit is still unidentified.
+
+## 0.75x (540p) as a possible per-game exception (2026-12-08, not applied)
+The remaining GPU-bound titles at 0.75x, everything else as configured:
+
+| Title | 1.0x (720p) | 0.75x | 0.5x |
+|---|---|---|---|
+| Hades (combat) | 56.5–57.2 | **59.82** (p99 16.7 ms, GPU 63 %) | 59.77 |
+| SMB Wonder (per-game ini incl. `fast_gpu_time=1`) | 50.0–50.2 | **59.7** (p99 16.71 ms, GPU 74 %) | 59.8 |
+| Kirby (first island, 30 fps game) | 29.4 | **29.98** (GPU 75 %) | |
+| Link's Awakening (stock) | 50.2 | | 57.4 |
+
+Paper Mario on stock is not GPU-bound (GPU 46–62 %), so resolution doesn't apply. Global resolution remains 1.0x;
+the owner's constraint is 720p.
+
+Also checked: v9 tiles are already the hardware maximum (16x16); anisotropic filtering is already off; the most
+common Hades sprite shader (86 instructions, 1.5 cycles) is the game's alpha test + HSV colour math, with no
+translation overhead to remove.
