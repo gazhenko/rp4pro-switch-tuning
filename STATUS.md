@@ -8,9 +8,9 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~08:00): Paper Mario TOK and Pokémon Let's Go both play now. Both "blockers" were the
-harness: `input keyevent` taps last a few ms and these games miss them, so presses go through `pad.sh` (held).
-Next: Hades (57) and the 48–54 group.**
+**Right now (2026-12-08, ~09:00): Paper Mario TOK, Pokémon Let's Go and FF I–III all reach gameplay now. All
+"blockers" were the harness: `input keyevent` taps last a few ms and these games miss them, so presses go through
+`pad.sh` (held). Next: Animal Crossing island gameplay (only the intro was measured), then Kirby / Hades.**
 - Paper Mario TOK: not stalled, just a long load; it reaches gameplay on both drivers. Stock driver (async GPU on)
   **25.3–26.2** in the opening (30 fps game). PanVK renders it mostly black at 12 fps, so it gets a per-game stock
   config. Diagnostics so far in RESULTS.md.
