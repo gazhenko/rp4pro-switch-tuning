@@ -431,7 +431,7 @@ index de854554c..d386a9eae 100644
  
      while (true) {
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 3c3367cfd..6b4848de2 100644
+index 3c3367cfd..52a053d3e 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 @@ -4,6 +4,10 @@
@@ -445,7 +445,7 @@ index 3c3367cfd..6b4848de2 100644
  #include <algorithm>
  #include <array>
  #include <memory>
-@@ -473,6 +477,41 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -473,6 +477,42 @@ void RasterizerVulkan::Clear(u32 layer_count) {
      if (!clamp_rect_to_render_area(clear_rect.rect)) {
          return;
      }
@@ -468,7 +468,8 @@ index 3c3367cfd..6b4848de2 100644
 +        clear_rect.rect.extent.width == render_area.width &&
 +        clear_rect.rect.extent.height == render_area.height && clear_rect.baseArrayLayer == 0 &&
 +        clear_rect.layerCount >= framebuffer->Layers();
-+    const auto clear_on_begin = [&](u16 bits, u32 attachment_index, const VkClearValue& value) {
++    // set_value writes only the cleared aspects, so a depth clear followed by a stencil clear keeps both values.
++    const auto clear_on_begin = [&](u16 bits, u32 attachment_index, auto&& set_value) {
 +        if (!lazy_clear || !clear_covers_all) {
 +            return false;
 +        }
@@ -480,14 +481,14 @@ index 3c3367cfd..6b4848de2 100644
 +        key.clear_mask = static_cast<u16>(begin->clear_mask | bits);
 +        begin->renderpass = render_pass_cache.Get(key);
 +        begin->clear_mask = key.clear_mask;
-+        begin->clears[attachment_index] = value;
++        set_value(begin->clears[attachment_index]);
 +        begin->clear_count = (std::max)(begin->clear_count, attachment_index + 1);
 +        return true;
 +    };
  
      const u32 color_attachment = regs.clear_surface.RT;
      if (use_color && framebuffer->HasAspectColorBit(color_attachment)) {
-@@ -492,14 +531,18 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -492,14 +532,19 @@ void RasterizerVulkan::Clear(u32 layer_count) {
          }
  
          if (regs.clear_surface.R && regs.clear_surface.G && regs.clear_surface.B && regs.clear_surface.A) {
@@ -500,7 +501,8 @@ index 3c3367cfd..6b4848de2 100644
 -                cmdbuf.ClearAttachments(attachment, clear_rect);
 -            });
 +            if (!clear_on_begin(static_cast<u16>(1u << color_attachment),
-+                                framebuffer->AttachmentIndex(color_attachment), clear_value)) {
++                                framebuffer->AttachmentIndex(color_attachment),
++                                [&](VkClearValue& v) { v = clear_value; })) {
 +                scheduler.Record([color_attachment, clear_value, clear_rect](vk::CommandBuffer cmdbuf) {
 +                    const VkClearAttachment attachment{
 +                        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -514,7 +516,7 @@ index 3c3367cfd..6b4848de2 100644
          } else {
              u8 color_mask = u8(regs.clear_surface.R | regs.clear_surface.G << 1 | regs.clear_surface.B << 2 | regs.clear_surface.A << 3);
              Region2D dst_region = {
-@@ -507,6 +550,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -507,6 +552,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
                  Offset2D{.x = clear_rect.rect.offset.x + s32(clear_rect.rect.extent.width),
                           .y = clear_rect.rect.offset.y + s32(clear_rect.rect.extent.height)}};
              blit_image.ClearColor(framebuffer, color_mask, regs.clear_color, dst_region);
@@ -522,25 +524,29 @@ index 3c3367cfd..6b4848de2 100644
          }
      }
  
-@@ -533,7 +577,17 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -533,7 +579,21 @@ void RasterizerVulkan::Clear(u32 layer_count) {
          blit_image.ClearDepthStencil(framebuffer, use_depth, regs.clear_depth,
                                       u8(regs.stencil_front_mask), regs.clear_stencil,
                                       regs.stencil_front_func_mask, dst_region);
 +        scheduler.rp4_pass_has_draws = true;
      } else {
-+        VkClearValue ds_value{};
-+        ds_value.depthStencil.depth = regs.clear_depth;
-+        ds_value.depthStencil.stencil = regs.clear_stencil;
 +        const u16 ds_bits = static_cast<u16>(((aspect_flags & VK_IMAGE_ASPECT_DEPTH_BIT) ? 0x100u : 0u) |
 +                                             ((aspect_flags & VK_IMAGE_ASPECT_STENCIL_BIT) ? 0x200u : 0u));
-+        if (clear_on_begin(ds_bits, framebuffer->NumColorBuffers(), ds_value)) {
++        if (clear_on_begin(ds_bits, framebuffer->NumColorBuffers(), [&](VkClearValue& v) {
++                if (ds_bits & 0x100u) {
++                    v.depthStencil.depth = regs.clear_depth;
++                }
++                if (ds_bits & 0x200u) {
++                    v.depthStencil.stencil = regs.clear_stencil;
++                }
++            })) {
 +            return;
 +        }
 +        scheduler.rp4_pass_has_draws = true;
          scheduler.Record([clear_depth = regs.clear_depth, clear_stencil = regs.clear_stencil,
                            clear_rect, aspect_flags](vk::CommandBuffer cmdbuf) {
              VkClearAttachment attachment;
-@@ -813,6 +867,14 @@ void RasterizerVulkan::WaitForIdle() {
+@@ -813,6 +873,14 @@ void RasterizerVulkan::WaitForIdle() {
  
      query_cache.NotifyWFI();
  
@@ -555,7 +561,7 @@ index 3c3367cfd..6b4848de2 100644
      scheduler.RequestOutsideRenderPassOperationContext();
      scheduler.Record([event = *wfi_event, flags](vk::CommandBuffer cmdbuf) {
          cmdbuf.SetEvent(event, flags);
-@@ -822,6 +884,11 @@ void RasterizerVulkan::WaitForIdle() {
+@@ -822,6 +890,11 @@ void RasterizerVulkan::WaitForIdle() {
  }
  
  void RasterizerVulkan::FragmentBarrier() {
