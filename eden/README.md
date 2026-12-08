@@ -23,6 +23,17 @@ Source: `git clone --filter=blob:none --branch v0.2.1 https://git.eden-emu.dev/e
    on every frame (LA: ~6.7 ms on 6 of 10 frames, on Eden's GPU thread, which the guest waits on in sync-GPU mode).
    It now rotates 3 images. `debug.eden.capture_every=N` refreshes the capture only every Nth frame (default 1).
 5. ETC2/EAC added to the device's format-property table (`vulkan_device.cpp`).
+6. Deferred barriers (experiments, off by default, no measured gain): `debug.eden.lazy_wfi=1` records the guest's
+   wait-for-idle event after the render pass ends instead of ending it; `debug.eden.lazy_fb=1` defers the fragment
+   barrier until a draw samples one of the pass's render targets. The tracer showed the passes they would save
+   already end on real framebuffer switches (RESULTS.md, "Render passes on the tiler").
+7. Clear on begin (`debug.eden.lazy_clear=1`, off by default, being tested): Eden begins every render pass with
+   `LOAD_OP_LOAD` and clears with `vkCmdClearAttachments` inside it, so a tiler reads the old contents of every
+   attachment from memory first. When a full-area, all-layer clear arrives before the pass's first draw and the
+   begin command hasn't been dispatched to the worker yet, the fork patches the queued `vkCmdBeginRenderPass` to a
+   render pass with `LOAD_OP_CLEAR` on that attachment (`clear_mask` in `RenderPassKey`; load ops don't affect
+   render pass compatibility, so framebuffers and pipelines are reused). In LA that's 37 % of the render-target
+   pixels loaded per frame; in SMB Wonder 15 %.
 
 `rp4-tuning.diff` is the full diff of the tree against v0.2.1 (new files listed above are copied in separately;
 etcpak is cloned into `externals/etcpak`).
