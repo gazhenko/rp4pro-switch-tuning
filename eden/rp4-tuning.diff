@@ -1119,7 +1119,7 @@ index 5c7b3c2ae..6bed99ce2 100644
              value ^= static_cast<size_t>(key.color_formats[i]) << (i * 6);
          }
 diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
-index fdaf9baac..cd5295558 100644
+index fdaf9baac..39b0fb5f7 100644
 --- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
 +++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
 @@ -4,6 +4,7 @@
@@ -1312,7 +1312,7 @@ index fdaf9baac..cd5295558 100644
              std::array<VkImageMemoryBarrier, 9> barriers;
              for (size_t i = 0; i < num_images; ++i) {
                  const VkImageSubresourceRange& range = ranges[i];
-@@ -375,10 +471,22 @@ void Scheduler::EndRenderPass()
+@@ -375,10 +471,26 @@ void Scheduler::EndRenderPass()
              }
              cmdbuf.EndRenderPass();
              cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
@@ -1324,10 +1324,14 @@ index fdaf9baac..cd5295558 100644
 +        Rp4ProfEnd();
 +
 +        if (pending_wfi_event) {
-+            Record([event = pending_wfi_event, flags = pending_wfi_flags](vk::CommandBuffer cmdbuf) {
-+                cmdbuf.SetEvent(event, flags);
-+                cmdbuf.WaitEvents(event, flags, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, {}, {}, {});
-+            });
++            // rp4-tuning: same as RasterizerVulkan::WaitForIdle, rp4_wfi_noevent skips the no-op event pair.
++            static const bool noevent_prop = Common::Rp4Trace::PropFlag("debug.eden.wfi_noevent", false);
++            if (!noevent_prop && !Settings::values.rp4_wfi_noevent.GetValue()) {
++                Record([event = pending_wfi_event, flags = pending_wfi_flags](vk::CommandBuffer cmdbuf) {
++                    cmdbuf.SetEvent(event, flags);
++                    cmdbuf.WaitEvents(event, flags, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, {}, {}, {});
++                });
++            }
 +            pending_wfi_event = VkEvent{};
 +            pending_wfi_flags = 0;
 +        }

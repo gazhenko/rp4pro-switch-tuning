@@ -76,3 +76,5 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
 18. **np5 `rp4_copy_vtxonly`** (prop `debug.eden.copy_vtxonly`, off by default): narrow the pre-copy barrier of in-order buffer
     uploads to pre-rasterization stages when the destination was only read by those stages this frame (second usage tracker
     `tracker_nv` in `Buffer`, `BufferCacheRuntime::Rp4PrepareUpload`). See RESULTS.md, "In-order upload barrier".
+19. **np6**: the lazy-WFI path (`Scheduler::EndRenderPass`, deferred WFI barrier) now also honours `rp4_wfi_noevent` /
+    `debug.eden.wfi_noevent`. Before, lazy WFI + no-event put the PanVK event wait back.

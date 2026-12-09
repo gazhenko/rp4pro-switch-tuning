@@ -1690,3 +1690,9 @@ PanVK `5z` (flags off), Eden RP4 np5, no-event on, 2 rounds:
 
 PanVK + no-event + clear-on-begin (~53) is the first LA setup clearly above stock (~50). Lazy WFI keeps passes open
 across WFI, which on LA costs far more than it saves.
+
+Render passes with no-event + clear-on-begin (`renderpasses.py`, 534 frames at 53.5 fps): 46.7 passes per frame, **28.05 end at
+`WaitForIdle`**, 13 at a framebuffer switch; 29.5 M attachment px per frame are covered by pass begins (20 full-screen passes).
+Clears: 11.6 per frame, all first-in-pass and full-area. Why lazy WFI hurt: when it ends a deferred pass, the scheduler recorded
+the WFI's SetEvent/WaitEvents pair **regardless of `rp4_wfi_noevent`**, so it put back the PanVK event wait that
+no-event removes. Fixed in Eden RP4 np6 (`Scheduler::EndRenderPass` checks the same setting/prop).
