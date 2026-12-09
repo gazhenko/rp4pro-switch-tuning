@@ -1434,3 +1434,8 @@ Upstream Eden already skips that sync on the stock Arm driver and Turnip. Doing 
 
 SMB Wonder 5-minute soak on Eden RP4 with the global driver back on `5m` and the per-game ini: **53.02 fps**, no
 guest faults, no failed atoms. SMB Wonder now runs from the Eden RP4 app.
+
+SMB Wonder shader stats (`results/counters/smbw-5m-shaderdb.txt`): 512 fragment shaders. By their static bound:
+271 varying, 148 FMA, 69 load/store. The heaviest (37 cycles, 61 registers, 13 spills) are load/store-bound. Spill reserve
+0 vs the default 4 (shader caches off, Eden RP4): 52.35 / 52.79 vs 52.86 / 52.77, no change. The remaining gap is
+shader throughput: varying interpolation, UBO loads past the push budget, and spills in the G-buffer shaders.
