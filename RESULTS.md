@@ -1299,3 +1299,8 @@ pass merges). No guest faults. Per-game `rp4_lazy_clear=true` added to `configs/
 (runs through the ini: 56.94 / 59.31, though that route ended indoors).
 5-min soak through the per-game ini (walk loop, then standing in the house; the route ends indoors): 59.38 fps,
 p99 16.75 ms, no guest faults, game still running normally.
+Profile with clear-on-begin on (gp2 profiler, inflated by the timestamps: 39 fps while profiling): 68 passes per
+frame, 17.0 ms summed. 1280×720 two-attachment passes 7.1 ms (12.6 / frame), single-attachment 3.7 ms (9 / frame),
+the 4096² shadow map 1.3 ms, and ~28 tiny passes (≤ 160×90, a luminance / bloom reduction chain) at ~0.08 ms each,
+which is mostly fixed per-pass cost. The remaining headroom is in that fixed per-pass cost (driver side) and in the
+full-screen passes' own work; no avoidable splits left.
