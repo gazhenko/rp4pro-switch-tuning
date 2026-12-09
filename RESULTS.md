@@ -1551,3 +1551,20 @@ Eden RP4 np3 makes the capture slot count a prop (`debug.eden.capture_images`, d
 55.10 / 54.97, 3 slots 55.14 / 55.05, 4 slots 53.65 (p99 50 ms). Letting the GPU thread run further ahead hurts; 2 vs 3
 makes no difference. Default stays 3. SMB Wonder holds at ~55.
 `5u` (merged copies) on SMB Wonder with nopost: 55.25 / 55.10 vs `5m` 55.06 / 55.16. No change; global stays `5m`.
+
+**Which Eden calls hold up the fragment slot** (PanVK `5y` atom attribution, `tools/atrace/stacks.py`; SMB Wonder,
+Eden RP4 np3 + per-game noquery/nopost, 3 s, 55.6 fps). Fragment-slot dependency waits, blamed on the first compute
+atom on the critical chain (or the vertex/fragment atom when there is none):
+
+| ms / 3 s | count | blamed atom | Eden call site |
+|---|---|---|---|
+| 113.3 | 138 | compute | `RasterizerVulkan::DispatchCompute` (the game's compute) |
+| 90.7 | 490 | vertex | `Scheduler::RequestRenderpass` (previous pass) |
+| 70.8 | 1538 | compute | `RasterizerVulkan::WaitForIdle` → `vkCmdWaitEvents` |
+| 63.4 + 34.7 | 384 | compute | `BufferCacheRuntime::CopyBuffer` (upload buffer / with barriers) |
+| 62.3 | 147 | fragment | `Scheduler::RequestRenderpass` (render-to-texture) |
+| 24.7 | 311 | compute | `QueryCacheRuntime::SyncValues` |
+| 15.0 | 303 | compute | `TextureCacheRuntime::CopyImage` |
+
+Eden's WFI records `vkCmdSetEvent` + `vkCmdWaitEvents(dst = TOP_OF_PIPE)` with no memory barriers, which orders
+nothing in Vulkan, but PanVK turns the event pair into an atom that the next render pass waits for (~9 per frame).
