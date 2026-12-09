@@ -1533,3 +1533,7 @@ except the sky and dialogue box) uses four, all because the G77's fixed-function
 Mali fixed-function blending has no MIN/MAX, and for float targets only accepts ZERO/ONE/SRC_ALPHA/INV_SRC_ALPHA
 factors (plus ZERO + INV_SRC_COLOR / DST_ALPHA). The stock driver shows 0 blend-shader calls in this game (it folds
 blending into the fragment shader). Next: check whether these blend shaders are what blacks out the lit scene.
+`5x` diagnostic (`debug.mesa.panvk.rp4.blend.hack`: 1 = MIN/MAX → ADD, 2 = blending off wherever a blend shader
+would be needed): with both, no blend shaders run, yet the scene is just as black and the rate the same (13.33 / 13.36
+fps, GPU 93–96 %). So blend shaders are neither the black screen nor the slowness. Paper Mario stays on the stock
+driver; the PanVK path for it would be a separate rendering-correctness project.
