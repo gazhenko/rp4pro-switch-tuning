@@ -1550,3 +1550,4 @@ makes it worse: 53.90 / 54.08 (p99 50 ms) vs 55.13 / 55.01. That wait acts as a 
 Eden RP4 np3 makes the capture slot count a prop (`debug.eden.capture_images`, default 3). SMB Wonder: 2 slots
 55.10 / 54.97, 3 slots 55.14 / 55.05, 4 slots 53.65 (p99 50 ms). Letting the GPU thread run further ahead hurts; 2 vs 3
 makes no difference. Default stays 3. SMB Wonder holds at ~55.
+`5u` (merged copies) on SMB Wonder with nopost: 55.25 / 55.10 vs `5m` 55.06 / 55.16. No change; global stays `5m`.
