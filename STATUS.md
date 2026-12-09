@@ -8,7 +8,7 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-09, ~13:30): Eden RP4 np4's per-game `rp4_wfi_noevent` (drop a no-op event pair that PanVK turned into a GPU wait ~9×/frame): **SMB Wonder 59.9 ✅, PBD 59.7 ✅, Kirby 30.0 ✅ (30 cap)**, Paper Mario castle 21→22.5 (30 cap). Link's Awakening gains ~1.5 on the RP4 build (51) but that build still freezes LA intermittently, so LA stays on the official app at ~50. Remaining gaps at 720p: LA ~50, PM castle courtyard ~22 (30 cap). Global driver `5m`. Owner is copying new titles into `~/Downloads` (25 suggestions in the chat); none new yet.**
+**Right now (2026-12-09, ~14:30): **SMB Wonder 59.9 ✅, PBD 59.7 ✅, Kirby 30.0 ✅ (30 cap), Little Kitty 30 ✅ (30 cap)**. The fix that got them there is Eden RP4's per-game `rp4_wfi_noevent`. Still short at 720p: **Link's Awakening ~50** and **Paper Mario castle courtyard ~22 (30 cap)**. LA at 0.5x still only reaches 58 with the GPU half idle; it's a serial CPU↔GPU chain with no saturated thread, and PanVK + noevent (43–46) is still slower than stock. Waiting for new titles in `~/Downloads` (25 suggestions in the chat); none new yet. Global driver `5m`, 720p everywhere.**
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
