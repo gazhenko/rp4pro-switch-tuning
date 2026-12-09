@@ -1297,3 +1297,5 @@ from the bedroom out of the house (end screenshots match in position):
 Clear-on-begin is the gain (+4.5); lazy WFI does nothing here (its WFIs sit before framebuffer switches once the
 pass merges). No guest faults. Per-game `rp4_lazy_clear=true` added to `configs/per-game/0100000011D90000.ini`
 (runs through the ini: 56.94 / 59.31, though that route ended indoors).
+5-min soak through the per-game ini (walk loop, then standing in the house; the route ends indoors): 59.38 fps,
+p99 16.75 ms, no guest faults, game still running normally.
