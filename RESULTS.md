@@ -1537,3 +1537,7 @@ blending into the fragment shader). Next: check whether these blend shaders are 
 would be needed): with both, no blend shaders run, yet the scene is just as black and the rate the same (13.33 / 13.36
 fps, GPU 93–96 %). So blend shaders are neither the black screen nor the slowness. Paper Mario stays on the stock
 driver; the PanVK path for it would be a separate rendering-correctness project.
+
+Fan: `fan_mode` was 4 (set to 5 again, the earlier High Performance setting). PBD outdoors 57.89 with 5, same as 4.
+During runs the SoC reads 83–92 °C and Android flags skin temperature (~54–57 °C) as status 3, but fps doesn't move
+with the fan setting. Dispatch-stack grouping by Eden call site is now `tools/prof/dstack_inline.py`.
