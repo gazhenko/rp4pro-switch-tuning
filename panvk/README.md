@@ -77,6 +77,7 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 | Diagnostic: kbase `SKIP_CACHE_START/END` per atom type (bitmask 1/2 fragment, 4/8 vertex-tiler, 16/32 compute start/end). Skipping start flushes corrupts rendering; end-only skip is worth ~0.5 fps | `lib/kmod/kbase_kmod.c` | `debug.mesa.panvk.rp4.skipcache` (default 0, `5p`) |
 | Atom tracer: queue / send / completion time of every kbase atom for a window (helper thread polls the kbase fd), for `tools/atrace/analyze.py` | `lib/kmod/kbase_kmod.c` | `debug.mesa.panvk.rp4.atrace=<delay s>`, `.atrace.secs` (3), `.atrace.out` (`5q`) |
 | Atom attribution: while the atom tracer runs, each submitted batch's job-chain addresses + opener call stack go to `<atrace.out>.stk`, and each queued atom's job-chain address is a `J` record; `tools/atrace/stacks.py` blames fragment-slot dependency waits on app call sites | `jm/panvk_vX_cmd_buffer.c`, `jm/panvk_vX_gpu_queue.c`, `lib/kmod/kbase_kmod.c` | with `debug.mesa.panvk.rp4.atrace` (`5y`) |
+| Transfer-only barriers skip the fragment wait: a barrier whose first scope is transfer-only waits for earlier fragment jobs only if a transfer drew (`meta_gfx_start`) since the last fragment wait or the command buffer just began | `jm/panvk_vX_cmd_buffer.c`, `jm/panvk_cmd_buffer.h`, `panvk_vX_cmd_meta.c` | off by default; `debug.mesa.panvk.rp4.xfer.nofrag=1` (`5z`) |
 | Dispatch call stacks: frame-pointer stacks of the first N dispatches that open their own atom, tagged with why they could not merge, for `tools/prof/symbolize.py` | `jm/panvk_vX_cmd_dispatch.c` | `debug.mesa.panvk.rp4.dstack=<n>`, `.dstack.delay` (100 s), `.dstack.out` (`5r`) |
 | In-process sampling profiler: per-thread CPU-time timers, SIGPROF handler records pc/lr/frame-pointer chain; writes samples + `/proc/self/maps` for `tools/prof/symbolize.py` | `vulkan/panvk_vX_device.c` | `debug.mesa.panvk.prof=<thread prefixes>`, `.prof.delay`, `.prof.secs`, `.prof.us`, `.prof.out` (off by default) |
 
@@ -94,5 +95,3 @@ jm-v7-wip and fails on `gs_bo_pool`), `git apply` this patch, then `build-androi
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).
-
-| `5z` | `5y` + `PANVK_RP4_XFER_NOFRAG` (`debug.mesa.panvk.rp4.xfer.nofrag`, off by default): a transfer-only barrier source skips the fragment wait unless a transfer drew since the last one (`rp4_xfer_gfx`, set in `meta_gfx_start`, on reset/begin). |
