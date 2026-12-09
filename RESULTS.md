@@ -1465,3 +1465,21 @@ off 57.49 / 57.39. No change.
 
 **Link's Awakening on today's PanVK** (official app, per-game ini switched to `5m` for the test, restored):
 39.22 / 39.78 (p50 33.3 ms, GPU 74–79 %) vs stock `pin-2` 48.48. LA stays on stock.
+
+**`5v`: fp16 interpolation of fragment varyings** (`PANVK_RP4_MPVARY`, `debug.mesa.panvk.rp4.mpvary`, off by
+default). Marks fragment-shader float inputs `medium_precision` before `pan_nir_lower_mediump_io`, so `LD_VAR` uses a
+16-bit register format (Mesa's Valhall cost model charges half the varying cycles). The in-memory format still comes
+from the vertex shader (`emit_varying_attrs` uses the VS bit sizes), so the layout can't mismatch. Mode 1 only takes
+locations whose values never reach a texture source, a memory address or anything but ALU/phi/derivatives/colour
+outputs. Mode 2 takes all of them, as a ceiling. SMB Wonder, Eden RP4, shader caches off in every arm:
+
+| mpvary | fp16 locations | fps | GPU |
+|---|---|---|---|
+| 0 | — | 53.00 | 79.8 % |
+| 1 | 1525 in 449 fragment shaders | 53.15 | 80.6 % |
+| 2 | 3146 in 513 | 53.13 | 80.4 % |
+
+No gain even at the ceiling, so the static "varying-bound" label doesn't describe what limits SMBW's frames. Stays off.
+
+**SMB Wonder on the stock driver with today's Eden RP4 settings** (per-game ini: noquery, speed limit 200 %):
+stock `pin-4` 48.23 / 48.35 (p99 50 ms, GPU 68 %) vs PanVK `5m` 52.98. PanVK stays.
