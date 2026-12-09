@@ -34,6 +34,11 @@ Source: `git clone --filter=blob:none --branch v0.2.1 https://git.eden-emu.dev/e
    render pass with `LOAD_OP_CLEAR` on that attachment (`clear_mask` in `RenderPassKey`; load ops don't affect
    render pass compatibility, so framebuffers and pipelines are reused). In LA that's 37 % of the render-target
    pixels loaded per frame; in SMB Wonder 15 %.
+   Now a per-game setting, `rp4_lazy_clear` ([Renderer] in the game's ini). On for Hades (56 → ~59.5 on PanVK),
+   off elsewhere: in LA it causes guest freezes (5 of 12 runs; RESULTS.md).
+8. Guest-fault logger (`arm_nce.cpp`): when Eden skips a guest access fault it can't handle, it logs the PC, registers,
+   code words around the PC and a frame-pointer walk (first 16 per session).
+9. Narrower post-render-pass barrier (`debug.eden.rp_barrier=1`, off): no gain.
 
 `rp4-tuning.diff` is the full diff of the tree against v0.2.1 (new files listed above are copied in separately;
 etcpak is cloned into `externals/etcpak`).

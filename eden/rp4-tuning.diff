@@ -26,6 +26,19 @@ index fb2bdda14..469f6cfa2 100644
      container_hash.h
      demangle.cpp
      demangle.h
+diff --git a/src/common/settings.h b/src/common/settings.h
+index e10f5105a..c8e312ca0 100644
+--- a/src/common/settings.h
++++ b/src/common/settings.h
+@@ -395,6 +395,8 @@ struct Values {
+         true,
+ #endif
+         "use_asynchronous_gpu_emulation", Category::Renderer};
++    // rp4-tuning: turn full clears at the start of a render pass into LOAD_OP_CLEAR (per-game; see eden/README.md).
++    SwitchableSetting<bool> rp4_lazy_clear{linkage, false, "rp4_lazy_clear", Category::Renderer};
+     // *nix platforms may have issues with the borderless windowed fullscreen mode.
+     // Default to exclusive fullscreen on these platforms for now.
+     SwitchableSetting<FullscreenMode, true> fullscreen_mode{linkage,
 diff --git a/src/core/arm/nce/arm_nce.cpp b/src/core/arm/nce/arm_nce.cpp
 index 63d5638fc..99330ce5e 100644
 --- a/src/core/arm/nce/arm_nce.cpp
@@ -539,7 +552,7 @@ index de854554c..d386a9eae 100644
  
      while (true) {
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 3c3367cfd..65c4cb755 100644
+index 3c3367cfd..34baa92da 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 @@ -4,6 +4,10 @@
@@ -553,7 +566,7 @@ index 3c3367cfd..65c4cb755 100644
  #include <algorithm>
  #include <array>
  #include <memory>
-@@ -473,8 +477,49 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -473,8 +477,50 @@ void RasterizerVulkan::Clear(u32 layer_count) {
      if (!clamp_rect_to_render_area(clear_rect.rect)) {
          return;
      }
@@ -570,7 +583,8 @@ index 3c3367cfd..65c4cb755 100644
 +
 +    // rp4-tuning: debug.eden.lazy_clear=1 turns a full-area clear that comes before anything else in
 +    // the render pass into a LOAD_OP_CLEAR of that attachment (tilers then skip loading it from memory).
-+    static const bool lazy_clear = Common::Rp4Trace::PropFlag("debug.eden.lazy_clear", false);
++    static const bool lazy_clear_prop = Common::Rp4Trace::PropFlag("debug.eden.lazy_clear", false);
++    const bool lazy_clear = lazy_clear_prop || Settings::values.rp4_lazy_clear.GetValue();
 +    const bool clear_covers_all =
 +        clear_rect.rect.offset.x == 0 && clear_rect.rect.offset.y == 0 &&
 +        clear_rect.rect.extent.width == render_area.width &&
@@ -603,7 +617,7 @@ index 3c3367cfd..65c4cb755 100644
      if (use_color && framebuffer->HasAspectColorBit(color_attachment)) {
          const auto format = VideoCore::Surface::PixelFormatFromRenderTargetFormat(regs.rt[color_attachment].format);
          bool is_integer = IsPixelFormatInteger(format);
-@@ -492,14 +537,21 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -492,14 +538,21 @@ void RasterizerVulkan::Clear(u32 layer_count) {
          }
  
          if (regs.clear_surface.R && regs.clear_surface.G && regs.clear_surface.B && regs.clear_surface.A) {
@@ -633,7 +647,7 @@ index 3c3367cfd..65c4cb755 100644
          } else {
              u8 color_mask = u8(regs.clear_surface.R | regs.clear_surface.G << 1 | regs.clear_surface.B << 2 | regs.clear_surface.A << 3);
              Region2D dst_region = {
-@@ -507,6 +559,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -507,6 +560,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
                  Offset2D{.x = clear_rect.rect.offset.x + s32(clear_rect.rect.extent.width),
                           .y = clear_rect.rect.offset.y + s32(clear_rect.rect.extent.height)}};
              blit_image.ClearColor(framebuffer, color_mask, regs.clear_color, dst_region);
@@ -641,7 +655,7 @@ index 3c3367cfd..65c4cb755 100644
          }
      }
  
-@@ -533,7 +586,21 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -533,7 +587,21 @@ void RasterizerVulkan::Clear(u32 layer_count) {
          blit_image.ClearDepthStencil(framebuffer, use_depth, regs.clear_depth,
                                       u8(regs.stencil_front_mask), regs.clear_stencil,
                                       regs.stencil_front_func_mask, dst_region);
@@ -663,7 +677,7 @@ index 3c3367cfd..65c4cb755 100644
          scheduler.Record([clear_depth = regs.clear_depth, clear_stencil = regs.clear_stencil,
                            clear_rect, aspect_flags](vk::CommandBuffer cmdbuf) {
              VkClearAttachment attachment;
-@@ -813,6 +880,14 @@ void RasterizerVulkan::WaitForIdle() {
+@@ -813,6 +881,14 @@ void RasterizerVulkan::WaitForIdle() {
  
      query_cache.NotifyWFI();
  
@@ -678,7 +692,7 @@ index 3c3367cfd..65c4cb755 100644
      scheduler.RequestOutsideRenderPassOperationContext();
      scheduler.Record([event = *wfi_event, flags](vk::CommandBuffer cmdbuf) {
          cmdbuf.SetEvent(event, flags);
-@@ -822,6 +897,11 @@ void RasterizerVulkan::WaitForIdle() {
+@@ -822,6 +898,11 @@ void RasterizerVulkan::WaitForIdle() {
  }
  
  void RasterizerVulkan::FragmentBarrier() {

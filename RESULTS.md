@@ -1222,3 +1222,16 @@ frame). rb1 can narrow the destination to the fragment, transfer and compute sta
 
 No gain on either driver (within run-to-run noise), so the vertex/fragment overlap isn't what limits these frames.
 Left in, off by default.
+
+### Hades: clear-on-begin is worth +3 fps (Eden RP4 lc5, PanVK `5m`)
+| Hades, first room, running and attacking | fps |
+|---|---|
+| Eden RP4, all options off | 56.18 / 55.96 |
+| + narrow post-pass barrier (`debug.eden.rp_barrier=1`) | 56.58 / 56.53 |
+| **+ clear-on-begin** (`debug.eden.lazy_clear=1`) | **59.63 / 59.14** |
+| clear-on-begin through the per-game setting (`rp4_lazy_clear=true`) | 58.85 / 58.96 / 59.21; **5-min soak 59.66** (p99 16.72 ms) |
+
+PanVK implements `vkCmdClearAttachments` as a draw over the already-loaded tile, so on PanVK the change removes
+both the load and the clear draw. Screenshots match with it off and on. No guest faults, and the game is still
+running normally at the end of the soak. Clear-on-begin is now a per-game setting, `rp4_lazy_clear` ([Renderer];
+`debug.eden.lazy_clear=1` still forces it on everywhere), enabled for Hades only.
