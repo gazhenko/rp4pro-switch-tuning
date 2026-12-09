@@ -1541,3 +1541,9 @@ driver; the PanVK path for it would be a separate rendering-correctness project.
 Fan: `fan_mode` was 4 (set to 5 again, the earlier High Performance setting). PBD outdoors 57.89 with 5, same as 4.
 During runs the SoC reads 83–92 °C and Android flags skin temperature (~54–57 °C) as status 3, but fps doesn't move
 with the fan setting. Dispatch-stack grouping by Eden call site is now `tools/prof/dstack_inline.py`.
+
+**SMB Wonder frame pipeline after nopost** (Eden RP4 frame tracer, 10 s): frames are 16.7 ms with one doubled every
+~13 (8 % of frames, uniform over a 5-minute soak), so the pipeline produces a frame every ~18 ms on average. The GPU
+thread spends 61 % of its time in `SemWait` inside the applet-capture layer's per-slot wait, i.e. the GPU is 3
+frames behind it: backpressure, not serialization. Turning the capture off (`debug.eden.capture_every=100000`)
+makes it worse: 53.90 / 54.08 (p99 50 ms) vs 55.13 / 55.01. That wait acts as a frame-pacing limit.
