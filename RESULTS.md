@@ -1728,3 +1728,11 @@ target. If a game really writes such an image from a shader, the G77 can't store
 (frames at the vsync edge), and it breaks any game that really writes such an image from a shader.
 **PanVK `6a`** = `5z` with the hack **off by default** (`=1` turns it back on). Not yet the
 global driver (global stays `5m` until a regression pass).
+
+### Paper Mario on PanVK: slow buffer copies (2026-12-09)
+Atom trace of the opening on `6a` (`results/atrace/pm-6a`, 3 s, 13 fps): the compute slot is busy 79 % (per-atom p90
+**58 ms**), fragment only 27 %. `stacks.py`: 1990 ms of fragment-slot waits are blamed on 69 in-order
+`BufferCacheRuntime::CopyBuffer` copies (~29 ms each); query copies 53 ms, image copies 15 ms.
+`6b` = `6a` + `PANVK_RP4_COPYLOG=<min bytes>` (`debug.mesa.panvk.rp4.copylog`): ~1000 buffer copies / ~420 MB every 2 s
+(~16 MB per frame); the big ones are 1.4–4 MB (one 16 MB), all 16-byte aligned. A 4 MB copy taking ~29 ms is ~140 MB/s,
+so it's the memory the copy reads/writes, not the copy shader's alignment path.
