@@ -1510,3 +1510,5 @@ Wonder (`configs/per-game/010015100B514000.ini`).
 SMB Wonder with per-game nopost): CPU values only 55.02 / 54.93, always 54.82 / 54.89, off 54.93 / 55.11. No gain:
 the copies wait on job slot 2 and no longer hold up graphics. Off.
 PBD outdoors with nopost (`debug.eden.query_nopost=1`, 45 s): 57.96 / 56.76 vs 57.56 / 57.56 off. No change; SMBW only.
+On top of nopost (SMB Wonder, np2): narrow post-pass barrier (`debug.eden.rp_barrier=1`) 55.05 / 55.02, clear-on-begin
+(`debug.eden.lazy_clear=1`) 55.37 / 55.19, neither 55.50 / 54.74. No change.
