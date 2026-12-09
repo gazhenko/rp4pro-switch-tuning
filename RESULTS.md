@@ -1596,3 +1596,28 @@ On for SMB Wonder (`configs/per-game/010015100B514000.ini`). Found with the `5y`
 
 nopost adds nothing on top. No guest faults; end screenshot correct (`shots/pbd-ne-soak-end.png`).
 On for PBD (`configs/per-game/0100000011D90000.ini`).
+
+### Link's Awakening with `rp4_wfi_noevent` (2026-12-09)
+Eden RP4 np4, stock + `Stock-Mali-bigcore-pin-2`, async GPU off (same per-game settings as the official app), Mabe Village walk (`run_la_bench.sh`).
+
+| LA, Eden RP4 | fps | GPU |
+|---|---|---|
+| prop `debug.eden.wfi_noevent=1` (alternating) | **51.00 / 51.65** | 73–74 % |
+| prop off | 48.75 / 49.01 | 66–71 % |
+| noevent only (sweep, rounds 1/2) | 51.08 / 51.48 | 71 % |
+| + `wfi_noquery` | 51.04 | 69 % |
+| + `wfi_noquery` + `lazy_wfi` | 50.67 | 71 % |
+| + `wfi_noquery` + `lazy_wfi` + `lazy_clear` | 52.34, 48.74 (screen-recorded), 50.71 / 51.62 / 51.12; one run froze (black, FPS 0) | 53–74 % |
+
+The sweep's prop resets failed (zsh does not word-split `$props`), so the options accumulated: the rows above give what was
+actually set. No combination beats noevent alone; the full stack froze once. Recording with noevent + all three: 0 flashes in 587 frames.
+
+LA 5-min soak with per-game noevent (Eden RP4): **50.39** (p99 50 ms, GPU 73 %), 0 flashes in 1218 recorded frames, end
+screenshot correct; the usual boot-time null read logged once. **Decision: LA stays on the official app** (49.1–50.2, no
+freezes in any run). The RP4 build still freezes LA intermittently (once more in today's sweep, ~3 in 28 before), and
++1–1.5 fps does not justify that. `configs/per-game-rp4/01006BB00C6F0000.ini` keeps the RP4-app config for testing.
+
+### Paper Mario castle courtyard with `rp4_wfi_noevent` (2026-12-09)
+Eden RP4 np4, stock `pin-4` + Dynarmic, `run_pm_castle.sh` (30 s): noevent **23.31 / 21.70** vs 21.35 / 20.90 off
+(p99 150–167 ms, GPU 76–79 %). Small but in both pairs; on in PM's RP4-app config (`configs/per-game-rp4/0100A3900C3E2000.ini`).
+Still GPU-bound well under the 30 cap there.
