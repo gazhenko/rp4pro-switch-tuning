@@ -1512,3 +1512,8 @@ the copies wait on job slot 2 and no longer hold up graphics. Off.
 PBD outdoors with nopost (`debug.eden.query_nopost=1`, 45 s): 57.96 / 56.76 vs 57.56 / 57.56 off. No change; SMBW only.
 On top of nopost (SMB Wonder, np2): narrow post-pass barrier (`debug.eden.rp_barrier=1`) 55.05 / 55.02, clear-on-begin
 (`debug.eden.lazy_clear=1`) 55.37 / 55.19, neither 55.50 / 54.74. No change.
+
+**Link's Awakening with nopost** (Eden RP4 np2, LA per-game stock `pin-2`, async off; `debug.eden.query_nopost`):
+49.40 / 49.59 on vs 49.61 / 49.64 off; GPU load 64 % vs 70 %. Less GPU work, same fps: LA isn't GPU-bound. The
+"indirect-draw macro fallback" in the earlier GPU-thread profile is Eden's normal path for inline draw parameters
+(`RefreshParameters` is a no-op below GPU accuracy High), not an extra sync. Nothing to remove there.
