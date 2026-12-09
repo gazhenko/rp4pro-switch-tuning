@@ -1626,3 +1626,7 @@ Still GPU-bound well under the 30 cap there.
 Eden RP4 np4, PanVK `5m` (global), `run_kirby_bench.sh` (first island, running, 20 s): noevent **30.00 / 29.94** vs
 29.70 / 29.62 off (p50 33.36 ms, GPU 85–88 %). Small but in both pairs; render correct (`shots/kirby-ne1.png`).
 On in Kirby's RP4-app config (`configs/per-game-rp4/01004D300C5AE000.ini`, just the one setting).
+
+### LA on PanVK `5m` with `rp4_wfi_noevent` (2026-12-09)
+Eden RP4 np4, LA's RP4 config with the driver switched to `5m` (async GPU off): noevent **43.62 / 46.47** (before the fix: 39.5);
++ `wfi_noquery` + `query_nopost` 42.50 / 42.33. Recording: 0 flashes in 1083 frames. Still below stock (51), so LA stays on stock.
