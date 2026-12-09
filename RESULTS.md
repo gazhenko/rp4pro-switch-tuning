@@ -1517,3 +1517,19 @@ On top of nopost (SMB Wonder, np2): narrow post-pass barrier (`debug.eden.rp_bar
 49.40 / 49.59 on vs 49.61 / 49.64 off; GPU load 64 % vs 70 %. Less GPU work, same fps: LA isn't GPU-bound. The
 "indirect-draw macro fallback" in the earlier GPU-thread profile is Eden's normal path for inline draw parameters
 (`RefreshParameters` is a no-op below GPU accuracy High), not an extra sync. Nothing to remove there.
+
+## Paper Mario on PanVK: blend shaders (2026-12-09)
+`5w` logs why PanVK picks a blend shader (`debug.mesa.panvk.rp4.blendlog=1`, once per distinct case). Paper Mario's
+opening on PanVK (Eden RP4, per-game driver switched to `5w` for the run, restored after; 13.3 fps, scene black
+except the sky and dialogue box) uses four, all because the G77's fixed-function blender can't do the equation:
+
+| RT format | colour equation | alpha equation |
+|---|---|---|
+| R11G11B10_FLOAT | MAX(src, dst) | ADD(src·1, dst·0) |
+| R8G8B8A8_UNORM | MAX(src, dst) | ADD(src·1, dst·0) |
+| R11G11B10_FLOAT | ADD(src·0, dst·src) (multiply) | ADD(src·1, dst·0) |
+| R16G16B16A16_FLOAT | ADD(src·0, dst·src) (multiply) | ADD(src·0, dst·src_alpha) |
+
+Mali fixed-function blending has no MIN/MAX, and for float targets only accepts ZERO/ONE/SRC_ALPHA/INV_SRC_ALPHA
+factors (plus ZERO + INV_SRC_COLOR / DST_ALPHA). The stock driver shows 0 blend-shader calls in this game (it folds
+blending into the fragment shader). Next: check whether these blend shaders are what blacks out the lit scene.
