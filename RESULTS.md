@@ -1188,3 +1188,14 @@ and every thread went idle with no traced span still open. It didn't recur in 6 
   `vkCmdClearAttachments`. On a tiler the attachment is read from memory first anyway (PanVK implements the clear as a
   draw). When the clear covers the whole render area and comes before anything else in the pass, the fork patches the
   not-yet-submitted begin to a `LOAD_OP_CLEAR` variant of the render pass (load ops don't affect compatibility).
+  - **lc2 build** (Eden RP4, stock driver + `stockpin`, LA async GPU off, 720p): LA **50.57 / 50.54 / 49.45**
+    with it on vs **48.63 / 49.18 / 46.92 / 48.99** off (same APK, alternating runs); SMB Wonder 51.33 (was
+    50.95–51.2). Recorded LA run: 0 flashes.
+  - **But LA froze in 3 of 6 runs with it on, 0 of 4 off.** Each freeze is a guest null-pointer access ~105 s in
+    (Eden log: a third `Unmapped InvalidateNCE for 4096 bytes @ 0x0` from the NCE fault handler; every run logs two at
+    ~26 s), after which presentation stops (fps drops, GPU load ~0). Earlier, one such freeze in ~10 runs without the
+    change (cap3 build).
+  - Review found two ways lc2 could change what is rendered: (1) `Framebuffer::HasAspectColorBit` maps an unbound RT
+    to attachment 0, so a clear aimed at an unbound RT (a no-op in `vkCmdClearAttachments`) overwrote RT 0's pending
+    clear value; (2) `BlitImageHelper` draws into the current pass (`ClearColor`, `Convert*`, `BlitDepthStencil`)
+    didn't mark the pass as drawn into, so a later full clear could be moved in front of them. lc3 fixes both.
