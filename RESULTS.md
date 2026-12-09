@@ -1740,3 +1740,24 @@ Memory-type flags (`debug.mesa.panvk.debug`): `cached_before_coherent` 13.08, `n
 import host memory (no `VK_EXT_external_memory_host` use), so kbase user-buffer pinning is ruled out too. Next: re-trace with
 `5u` compute merging off, since a merged compute atom is blamed on the call that opened it and could hide heavier
 dispatches behind the copy.
+
+### Paper Mario on PanVK: the castle bottleneck is one lighting compute shader (2026-12-09)
+Atom trace with `5u` compute merging off (`results/atrace/pm-6a-nomerge`, castle courtyard, 13 fps) and the new
+`RP4_BUSY=1 tools/atrace/stacks.py` mode (GPU busy time per slot, by the Eden call that opened the atom):
+
+| ms / 3 s | atoms | slot | Eden call site |
+|---|---|---|---|
+| 2753 | 2330 | fragment | `Scheduler::RequestRenderpass` (all render passes) |
+| **2282** | **39** | compute | `RasterizerVulkan::DispatchCompute` (the game's compute) |
+| 188 | 2329 | vertex | `Scheduler::RequestRenderpass` |
+| 54 + 26 | 214 | compute | `BufferCacheRuntime::CopyBuffer` |
+
+So one game dispatch per frame runs ~58 ms. Dispatch log (`rp4.displog`) and shaderdb dump (`results/counters/pm-6b-sdb.txt`,
+not committed, 31 MB): it's binary 10880, a Forward+-style tiled lighting shader: 16x16 workgroups, 2952 groups per
+dispatch, 11.5 KB shared memory, 12 textures, 2 storage images, 6 SSBOs. Phase 1 culls lights into a per-tile list with
+shared-memory atomics; phase 2 loops over the tile's lights (each iteration: ~180 instructions, six 16-byte SSBO loads
+of a 96-byte light record, no spills). Compiled at 63 registers (half occupancy), 30:34 spills:fills, all outside the
+light loop. WLS sizing is 4 instances per core, as intended.
+**A/B at the castle, PanVK `6b`, skipping only that binary (`debug.mesa.panvk.rp4.skip.bin=10880`): 24.31 fps, GPU 44 %
+vs 10.52 fps, GPU 94.5 % without the skip.** (On the title screen the same skip changed nothing; the castle is where it
+dominates.) So PM on PanVK is now mainly "make this shader as fast as on stock".
