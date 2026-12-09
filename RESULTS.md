@@ -1584,3 +1584,15 @@ np4 can skip it (`debug.eden.wfi_noevent=1`, per-game `rp4_wfi_noevent`); the pa
 
 No failed atoms, no guest faults; screenshots correct (`shots/smbw-ne1-end.png`, `smbw-ne-soak-end.png`).
 On for SMB Wonder (`configs/per-game/010015100B514000.ini`). Found with the `5y` atom attribution above.
+
+### PBD outdoors with `rp4_wfi_noevent` (2026-12-09)
+| Pokémon BD, Twinleaf outdoors walking (`run_pbd_outdoor.sh`), Eden RP4 np4, PanVK `5m` | fps |
+|---|---|
+| prop `debug.eden.wfi_noevent=1` (alternating) | **59.20 / 59.48** |
+| prop off | 57.82 / 56.98 |
+| per-game ini noevent + `query_nopost` prop | 59.11 / 59.40 |
+| per-game ini noevent, nopost off | 59.32 / 59.59 |
+| per-game ini, **5-min soak** | **59.68** (p99 16.70 ms, 1 % low 59.86, GPU 88 %) |
+
+nopost adds nothing on top. No guest faults; end screenshot correct (`shots/pbd-ne-soak-end.png`).
+On for PBD (`configs/per-game/0100000011D90000.ini`).
