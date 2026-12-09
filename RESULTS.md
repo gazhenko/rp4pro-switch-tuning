@@ -1304,3 +1304,15 @@ frame, 17.0 ms summed. 1280×720 two-attachment passes 7.1 ms (12.6 / frame), si
 the 4096² shadow map 1.3 ms, and ~28 tiny passes (≤ 160×90, a luminance / bloom reduction chain) at ~0.08 ms each,
 which is mostly fixed per-pass cost. The remaining headroom is in that fixed per-pass cost (driver side) and in the
 full-screen passes' own work; no avoidable splits left.
+
+### The LA freeze is not caused by clear-on-begin (Eden RP4 q1)
+q1 records whether occlusion counting (`zpass_pixel_count_enable`) is on at each clear, and
+`debug.eden.lazy_clear_noq=1` leaves clears alone while it is. Every LA clear (4.4 color + 7.1 depth per frame)
+happens with counting on, so with `lazy_clear=1 noq=1` no LA clear is converted, which makes it the same as off.
+LA still froze: 6 runs gave 48.81 / 49.22 / 48.58 / 47.91, then **run 5 froze** (third guest fault, 49.2 until it
+stopped) and **run 6 crashed at boot**: a burst of null-page faults at ~26 s (the spot where every run logs two),
+then a guest `Userspace PANIC` (svcBreak). So the freeze is a pre-existing intermittent guest fault on this build,
+and the earlier "0 of 4 off" was luck. Checking the official app next.
+
+Side results with `noq=1`: Hades keeps its gain (59.63; its clears happen with counting off), PBD loses it (52.47;
+all its clears happen with counting on).
