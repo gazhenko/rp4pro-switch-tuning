@@ -1696,3 +1696,12 @@ Render passes with no-event + clear-on-begin (`renderpasses.py`, 534 frames at 5
 Clears: 11.6 per frame, all first-in-pass and full-area. Why lazy WFI hurt: when it ends a deferred pass, the scheduler recorded
 the WFI's SetEvent/WaitEvents pair **regardless of `rp4_wfi_noevent`**, so it put back the PanVK event wait that
 no-event removes. Fixed in Eden RP4 np6 (`Scheduler::EndRenderPass` checks the same setting/prop).
+
+**np6 on LA** (PanVK `5z`, no-event on, 3 rounds): clear-on-begin 53.02 / 53.33 / 53.51; clear-on-begin + lazy WFI 51.05
+(screen-recorded, 0 flashes in 1282 frames) / 53.37 / *froze at boot* (the 58.11 bench reading is of a black screen). With the fix, lazy WFI no
+longer costs 10 fps, but it gains nothing on LA either. The boot freeze is the known guest race: null-page reads ~30 s
+in, then a guest `Userspace PANIC` (svcBreak), with no GPU fault logged.
+
+**LA standing:** best measured is **~53** (Eden RP4 np6 + PanVK `5u`+ + no-event + clear-on-begin, GPU 90 %), vs **~50** on the
+official app (stock `pin-2`, no freezes). The RP4 build hits LA's intermittent guest race (~1 in 10 launches, at boot or
+~105 s in), so LA stays on the official app for now.
