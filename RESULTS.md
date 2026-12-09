@@ -1723,3 +1723,8 @@ So an AFBC-compressed image is where it goes wrong. The prime suspect is the rp4
 the `afbcexp` builds): it keeps AFBC on v9+ colour attachments that also declare STORAGE usage, because Eden adds STORAGE to nearly every render
 target. If a game really writes such an image from a shader, the G77 can't store to AFBC. Separately, PM on PanVK is slow
 (12–13 fps at 91–97 % GPU vs 30 on stock).
+**Confirmed:** AFBC on, only the hack off (`debug.mesa.panvk.afbc.storage=0`): 13.09 fps, scene correct
+(`shots/pm-afbcst0.png`). The `PANVK_AFBC_STORAGE` hack is the cause. It was only ever worth +0.3–0.5 fps in SM3DW/BF
+(frames at the vsync edge), and it breaks any game that really writes such an image from a shader.
+**PanVK `6a`** = current tree (`5z` + nothing new except) the hack now **off by default** (`=1` turns it back on). Not yet the
+global driver (global stays `5m` until a regression pass).
