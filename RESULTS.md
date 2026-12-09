@@ -1424,3 +1424,13 @@ After that, 53 % of the remaining dispatches that open their own atom are `Query
 copy of query results into guest buffers, at fence time), then buffer-cache copies, the game's compute, image copies.
 Upstream Eden already skips that sync on the stock Arm driver and Turnip. Doing the same on PanVK
 (`rp4_skip_query_sync`, Eden RP4 nq3): 52.66 / 53.00 on vs 52.77 / 52.83 off, no gain, so it stays off.
+
+`rp4_wfi_noquery` on the other titles (Eden RP4 nq3, alternating runs):
+
+| Title | on | off | |
+|---|---|---|---|
+| Link's Awakening (stock `pin-2`, Mabe Village) | 49.15 / 49.58 | 48.58 / 49.41 | no real gain; LA stays on the official app |
+| Pokémon BD (PanVK, route ends indoors) | 59.48 / 59.41, p99 16.7 ms | 59.26 / 59.28, p99 33.4 ms | every frame on vsync; added to `configs/per-game/0100000011D90000.ini` |
+
+SMB Wonder 5-minute soak on Eden RP4 with the global driver back on `5m` and the per-game ini: **53.02 fps**, no
+guest faults, no failed atoms. SMB Wonder now runs from the Eden RP4 app.

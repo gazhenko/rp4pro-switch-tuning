@@ -43,6 +43,13 @@ Source: `git clone --filter=blob:none --branch v0.2.1 https://git.eden-emu.dev/e
     wait-for-idle no longer ends the render pass. Its barrier is recorded when the pass ends, and a draw that
     samples one of the pass's render targets ends the pass first. On for Hades: 84 → 14 passes per frame, 58.5 → 59.8.
 11. Per-render-pass GPU timestamps (`debug.eden.gpuprof=1`, read by `tools/edentrace/gpupasses.py`).
+12. Query results at fences only, per-game `rp4_wfi_noquery` (`debug.eden.wfi_noquery=1` forces it):
+    `WaitForIdle` skips `query_cache.NotifyWFI()`. Pending occlusion results are still synced in
+    `CommitAsyncFlushes()` before a fence the guest can wait on. Each skipped sync used to end the render pass, copy
+    the results with compute jobs and put a `TRANSFER → ALL_COMMANDS` barrier in front of the next pass.
+    SMB Wonder 50.7 → 52.8.
+13. `rp4_skip_query_sync` (`debug.eden.skip_query_sync=1`): skip the GPU-side copy of query results into guest
+    buffers on PanVK, as upstream already does on the stock Arm driver and Turnip. No gain in SMB Wonder; off.
 
 `rp4-tuning.diff` is the full diff of the tree against v0.2.1 (new files listed above are copied in separately;
 etcpak is cloned into `externals/etcpak`).
