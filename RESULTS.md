@@ -1677,3 +1677,16 @@ since `vk_meta` may draw). Two changes, both off by default:
 **Result (np5 + `5z`, LA, no-event on, 2 rounds):** base 49.77 / 50.03; `copy_vtxonly` 50.05 / 50.01; `xfer.nofrag`
 49.81 / 50.12; both 48.28 (screen-recorded, 0 flashes in 1209 frames) / 50.00. No change. LA on PanVK is now
 GPU-throughput-bound (90–92 % busy), so removing dependency waits no longer helps. Both stay off by default.
+
+### LA on PanVK: clear-on-begin +3 fps, lazy WFI −10 (2026-12-09)
+PanVK `5z` (flags off), Eden RP4 np5, no-event on, 2 rounds:
+
+| LA, Mabe Village | r1 | r2 | GPU |
+|---|---|---|---|
+| base | 49.53 | 49.95 | 90–91 % |
+| + clear-on-begin (`lazy_clear`) | **53.38** | **52.50** | 88.5 % |
+| + lazy WFI | 40.78 | 39.60 | 75 % |
+| + both | 41.14 (recorded, 0 flashes / 1059 frames) | 41.13 | 72–73 % |
+
+PanVK + no-event + clear-on-begin (~53) is the first LA setup clearly above stock (~50). Lazy WFI keeps passes open
+across WFI, which on LA costs far more than it saves.
