@@ -1439,3 +1439,29 @@ SMB Wonder shader stats (`results/counters/smbw-5m-shaderdb.txt`): 512 fragment 
 271 varying, 148 FMA, 69 load/store. The heaviest (37 cycles, 61 registers, 13 spills) are load/store-bound. Spill reserve
 0 vs the default 4 (shader caches off, Eden RP4): 52.35 / 52.79 vs 52.86 / 52.77, no change. The remaining gap is
 shader throughput: varying interpolation, UBO loads past the push budget, and spills in the G-buffer shaders.
+
+## PanVK project round 2: PBD outdoors, merged upload copies (2026-12-09)
+**PBD outdoor bench** (`harness/run_pbd_outdoor.sh`): Continue from the save at the living-room door, walk out
+into Twinleaf Town, loop on the path south of the house while benching. Eden RP4 with the PBD per-game ini
+(clear-on-begin, `rp4_wfi_noquery`). 6 × 60 s: **57.6 avg** (56.8–58.2). GPU 85–87 %.
+
+Atom trace (driver `5t`, 3 s window): the fragment slot is busy 2561 ms, waits 352 ms on dependencies and 81 ms
+on CPU submits. Dependency waits by chain: vertex ← join ← compute (2.5 per frame, mean 360 µs), vertex ← compute
+← compute (5.2 per frame, 111 µs). Dispatch stacks of the compute jobs that open their own kernel atom
+(`debug.mesa.panvk.rp4.dstack`, 10 000 samples, Eden RP4 unstripped lib, `tools/prof/symbolize.py` + inline
+frames): `BufferCacheRuntime::CopyBuffer` with barriers 30 %, the game's own `DispatchCompute` 26 %,
+`TextureCacheRuntime::CopyImage` 18 %, `QueryCacheRuntime::SyncValues` at fences 12 %, upload-buffer copies 10 %,
+`CopyBufferToImage` 5 %. 90 % open a new atom because of a barrier on fragment work (Eden's ALL_COMMANDS →
+TRANSFER before each copy).
+
+**`5u`: merge a copy into the previous compute batch when that batch already waited for all fragment work**
+(it is the last batch recorded, so no fragment work came in between; the cache-flush job + job barrier covers the
+compute → compute part). `PANVK_RP4_CMP_MERGE_FW`, default on in `5u`. Compute atoms 91.9 → 80.1 per frame,
+fragment dependency waits 352 → 300 ms per 3 s. fps, alternating 60 s runs: `5t` 57.79 / 58.15 / 56.76,
+`5u` 57.62 / 57.50 / 58.15. No change, so `5u` isn't adopted (global driver stays `5m`).
+
+**`rp4_skip_query_sync` on PBD outdoors** (Eden RP4, `debug.eden.skip_query_sync`, 45 s runs): on 57.40 / 57.60,
+off 57.49 / 57.39. No change.
+
+**Link's Awakening on today's PanVK** (official app, per-game ini switched to `5m` for the test, restored):
+39.22 / 39.78 (p50 33.3 ms, GPU 74–79 %) vs stock `pin-2` 48.48. LA stays on stock.
