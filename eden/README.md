@@ -39,6 +39,10 @@ Source: `git clone --filter=blob:none --branch v0.2.1 https://git.eden-emu.dev/e
 8. Guest-fault logger (`arm_nce.cpp`): when Eden skips a guest access fault it can't handle, it logs the PC, registers,
    code words around the PC and a frame-pointer walk (first 16 per session).
 9. Narrower post-render-pass barrier (`debug.eden.rp_barrier=1`, off): no gain.
+10. Lazy WFI as a per-game setting, `rp4_lazy_wfi` (`debug.eden.lazy_wfi=1` forces it everywhere): a guest
+    wait-for-idle no longer ends the render pass. Its barrier is recorded when the pass ends, and a draw that
+    samples one of the pass's render targets ends the pass first. On for Hades: 84 → 14 passes per frame, 58.5 → 59.8.
+11. Per-render-pass GPU timestamps (`debug.eden.gpuprof=1`, read by `tools/edentrace/gpupasses.py`).
 
 `rp4-tuning.diff` is the full diff of the tree against v0.2.1 (new files listed above are copied in separately;
 etcpak is cloned into `externals/etcpak`).

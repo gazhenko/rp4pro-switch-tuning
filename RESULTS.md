@@ -1267,3 +1267,5 @@ gp2 also makes a deferred WFI end the pass before any later draw in it that samp
 
 Every frame lands on vsync. 4 passes per frame now end because a draw reads a render target. Screenshots match.
 Now a per-game setting, `rp4_lazy_wfi`, on for Hades (`configs/per-game/0100535012974000.ini`).
+Through the per-game settings (props off): Hades 59.77 / 59.83, 5-min soak 59.72 (p99 16.71 ms). Lazy WFI on the
+30 fps-capped titles: Kirby 29.87 / 29.83 on vs 29.75 / 29.60 off; Paper Mario opening 30.01 vs 30.03 (at its cap).

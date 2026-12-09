@@ -27,15 +27,17 @@ index fb2bdda14..469f6cfa2 100644
      demangle.cpp
      demangle.h
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..c8e312ca0 100644
+index e10f5105a..ebfe03e9e 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -395,6 +395,8 @@ struct Values {
+@@ -395,6 +395,10 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
 +    // rp4-tuning: turn full clears at the start of a render pass into LOAD_OP_CLEAR (per-game; see eden/README.md).
 +    SwitchableSetting<bool> rp4_lazy_clear{linkage, false, "rp4_lazy_clear", Category::Renderer};
++    // rp4-tuning: keep the render pass open across a guest wait-for-idle (per-game; see eden/README.md).
++    SwitchableSetting<bool> rp4_lazy_wfi{linkage, false, "rp4_lazy_wfi", Category::Renderer};
      // *nix platforms may have issues with the borderless windowed fullscreen mode.
      // Default to exclusive fullscreen on these platforms for now.
      SwitchableSetting<FullscreenMode, true> fullscreen_mode{linkage,
@@ -552,7 +554,7 @@ index de854554c..d386a9eae 100644
  
      while (true) {
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 3c3367cfd..34baa92da 100644
+index 3c3367cfd..d11e5068c 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 @@ -4,6 +4,10 @@
@@ -677,13 +679,14 @@ index 3c3367cfd..34baa92da 100644
          scheduler.Record([clear_depth = regs.clear_depth, clear_stencil = regs.clear_stencil,
                            clear_rect, aspect_flags](vk::CommandBuffer cmdbuf) {
              VkClearAttachment attachment;
-@@ -813,6 +881,14 @@ void RasterizerVulkan::WaitForIdle() {
+@@ -813,6 +881,15 @@ void RasterizerVulkan::WaitForIdle() {
  
      query_cache.NotifyWFI();
  
 +    // rp4-tuning: debug.eden.lazy_wfi=1 keeps the current render pass open across a guest WFI (ending
 +    // it costs a full tile store + reload on tilers) and records the barrier when the pass ends.
-+    static const bool lazy_wfi = Common::Rp4Trace::PropFlag("debug.eden.lazy_wfi", false);
++    static const bool lazy_wfi_prop = Common::Rp4Trace::PropFlag("debug.eden.lazy_wfi", false);
++    const bool lazy_wfi = lazy_wfi_prop || Settings::values.rp4_lazy_wfi.GetValue();
 +    if (lazy_wfi && scheduler.DeferWfiBarrier(*wfi_event, flags)) {
 +        fence_manager.SignalOrdering();
 +        return;
@@ -692,7 +695,7 @@ index 3c3367cfd..34baa92da 100644
      scheduler.RequestOutsideRenderPassOperationContext();
      scheduler.Record([event = *wfi_event, flags](vk::CommandBuffer cmdbuf) {
          cmdbuf.SetEvent(event, flags);
-@@ -822,6 +898,11 @@ void RasterizerVulkan::WaitForIdle() {
+@@ -822,6 +899,11 @@ void RasterizerVulkan::WaitForIdle() {
  }
  
  void RasterizerVulkan::FragmentBarrier() {
