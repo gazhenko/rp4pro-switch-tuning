@@ -1630,3 +1630,18 @@ On in Kirby's RP4-app config (`configs/per-game-rp4/01004D300C5AE000.ini`, just 
 ### LA on PanVK `5m` with `rp4_wfi_noevent` (2026-12-09)
 Eden RP4 np4, LA's RP4 config with the driver switched to `5m` (async GPU off): noevent **43.62 / 46.47** (before the fix: 39.5);
 + `wfi_noquery` + `query_nopost` 42.50 / 42.33. Recording: 0 flashes in 1083 frames. Still below stock (51), so LA stays on stock.
+
+### LA: what still limits it after `rp4_wfi_noevent` (2026-12-09)
+- 0.5x (diagnostic only, Eden RP4 + noevent, stock `pin-2`): **57.59 / 58.05**, GPU 50–51 %. Even with half the
+  GPU idle it misses vsync now and then, so LA is not GPU-throughput-bound.
+- Per-thread CPU during the 720p walk (`/proc/<pid>/task/*/stat`, 10 s, 49.6 fps, GPU 63 %): `GPU` 32.5 %,
+  `CPUCore_0` 27.4 %, `mali-cmar-backend` 23.4 %, `VulkanWorker` 15.9 %, `CPUCore_1/2` ~10 %. Nothing is saturated.
+  This matches the 12-08 shim sampler: a serial chain (guest → GPU thread → driver submit → GPU) where about 1 frame in 5 runs
+  past 16.7 ms.
+- The "indirect-draw macro fallback" seen in the 12-08 profile is not a sync point. With GPU accuracy Normal,
+  `RefreshParametersImpl` returns at once, and the fallback is just the direct draw with inline parameters.
+- The RP4 build is v0.2.1 + `eden/rp4-tuning.diff` (35 files) on the same base commit as the official app, so the
+  intermittent LA freeze is the existing guest race, triggered more often by the RP4 build's timing.
+
+LA stays on the official app at ~50 (0 flashes). Getting it to 60 needs Eden to overlap that chain
+(deeper GPU-thread pipelining in sync mode), not driver or settings work.
