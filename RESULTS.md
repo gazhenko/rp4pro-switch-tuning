@@ -1736,3 +1736,7 @@ Atom trace of the opening on `6a` (`results/atrace/pm-6a`, 3 s, 13 fps): the com
 `6b` = `6a` + `PANVK_RP4_COPYLOG=<min bytes>` (`debug.mesa.panvk.rp4.copylog`): ~1000 buffer copies / ~420 MB every 2 s
 (~16 MB per frame); the big ones are 1.4–4 MB (one 16 MB), all 16-byte aligned. A 4 MB copy taking ~29 ms is ~140 MB/s,
 so it's the memory the copy reads/writes, not the copy shader's alignment path.
+Memory-type flags (`debug.mesa.panvk.debug`): `cached_before_coherent` 13.08, `no_wb_mmap` 13.12. No change. Eden doesn't
+import host memory (no `VK_EXT_external_memory_host` use), so kbase user-buffer pinning is ruled out too. Next: re-trace with
+`5u` compute merging off, since a merged compute atom is blamed on the call that opened it and could hide heavier
+dispatches behind the copy.
