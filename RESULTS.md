@@ -1239,3 +1239,19 @@ running normally at the end of the soak. Clear-on-begin is now a per-game settin
 Clear-on-begin on the 30 fps-capped titles (Eden RP4 lc5, alternating runs): Kirby first island 29.56 / 29.54 on vs
 29.71 / 29.52 off (vertex-bound, GPU 87 %); Paper Mario opening 30.01 / 30.01 on vs 30.01 / 30.01 off (at its cap).
 No change, so it stays off for both.
+
+### Per-render-pass GPU time (Eden RP4 gp1, `debug.eden.gpuprof=1`, `tools/edentrace/gpupasses.py`)
+Timestamps (TOP_OF_PIPE before each `vkCmdBeginRenderPass`, BOTTOM_OF_PIPE after the post-pass barrier), read back
+once the submission retires, recorded in the frame trace (`TRACE=1`). The timestamps cost fps themselves (SMBW 39,
+LA 46, Hades 35 while profiling), so absolute times are inflated; the split is what matters.
+
+| | passes / frame | summed GPU ms / frame | where it goes |
+|---|---|---|---|
+| SMB Wonder | 54 | 17.7 | a 1280×720 3-attachment framebuffer (2 passes, 7.1 ms) and a 1280×720 2-attachment one (5 passes, 4.5 ms); the rest is a downsample/blur chain |
+| LA | 42 | 18.5 | ~12 full-screen 1-attachment passes (5.6 ms), 4 full-screen 2-attachment (5.5 ms), the 2048² shadow map (2.1 ms) |
+| Hades | 83 | 16.1 | **78 passes on two 1280×720 2-attachment framebuffers (15.5 ms)**, ~0.2 ms each |
+
+Hades' end reasons (`renderpasses.py`): 81.6 of 84 passes per frame end at the guest's WaitForIdle, between draws
+to the same framebuffer. Each restart reloads and re-stores both attachments: 149 M attachment pixels loaded per frame
+(~160 full screens). Eden's WFI barrier itself waits at TOP_OF_PIPE, which blocks nothing; its only real effects are
+ending the pass and the post-pass barrier.

@@ -774,7 +774,7 @@ index 5c7b3c2ae..6bed99ce2 100644
              value ^= static_cast<size_t>(key.color_formats[i]) << (i * 6);
          }
 diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
-index fdaf9baac..2b6a6aed7 100644
+index fdaf9baac..cd5295558 100644
 --- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
 +++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
 @@ -4,6 +4,7 @@
@@ -832,11 +832,12 @@ index fdaf9baac..2b6a6aed7 100644
      state.render_area = render_area;
  
      // Log render pass begin
-@@ -127,19 +140,22 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+@@ -127,19 +140,23 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
          GPU::Logging::GPULogger::GetInstance().LogRenderPassBegin(render_pass_info);
      }
  
 -    Record([renderpass, framebuffer_handle, render_area](vk::CommandBuffer cmdbuf) {
++    Rp4ProfBegin();
 +    rp4_begin = std::make_shared<Rp4Begin>();
 +    rp4_begin->renderpass = renderpass;
 +    rp4_begin_serial = dispatch_serial;
@@ -859,15 +860,83 @@ index fdaf9baac..2b6a6aed7 100644
          };
          cmdbuf.BeginRenderPass(renderpass_bi, VK_SUBPASS_CONTENTS_INLINE);
      });
-@@ -149,6 +165,7 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+@@ -148,7 +165,75 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+     renderpass_image_ranges = framebuffer->ImageRanges();
  }
  
++void Scheduler::Rp4ProfBegin() {
++    static bool enabled = Common::Rp4Trace::PropFlag("debug.eden.gpuprof", false);
++    rp4_prof_cur = UINT32_MAX;
++    if (!enabled) {
++        return;
++    }
++    if (!rp4_prof_pool) {
++        const auto limits = device.GetPhysical().GetProperties().limits;
++        if (!limits.timestampComputeAndGraphics) {
++            LOG_WARNING(Render_Vulkan, "rp4 gpuprof: device has no graphics timestamps");
++            enabled = false;
++            return;
++        }
++        rp4_prof_pool = device.GetLogical().CreateQueryPool(VkQueryPoolCreateInfo{
++            .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
++            .pNext = nullptr,
++            .flags = 0,
++            .queryType = VK_QUERY_TYPE_TIMESTAMP,
++            .queryCount = RP4_PROF_PAIRS * 2,
++            .pipelineStatistics = 0,
++        });
++        rp4_prof_period = device.GetPhysical().GetProperties().limits.timestampPeriod;
++    }
++    Rp4ProfCollect();
++    if (rp4_prof_pending.size() >= RP4_PROF_PAIRS - 1) {
++        return;
++    }
++    const u32 idx = rp4_prof_next;
++    rp4_prof_next = (rp4_prof_next + 1) % RP4_PROF_PAIRS;
++    rp4_prof_cur = idx;
++    Common::Rp4Trace::Instant(Common::Rp4Trace::Ev::GpuPassIdx, idx);
++    Record([pool = *rp4_prof_pool, idx](vk::CommandBuffer cmdbuf) {
++        cmdbuf.ResetQueryPool(pool, idx * 2, 2);
++        cmdbuf.WriteTimestamp(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, pool, idx * 2);
++    });
++    rp4_prof_pending.emplace_back(idx, CurrentTick());
++}
++
++void Scheduler::Rp4ProfEnd() {
++    if (rp4_prof_cur == UINT32_MAX) {
++        return;
++    }
++    Record([pool = *rp4_prof_pool, q = rp4_prof_cur * 2 + 1](vk::CommandBuffer cmdbuf) {
++        cmdbuf.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, q);
++    });
++    rp4_prof_cur = UINT32_MAX;
++}
++
++void Scheduler::Rp4ProfCollect() {
++    while (!rp4_prof_pending.empty() && IsFree(rp4_prof_pending.front().second)) {
++        const u32 idx = rp4_prof_pending.front().first;
++        rp4_prof_pending.pop_front();
++        if (idx == rp4_prof_cur) {
++            continue;
++        }
++        u64 ts[2]{};
++        if (device.GetLogical().GetQueryResults(*rp4_prof_pool, idx * 2, 2, sizeof(ts), ts, sizeof(u64),
++                                                VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
++            continue;
++        }
++        const double ns = static_cast<double>(ts[1] - ts[0]) * rp4_prof_period;
++        Common::Rp4Trace::Instant(Common::Rp4Trace::Ev::GpuPassIdx, idx | 0x80000000u);
++        Common::Rp4Trace::Instant(Common::Rp4Trace::Ev::GpuPassTime,
++                                  static_cast<u32>((std::min)(ns, 4.0e9)));
++    }
++}
++
  void Scheduler::RequestOutsideRenderPassOperationContext() {
 +    rp4_end_reason = Common::Rp4Trace::CodeOffset(__builtin_return_address(0));
      EndRenderPass();
  }
  
-@@ -321,8 +338,11 @@ void Scheduler::EndPendingOperations() {
+@@ -321,8 +406,11 @@ void Scheduler::EndPendingOperations() {
  void Scheduler::EndRenderPass()
      {
          if (!state.renderpass) {
@@ -879,7 +948,7 @@ index fdaf9baac..2b6a6aed7 100644
  
          query_cache->CounterClose(VideoCommon::QueryType::StreamingByteCount);
  
-@@ -335,9 +355,17 @@ void Scheduler::EndRenderPass()
+@@ -335,9 +423,17 @@ void Scheduler::EndRenderPass()
          query_cache->CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, false);
          query_cache->NotifySegment(false);
  
@@ -898,7 +967,7 @@ index fdaf9baac..2b6a6aed7 100644
              std::array<VkImageMemoryBarrier, 9> barriers;
              for (size_t i = 0; i < num_images; ++i) {
                  const VkImageSubresourceRange& range = ranges[i];
-@@ -375,10 +403,20 @@ void Scheduler::EndRenderPass()
+@@ -375,10 +471,22 @@ void Scheduler::EndRenderPass()
              }
              cmdbuf.EndRenderPass();
              cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
@@ -907,6 +976,8 @@ index fdaf9baac..2b6a6aed7 100644
                                     0, nullptr, nullptr, vk::Span(barriers.data(), num_images));
          });
  
++        Rp4ProfEnd();
++
 +        if (pending_wfi_event) {
 +            Record([event = pending_wfi_event, flags = pending_wfi_flags](vk::CommandBuffer cmdbuf) {
 +                cmdbuf.SetEvent(event, flags);
@@ -921,10 +992,18 @@ index fdaf9baac..2b6a6aed7 100644
          num_renderpass_images = 0;
      }
 diff --git a/src/video_core/renderer_vulkan/vk_scheduler.h b/src/video_core/renderer_vulkan/vk_scheduler.h
-index 0709c3a37..4f2a65a42 100644
+index 0709c3a37..eb540960c 100644
 --- a/src/video_core/renderer_vulkan/vk_scheduler.h
 +++ b/src/video_core/renderer_vulkan/vk_scheduler.h
-@@ -63,6 +63,46 @@ public:
+@@ -11,6 +11,7 @@
+ #include <functional>
+ #include <memory>
+ #include <thread>
++#include <deque>
+ #include <utility>
+ #include <queue>
+ 
+@@ -63,6 +64,49 @@ public:
      /// of a renderpass.
      void RequestOutsideRenderPassOperationContext();
  
@@ -936,6 +1015,9 @@ index 0709c3a37..4f2a65a42 100644
 +        }
 +        pending_wfi_event = event;
 +        pending_wfi_flags |= flags;
++        // A later draw in this pass that samples one of its render targets ends the pass first (see
++        // GraphicsPipeline::ConfigureImpl), which records the deferred barrier.
++        pending_fragment_barrier = true;
 +        return true;
 +    }
 +
@@ -971,7 +1053,7 @@ index 0709c3a37..4f2a65a42 100644
      /// Returns true when a render pass is currently active in the scheduler state.
      bool IsRenderPassActive() const {
          return state.renderpass != VK_NULL_HANDLE;
-@@ -241,6 +281,16 @@ private:
+@@ -241,6 +285,27 @@ private:
          alignas(std::max_align_t) std::array<u8, 0x8000> data{};
      };
  
@@ -983,6 +1065,17 @@ index 0709c3a37..4f2a65a42 100644
 +    bool rp4_pass_has_draws = false; // rp4-tuning trace: a draw was recorded in the current pass
 +private:
 +    VkEvent pending_wfi_event{};
++    // rp4-tuning: per-render-pass GPU timestamps (debug.eden.gpuprof=1).
++    static constexpr u32 RP4_PROF_PAIRS = 4096;
++    void Rp4ProfBegin();
++    void Rp4ProfEnd();
++    void Rp4ProfCollect();
++    bool rp4_prof = false;
++    vk::QueryPool rp4_prof_pool;
++    u32 rp4_prof_next = 0;
++    u32 rp4_prof_cur = UINT32_MAX;
++    double rp4_prof_period = 1.0;
++    std::deque<std::pair<u32, u64>> rp4_prof_pending;
 +    VkPipelineStageFlags pending_wfi_flags{};
 +
      struct State {
@@ -1200,3 +1293,38 @@ index 13fe1b371..67c4641e2 100644
      /// Returns true if descriptor aliasing is natively supported.
      bool IsDescriptorAliasingSupported() const {
          return GetDriverID() != VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+diff --git a/src/video_core/vulkan_common/vulkan_wrapper.cpp b/src/video_core/vulkan_common/vulkan_wrapper.cpp
+index 871ce5267..306f350aa 100644
+--- a/src/video_core/vulkan_common/vulkan_wrapper.cpp
++++ b/src/video_core/vulkan_common/vulkan_wrapper.cpp
+@@ -124,6 +124,7 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
+     X(vkCmdFillBuffer);
+     X(vkCmdPipelineBarrier);
+     X(vkCmdResetQueryPool);
++    X(vkCmdWriteTimestamp);
+     X(vkCmdPushConstants);
+     X(vkCmdPushDescriptorSetWithTemplateKHR);
+     X(vkCmdSetBlendConstants);
+diff --git a/src/video_core/vulkan_common/vulkan_wrapper.h b/src/video_core/vulkan_common/vulkan_wrapper.h
+index 4a3baad2c..613297463 100644
+--- a/src/video_core/vulkan_common/vulkan_wrapper.h
++++ b/src/video_core/vulkan_common/vulkan_wrapper.h
+@@ -226,6 +226,7 @@ struct DeviceDispatch : InstanceDispatch {
+     PFN_vkCmdFillBuffer vkCmdFillBuffer{};
+     PFN_vkCmdPipelineBarrier vkCmdPipelineBarrier{};
+     PFN_vkCmdResetQueryPool vkCmdResetQueryPool{};
++    PFN_vkCmdWriteTimestamp vkCmdWriteTimestamp{};
+     PFN_vkCmdPushConstants vkCmdPushConstants{};
+     PFN_vkCmdPushDescriptorSetWithTemplateKHR vkCmdPushDescriptorSetWithTemplateKHR{};
+     PFN_vkCmdResolveImage vkCmdResolveImage{};
+@@ -1173,6 +1174,10 @@ public:
+         dld->vkCmdResetQueryPool(handle, query_pool, first_query, query_count);
+     }
+ 
++    void WriteTimestamp(VkPipelineStageFlagBits stage, VkQueryPool query_pool, u32 query) const noexcept {
++        dld->vkCmdWriteTimestamp(handle, stage, query_pool, query);
++    }
++
+     void BindDescriptorSets(VkPipelineBindPoint bind_point, VkPipelineLayout layout, u32 first,
+                             Span<VkDescriptorSet> sets, Span<u32> dynamic_offsets) const noexcept {
+         dld->vkCmdBindDescriptorSets(handle, bind_point, layout, first, sets.size(), sets.data(),
