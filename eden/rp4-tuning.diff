@@ -27,10 +27,10 @@ index fb2bdda14..469f6cfa2 100644
      demangle.cpp
      demangle.h
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..4209b7d9b 100644
+index e10f5105a..0d9a09158 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -395,6 +395,13 @@ struct Values {
+@@ -395,6 +395,14 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
@@ -41,6 +41,7 @@ index e10f5105a..4209b7d9b 100644
 +    SwitchableSetting<bool> rp4_wfi_noquery{linkage, false, "rp4_wfi_noquery", Category::Renderer};
 +    SwitchableSetting<bool> rp4_skip_query_sync{linkage, false, "rp4_skip_query_sync", Category::Renderer};
 +    SwitchableSetting<bool> rp4_query_nopost{linkage, false, "rp4_query_nopost", Category::Renderer};
++    SwitchableSetting<bool> rp4_query_nopre{linkage, false, "rp4_query_nopre", Category::Renderer};
      // *nix platforms may have issues with the borderless windowed fullscreen mode.
      // Default to exclusive fullscreen on these platforms for now.
      SwitchableSetting<FullscreenMode, true> fullscreen_mode{linkage,
@@ -256,7 +257,7 @@ index d7c8ac391..9e3dde8e1 100644
              return fence <= state.signaled_fence.load(std::memory_order_relaxed);
          });
 diff --git a/src/video_core/query_cache/query_cache.h b/src/video_core/query_cache/query_cache.h
-index 6bed91a53..3b9f2f4f4 100644
+index 6bed91a53..c33889604 100644
 --- a/src/video_core/query_cache/query_cache.h
 +++ b/src/video_core/query_cache/query_cache.h
 @@ -17,6 +17,7 @@
@@ -267,9 +268,32 @@ index 6bed91a53..3b9f2f4f4 100644
  #include "common/settings.h"
  #include "video_core/engines/maxwell_3d.h"
  #include "video_core/gpu.h"
-@@ -369,7 +370,13 @@ void QueryCacheBase<Traits>::NotifyWFI() {
+@@ -367,9 +368,35 @@ void QueryCacheBase<Traits>::NotifyWFI() {
+     }
+ 
      impl->ForEachStreamer([](StreamerInterface* streamer) { streamer->PresyncWrites(); });
-     impl->runtime.Barriers(true);
+-    impl->runtime.Barriers(true);
++    // rp4: the guest streamer's values (semaphore payloads / timestamps) are generated on the CPU, so copying
++    // them needs no wait for earlier GPU work. rp4_query_nopre / debug.eden.query_nopre=1 skips the
++    // ALL_COMMANDS -> TRANSFER barrier when only that streamer has values pending; debug.eden.query_nopre_all=1
++    // skips it always (diagnostic: host query results may then be copied before they are written).
++    static const bool nopre_prop = Common::Rp4Trace::PropFlag("debug.eden.query_nopre", false);
++    static const bool nopre_all = Common::Rp4Trace::PropFlag("debug.eden.query_nopre_all", false);
++    bool need_pre = true;
++    if (nopre_all) {
++        need_pre = false;
++    } else if (nopre_prop || Settings::values.rp4_query_nopre.GetValue()) {
++        need_pre = false;
++        StreamerInterface* const guest = impl->streamers[static_cast<size_t>(QueryType::Payload)];
++        impl->ForEachStreamer([&need_pre, guest](StreamerInterface* streamer) {
++            if (streamer != guest && streamer->HasPendingSync()) {
++                need_pre = true;
++            }
++        });
++    }
++    if (need_pre) {
++        impl->runtime.Barriers(true);
++    }
      impl->ForEachStreamer([](StreamerInterface* streamer) { streamer->SyncWrites(); });
 -    impl->runtime.Barriers(false);
 +    // rp4: debug.eden.query_nopost=1 / rp4_query_nopost drops the TRANSFER -> ALL_COMMANDS barrier after the

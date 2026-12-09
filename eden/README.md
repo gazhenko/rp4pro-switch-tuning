@@ -55,6 +55,10 @@ Source: `git clone --filter=blob:none --branch v0.2.1 https://git.eden-emu.dev/e
     next render pass's vertex/tiler job wait for the copy, which itself waited for all fragment work, so the fragment
     slot idled on every sync point. Correct as long as no GPU command reads the query results right after (buffer
     uploads and downloads have their own pre-barriers). SMB Wonder 52.7–52.9 → 55.1–55.2; on for SMB Wonder.
+15. `rp4_query_nopre` (per-game; `debug.eden.query_nopre=1`, build np2): skip the ALL_COMMANDS → TRANSFER barrier
+    before the query-result copies when only the payload (guest) streamer has values pending; those values are
+    CPU-generated. `debug.eden.query_nopre_all=1` skips it always (diagnostic). SMB Wonder: no gain (copies that wait
+    on their own job slot don't hold anything up); off.
 
 `rp4-tuning.diff` is the full diff of the tree against v0.2.1 (new files listed above are copied in separately;
 etcpak is cloned into `externals/etcpak`).

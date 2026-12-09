@@ -1505,3 +1505,8 @@ reading the results right after the copy could see the previous value.
 
 End screenshots match (`shots/smbw-np1-end.png` vs `smbw-np0-end.png`). No failed atoms, no guest faults. On for SMB
 Wonder (`configs/per-game/010015100B514000.ini`).
+
+**np2: no barrier before the copies either** (`rp4_query_nopre`, payload values only / `query_nopre_all`, always;
+SMB Wonder with per-game nopost): CPU values only 55.02 / 54.93, always 54.82 / 54.89, off 54.93 / 55.11. No gain:
+the copies wait on job slot 2 and no longer hold up graphics. Off.
+PBD outdoors with nopost (`debug.eden.query_nopost=1`, 45 s): 57.96 / 56.76 vs 57.56 / 57.56 off. No change; SMBW only.
