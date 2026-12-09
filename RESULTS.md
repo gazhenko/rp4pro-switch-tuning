@@ -1255,3 +1255,15 @@ Hades' end reasons (`renderpasses.py`): 81.6 of 84 passes per frame end at the g
 to the same framebuffer. Each restart reloads and re-stores both attachments: 149 M attachment pixels loaded per frame
 (~160 full screens). Eden's WFI barrier itself waits at TOP_OF_PIPE, which blocks nothing; its only real effects are
 ending the pass and the post-pass barrier.
+
+### Hades: keeping the pass open across WFI (`debug.eden.lazy_wfi=1`, Eden RP4 gp2)
+gp2 also makes a deferred WFI end the pass before any later draw in it that samples one of the pass's render targets
+(the lazy-fragment-barrier check), so feedback reads still see finished data. With clear-on-begin on in both arms:
+
+| Hades, first room | fps | p99 ms | GPU load | passes / frame | attachment px loaded / frame |
+|---|---|---|---|---|---|
+| lazy WFI off | 58.23 / 58.82 | 33.4 | 78 % | 84 | 149 M |
+| **lazy WFI on** | **59.92 / 59.83 / 59.83** | **16.7** | 51 % | 14 | 21 M |
+
+Every frame lands on vsync. 4 passes per frame now end because a draw reads a render target. Screenshots match.
+Now a per-game setting, `rp4_lazy_wfi`, on for Hades (`configs/per-game/0100535012974000.ini`).
