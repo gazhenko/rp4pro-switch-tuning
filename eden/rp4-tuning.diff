@@ -411,7 +411,7 @@ index b462c672c..40fee6543 100644
          resource_ticks[image_index] = scheduler.CurrentTick();
      };
 diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
-index 2deec13ac..14249c911 100644
+index 2deec13ac..10358e565 100644
 --- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
 +++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
 @@ -4,6 +4,11 @@
@@ -479,16 +479,30 @@ index 2deec13ac..14249c911 100644
  
      present_manager.Present(frame);
  
-@@ -296,6 +326,8 @@ std::vector<u8> RendererVulkan::GetAppletCaptureBuffer() {
+@@ -296,6 +326,22 @@ std::vector<u8> RendererVulkan::GetAppletCaptureBuffer() {
      return out;
  }
  
-+static constexpr size_t AppletCaptureImageCount = 3;
++// rp4: debug.eden.capture_images (default 3) sets how many frames the capture layer may run ahead of the GPU;
++// its per-slot wait doubles as a frame-pacing limit for the whole GPU thread.
++static size_t AppletCaptureImageCount() {
++    static const size_t n = [] {
++        size_t v = 3;
++#ifdef __ANDROID__
++        char b[PROP_VALUE_MAX] = {};
++        if (__system_property_get("debug.eden.capture_images", b) > 0) {
++            v = static_cast<size_t>(std::clamp(std::atoi(b), 1, 8));
++        }
++#endif
++        return v;
++    }();
++    return n;
++}
 +
  void RendererVulkan::RenderAppletCaptureLayer(
      std::span<const Tegra::FramebufferConfig> framebuffers) {
      if (!applet_frame.image) {
-@@ -306,8 +338,11 @@ void RendererVulkan::RenderAppletCaptureLayer(
+@@ -306,8 +352,11 @@ void RendererVulkan::RenderAppletCaptureLayer(
      }
  
      scheduler.RequestOutsideRenderPassOperationContext();
@@ -498,7 +512,7 @@ index 2deec13ac..14249c911 100644
 +    // previous frame's GPU work (the descriptor set / raw image being reused), which serializes the GPU thread,
 +    // and in synchronous GPU mode the guest, with the host GPU.
 +    blit_applet.DrawToFrame(rasterizer, &applet_frame, framebuffers, VideoCore::Capture::Layout,
-+                            AppletCaptureImageCount, CaptureFormat);
++                            AppletCaptureImageCount(), CaptureFormat);
  }
  
  } // namespace Vulkan

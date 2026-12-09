@@ -1547,3 +1547,6 @@ with the fan setting. Dispatch-stack grouping by Eden call site is now `tools/pr
 thread spends 61 % of its time in `SemWait` inside the applet-capture layer's per-slot wait, i.e. the GPU is 3
 frames behind it: backpressure, not serialization. Turning the capture off (`debug.eden.capture_every=100000`)
 makes it worse: 53.90 / 54.08 (p99 50 ms) vs 55.13 / 55.01. That wait acts as a frame-pacing limit.
+Eden RP4 np3 makes the capture slot count a prop (`debug.eden.capture_images`, default 3). SMB Wonder: 2 slots
+55.10 / 54.97, 3 slots 55.14 / 55.05, 4 slots 53.65 (p99 50 ms). Letting the GPU thread run further ahead hurts; 2 vs 3
+makes no difference. Default stays 3. SMB Wonder holds at ~55.
