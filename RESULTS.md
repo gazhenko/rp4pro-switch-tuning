@@ -1199,3 +1199,13 @@ and every thread went idle with no traced span still open. It didn't recur in 6 
     to attachment 0, so a clear aimed at an unbound RT (a no-op in `vkCmdClearAttachments`) overwrote RT 0's pending
     clear value; (2) `BlitImageHelper` draws into the current pass (`ClearColor`, `Convert*`, `BlitDepthStencil`)
     didn't mark the pass as drawn into, so a later full clear could be moved in front of them. lc3 fixes both.
+  - **lc3** (both fixes): LA 49.46 / 50.72 / 50.76 / 48.95 / 50.31 / 50.79, **still 2 of 6 froze**. So neither bug was
+    the cause.
+  - **lc4** adds a guest-fault logger to Eden's NCE handler (PC, registers, code words around the PC, frame-pointer
+    walk; first 16 faults per session). The freeze, caught on the first run (~130 s in), is a guest virtual call
+    through a null member: `ldr x0,[x0,#0x10]; ldr x8,[x0]; ldr x2,[x8,#0xa0]; br x2`, with the object's field at
+    +0x10 = 0. Eden skips data aborts (`pc += 4`), so the game then jumps through garbage and stalls. The two faults at
+    ~26 s in every run are a separate, harmless null read (`ldrb w8,[x0,#0x38]`) at boot.
+    The null member is game state, not GPU data. Clear-on-begin evidently changes what the game sees (the only
+    GPU→guest paths at low GPU accuracy are query results, semaphores and buffer downloads) or its timing enough to hit
+    a race. Gain is ~1.5 fps in LA (still ~50), so **clear-on-begin stays off** (`debug.eden.lazy_clear` default 0).

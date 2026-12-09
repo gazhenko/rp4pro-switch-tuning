@@ -8,7 +8,7 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~18:40): waiting for the Retroid. It has been off USB (and not on Wi-Fi debugging) since ~15:10, so nothing has run since. Queued for when it's back: Eden RP4 build `lc2` with clear-on-begin (`debug.eden.lazy_clear=1`), which turns full clears at the start of a pass into `LOAD_OP_CLEAR` so the GPU skips loading 37 % of LA's render-target data per frame (15 % in SMB Wonder). The run covers LA ×2, SMB Wonder, a recorded LA run that rechecks the flashing, and an LA run with the change off. Remaining gaps at 720p: SMB Wonder 51, LA 50, Hades 58 (Eden RP4), Kirby 26–29.5 (30 cap), PM 22–24 in its heaviest cutscene; MK8D and LEGO Horizon blocked on keys.**
+**Right now (2026-12-08, ~20:10): the Retroid is back. Eden RP4's clear-on-begin (skip loading a render target from memory when the pass starts by clearing it) gives Link's Awakening ~+1.5 fps (49.5–50.8 vs 46.9–49.2). But with it on, LA froze in 5 of 12 runs (a guest null-pointer call ~2 min in; 0 of 4 with it off), so it stays off. LA's flashing: 0 flashes on Eden RP4 too. Remaining gaps at 720p: SMB Wonder 51, LA 50, Hades 58 (Eden RP4), Kirby 26–29.5 (30 cap), PM 22–24 in its heaviest cutscene; MK8D and LEGO Horizon blocked on keys.**
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
@@ -127,3 +127,4 @@ SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang inves
 - 2026-12-06: `rp4-g77-3q`. Semaphore waits now go to the GPU (PanVK used to block the CPU inside `vkQueueSubmit()` on extra waits); atom allocation is O(n). BF 58.6 → 59.8; SM3DW + BF done.
 - 2026-12-06: Library added to the goal. Key check done for all 15 titles. SM3DW and BF are at the numbers above with
   the 3-job-slot JM scheduler (`rp4-g77-3j`).
+- 2026-12-08: Eden RP4 clear-on-begin: LA +1.5 fps but freezes 5 of 12 runs (guest null call; logged with a new NCE fault logger); kept off.
