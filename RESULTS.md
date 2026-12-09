@@ -1705,3 +1705,21 @@ in, then a guest `Userspace PANIC` (svcBreak), with no GPU fault logged.
 **LA standing:** best measured is **~53** (Eden RP4 np6 + PanVK `5u`+ + no-event + clear-on-begin, GPU 90 %), vs **~50** on the
 official app (stock `pin-2`, no freezes). The RP4 build hits LA's intermittent guest race (~1 in 10 launches, at boot or
 ~105 s in), so LA stays on the official app for now.
+
+## Paper Mario on PanVK: the black scene is AFBC (2026-12-09)
+Opening (`run_pm_bench.sh`), Eden RP4 np6, PanVK `5z`, per-game Dynarmic; `debug.mesa.panvk.debug` flags, one per run:
+
+| flags | fps | GPU | scene |
+|---|---|---|---|
+| none | 13.31 | 91 % | black (sky and dialogue only) |
+| `no_bc_emul` | 13.18 | 97 % | black |
+| `sync` | 12.77 | 91 % | black |
+| `no_crc` | 13.32 | 94 % | black |
+| `noafbc,linear` | 12.43 | 91 % | **correct** |
+| `noafbc` | 12.84 | 95 % | **correct** |
+| `linear` (implies no AFBC) | 12.58 | 96 % | **correct** |
+
+So an AFBC-compressed image is where it goes wrong. The prime suspect is the rp4 `PANVK_AFBC_STORAGE` hack (default on since
+the `afbcexp` builds): it keeps AFBC on v9+ colour attachments that also declare STORAGE usage, because Eden adds STORAGE to nearly every render
+target. If a game really writes such an image from a shader, the G77 can't store to AFBC. Separately, PM on PanVK is slow
+(12–13 fps at 91–97 % GPU vs 30 on stock).
