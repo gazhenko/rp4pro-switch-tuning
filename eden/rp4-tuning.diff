@@ -27,10 +27,10 @@ index fb2bdda14..469f6cfa2 100644
      demangle.cpp
      demangle.h
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..c466d7e67 100644
+index e10f5105a..4209b7d9b 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -395,6 +395,12 @@ struct Values {
+@@ -395,6 +395,13 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
@@ -40,6 +40,7 @@ index e10f5105a..c466d7e67 100644
 +    SwitchableSetting<bool> rp4_lazy_wfi{linkage, false, "rp4_lazy_wfi", Category::Renderer};
 +    SwitchableSetting<bool> rp4_wfi_noquery{linkage, false, "rp4_wfi_noquery", Category::Renderer};
 +    SwitchableSetting<bool> rp4_skip_query_sync{linkage, false, "rp4_skip_query_sync", Category::Renderer};
++    SwitchableSetting<bool> rp4_query_nopost{linkage, false, "rp4_query_nopost", Category::Renderer};
      // *nix platforms may have issues with the borderless windowed fullscreen mode.
      // Default to exclusive fullscreen on these platforms for now.
      SwitchableSetting<FullscreenMode, true> fullscreen_mode{linkage,
@@ -254,6 +255,33 @@ index d7c8ac391..9e3dde8e1 100644
          state.cv.wait(lk, thread.get_stop_token(), [this, fence] {
              return fence <= state.signaled_fence.load(std::memory_order_relaxed);
          });
+diff --git a/src/video_core/query_cache/query_cache.h b/src/video_core/query_cache/query_cache.h
+index 6bed91a53..3b9f2f4f4 100644
+--- a/src/video_core/query_cache/query_cache.h
++++ b/src/video_core/query_cache/query_cache.h
+@@ -17,6 +17,7 @@
+ #include "common/common_types.h"
+ #include "common/logging.h"
+ #include "common/scope_exit.h"
++#include "common/rp4_trace.h"
+ #include "common/settings.h"
+ #include "video_core/engines/maxwell_3d.h"
+ #include "video_core/gpu.h"
+@@ -369,7 +370,13 @@ void QueryCacheBase<Traits>::NotifyWFI() {
+     impl->ForEachStreamer([](StreamerInterface* streamer) { streamer->PresyncWrites(); });
+     impl->runtime.Barriers(true);
+     impl->ForEachStreamer([](StreamerInterface* streamer) { streamer->SyncWrites(); });
+-    impl->runtime.Barriers(false);
++    // rp4: debug.eden.query_nopost=1 / rp4_query_nopost drops the TRANSFER -> ALL_COMMANDS barrier after the
++    // query-result copies, so the next render pass's vertex work need not wait for them (diagnostic: only
++    // correct if no later GPU command reads the query results before another barrier).
++    static const bool nopost_prop = Common::Rp4Trace::PropFlag("debug.eden.query_nopost", false);
++    if (!nopost_prop && !Settings::values.rp4_query_nopost.GetValue()) {
++        impl->runtime.Barriers(false);
++    }
+ }
+ 
+ template <typename Traits>
 diff --git a/src/video_core/renderer_vulkan/blit_image.cpp b/src/video_core/renderer_vulkan/blit_image.cpp
 index 789f4da2e..f6510f078 100644
 --- a/src/video_core/renderer_vulkan/blit_image.cpp

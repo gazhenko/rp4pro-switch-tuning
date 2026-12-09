@@ -50,6 +50,11 @@ Source: `git clone --filter=blob:none --branch v0.2.1 https://git.eden-emu.dev/e
     SMB Wonder 50.7 → 52.8.
 13. `rp4_skip_query_sync` (`debug.eden.skip_query_sync=1`): skip the GPU-side copy of query results into guest
     buffers on PanVK, as upstream already does on the stock Arm driver and Turnip. No gain in SMB Wonder; off.
+14. `rp4_query_nopost` (per-game; `debug.eden.query_nopost=1` forces it, build np1): `NotifyWFI` no longer records the
+    TRANSFER → ALL_COMMANDS barrier after the query-result copies into guest buffers. On PanVK that barrier made the
+    next render pass's vertex/tiler job wait for the copy, which itself waited for all fragment work, so the fragment
+    slot idled on every sync point. Correct as long as no GPU command reads the query results right after (buffer
+    uploads and downloads have their own pre-barriers). SMB Wonder 52.7–52.9 → 55.1–55.2; on for SMB Wonder.
 
 `rp4-tuning.diff` is the full diff of the tree against v0.2.1 (new files listed above are copied in separately;
 etcpak is cloned into `externals/etcpak`).
