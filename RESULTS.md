@@ -1673,3 +1673,7 @@ since `vk_meta` may draw). Two changes, both off by default:
 - PanVK `5z` (`debug.mesa.panvk.rp4.xfer.nofrag=1`): a barrier whose first scope is transfer-only doesn't force a
   fragment wait unless a transfer drew (`meta_gfx_start`) since the last fragment wait, or the command buffer just
   began.
+
+**Result (np5 + `5z`, LA, no-event on, 2 rounds):** base 49.77 / 50.03; `copy_vtxonly` 50.05 / 50.01; `xfer.nofrag`
+49.81 / 50.12; both 48.28 (screen-recorded, 0 flashes in 1209 frames) / 50.00. No change. LA on PanVK is now
+GPU-throughput-bound (90–92 % busy), so removing dependency waits no longer helps. Both stay off by default.
