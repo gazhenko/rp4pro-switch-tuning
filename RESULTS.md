@@ -1350,3 +1350,77 @@ Global setting set per run, restored to 0 afterwards in both apps.
   route ended on the game's "wake up" screen, so it doesn't count.)
 - PBD, Eden RP4 with per-game clear-on-begin: 0 → 59.16 / 59.15, 1 → 59.35 / 59.28, 2 → 59.35 / 59.06. No effect.
   These runs' route ends in the downstairs room (indoors ~59.2; the outdoor route measured 57.2–58.0).
+
+## PanVK project: where SMB Wonder's GPU time goes (2026-12-09)
+The owner chose to work on PanVK for the remaining GPU-bound gaps (SMB Wonder ~51, PBD ~57.5 outdoors). All runs: official
+Eden v0.2.1, SMB Wonder per-game config, Flower Kingdom opening (`harness/run_smbw_bench.sh`), 720p.
+
+**Per-job cache flushes (`5p`, `debug.mesa.panvk.rp4.skipcache` bitmask).** PanVK never sets kbase's
+`BASE_JD_REQ_SKIP_CACHE_START/END`, so every atom cleans and invalidates the GPU L2 at both ends (the GPU is not
+IO-coherent here: kbase coherency mode "none").
+
+| skipcache | fps | rendering |
+|---|---|---|
+| 0 (default) | 50.72 / 50.76 | correct |
+| 63 (skip all) | 51.98 / 54.72 | **corrupt** (`shots/smbw-5p-sc63-start.png`) |
+| 10 (skip end flushes on fragment + vertex atoms) | 51.28 | correct |
+| 5 (skip start flushes) | 51.42 | **corrupt** |
+
+So the flushes are worth ~0.5 fps; not the fixed cost. Knob left in, default 0. On PBD (route ends indoors) 59.31 vs 59.63.
+
+**Eden RP4 clear-on-begin / lazy WFI on SMB Wonder**: 51.0 / 51.14 (clear) vs 51.14 (off) vs 51.15 (both): no effect.
+One SMBW launch on Eden RP4 hung at a loading screen after a guest fault (`HandleFailedGuestFault`), the same latent
+guest race as LA; SMBW stays on the official app.
+
+**Kernel-job tracer (`5q`+, `debug.mesa.panvk.rp4.atrace=<delay s>`, `.atrace.secs`, `tools/atrace/analyze.py`).**
+Records when each kbase atom is queued, sent and completed (a helper thread polls the kbase fd during the window),
+then rebuilds each job slot's busy time and attributes idle time to the dependency chain that held it.
+SMB Wonder, 3 s (`5q`, 50.0 fps):
+
+| slot | atoms / frame@60 | ready→complete | idle, waiting for CPU submit | idle, waiting for dependencies |
+|---|---|---|---|---|
+| fragment (JS0) | 57 | 2337 ms of 2994 | 108 ms | **549 ms** |
+| vertex/tiler (JS1) | 57 | 517 ms | | |
+| compute (JS2) | 136 | 207 ms | | |
+
+The fragment slot's dependency waits by critical chain: 399 ms `vtc ← join ← compute ← …`, 104 ms
+`vtc ← frag ← vtc`. About 33 times per frame (mean 81 µs, p90 215 µs), a render pass's vertex job waits on a
+dependency-only join atom that waits on a compute atom, which itself waited on the previous render pass's fragment
+atom.
+
+**What the compute atoms are (`5r`, `debug.mesa.panvk.rp4.dstack=<n>`: call stacks of dispatches that open a new
+atom).** 15,000 stacks: 94 % open a new atom because a barrier waits on fragment work, and **70 % come from Eden's
+`QueryCacheRuntime`**: at every guest wait-for-idle with pending occlusion queries, Eden ends the render pass and
+issues `ALL_COMMANDS → TRANSFER`, `vkCmdCopyQueryPoolResults` (a compute dispatch in PanVK), the prefix-scan or fill
+pass, the copies into the guest buffers, then `TRANSFER → ALL_COMMANDS`, so the next pass waits for all of it.
+
+**Driver `5s`/`5t`: render pass depends on the compute atom directly (`debug.mesa.panvk.rp4.cmpdirect`, default on).**
+When a render batch's only extra wait is the compute atom just submitted (`5t`: plus query-reset waits on
+fragment atoms, which that compute atom already covers after a fragment barrier), its vertex/tiler atom depends on
+the compute atom instead of on a join atom, and drops the heap-reuse dependency.
+
+| SMB Wonder | on | off |
+|---|---|---|
+| `5s`, official Eden (queries synced at every WFI) | 50.61 / 50.79 | 49.94 / 49.98 |
+| `5t`, Eden RP4 + `rp4_wfi_noquery` (fires on 365 of 418 compute waits) | 52.84 / 52.86 | 52.60 / 52.87 |
+
+No failed atoms in any run. The kernel hop through the join atom is cheap; the cost is the serialization itself.
+
+**Eden RP4: query results at fences only (`rp4_wfi_noquery`, per-game; `debug.eden.wfi_noquery=1` forces it).**
+`RasterizerVulkan::WaitForIdle` no longer calls `query_cache.NotifyWFI()`. Pending occlusion results are still synced
+by `CommitAsyncFlushes()` before any fence the guest can wait on signals, so values the guest CPU reads after a
+fence are unchanged. A guest GPU read of a query report right after a WFI would see the older value; hence per-game.
+
+| SMB Wonder, Eden RP4, driver `5s` | noquery on | off |
+|---|---|---|
+| Flower Kingdom opening | **52.79 / 52.69** | 50.85 / 50.57 |
+| + lazy WFI + clear-on-begin | 53.52 / 53.15 | (lazy WFI only: 52.81 / 53.20) |
+| through the per-game ini (no props) | 52.87 / 53.05 | |
+
+No guest faults in these runs; rendering unchanged (`shots/smbw-nq1-start.png`). Now in
+`configs/per-game/010015100B514000.ini`. Lazy WFI / clear-on-begin add nothing measurable on top.
+
+After that, 53 % of the remaining dispatches that open their own atom are `QueryCacheRuntime::SyncValues` (the GPU
+copy of query results into guest buffers, at fence time), then buffer-cache copies, the game's compute, image copies.
+Upstream Eden already skips that sync on the stock Arm driver and Turnip. Doing the same on PanVK
+(`rp4_skip_query_sync`, Eden RP4 nq3): 52.66 / 53.00 on vs 52.77 / 52.83 off, no gain, so it stays off.

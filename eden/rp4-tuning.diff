@@ -27,10 +27,10 @@ index fb2bdda14..469f6cfa2 100644
      demangle.cpp
      demangle.h
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..ebfe03e9e 100644
+index e10f5105a..c466d7e67 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -395,6 +395,10 @@ struct Values {
+@@ -395,6 +395,12 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
@@ -38,6 +38,8 @@ index e10f5105a..ebfe03e9e 100644
 +    SwitchableSetting<bool> rp4_lazy_clear{linkage, false, "rp4_lazy_clear", Category::Renderer};
 +    // rp4-tuning: keep the render pass open across a guest wait-for-idle (per-game; see eden/README.md).
 +    SwitchableSetting<bool> rp4_lazy_wfi{linkage, false, "rp4_lazy_wfi", Category::Renderer};
++    SwitchableSetting<bool> rp4_wfi_noquery{linkage, false, "rp4_wfi_noquery", Category::Renderer};
++    SwitchableSetting<bool> rp4_skip_query_sync{linkage, false, "rp4_skip_query_sync", Category::Renderer};
      // *nix platforms may have issues with the borderless windowed fullscreen mode.
      // Default to exclusive fullscreen on these platforms for now.
      SwitchableSetting<FullscreenMode, true> fullscreen_mode{linkage,
@@ -553,8 +555,36 @@ index de854554c..d386a9eae 100644
      bool requires_recreation = false;
  
      while (true) {
+diff --git a/src/video_core/renderer_vulkan/vk_query_cache.cpp b/src/video_core/renderer_vulkan/vk_query_cache.cpp
+index 98062a78d..d869246fb 100644
+--- a/src/video_core/renderer_vulkan/vk_query_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_query_cache.cpp
+@@ -23,6 +23,7 @@
+ #include "video_core/renderer_vulkan/vk_buffer_cache.h"
+ #include "video_core/renderer_vulkan/vk_compute_pass.h"
+ #include "video_core/renderer_vulkan/vk_query_cache.h"
++#include "common/rp4_trace.h"
+ #include "video_core/renderer_vulkan/vk_resource_pool.h"
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
+ #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+@@ -221,7 +222,14 @@ public:
+         }
+         PauseCounter();
+         const auto driver_id = device.GetDriverID();
+-        if (driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || driver_id == VK_DRIVER_ID_MESA_TURNIP) {
++        // rp4-tuning: per-game rp4_skip_query_sync (or debug.eden.skip_query_sync=1) gives PanVK the
++        // same treatment upstream gives the other mobile drivers: no GPU-side copy of occlusion results
++        // into guest buffers. On PanVK each of those copies is a compute job that waits for the
++        // previous render pass, and the next pass waits for it (SMB Wonder: ~80 per frame).
++        static const bool skip_prop = Common::Rp4Trace::PropFlag("debug.eden.skip_query_sync", false);
++        const bool rp4_skip = skip_prop || Settings::values.rp4_skip_query_sync.GetValue();
++        if (driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || driver_id == VK_DRIVER_ID_MESA_TURNIP ||
++            rp4_skip) {
+             pending_sync.clear();
+             sync_values_stash.clear();
+             return;
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 3c3367cfd..03ba16cbd 100644
+index 3c3367cfd..1c98d024b 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 @@ -4,6 +4,10 @@
@@ -685,10 +715,19 @@ index 3c3367cfd..03ba16cbd 100644
          scheduler.Record([clear_depth = regs.clear_depth, clear_stencil = regs.clear_stencil,
                            clear_rect, aspect_flags](vk::CommandBuffer cmdbuf) {
              VkClearAttachment attachment;
-@@ -813,6 +887,15 @@ void RasterizerVulkan::WaitForIdle() {
+@@ -811,7 +885,22 @@ void RasterizerVulkan::WaitForIdle() {
+         flags |= VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT;
+     }
  
-     query_cache.NotifyWFI();
- 
+-    query_cache.NotifyWFI();
++    // rp4-tuning: debug.eden.wfi_noquery=1 / per-game rp4_wfi_noquery leaves pending query results to the next fence commit
++    // (CommitAsyncFlushes syncs them before the guest can observe the fence) instead of syncing them
++    // at every guest WFI, which ends the render pass and serializes the next pass behind the copies.
++    static const bool wfi_noquery_prop = Common::Rp4Trace::PropFlag("debug.eden.wfi_noquery", false);
++    if (!wfi_noquery_prop && !Settings::values.rp4_wfi_noquery.GetValue()) {
++        query_cache.NotifyWFI();
++    }
++
 +    // rp4-tuning: debug.eden.lazy_wfi=1 keeps the current render pass open across a guest WFI (ending
 +    // it costs a full tile store + reload on tilers) and records the barrier when the pass ends.
 +    static const bool lazy_wfi_prop = Common::Rp4Trace::PropFlag("debug.eden.lazy_wfi", false);
@@ -697,11 +736,10 @@ index 3c3367cfd..03ba16cbd 100644
 +        fence_manager.SignalOrdering();
 +        return;
 +    }
-+
+ 
      scheduler.RequestOutsideRenderPassOperationContext();
      scheduler.Record([event = *wfi_event, flags](vk::CommandBuffer cmdbuf) {
-         cmdbuf.SetEvent(event, flags);
-@@ -822,6 +905,11 @@ void RasterizerVulkan::WaitForIdle() {
+@@ -822,6 +911,11 @@ void RasterizerVulkan::WaitForIdle() {
  }
  
  void RasterizerVulkan::FragmentBarrier() {
