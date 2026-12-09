@@ -131,3 +131,4 @@ SM3DW is unaffected (map 59.92, 1-1 59.96). Details: RESULTS.md, "GPU hang inves
 - 2026-12-08: Hades 56 → ~59.5 with Eden RP4 per-game clear-on-begin (`rp4_lazy_clear`); 5-min soak 59.66, no guest faults, visuals identical.
 - 2026-12-08: Hades 60 (59.8, p99 16.7 ms): Eden RP4 per-game lazy WFI (84 → 14 passes per frame) + clear-on-begin; no change on Kirby / PM.
 - 2026-12-09: PBD 52.7–54.0 → 57.2–58.0 with Eden RP4 per-game clear-on-begin (lazy WFI no effect); no guest faults.
+- 2026-12-09: Owner decisions: MK8D and LEGO Horizon are out of scope (no newer keys); for games that are 30 fps on Switch (Kirby, Paper Mario) a steady 30 is the target.
