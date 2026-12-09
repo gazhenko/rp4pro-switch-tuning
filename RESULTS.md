@@ -1343,3 +1343,10 @@ G-buffer pass varies 7× between frames. That points at geometry-side cost in th
 overflow with this much geometry), not something Eden does per pass. PanVK, where that could be looked into, renders
 this game mostly black (12 fps). Not fixed: Paper Mario holds 30 in the opening and the drive and drops to ~19–20 in
 the castle courtyard.
+
+### `fast_gpu_time` on LA and PBD (2026-12-09)
+Global setting set per run, restored to 0 afterwards in both apps.
+- LA, official app: 0 → 48.22 / 48.20, 1 → 48.11, 2 → 48.23 / 48.42. No effect. (One "1" run reads 59.8 because the
+  route ended on the game's "wake up" screen, so it doesn't count.)
+- PBD, Eden RP4 with per-game clear-on-begin: 0 → 59.16 / 59.15, 1 → 59.35 / 59.28, 2 → 59.35 / 59.06. No effect.
+  These runs' route ends in the downstairs room (indoors ~59.2; the outdoor route measured 57.2–58.0).
