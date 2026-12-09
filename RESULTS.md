@@ -1621,3 +1621,8 @@ freezes in any run). The RP4 build still freezes LA intermittently (once more in
 Eden RP4 np4, stock `pin-4` + Dynarmic, `run_pm_castle.sh` (30 s): noevent **23.31 / 21.70** vs 21.35 / 20.90 off
 (p99 150–167 ms, GPU 76–79 %). Small but in both pairs; on in PM's RP4-app config (`configs/per-game-rp4/0100A3900C3E2000.ini`).
 Still GPU-bound well under the 30 cap there.
+
+### Kirby and the Forgotten Land with `rp4_wfi_noevent` (2026-12-09)
+Eden RP4 np4, PanVK `5m` (global), `run_kirby_bench.sh` (first island, running, 20 s): noevent **30.00 / 29.94** vs
+29.70 / 29.62 off (p50 33.36 ms, GPU 85–88 %). Small but in both pairs; render correct (`shots/kirby-ne1.png`).
+On in Kirby's RP4-app config (`configs/per-game-rp4/01004D300C5AE000.ini`, just the one setting).
