@@ -1568,3 +1568,19 @@ atom on the critical chain (or the vertex/fragment atom when there is none):
 
 Eden's WFI records `vkCmdSetEvent` + `vkCmdWaitEvents(dst = TOP_OF_PIPE)` with no memory barriers, which orders
 nothing in Vulkan, but PanVK turns the event pair into an atom that the next render pass waits for (~9 per frame).
+
+## Eden RP4 np4: no event pair at guest WFI (`rp4_wfi_noevent`) — SMB Wonder 55 → 59.9 (2026-12-09)
+`RasterizerVulkan::WaitForIdle` ends the render pass, then records `vkCmdSetEvent(flags)` +
+`vkCmdWaitEvents(src = flags, dst = TOP_OF_PIPE)` with no memory barriers. A wait whose only destination stage is
+TOP_OF_PIPE orders nothing, so dropping the pair keeps Vulkan semantics. On PanVK the pair became an event batch
+(a compute-slot atom), and the next render pass's vertex job waited for it: 1538 such waits in 3 s of SMB Wonder.
+np4 can skip it (`debug.eden.wfi_noevent=1`, per-game `rp4_wfi_noevent`); the pass still ends as before.
+
+| SMB Wonder, Eden RP4 np4, PanVK `5m`, per-game noquery + nopost | fps | p99 ms | GPU |
+|---|---|---|---|
+| noevent on (alternating) | **59.92 / 59.89** | 16.71 | 85–86 % |
+| noevent off | 54.91 / 55.12 | 33.37 | 83–84 % |
+| per-game ini, **5-min soak** | **59.92** | **16.70** | 86 % |
+
+No failed atoms, no guest faults; screenshots correct (`shots/smbw-ne1-end.png`, `smbw-ne-soak-end.png`).
+On for SMB Wonder (`configs/per-game/010015100B514000.ini`). Found with the `5y` atom attribution above.
