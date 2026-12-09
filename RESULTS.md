@@ -1316,3 +1316,10 @@ and the earlier "0 of 4 off" was luck. Checking the official app next.
 
 Side results with `noq=1`: Hades keeps its gain (59.63; its clears happen with counting off), PBD loses it (52.47;
 all its clears happen with counting on).
+Official Eden v0.2.1, same LA config and walk, 6 runs: 49.56 / 49.13 / 49.11 / 49.75 / 49.42 / 48.92, **no freezes**
+(each log has the usual two boot-time null reads, no panic). Eden RP4 runs with no clear converted have now frozen
+in 3 of ~28 (cap3 build 1, q1 2), so the RP4 build makes LA's latent guest race (the null reads at boot are the same
+code in both) more likely to fire. Its timing differs from the official app (the applet-capture fix, the tracer
+hooks, BC transcoding). **LA stays on the official app** (its per-game config there: stock + `stockpin`, async GPU off),
+where it runs at ~49.5 with 0 flashes and no freezes. Hades and PBD, the two titles using Eden RP4 settings, passed
+5-minute soaks with no faults.
