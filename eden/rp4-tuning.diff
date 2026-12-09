@@ -760,7 +760,7 @@ index 5c7b3c2ae..6bed99ce2 100644
              value ^= static_cast<size_t>(key.color_formats[i]) << (i * 6);
          }
 diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
-index fdaf9baac..bb0db6d6d 100644
+index fdaf9baac..2b6a6aed7 100644
 --- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
 +++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
 @@ -4,6 +4,7 @@
@@ -865,7 +865,31 @@ index fdaf9baac..bb0db6d6d 100644
  
          query_cache->CounterClose(VideoCommon::QueryType::StreamingByteCount);
  
-@@ -379,6 +399,16 @@ void Scheduler::EndRenderPass()
+@@ -335,9 +355,17 @@ void Scheduler::EndRenderPass()
+         query_cache->CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, false);
+         query_cache->NotifySegment(false);
+ 
++        // rp4-tuning: debug.eden.rp_barrier=1 makes the post-pass barrier wait only in fragment, transfer and
++        // compute stages, so the next pass's vertex/tiling work can overlap this pass's fragment work on tilers.
++        static const bool rp4_narrow_barrier = Common::Rp4Trace::PropFlag("debug.eden.rp_barrier", false);
++        const VkPipelineStageFlags rp4_dst_stages =
++            rp4_narrow_barrier ? (VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
++                                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
++                                  VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
++                               : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+         Record([num_images = num_renderpass_images,
+                        images = renderpass_images,
+-                       ranges = renderpass_image_ranges](vk::CommandBuffer cmdbuf) {
++                       ranges = renderpass_image_ranges, rp4_dst_stages](vk::CommandBuffer cmdbuf) {
+             std::array<VkImageMemoryBarrier, 9> barriers;
+             for (size_t i = 0; i < num_images; ++i) {
+                 const VkImageSubresourceRange& range = ranges[i];
+@@ -375,10 +403,20 @@ void Scheduler::EndRenderPass()
+             }
+             cmdbuf.EndRenderPass();
+             cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+-                                   VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
++                                   VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, rp4_dst_stages,
                                     0, nullptr, nullptr, vk::Span(barriers.data(), num_images));
          });
  

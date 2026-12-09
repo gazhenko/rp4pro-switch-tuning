@@ -1209,3 +1209,16 @@ and every thread went idle with no traced span still open. It didn't recur in 6 
     The null member is game state, not GPU data. Clear-on-begin evidently changes what the game sees (the only
     GPU→guest paths at low GPU accuracy are query results, semaphores and buffer downloads) or its timing enough to hit
     a race. Gain is ~1.5 fps in LA (still ~50), so **clear-on-begin stays off** (`debug.eden.lazy_clear` default 0).
+
+### Narrower post-render-pass barrier (`debug.eden.rp_barrier=1`, Eden RP4 rb1)
+Eden ends every render pass with an image barrier from the fragment/attachment stages to `ALL_COMMANDS`. On a tiler
+that could stop the next pass's vertex/tiling work from overlapping this pass's fragment work (~42 passes per LA
+frame). rb1 can narrow the destination to the fragment, transfer and compute stages. Alternating runs:
+
+| | on | off |
+|---|---|---|
+| LA (stock + `stockpin`, async off) | 48.65 / 49.74 / 49.66 | 49.11 / 49.02 / 49.03 |
+| SMB Wonder (PanVK `5m`) | 50.85 | 50.88 |
+
+No gain on either driver (within run-to-run noise), so the vertex/fragment overlap isn't what limits these frames.
+Left in, off by default.
