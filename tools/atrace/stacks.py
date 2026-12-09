@@ -97,3 +97,26 @@ span = (atoms[-1]['c'] - atoms[0]['q']) / 1e9
 print(f"fragment-slot dependency waits by blamed atom kind + Eden call site ({span:.1f} s):")
 for (k, a), v in gap_by.most_common(top):
     print(f"  {v/1e6:7.1f} ms  n={n_by[(k, a)]:5d}  {k:4s} {names.get(a, '(no stack)' if a is None else hex(a))}")
+
+# --- RP4_BUSY=1: GPU busy time per job slot, by the Eden call site that opened each atom's batch ---
+if os.environ.get('RP4_BUSY'):
+    busy = collections.Counter(); nb = collections.Counter()
+    for k in ('cmp', 'frag', 'vtc'):
+        prev = 0
+        for r in sorted((x for x in atoms if x['k'] == k), key=lambda x: x['c']):
+            st = max(r['ready'], prev)
+            d = max(0, r['c'] - st)
+            key = (k, site(jc2stk.get(r['jc'], [])))
+            busy[key] += d; nb[key] += 1
+            prev = r['c']
+    baddrs = sorted({a for _, a in busy if a and a not in names})
+    if baddrs:
+        o = subprocess.run(['llvm-symbolizer', '--obj=' + elf, '--inlines', '--demangle', '--output-style=LLVM'],
+                           input='\n'.join('0x%x' % a for a in baddrs), capture_output=True, text=True).stdout
+        for a, b in zip(baddrs, o.strip().split('\n\n')):
+            ls = b.split('\n')
+            fr = [ls[i].split('(')[0][:60] + ' @' + ls[i + 1].split('/')[-1] for i in range(0, len(ls) - 1, 2)]
+            names[a] = ' <- '.join(fr[:3])
+    print(f"\nGPU busy time per slot by Eden call site ({span:.1f} s):")
+    for (k, a), v in busy.most_common(top):
+        print(f"  {v/1e6:7.1f} ms  n={nb[(k, a)]:5d}  {k:4s} {names.get(a, '(no stack)' if a is None else hex(a))}")
