@@ -1323,3 +1323,23 @@ code in both) more likely to fire. Its timing differs from the official app (the
 hooks, BC transcoding). **LA stays on the official app** (its per-game config there: stock + `stockpin`, async GPU off),
 where it runs at ~49.5 with 0 flashes and no freezes. Hades and PBD, the two titles using Eden RP4 settings, passed
 5-minute soaks with no faults.
+
+### Paper Mario: the castle courtyard (new `harness/run_pm_castle.sh`, Eden RP4, stock `pin-4` + Dynarmic)
+Route: opening, then the dialogue and the kart drive to Peach's Castle (~95 s of A presses), then a 20 s bench
+standing in the courtyard. The drive itself holds 30; arriving in the courtyard drops to 15, then the scene runs at:
+
+| | fps | p99 ms |
+|---|---|---|
+| Eden RP4, options off | 18.94 | 183 |
+| + clear-on-begin | 20.43 | 167 |
+| + clear-on-begin, lazy WFI, lazy fragment barrier | 19.66 | 183 |
+| 0.5x resolution (diagnostic only; 720p restored) | 26.82 | 133 |
+
+Profile (gp2): ~46 ms of GPU per frame, 61 passes. Half of it, **22.9 ms, is one 1152×648 four-attachment pass
+(the scene's G-buffer): 3 passes per frame averaging 7.3 ms, up to 54 ms**. Then 15 single-attachment full-res passes
+(5.8 ms) and 3 × 1280×720 (4.2 ms). The trace shows the whole pipeline waiting on the GPU (present copy 50 ms per
+frame, the GPU thread's capture blit waiting 38 ms on the semaphore). Quarter the pixels gives only +40 %, and the
+G-buffer pass varies 7× between frames. That points at geometry-side cost in the stock driver (possibly tiler-heap
+overflow with this much geometry), not something Eden does per pass. PanVK, where that could be looked into, renders
+this game mostly black (12 fps). Not fixed: Paper Mario holds 30 in the opening and the drive and drops to ~19–20 in
+the castle courtyard.
