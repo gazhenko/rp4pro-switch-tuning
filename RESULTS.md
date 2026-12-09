@@ -1282,3 +1282,18 @@ Neither game benefits. Kirby's WFIs come right before draws that sample what was
 framebuffers per frame), so the pass has to end anyway: 29.83 fps, GPU 87 %. Paper Mario's barriers and WFIs come
 right before a framebuffer switch (59 vs 60 passes; GPU 69–71 % vs 68–72 %, fps at the 30 cap either way).
 Hades was the one title with large same-framebuffer splits.
+
+### Pokémon Brilliant Diamond on Eden RP4 (gp2, PanVK, per-game speed limit 200 %)
+53 passes per frame, 39 ending at WFI, 13 clears (10 at the start of a pass, full area). Alternating runs, same walk
+from the bedroom out of the house (end screenshots match in position):
+
+| wfi / clear | fps |
+|---|---|
+| off / off | 52.71 / 53.28 |
+| on / off | 52.91 / 54.04 |
+| off / **on** | **57.56** |
+| on / on | 57.17 / 57.98 |
+
+Clear-on-begin is the gain (+4.5); lazy WFI does nothing here (its WFIs sit before framebuffer switches once the
+pass merges). No guest faults. Per-game `rp4_lazy_clear=true` added to `configs/per-game/0100000011D90000.ini`
+(runs through the ini: 56.94 / 59.31, though that route ended indoors).
