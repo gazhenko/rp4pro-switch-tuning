@@ -1483,3 +1483,25 @@ No gain even at the ceiling, so the static "varying-bound" label doesn't describ
 
 **SMB Wonder on the stock driver with today's Eden RP4 settings** (per-game ini: noquery, speed limit 200 %):
 stock `pin-4` 48.23 / 48.35 (p99 50 ms, GPU 68 %) vs PanVK `5m` 52.98. PanVK stays.
+
+## Eden RP4 np1: no barrier after the query-result copies (`rp4_query_nopost`) — SMB Wonder 53 → 55.4 (2026-12-09)
+SMB Wonder's atom trace (Eden RP4 + noquery): fragment slot busy 2340 of 2991 ms, **553 ms waiting on dependencies**,
+mostly vertex ← join ← compute (26 per frame, mean 100 µs). At 80 % GPU load and ~15 ms of GPU work per frame, that idle
+time is the gap to 60. The largest group of compute jobs that open their own atom is
+`QueryCacheRuntime::SyncValues` (query results copied into guest buffers at each fence). `QueryCacheBase::NotifyWFI`
+brackets them with ALL_COMMANDS → TRANSFER (the copy waits for all fragment work, fine: it runs on job slot 2) and
+TRANSFER → ALL_COMMANDS, which makes the next render pass's vertex/tiler job wait for the copy. So every sync point
+became frag(N) → copy → vertex(N+1) → frag(N+1), with the fragment slot idle in between.
+
+np1 can drop the second barrier (`debug.eden.query_nopost=1`, per-game `rp4_query_nopost`). Uploads and downloads
+of those buffers keep their own pre-barriers, so CPU reads and later copies still see the results; only a GPU command
+reading the results right after the copy could see the previous value.
+
+| SMB Wonder, Eden RP4 np1, PanVK `5m` | fps | GPU |
+|---|---|---|
+| nopost on (alternating runs) | **55.13 / 55.24** | 84 % |
+| nopost off | 52.74 / 52.90 | 81 % |
+| per-game ini, 5-min soak | **55.42** (p50 16.68, p99 33.4) | 84 % |
+
+End screenshots match (`shots/smbw-np1-end.png` vs `smbw-np0-end.png`). No failed atoms, no guest faults. On for SMB
+Wonder (`configs/per-game/010015100B514000.ini`).
