@@ -8,7 +8,7 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~23:10): Hades is at 60 (59.8, every frame on vsync) on Eden RP4. A new per-pass GPU profiler showed the game splitting each frame into 84 render passes at its wait-for-idle commands. Keeping the pass open (`rp4_lazy_wfi`, per-game) merges them into 14, and GPU load drops from 78 % to 51 %. Launch Hades from the Eden RP4 app to get it. It doesn't change Kirby (29.85 vs 29.7, 30 cap) or Paper Mario's opening (30.0). Next: profile Paper Mario's slow cutscene and SMB Wonder's two heavy passes. Remaining gaps at 720p: SMB Wonder 51, LA 50, Kirby 26–29.8 (30 cap), PM 22–24 in its heaviest cutscene; MK8D and LEGO Horizon blocked on keys.**
+**Right now (2026-12-08, ~23:10): Hades is at 60 (59.8, every frame on vsync) on Eden RP4. A new per-pass GPU profiler showed the game splitting each frame into 84 render passes at its wait-for-idle commands. Keeping the pass open (`rp4_lazy_wfi`, per-game) merges them into 14, and GPU load drops from 78 % to 51 %. Launch Hades from the Eden RP4 app to get it. It doesn't change Kirby (29.85 vs 29.7, 30 cap) or Paper Mario's opening (30.0). Profiles of Kirby and Paper Mario show no such splits: Kirby's passes end because the next draw reads what was just rendered, and PM's at real framebuffer switches. Remaining gaps at 720p: SMB Wonder 51, LA 50, Kirby 26–29.8 (30 cap), PM 22–24 in its heaviest cutscene; MK8D and LEGO Horizon blocked on keys.**
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|

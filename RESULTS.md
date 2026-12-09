@@ -1269,3 +1269,16 @@ Every frame lands on vsync. 4 passes per frame now end because a draw reads a re
 Now a per-game setting, `rp4_lazy_wfi`, on for Hades (`configs/per-game/0100535012974000.ini`).
 Through the per-game settings (props off): Hades 59.77 / 59.83, 5-min soak 59.72 (p99 16.71 ms). Lazy WFI on the
 30 fps-capped titles: Kirby 29.87 / 29.83 on vs 29.75 / 29.60 off; Paper Mario opening 30.01 vs 30.03 (at its cap).
+
+### Kirby and Paper Mario render passes (gp2 profiler and tracer)
+| | passes / frame | GPU ms / frame (profiled) | main end reasons |
+|---|---|---|---|
+| Kirby, first island | 80 | 30.4 (16.7 in a 960×540 framebuffer with 7 attachments) | 68 WFI, 9 framebuffer switch |
+| Kirby + lazy WFI | 79 | — | 39 framebuffer switch, **33 a draw samples a current render target**, 2 submit |
+| Paper Mario, opening | 60 | 24.6 (9.4 in 15 single-attachment 1152×648 passes) | 29 framebuffer switch, 16 fragment barrier, 13 WFI |
+| Paper Mario + lazy WFI + lazy fragment barrier | 59 | — | 50 framebuffer switch, 6 render-target read |
+
+Neither game benefits. Kirby's WFIs come right before draws that sample what was just rendered (80 distinct
+framebuffers per frame), so the pass has to end anyway: 29.83 fps, GPU 87 %. Paper Mario's barriers and WFIs come
+right before a framebuffer switch (59 vs 60 passes; GPU 69–71 % vs 68–72 %, fps at the 30 cap either way).
+Hades was the one title with large same-framebuffer splits.
