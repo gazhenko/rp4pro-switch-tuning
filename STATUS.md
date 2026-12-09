@@ -8,7 +8,7 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~20:10): the Retroid is back. Eden RP4's clear-on-begin (skip loading a render target from memory when the pass starts by clearing it) gives Link's Awakening ~+1.5 fps (49.5–50.8 vs 46.9–49.2). But with it on, LA froze in 5 of 12 runs (a guest null-pointer call ~2 min in; 0 of 4 with it off), so it stays off. LA's flashing: 0 flashes on Eden RP4 too. Remaining gaps at 720p: SMB Wonder 51, LA 50, Hades 58 (Eden RP4), Kirby 26–29.5 (30 cap), PM 22–24 in its heaviest cutscene; MK8D and LEGO Horizon blocked on keys.**
+**Right now (2026-12-08, ~20:35): two more Eden RP4 experiments on the GPU-bound titles, neither a usable win. Clear-on-begin: LA +1.5 fps but freezes 5 of 12 runs, kept off. A narrower post-render-pass barrier: no change (LA 49.4 vs 49.1, SMB Wonder 50.9 vs 50.9). LA and SMB Wonder stay at ~50 at 720p. LA at 0.5x reaches only ~57, so 60 at 720p would need both a much faster GPU path and a shorter CPU chain in sync-GPU mode (the mode that fixes the flashing). Remaining gaps at 720p: SMB Wonder 51, LA 50, Hades 58 (Eden RP4), Kirby 26–29.5 (30 cap), PM 22–24 in its heaviest cutscene; MK8D and LEGO Horizon blocked on keys.**
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
