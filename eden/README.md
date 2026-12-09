@@ -59,6 +59,13 @@ Source: `git clone --filter=blob:none --branch v0.2.1 https://git.eden-emu.dev/e
     before the query-result copies when only the payload (guest) streamer has values pending; those values are
     CPU-generated. `debug.eden.query_nopre_all=1` skips it always (diagnostic). SMB Wonder: no gain (copies that wait
     on their own job slot don't hold anything up); off.
+16. `capture_images` (`debug.eden.capture_images`, default 3, np3): how many applet-capture slots rotate; the
+    per-slot wait limits how far the GPU thread runs ahead. 4 is worse in SMB Wonder; 2 = 3.
+17. **`rp4_wfi_noevent`** (per-game; `debug.eden.wfi_noevent=1`, np4): `RasterizerVulkan::WaitForIdle` no longer
+    records `vkCmdSetEvent` + `vkCmdWaitEvents(dst = TOP_OF_PIPE)`. With TOP_OF_PIPE as the only destination stage
+    and no memory barriers, that wait orders nothing in Vulkan, but PanVK turned the pair into a GPU job that the
+    next render pass waited for (~9 per frame in SMB Wonder). The render pass still ends at the WFI as before.
+    **SMB Wonder 55 → 59.9 (p99 16.71 ms).**
 
 `rp4-tuning.diff` is the full diff of the tree against v0.2.1 (new files listed above are copied in separately;
 etcpak is cloned into `externals/etcpak`).

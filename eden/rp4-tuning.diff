@@ -27,10 +27,10 @@ index fb2bdda14..469f6cfa2 100644
      demangle.cpp
      demangle.h
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..0d9a09158 100644
+index e10f5105a..82d14fd1e 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -395,6 +395,14 @@ struct Values {
+@@ -395,6 +395,15 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
@@ -42,6 +42,7 @@ index e10f5105a..0d9a09158 100644
 +    SwitchableSetting<bool> rp4_skip_query_sync{linkage, false, "rp4_skip_query_sync", Category::Renderer};
 +    SwitchableSetting<bool> rp4_query_nopost{linkage, false, "rp4_query_nopost", Category::Renderer};
 +    SwitchableSetting<bool> rp4_query_nopre{linkage, false, "rp4_query_nopre", Category::Renderer};
++    SwitchableSetting<bool> rp4_wfi_noevent{linkage, false, "rp4_wfi_noevent", Category::Renderer};
      // *nix platforms may have issues with the borderless windowed fullscreen mode.
      // Default to exclusive fullscreen on these platforms for now.
      SwitchableSetting<FullscreenMode, true> fullscreen_mode{linkage,
@@ -650,7 +651,7 @@ index 98062a78d..d869246fb 100644
              sync_values_stash.clear();
              return;
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 3c3367cfd..1c98d024b 100644
+index 3c3367cfd..bbcc3868a 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 @@ -4,6 +4,10 @@
@@ -781,7 +782,7 @@ index 3c3367cfd..1c98d024b 100644
          scheduler.Record([clear_depth = regs.clear_depth, clear_stencil = regs.clear_stencil,
                            clear_rect, aspect_flags](vk::CommandBuffer cmdbuf) {
              VkClearAttachment attachment;
-@@ -811,7 +885,22 @@ void RasterizerVulkan::WaitForIdle() {
+@@ -811,17 +885,43 @@ void RasterizerVulkan::WaitForIdle() {
          flags |= VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT;
      }
  
@@ -804,8 +805,21 @@ index 3c3367cfd..1c98d024b 100644
 +    }
  
      scheduler.RequestOutsideRenderPassOperationContext();
-     scheduler.Record([event = *wfi_event, flags](vk::CommandBuffer cmdbuf) {
-@@ -822,6 +911,11 @@ void RasterizerVulkan::WaitForIdle() {
+-    scheduler.Record([event = *wfi_event, flags](vk::CommandBuffer cmdbuf) {
+-        cmdbuf.SetEvent(event, flags);
+-        cmdbuf.WaitEvents(event, flags, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, {}, {}, {});
+-    });
++    // rp4-tuning: the wait below has dstStageMask TOP_OF_PIPE and no memory barriers, so it orders nothing; on
++    // PanVK the event pair still becomes its own GPU job that the next render pass waits for.
++    // rp4_wfi_noevent / debug.eden.wfi_noevent=1 skips recording it (the render pass is still ended above).
++    static const bool noevent_prop = Common::Rp4Trace::PropFlag("debug.eden.wfi_noevent", false);
++    if (!noevent_prop && !Settings::values.rp4_wfi_noevent.GetValue()) {
++        scheduler.Record([event = *wfi_event, flags](vk::CommandBuffer cmdbuf) {
++            cmdbuf.SetEvent(event, flags);
++            cmdbuf.WaitEvents(event, flags, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, {}, {}, {});
++        });
++    }
+     fence_manager.SignalOrdering();
  }
  
  void RasterizerVulkan::FragmentBarrier() {
