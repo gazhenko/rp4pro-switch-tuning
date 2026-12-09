@@ -8,7 +8,7 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-08, ~21:10): Hades reaches ~59.5 at 720p (5-min soak 59.66) on Eden RP4 with clear-on-begin, now a per-game setting (`rp4_lazy_clear`, `configs/per-game/0100535012974000.ini` in the RP4 app). Hades uses PanVK, which draws clears as full-screen passes, so clearing at the start of the pass saves more there. It stays off for LA, where it causes freezes. Checking Kirby and Paper Mario with it next. Remaining gaps at 720p: SMB Wonder 51, LA 50, Kirby 26–29.5 (30 cap), PM 22–24 in its heaviest cutscene; MK8D and LEGO Horizon blocked on keys.**
+**Right now (2026-12-08, ~21:10): Hades reaches ~59.5 at 720p (5-min soak 59.66) on Eden RP4 with clear-on-begin, now a per-game setting (`rp4_lazy_clear`, `configs/per-game/0100535012974000.ini` in the RP4 app). Hades uses PanVK, which draws clears as full-screen passes, so clearing at the start of the pass saves more there. It stays off for LA, where it causes freezes. Kirby (29.5–29.7) and Paper Mario's opening (30.0) don't change with it. Remaining gaps at 720p: SMB Wonder 51, LA 50, Kirby 26–29.5 (30 cap), PM 22–24 in its heaviest cutscene; MK8D and LEGO Horizon blocked on keys.**
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|

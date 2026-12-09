@@ -1235,3 +1235,7 @@ PanVK implements `vkCmdClearAttachments` as a draw over the already-loaded tile,
 both the load and the clear draw. Screenshots match with it off and on. No guest faults, and the game is still
 running normally at the end of the soak. Clear-on-begin is now a per-game setting, `rp4_lazy_clear` ([Renderer];
 `debug.eden.lazy_clear=1` still forces it on everywhere), enabled for Hades only.
+
+Clear-on-begin on the 30 fps-capped titles (Eden RP4 lc5, alternating runs): Kirby first island 29.56 / 29.54 on vs
+29.71 / 29.52 off (vertex-bound, GPU 87 %); Paper Mario opening 30.01 / 30.01 on vs 30.01 / 30.01 off (at its cap).
+No change, so it stays off for both.
