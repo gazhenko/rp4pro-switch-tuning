@@ -94,3 +94,5 @@ jm-v7-wip and fails on `gs_bo_pool`), `git apply` this patch, then `build-androi
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).
+
+| `5z` | `5y` + `PANVK_RP4_XFER_NOFRAG` (`debug.mesa.panvk.rp4.xfer.nofrag`, off by default): a transfer-only barrier source skips the fragment wait unless a transfer drew since the last one (`rp4_xfer_gfx`, set in `meta_gfx_start`, on reset/begin). |

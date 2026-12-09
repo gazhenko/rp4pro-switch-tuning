@@ -72,3 +72,7 @@ etcpak is cloned into `externals/etcpak`).
 
 Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.13676358, CMake 3.22.1, Homebrew
 `pkgconf` and `glslang`): `eden/build_eden.sh` → `src/android/app/build/outputs/apk/mainline/release/`.
+
+18. **np5 `rp4_copy_vtxonly`** (prop `debug.eden.copy_vtxonly`, off by default): narrow the pre-copy barrier of in-order buffer
+    uploads to pre-rasterization stages when the destination was only read by those stages this frame (second usage tracker
+    `tracker_nv` in `Buffer`, `BufferCacheRuntime::Rp4PrepareUpload`). See RESULTS.md, "In-order upload barrier".

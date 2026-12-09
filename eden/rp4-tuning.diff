@@ -27,10 +27,10 @@ index fb2bdda14..469f6cfa2 100644
      demangle.cpp
      demangle.h
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..82d14fd1e 100644
+index e10f5105a..2184f4a7f 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -395,6 +395,15 @@ struct Values {
+@@ -395,6 +395,16 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
@@ -43,6 +43,7 @@ index e10f5105a..82d14fd1e 100644
 +    SwitchableSetting<bool> rp4_query_nopost{linkage, false, "rp4_query_nopost", Category::Renderer};
 +    SwitchableSetting<bool> rp4_query_nopre{linkage, false, "rp4_query_nopre", Category::Renderer};
 +    SwitchableSetting<bool> rp4_wfi_noevent{linkage, false, "rp4_wfi_noevent", Category::Renderer};
++    SwitchableSetting<bool> rp4_copy_vtxonly{linkage, false, "rp4_copy_vtxonly", Category::Renderer};
      // *nix platforms may have issues with the borderless windowed fullscreen mode.
      // Default to exclusive fullscreen on these platforms for now.
      SwitchableSetting<FullscreenMode, true> fullscreen_mode{linkage,
@@ -220,6 +221,85 @@ index be53b7139..39428f2a8 100644
  
  target_link_libraries(video_core PRIVATE ${FFmpeg_LIBRARIES})
  target_link_options(video_core PRIVATE ${FFmpeg_LDFLAGS})
+diff --git a/src/video_core/buffer_cache/buffer_cache.h b/src/video_core/buffer_cache/buffer_cache.h
+index b36dd4617..e31bf0464 100644
+--- a/src/video_core/buffer_cache/buffer_cache.h
++++ b/src/video_core/buffer_cache/buffer_cache.h
+@@ -835,7 +835,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
+             flags[Dirty::VertexBuffer0 + index] = false;
+             const u32 stride = maxwell3d->regs.vertex_streams[index].stride;
+             const u32 offset = buffer.Offset(binding.device_addr);
+-            buffer.MarkUsage(offset, binding.size);
++            Rp4MarkVertexUsage(buffer, offset, binding.size);
+             if (!bindings.buffers.empty() && index != last_index + 1) {
+                 flush_bindings();
+             }
+@@ -878,7 +878,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
+ 
+                 const u32 stride = maxwell3d->regs.vertex_streams[index].stride;
+                 const u32 offset = buffer.Offset(binding.device_addr);
+-                buffer.MarkUsage(offset, binding.size);
++                Rp4MarkVertexUsage(buffer, offset, binding.size);
+ 
+                 host_bindings.buffers.push_back(&buffer);
+                 host_bindings.offsets.push_back(offset);
+@@ -989,7 +989,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
+     if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
+         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
+     }
+-    buffer.MarkUsage(offset, size);
++    if (stage < NUM_STAGES - 1) { // pre-rasterization stages (stage 4 is fragment)
++        Rp4MarkVertexUsage(buffer, offset, size);
++    } else {
++        buffer.MarkUsage(offset, size);
++    }
+     if constexpr (NEEDS_BIND_UNIFORM_INDEX) {
+         runtime.BindUniformBuffer(stage, binding_index, buffer, offset, size);
+     } else {
+@@ -1706,6 +1710,11 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
+             copy.src_offset += upload_staging.offset;
+         }
+         const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
++        if constexpr (requires { runtime.Rp4PrepareUpload(buffer, copies); }) {
++            if (!can_reorder) {
++                runtime.Rp4PrepareUpload(buffer, copies);
++            }
++        }
+         runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
+     }
+ }
+@@ -1748,6 +1757,11 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+         u8* const src_pointer = upload_staging.mapped_span.data();
+         std::memcpy(src_pointer, inlined_buffer.data(), copy_size);
+         const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
++        if constexpr (requires { runtime.Rp4PrepareUpload(buffer, copies); }) {
++            if (!can_reorder) {
++                runtime.Rp4PrepareUpload(buffer, copies);
++            }
++        }
+         runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
+     } else {
+         buffer.ImmediateUpload(buffer.Offset(dest_address), inlined_buffer.first(copy_size));
+diff --git a/src/video_core/buffer_cache/buffer_cache_base.h b/src/video_core/buffer_cache/buffer_cache_base.h
+index 473cc6842..56f399310 100644
+--- a/src/video_core/buffer_cache/buffer_cache_base.h
++++ b/src/video_core/buffer_cache/buffer_cache_base.h
+@@ -364,6 +364,15 @@ private:
+ 
+     void BindHostVertexBuffers();
+ 
++    /// rp4-tuning: mark a pre-rasterization-only read (vertex buffers, vertex-stage UBOs).
++    static void Rp4MarkVertexUsage(Buffer& buffer, u64 offset, u64 size) {
++        if constexpr (requires { buffer.MarkVertexUsage(offset, size); }) {
++            buffer.MarkVertexUsage(offset, size);
++        } else {
++            buffer.MarkUsage(offset, size);
++        }
++    }
++
+     void BindHostDrawIndirectBuffers();
+ 
+     void BindHostGraphicsUniformBuffers(size_t stage);
 diff --git a/src/video_core/gpu_thread.cpp b/src/video_core/gpu_thread.cpp
 index d7c8ac391..9e3dde8e1 100644
 --- a/src/video_core/gpu_thread.cpp
@@ -541,6 +621,144 @@ index 75a8c3bf9..cda3cc60f 100644
  
      if (++image_index >= image_count) {
          image_index = 0;
+diff --git a/src/video_core/renderer_vulkan/vk_buffer_cache.cpp b/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
+index a35950204..85b1505d2 100644
+--- a/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
+@@ -10,6 +10,8 @@
+ #include <span>
+ #include <vector>
+ 
++#include "common/rp4_trace.h"
++#include "common/settings.h"
+ #include "video_core/buffer_cache/buffer_cache_base.h"
+ #include "video_core/renderer_vulkan/vk_buffer_cache.h"
+ 
+@@ -84,7 +86,7 @@ vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allo
+ } // Anonymous namespace
+ 
+ Buffer::Buffer(BufferCacheRuntime& runtime, VideoCommon::NullBufferParams null_params)
+-    : VideoCommon::BufferBase(null_params), tracker{4096} {
++    : VideoCommon::BufferBase(null_params), tracker{4096}, tracker_nv{4096} {
+     if (runtime.device.HasNullDescriptor()) {
+         return;
+     }
+@@ -95,7 +97,7 @@ Buffer::Buffer(BufferCacheRuntime& runtime, VideoCommon::NullBufferParams null_p
+ 
+ Buffer::Buffer(BufferCacheRuntime& runtime, DAddr cpu_addr_, u64 size_bytes_)
+     : VideoCommon::BufferBase(cpu_addr_, size_bytes_), device{&runtime.device},
+-      buffer{CreateBuffer(*device, runtime.memory_allocator, SizeBytes())}, tracker{SizeBytes()} {
++      buffer{CreateBuffer(*device, runtime.memory_allocator, SizeBytes())}, tracker{SizeBytes()}, tracker_nv{SizeBytes()} {
+     if (runtime.device.HasDebuggingToolAttached()) {
+         buffer.SetObjectNameEXT(fmt::format("Buffer 0x{:x}", CpuAddr()).c_str());
+     }
+@@ -404,9 +406,25 @@ bool BufferCacheRuntime::CanReorderUpload(const Buffer& buffer,
+     return can_use_upload_cmdbuf;
+ }
+ 
++void BufferCacheRuntime::Rp4PrepareUpload(Buffer& buffer,
++                                          std::span<const VideoCommon::BufferCopy> copies) {
++    rp4_narrow_next = false;
++    static const bool prop = Common::Rp4Trace::PropFlag("debug.eden.copy_vtxonly", false);
++    if (!prop && !Settings::values.rp4_copy_vtxonly.GetValue()) {
++        return;
++    }
++    rp4_narrow_next = std::ranges::none_of(copies, [&](const VideoCommon::BufferCopy& copy) {
++        return buffer.IsRegionUsedNonVertex(copy.dst_offset, copy.size);
++    });
++    for (const VideoCommon::BufferCopy& copy : copies) {
++        buffer.MarkNonVertexUsage(copy.dst_offset, copy.size);
++    }
++}
++
+ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
+                                     std::span<const VideoCommon::BufferCopy> copies, bool barrier,
+                                     bool can_reorder_upload) {
++    const bool narrow = std::exchange(rp4_narrow_next, false);
+     if (dst_buffer == VK_NULL_HANDLE || src_buffer == VK_NULL_HANDLE) {
+         return;
+     }
+@@ -435,10 +453,16 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
+     }
+ 
+     scheduler.RequestOutsideRenderPassOperationContext();
+-    scheduler.Record([src_buffer, dst_buffer, vk_copies, barrier](vk::CommandBuffer cmdbuf) {
++    // rp4-tuning: when the destination was only read by pre-rasterization stages this frame,
++    // only those stages need to finish before the copy (no wait for earlier fragment work).
++    static constexpr VkPipelineStageFlags PRE_RASTER_STAGES =
++        VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
++        VK_PIPELINE_STAGE_TESSELLATION_CONTROL_SHADER_BIT |
++        VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT | VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT;
++    const VkPipelineStageFlags pre_src = narrow ? PRE_RASTER_STAGES : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
++    scheduler.Record([src_buffer, dst_buffer, vk_copies, barrier, pre_src](vk::CommandBuffer cmdbuf) {
+         if (barrier) {
+-            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+-                                   VK_PIPELINE_STAGE_TRANSFER_BIT, 0, READ_BARRIER);
++            cmdbuf.PipelineBarrier(pre_src, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, READ_BARRIER);
+         }
+         cmdbuf.CopyBuffer(src_buffer, dst_buffer, VideoCommon::FixSmallVectorADL(vk_copies));
+         if (barrier) {
+diff --git a/src/video_core/renderer_vulkan/vk_buffer_cache.h b/src/video_core/renderer_vulkan/vk_buffer_cache.h
+index b73fcd162..291985779 100644
+--- a/src/video_core/renderer_vulkan/vk_buffer_cache.h
++++ b/src/video_core/renderer_vulkan/vk_buffer_cache.h
+@@ -45,10 +45,27 @@ public:
+ 
+     void MarkUsage(u64 offset, u64 size) noexcept {
+         tracker.Track(offset, size);
++        tracker_nv.Track(offset, size);
++    }
++
++    /// rp4-tuning: a read by vertex-input / pre-rasterization stages only.
++    void MarkVertexUsage(u64 offset, u64 size) noexcept {
++        tracker.Track(offset, size);
++    }
++
++    /// rp4-tuning: used this frame by anything other than pre-rasterization reads
++    /// (fragment / compute bindings, storage writes, transform feedback, copies).
++    [[nodiscard]] bool IsRegionUsedNonVertex(u64 offset, u64 size) const noexcept {
++        return tracker_nv.IsUsed(offset, size);
++    }
++
++    void MarkNonVertexUsage(u64 offset, u64 size) noexcept {
++        tracker_nv.Track(offset, size);
+     }
+ 
+     void ResetUsageTracking() noexcept {
+         tracker.Reset();
++        tracker_nv.Reset();
+     }
+ 
+     operator VkBuffer() const noexcept {
+@@ -67,6 +84,7 @@ private:
+     vk::Buffer buffer;
+     std::vector<BufferView> views;
+     VideoCommon::UsageTracker tracker;
++    VideoCommon::UsageTracker tracker_nv;
+     bool is_null{};
+ };
+ 
+@@ -106,6 +124,11 @@ public:
+ 
+     bool CanReorderUpload(const Buffer& buffer, std::span<const VideoCommon::BufferCopy> copies);
+ 
++    /// rp4-tuning (rp4_copy_vtxonly): before an upload into `buffer`, note whether its destination was
++    /// only read by pre-rasterization stages this frame; the next CopyBuffer then narrows its pre-copy
++    /// barrier's first scope to those stages. Marks the destination so a later copy orders after it.
++    void Rp4PrepareUpload(Buffer& buffer, std::span<const VideoCommon::BufferCopy> copies);
++
+     void FreeDeferredStagingBuffer(StagingBufferRef& ref);
+ 
+     void PreCopyBarrier();
+@@ -162,6 +185,8 @@ public:
+     }
+ 
+ private:
++    bool rp4_narrow_next = false;
++
+     void BindBuffer(VkBuffer buffer, u32 offset, u32 size) {
+         guest_descriptor_queue.AddBuffer(buffer, offset, size);
+     }
 diff --git a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
 index 43fbefe42..5dad6fdc3 100644
 --- a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp

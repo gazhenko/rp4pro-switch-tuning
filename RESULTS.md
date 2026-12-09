@@ -1645,3 +1645,31 @@ Eden RP4 np4, LA's RP4 config with the driver switched to `5m` (async GPU off): 
 
 LA stays on the official app at ~50 (0 flashes). Getting it to 60 needs Eden to overlap that chain
 (deeper GPU-thread pipelining in sync mode), not driver or settings work.
+
+### LA on PanVK: `5u` is worth +4–5 fps (2026-12-09)
+Eden RP4 np4 + `debug.eden.wfi_noevent=1`, LA's RP4 config with the driver switched per run (stock `pin-2` restored after):
+
+| LA, Mabe Village walk | r1 | r2 | GPU |
+|---|---|---|---|
+| `5m` | 44.81 | 46.55 | 69–83 % |
+| `5u` (merged compute copies after a fragment wait) | **50.29** | **49.97** | 91 % |
+| `5v` (= `5u` + fp16 varyings) | 50.20 | 50.25 | 91 % |
+| `5y` (= `5v` + diagnostics) | 49.94 | 50.15 | 91 % |
+
+With no-event, PanVK `5u`+ now matches stock (50–51) on LA and is GPU-bound (91 %). On SMB Wonder `5u` made no
+difference, so it was never made the global driver. The atom trace (`5y`, `tools/atrace/stacks.py`, 3 s) still
+blames fragment-slot idle time on (a) each pass waiting for its own vertex/tiler job, which was itself held behind
+earlier work (294 ms), and (b) `BufferCacheRuntime::CopyBuffer` in-order uploads (223 ms) and query copies (35 ms).
+
+**In-order upload barrier.** When an upload's destination is already in use this frame, Eden records
+`ALL_COMMANDS → TRANSFER` before the copy and `TRANSFER → ALL_COMMANDS` after it. On PanVK both make the next pass's
+vertex job wait for the previous pass's fragment job (the driver counts a TRANSFER source as possible fragment work,
+since `vk_meta` may draw). Two changes, both off by default:
+- Eden RP4 np5 `rp4_copy_vtxonly` (prop `debug.eden.copy_vtxonly`): each buffer gets a second usage tracker for uses
+  other than pre-rasterization reads (vertex buffers and vertex/tess/geometry-stage UBOs are tracked only in the
+  first). If an in-order upload's destination was only read by those stages this frame, the pre-copy barrier's
+  first scope is the pre-rasterization stages, not ALL_COMMANDS. The copy marks the second tracker, so a later copy
+  to the same range still waits for it.
+- PanVK `5z` (`debug.mesa.panvk.rp4.xfer.nofrag=1`): a barrier whose first scope is transfer-only doesn't force a
+  fragment wait unless a transfer drew (`meta_gfx_start`) since the last fragment wait, or the command buffer just
+  began.
