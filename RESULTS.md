@@ -1823,7 +1823,7 @@ LA's heaviest fragment shaders loop over lights. Each light is a 0x90-byte struc
 |---|---|---|---|
 | `6c` | `nir_opt_licm` after GCM (scalar ALU, constants and `load_ubo` that dominate the loop exit; GCM skips loops of 100+ instructions) | Hoist happens (the loop-invariant UBO load moves out), Σ LS unchanged | 52.14 / 51.78 / 51.65 vs `6a` 51.43 / 51.85 / 51.79: no change. PM castle 10.40 vs 10.52 |
 | `6d` | UBO dropped from the vectorizer's `robust_modes` | Byte-identical shaders: robustness wasn't what stopped the merge | not run |
-| `6e` | Second UBO-only `nir_opt_load_store_vectorize` after the late optimize loop (+ copy-prop/CSE/DCE) | Adjacent loads (`+0x40` i64 / `+0x48` i32 etc.) now merge. Σ fragment LS 2267 → **1534** (−32 %), Σ cycles 2410 → 1922; light-loop shaders 35 → **22** LS cycles (now ~20 FMA, balanced). Registers +1 on some | **52.45 / 52.10 / 52.27** vs `6c` 51.73 / 52.11 / 51.49 (+0.5) |
+| `6e` | Second UBO-only `nir_opt_load_store_vectorize` after the late optimize loop (+ copy-prop/CSE/DCE) | Adjacent loads (`+0x40` i64 / `+0x48` i32 etc.) now merge. Σ fragment LS 2267 → **1534** (−32 %), Σ cycles 2410 → 1922; light-loop shaders 35 → **22** LS cycles (now ~20 FMA, balanced). Registers +1 on some | **52.45 / 52.10 / 52.27** vs `6c` 51.73 / 52.11 / 51.49 (+0.5). PM castle (`run_pm_castle.sh`, PanVK) 10.76 / 10.61 vs 10.48 / 10.50 (+0.2) |
 
 Why the first vectorize misses them: it runs before the late optimize loop, when these loads still sit in different
 blocks or have unfolded offsets. Peephole-select / `opt_if` later put them side by side, and nothing re-ran the vectorizer.
