@@ -8,7 +8,7 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-09, ~14:30): **SMB Wonder 59.9 ✅, PBD 59.7 ✅, Kirby 30.0 ✅ (30 cap), Little Kitty 30 ✅ (30 cap)**. The fix that got them there is Eden RP4's per-game `rp4_wfi_noevent`. Still short at 720p: **Link's Awakening ~50** and **Paper Mario castle courtyard ~22 (30 cap)**. LA at 0.5x still only reaches 58 with the GPU half idle; it's a serial CPU↔GPU chain with no saturated thread, and PanVK + noevent (43–46) is still slower than stock. Waiting for new titles in `~/Downloads` (25 suggestions in the chat); none new yet. Global driver `5m`, 720p everywhere.**
+**Right now (2026-12-09, ~20:30): new titles from the owner: **Super Mario Odyssey 59.9 ✅** (Cap Kingdom arrival) and **Breath of the Wild 20 of 30** (was 15.6; Eden RP4 np8 per-game `rp4_ubo_stream` streams uniform buffers instead of ~3 900 in-order copies/s; now bound by 32-bit Dynarmic JIT + GPU thread CPU time). Paper Mario on PanVK: the castle slowdown is one lighting compute shader (skipping it: 10.5 → 24.3; stock ~25). Still short: LA ~50–53, PM castle ~25 (30 cap), BotW 20 (30 cap). Demo videos for passing titles are being recorded into `demos/` by a second thread. Global driver `5m`, 720p everywhere.**
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
