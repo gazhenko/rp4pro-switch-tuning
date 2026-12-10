@@ -4,22 +4,22 @@ Short (~35 s), shareable **< 10 MB** 60 fps H.264 MP4 gameplay captures (`1334×
 
 Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash harness/pack_demo.sh results/rec/<raw>.mp4 <slug>`).
 
-## Recorded Demos (2 / 28 passing titles)
+## Recorded Demos (6 / 28 passing titles)
 
 | Title | Video | Size | App / Driver | Recorded FPS (`bench.py`) | Target FPS (unrecorded) | Scene |
 |---|---|---:|---|---:|---:|---|
 | **Super Mario 3D World** | [sm3dw.mp4](sm3dw.mp4) | 8.6 MB | Official Eden + PanVK `5m` | **59.93** *(p99 16.70 ms, 1% low 59.88)* | 59.96 | World 1-1 gameplay |
+| **Bowser's Fury** | [bowsers-fury.mp4](bowsers-fury.mp4) | 8.6 MB | Official Eden + PanVK `5m` + 60 fps handheld patch | **58.06*** *(p50 16.68 ms, p90 16.69 ms)* | 59.96 | Lake Lapcat running & jumping |
+| **Super Mario Bros. Wonder** | [smb-wonder.mp4](smb-wonder.mp4) | 8.6 MB | `Eden RP4` (`noquery`+`nopost`+`noevent`) + PanVK `5m` | **59.25*** *(p50 16.68 ms, p90 16.69 ms)* | 59.92 | Flower Kingdom opening stage |
+| **Hades** | [hades.mp4](hades.mp4) | 8.6 MB | `Eden RP4` (`lazy_wfi`+`lazy_clear`) + PanVK `5m` | **59.76** *(p99 16.70 ms, 1% low 59.87)* | 59.8 | First Tartarus chamber (running & casting) |
+| **Super Mario Odyssey** | [super-mario-odyssey.mp4](super-mario-odyssey.mp4) | 8.6 MB | Official Eden + PanVK `5m` | **59.73** *(p99 16.71 ms, 1% low 59.83)* | 59.91 | Cap Kingdom arrival (opening; heavier kingdoms TBD) |
 | **Pokémon Brilliant Diamond** | [pokemon-brilliant-diamond.mp4](pokemon-brilliant-diamond.mp4) | 8.5 MB | `Eden RP4` (`np7`) + PanVK `5m` | **56.00*** *(p50 16.68 ms, p90 16.69 ms)* | 59.68 | Twinleaf Town outdoors (200% limit, 1× speed) |
 
-*\*16 Mbps on-device `screenrecord` adds ~3–4 fps overhead on GPU-bound scenes; 90%+ of frames during capture still hit 16.68 ms.*
+*\*16 Mbps on-device `screenrecord` adds ~1–4 fps overhead on GPU-bound scenes; 90%+ of frames during capture still hit 16.68 ms.*
 
-## Passing Titles Queued for Demo Capture (26 remaining)
+## Passing Titles Queued for Demo Capture (22 remaining)
 
 High-priority showcase titles (tuned / fixed / beaten vs Reddit):
-- [ ] **Super Mario Bros. Wonder** (`59.92 fps`, `Eden RP4` + PanVK `5m`) → `demos/smb-wonder.mp4`
-- [ ] **Bowser's Fury** (`59.96 fps`, handheld 60 fps patch + PanVK `5m`) → `demos/bowsers-fury.mp4`
-- [ ] **Hades** (`59.8 fps`, `Eden RP4` + PanVK `5m`) → `demos/hades.mp4`
-- [ ] **Super Mario Odyssey** (`59.91 fps` opening, PanVK `5m`) → `demos/super-mario-odyssey.mp4`
 - [ ] **Kirby and the Forgotten Land** (`30.0 fps` cap, `Eden RP4` + PanVK `5m`) → `demos/kirby-forgotten-land.mp4`
 - [ ] **Animal Crossing: New Horizons** (`29.96 fps` island cap, PanVK `5m`) → `demos/acnh.mp4`
 - [ ] **Tinykin** (`59.80 fps`, stock + `stockpin`, 200% limit) → `demos/tinykin.mp4`
