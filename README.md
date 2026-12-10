@@ -1,81 +1,148 @@
-# RP4 Pro Switch emulation tuning
+# Switch games at 60 fps on a Retroid Pocket 4 Pro
 
-Hill-climbing Nintendo Switch emulation performance on a Retroid Pocket 4 Pro
-(MediaTek Dimensity 1100, Mali-G77 MC9, 8 GB, stock Android 13, fw V1.0.0.164, bootloader locked)
-running the Eden emulator (v0.2.1).
+This project tries to get Nintendo Switch games running at full speed on a
+**Retroid Pocket 4 Pro**, a ~$200 Android handheld (MediaTek Dimensity 1100, Mali-G77 GPU, 8 GB RAM), using the
+**Eden** emulator, without lowering the resolution.
 
-**Goals**
-1. Super Mario 3D World + Bowser's Fury and Mario Kart 8 Deluxe fully playable at a 60 fps average.
-2. Every Switch game on the device at 60 fps.
-3. Resolution stays at 1.0x handheld (720p). No lowering the resolution to hit the target.
+The rules we hold ourselves to:
+- **720p (1.0x handheld) for every game.** No dropping to 0.5x or 0.75x to hit a number.
+- **60 fps average** for games that run at 60 on a real Switch. Games built for 30 fps need a steady 30.
+- **Measure everything.** Every number below comes from a frame-time benchmark of real gameplay, with a
+  screenshot to prove it rendered correctly.
 
-Live progress is in **[STATUS.md](STATUS.md)**, which is updated and pushed after each milestone and whenever work
-pauses. The full experiment log is in **[RESULTS.md](RESULTS.md)**.
+*Last updated 2026-12-10. Live per-game detail is in [STATUS.md](STATUS.md) and the full experiment log is in [RESULTS.md](RESULTS.md).*
 
-## Overall results so far (720p, handheld 1.0x)
+![Status table](shots/status-table.png)
 
-| Title / scene | Eden defaults, stock Arm driver | Best emulator settings, stock driver | Tuned PanVK `rp4-g77-4t` |
+## Where things stand
+
+**29 of 34 games** hit their target at 720p, **3** are close but not there yet, and **2** can't be tested
+(they need newer Switch keys than we have).
+
+For comparison, Reddit and the community compatibility sheets mostly report this device running heavy Switch games
+at 0.5x to 0.75x resolution, often with crashes. Every heavy game we could find a report for now runs as well or
+better here, at full 720p.
+
+### 60 fps games
+
+| Game | Now (720p) | Where we started | What it took |
 |---|---|---|---|
-| Super Mario 3D World, 1-1 gameplay | 25.2 (title screen, Standard perf mode) | 55.8 | **59.87–59.96** (p99 16.7 ms, every frame on vsync) |
-| Super Mario 3D World, World 1 map | – | 48.9 | **59.89–59.92** |
-| Bowser's Fury, opening area | 30 cap (game's handheld cap) | 33.3 (with our 60 fps patch) | **57.0–57.5** |
-| Mario Kart 8 Deluxe | crashes at ~24 s | – | ⛔ blocked: firmware 18.1 needs `master_key_11`, which the current prod.keys lacks |
+| Super Mario 3D World | **60.0** | 25.2 | Emulator settings, then our tuned GPU driver |
+| Bowser's Fury | **59.9** | 26.6 (30 fps cap in handheld) | A game patch that removes the handheld 30 fps cap, plus driver work |
+| Super Mario Bros. Wonder | **59.9** | 35.8 | Driver work, then fixes in our own Eden build |
+| Super Mario Odyssey | **59.9** | 59.9 on first run | Nothing; ran at 60 out of the box (opening kingdom so far) |
+| Metroid Prime Remastered | **59.5** | 59.5 on first run | Nothing; ran at 60 out of the box |
+| Hades | **59.8** | 36.0 | Fixes in our own Eden build |
+| Pokémon Brilliant Diamond | **59.7** | 30 (game's own cap) | Lifted the cap with the speed-limit trick (below), then Eden fixes |
+| Tinykin | **59.8** | didn't boot, then 30 | Installed its update; speed-limit trick |
+| Untitled Goose Game | **59.9** | 55.6 | Arm's stock driver with our CPU-pinning shim |
+| Sea of Stars | **59.8** | crashed after ~4 min | Fixed a driver crash |
+| FINAL FANTASY IV | **59.8** | GPU hang in the opening | Fixed a driver synchronization bug |
+| FINAL FANTASY VI | **60.0** | froze after ~9 min | Fixed a driver file-descriptor leak |
+| BLANC | **51.6** | 27.3 | Driver support for a GPU instruction it leaned on (it's a 30 fps game on Switch) |
+| FINAL FANTASY I, II, III, V · Cat Quest · ANIMAL WELL · Celeste · Stardew Valley · The Alto Collection | **59–60** | 60 on first run | Nothing |
 
-Library survey (15 titles; per-title detail in STATUS.md):
-- ✅ **At 60:** Super Mario 3D World, ANIMAL WELL, Celeste, FINAL FANTASY IV, FINAL FANTASY VI, Sea of Stars, Stardew Valley.
-- ⚠️ **Short of 60:** Bowser's Fury (~57). Little Kitty, Big City and Pokémon Brilliant Diamond are capped at 30 by the games themselves; BD has the GPU headroom for a 60 fps patch. Super Mario Bros. Wonder is CPU-bound in the emulator at ~34–44.
-- ⛔ **Blocked:** Mario Kart 8 Deluxe (keys).
-- ⏳ **Not tested yet:** The Alto Collection, Link's Awakening, Tinykin, Untitled Goose Game.
+### 30 fps games (running at their built-in cap)
 
-## What we did, in order
+| Game | Now (720p) | Where we started | What it took |
+|---|---|---|---|
+| Kirby and the Forgotten Land | **30.0** | crashed on stock driver, 29.4 on ours | Our driver, then an Eden fix |
+| Animal Crossing: New Horizons | **30.0** | crashed on stock driver, 18 on ours | A driver change for how shaders use memory |
+| Little Kitty, Big City | **29.9** | 29.9 | Nothing needed for 30 |
+| Pokémon: Let's Go, Pikachu! | **30.0** | stuck at the controller screen | Set the controller to a single right Joy-Con |
+| Octopath Traveler · FINAL FANTASY VIII Remastered | **30** | 30 | Nothing |
+| FINAL FANTASY VII | native rates | same | Runs at the original game's rates (30 field, ~15 battle) |
 
-| Stage | What changed | Effect |
-|---|---|---|
-| 1. Emulator and device settings | Retroid High Performance mode, async GPU emulation, anisotropy off, async presentation, barrier feedback loops off | SM3DW 25 → 45–56 fps at 720p. Every other Eden setting tested made no difference (RESULTS.md, "~720p constraint") |
-| 2. Docked mode / lower resolution | Docked 0.25x reached SM3DW 59.96 / BF 59.3 | Dropped once the 720p constraint was set |
-| 3. Game patches | Exefs patch removing Bowser's Fury's 30 fps handheld cap (`patches/bf-handheld-60fps.pchtxt`); stage render-parameter mods | BF can run above 30 in handheld; the GPU became the limit |
-| 4. Open driver port | Ported PanVK (Mesa's open Mali Vulkan driver, kbase build) to Eden's Android swapchain on this device: 4 fixes (`panvk/0001`) | PanVK boots and renders correctly, but is slower than stock at first |
-| 5. G77 driver tuning (`rp4-g77-1`) | Set-0 UBO pushing, unchained tiler jobs, AFBC on storage targets, big-core pinning | SM3DW 1-1 **60.0** (stock 55.8), BF 47.4 (stock 33.3) |
-| 6. JM job scheduling (`3g`–`3q`) | Barrier-aware ordering across the 3 job slots, compute on job slot 2, 4 tiler heaps, GPU-side semaphore waits | Map 54 → 59.9, BF 47 → 57–59.8 |
-| 7. Correctness (`4o`, `4p`, `4r`) | Fixed a GPU hang (missing compute→graphics waits), an fd leak that froze presentation after ~9 min, and a push-descriptor overflow crash | Stable: FF IV hang repro 7/7 OK, 12-min soaks clean. BF settled at ~57.3 (3q's 59.8 depended on the race) |
-| 8. Memory (`4t`) | Device-wide thread-local-storage buffer | GPU memory 2.5 GB → 0.9 GB, fps unchanged |
+### Still being worked on
 
-Things that did not help, so you don't need to retry them: VSync mode, DMA accuracy, fast GPU time, ASTC mode,
-GPU unswizzle, CPU invalidation skip, the Eden "Optimized" build (no vendor boost), the MediaTek game-driver
-package (an empty stub), ADPF hints, CPU spinners, and frag→frag dependency removal.
+| Game | Now (720p) | Target | What's in the way |
+|---|---|---|---|
+| Zelda: Link's Awakening | **56.9** (5-min soak 54.6; was 43.7 with flickering lights) | 60 | The lighting flicker is fixed. It now runs on our Eden build with its own driver variant that compresses more of the game's render targets. At half resolution it hits 60, so the last ~3 fps are GPU pixel work at 720p. |
+| Paper Mario: The Origami King | **30** in the opening, 28–29 in town, **~20–25** in the castle | 30 | It used to crash or render black. The castle is limited by GPU pixel work. |
+| Zelda: Breath of the Wild | **20** (was 15.6) | 30 | BotW is a 32-bit game, so the emulator has to translate its CPU code rather than run it directly. That translation is now the limit. |
 
-## Where things stand and what's next
-- SM3DW runs locked to vsync at 720p; Bowser's Fury is the hardest open problem (~57 fps, limited by
-  per-pass GPU submission latency rather than raw GPU throughput).
-- Mario Kart 8 Deluxe needs a prod.keys dump that includes `master_key_11`.
-- Remaining survey: four untested titles, then 60 fps patches for the 30-capped games.
+### Can't test
 
-## Repository layout
-- `STATUS.md`: per-title status table, current driver build, "right now" line, dated log.
-- `RESULTS.md`: experiment log, one row per run with the settings delta and numbers.
-- `results/`: raw benchmark JSON, one file per run with every frame time (~300 runs).
-- `shots/`: screenshots of each run, used to check rendering is correct.
-- `configs/`: Eden `config.ini` snapshots for each best-known configuration (tokens redacted).
-- `patches/`: game patches (`.pchtxt` exefs patches).
-- `panvk/`: Mesa patches for the tuned PanVK driver and a README explaining each change and its runtime knob.
-  `0003-rp4-g77-perf-cumulative.patch` is the full current driver.
-- `harness/`: benchmark and automation scripts, run from a Mac with `adb`:
-  - `bench.py <label> <seconds>`: frame times from SurfaceFlinger `--latency` for Eden's SurfaceView, plus CPU temperature.
-  - `pad.sh`: injects controller input into the built-in pad (`/dev/input/event3`) via `sendevent`.
-  - `launch.sh` / `title.sh`: launch a game in Eden from the SD card.
-  - `run_sm3dw_play.sh`, `run_bf_bench.sh`: drive SM3DW / Bowser's Fury to the benchmark scene and bench it.
-  - `setcfg.py`: edits Eden `config.ini` keys on the device (Eden must be stopped).
-  - `nsp_keygen.py`, `nca_keygen.py`: report which `master_key_XX` each game or firmware file needs. They print no key material.
-  - `stage_mod.sh`, `re/`: game data mod tooling.
-- `tools/malicnt`: rootless Mali hardware-counter reader (`/dev/mali0`) plus a decoder.
-- `tools/gtl`: 1 ms GPU-busy and per-thread CPU timeline (no root), aligned with SurfaceFlinger present times.
-- `tools/stockpin`: pass-through Vulkan HAL shim that runs the stock Arm driver with Eden's threads pinned to big cores.
+**Mario Kart 8 Deluxe** and **LEGO Horizon Adventures** need a newer set of Switch keys (`master_key_11`) than the
+ones on the device.
 
-## Method
-1. Force-stop Eden, apply one change (setting, patch or driver build), launch the game and drive it to the
-   benchmark scene with `pad.sh`.
-2. Let shaders settle, then run `bench.py` for a fixed 30 s window of gameplay.
-3. Keep the change if the fps average improves and the screenshot shows correct rendering; otherwise revert.
-   Driver builds are also run through hang and soak tests (FF IV opening, 12-min FF VI soak).
+## Demo videos
 
-No game data, keys, firmware or saves are stored in this repository.
+Short 720p gameplay clips recorded on the device, with Eden's live FPS counter in the corner. All are under 10 MB.
+More are added as games pass. The full list and the queue are in [demos/README.md](demos/README.md).
+
+Click a thumbnail to open the video.
+
+<table>
+<tr>
+<td align="center" width="50%"><a href="demos/sm3dw.mp4"><img src="demos/thumbs/sm3dw.jpg" width="400" alt="Super Mario 3D World gameplay on the RP4 Pro"></a><br><b>Super Mario 3D World</b><br>59.9 fps while recording · <a href="demos/sm3dw.mp4">▶ watch</a></td>
+<td align="center" width="50%"><a href="demos/bowsers-fury.mp4"><img src="demos/thumbs/bowsers-fury.jpg" width="400" alt="Bowser's Fury gameplay on the RP4 Pro"></a><br><b>Bowser's Fury</b><br>58.1 fps while recording · <a href="demos/bowsers-fury.mp4">▶ watch</a></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="demos/smb-wonder.mp4"><img src="demos/thumbs/smb-wonder.jpg" width="400" alt="Super Mario Bros. Wonder gameplay on the RP4 Pro"></a><br><b>Super Mario Bros. Wonder</b><br>59.3 fps while recording · <a href="demos/smb-wonder.mp4">▶ watch</a></td>
+<td align="center" width="50%"><a href="demos/super-mario-odyssey.mp4"><img src="demos/thumbs/super-mario-odyssey.jpg" width="400" alt="Super Mario Odyssey gameplay on the RP4 Pro"></a><br><b>Super Mario Odyssey</b><br>59.7 fps while recording · <a href="demos/super-mario-odyssey.mp4">▶ watch</a></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="demos/metroid-prime-remastered.mp4"><img src="demos/thumbs/metroid-prime-remastered.jpg" width="400" alt="Metroid Prime Remastered gameplay on the RP4 Pro"></a><br><b>Metroid Prime Remastered</b><br>59.1 fps while recording · <a href="demos/metroid-prime-remastered.mp4">▶ watch</a></td>
+<td align="center" width="50%"><a href="demos/hades.mp4"><img src="demos/thumbs/hades.jpg" width="400" alt="Hades gameplay on the RP4 Pro"></a><br><b>Hades</b><br>59.8 fps while recording · <a href="demos/hades.mp4">▶ watch</a></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="demos/pokemon-brilliant-diamond.mp4"><img src="demos/thumbs/pokemon-brilliant-diamond.jpg" width="400" alt="Pokémon Brilliant Diamond gameplay on the RP4 Pro"></a><br><b>Pokémon Brilliant Diamond</b><br>56.0 fps while recording · <a href="demos/pokemon-brilliant-diamond.mp4">▶ watch</a></td>
+<td align="center" width="50%"><a href="demos/kirby-forgotten-land.mp4"><img src="demos/thumbs/kirby-forgotten-land.jpg" width="400" alt="Kirby and the Forgotten Land gameplay on the RP4 Pro"></a><br><b>Kirby and the Forgotten Land</b><br>30.0 (30 fps game) fps while recording · <a href="demos/kirby-forgotten-land.mp4">▶ watch</a></td>
+</tr>
+</table>
+
+Recording on the device itself costs about 1–4 fps in the heavier games, so the clips can read a little lower than
+the benchmark numbers above.
+
+## How we got here
+
+1. **Emulator settings.** Tuning Eden's options and the device's performance mode took Super Mario 3D World from
+   25 to the mid-50s. Most other settings made no difference.
+2. **An open-source GPU driver.** Arm's own driver hit a ceiling, so we ported **PanVK** (Mesa's open-source Mali
+   driver) to work with Eden on this device. Then we tuned it for the G77 over dozens of builds: how GPU jobs are
+   scheduled, how shaders are compiled, and how memory is used. That got Super Mario 3D World to a locked 60 and
+   fixed crashes and hangs in several games. The current build is `rp4-g77-5m`.
+3. **The stock driver where it's better.** A few games run faster on Arm's driver. A small shim (`stockpin`)
+   keeps that driver and pins the emulator to the fast CPU cores, and per-game configs pick the best driver for
+   each game.
+4. **The speed-limit trick.** Some games cap themselves at 30 fps by waiting two screen refreshes per frame. Setting
+   Eden's speed limit to 200% for those games makes them draw 60 frames a second while gameplay still runs at
+   normal speed. We checked this against dialog and walking timing.
+5. **Our own Eden build ("Eden RP4").** Once settings and the driver were tapped out, we built a modified Eden that
+   installs next to the official app. Its fixes are switched on per game. The biggest one skips GPU
+   synchronization the emulator did every time a game waited on the GPU, and that's what took Mario Wonder,
+   Pokémon BD, Hades and Kirby over the line. Another streams small uniform buffers to the GPU instead of copying
+   them one at a time, which took BotW from 15.6 to 20.
+6. **Game patches** where the game itself is the limit, such as Bowser's Fury's handheld 30 fps cap.
+
+Things we tried that **didn't** help, so nobody needs to retry them: VSync modes, DMA accuracy, ASTC modes, GPU
+unswizzle, the Eden "Optimized" build, MediaTek's game-driver package (it's an empty stub), ADPF performance hints,
+CPU spinner threads, and lowering resolution. That last one is off the table by our own rules anyway.
+
+## What's in this repo
+
+| Path | What it is |
+|---|---|
+| [STATUS.md](STATUS.md) | Per-game status with exact numbers, current driver build, and a dated log |
+| [RESULTS.md](RESULTS.md) | Every experiment, one entry per run, with the change and the result |
+| [LIBRARY.md](LIBRARY.md) | Which games and updates are on the device and where they came from |
+| [demos/](demos/) | Shareable gameplay clips |
+| [panvk/](panvk/) | Patches for the tuned PanVK driver. `0003-rp4-g77-perf-cumulative.patch` is the full current driver, and the README explains each change |
+| [eden/](eden/) | The Eden RP4 changes, with a README explaining each one and how to turn it on |
+| `configs/` | Eden config snapshots, plus per-game configs for the official app (`per-game/`) and Eden RP4 (`per-game-rp4/`) |
+| `patches/` | Game patches (`.pchtxt`), e.g. Bowser's Fury's 60 fps handheld patch |
+| `harness/` | Scripts run from a Mac over `adb`: launch a game, drive it to a test scene with controller input (`pad.sh`), benchmark it (`bench.py`), record demos (`pack_demo.sh`), and share the device between work threads (`devlock.sh`) |
+| `tools/` | Profilers and helpers: Mali hardware counters (`malicnt`), GPU/CPU timelines (`gtl`), an Eden frame tracer (`edentrace`), and the `stockpin` shim |
+| `results/`, `shots/` | Raw benchmark data (every frame time of every run) and screenshots |
+
+## How we measure
+
+1. Change one thing (a setting, a driver build, an Eden fix), launch the game, and drive it to the same test scene
+   with scripted controller input.
+2. Let shaders finish compiling, then record frame times from Android's compositor for a fixed window of
+   gameplay (usually 25–30 s), usually twice.
+3. Keep the change only if fps goes up and the screenshot looks right. Driver builds also go through hang and
+   long-soak tests before they become the default.
+
+No game files, keys, firmware or save data are stored in this repository.
