@@ -1,0 +1,16 @@
+/sdcard/s0.txt: 1 file pulled, 0 skipped. 0.6 MB/s (2324 bytes in 0.004s)
+/sdcard/s1.txt: 1 file pulled, 0 skipped. 1.4 MB/s (2325 bytes in 0.002s)
+  63.2%  25006 VulkanWorker
+  43.4%  24997 CPUCore_0
+  39.4%  24999 CPUCore_2
+  38.3%  25036 GPU
+  37.4%  24998 CPUCore_1
+   8.4%  25077 DSP_AudioRender
+   8.3%  24817 HostTiming
+   5.0%  25017 GPUFencingThrea
+   4.6%  25078 AudioRenderSyst
+   4.0%  25026 audio
+   2.7%  24794 en_emulator.rp4
+   2.5%  25074 AudioTrack
+   1.6%  25007 VulkanPresent
+   0.7%  25014 VkPipelineBuild

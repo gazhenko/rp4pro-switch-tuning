@@ -1,0 +1,16 @@
+/sdcard/s0.txt: 1 file pulled, 0 skipped. 0.5 MB/s (2258 bytes in 0.004s)
+/sdcard/s1.txt: 1 file pulled, 0 skipped. 0.4 MB/s (2265 bytes in 0.006s)
+  63.5%  27409 CPUCore_2
+  61.6%  27421 VulkanWorker
+  52.7%  27445 GPU
+  52.0%  27407 CPUCore_0
+  44.3%  27408 CPUCore_1
+  10.9%  27491 DSP_AudioRender
+   8.5%  27429 GPUFencingThrea
+   8.3%  27230 HostTiming
+   5.2%  27427 Thread-13
+   4.6%  27492 AudioRenderSyst
+   4.2%  27435 audio
+   3.5%  27426 Thread-11
+   3.1%  27425 Thread-12
+   3.0%  27209 en_emulator.rp4

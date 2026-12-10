@@ -1,0 +1,16 @@
+/sdcard/s0.txt: 1 file pulled, 0 skipped. 0.9 MB/s (2235 bytes in 0.002s)
+/sdcard/s1.txt: 1 file pulled, 0 skipped. 0.9 MB/s (2236 bytes in 0.002s)
+  64.7%  32278 VulkanWorker
+  55.0%  32265 CPUCore_2
+  53.4%  32263 CPUCore_0
+  43.7%  32302 GPU
+  41.9%  32264 CPUCore_1
+   9.9%  32351 DSP_AudioRender
+   8.7%  32079 HostTiming
+   7.4%  32286 GPUFencingThrea
+   4.4%  32352 AudioRenderSyst
+   4.1%  32292 audio
+   2.5%  32057 n.eden_emulator
+   2.5%  32348 AudioTrack
+   1.7%  32279 VulkanPresent
+   0.8%  32297 nvservices

@@ -222,10 +222,62 @@ index be53b7139..39428f2a8 100644
  target_link_libraries(video_core PRIVATE ${FFmpeg_LIBRARIES})
  target_link_options(video_core PRIVATE ${FFmpeg_LDFLAGS})
 diff --git a/src/video_core/buffer_cache/buffer_cache.h b/src/video_core/buffer_cache/buffer_cache.h
-index b36dd4617..e31bf0464 100644
+index b36dd4617..2159b41f1 100644
 --- a/src/video_core/buffer_cache/buffer_cache.h
 +++ b/src/video_core/buffer_cache/buffer_cache.h
-@@ -835,7 +835,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
+@@ -11,11 +11,39 @@
+ #include <numeric>
+ 
+ #include "common/range_sets.inc"
++#include "common/rp4_trace.h"
++#include <chrono>
++#include <cstring>
++#ifdef __ANDROID__
++#include <android/log.h>
++#endif
+ #include "video_core/buffer_cache/buffer_cache_base.h"
+ #include "video_core/guest_memory.h"
+ #include "video_core/host1x/gpu_device_memory_manager.h"
+ #include "video_core/texture_cache/util.h"
+ 
++namespace VideoCommon::Rp4Up {
++// rp4: debug.eden.uplog=1 logs buffer-cache upload counts every 2 s (logcat tag eden-rp4):
++// kind 0 = synced guest memory (MappedUploadMemory), 1 = inline GPU data (InlineMemoryImplementation).
++inline void Count(int kind, bool reorder, u64 bytes) {
++    static long n[2][2], b[2][2];
++    static auto t0 = std::chrono::steady_clock::now();
++    static int on = -1;
++    if (on < 0) on = Common::Rp4Trace::PropFlag("debug.eden.uplog", false) ? 1 : 0;
++    if (!on) return;
++    n[kind][reorder]++; b[kind][reorder] += static_cast<long>(bytes);
++    const auto now = std::chrono::steady_clock::now();
++    if (now - t0 >= std::chrono::seconds(2)) {
++#ifdef __ANDROID__
++        __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++            "uploads/2s: synced inorder %ld (%ld KB) reorder %ld (%ld KB); inline inorder %ld (%ld KB) reorder %ld (%ld KB)",
++            n[0][0], b[0][0] >> 10, n[0][1], b[0][1] >> 10, n[1][0], b[1][0] >> 10, n[1][1], b[1][1] >> 10);
++#endif
++        t0 = now; std::memset(n, 0, sizeof(n)); std::memset(b, 0, sizeof(b));
++    }
++}
++} // namespace VideoCommon::Rp4Up
++
+ namespace VideoCommon {
+ 
+ using Core::DEVICE_PAGESIZE;
+@@ -95,6 +123,11 @@ void BufferCache<P>::TickFrame() {
+ 
+     const bool skip_preferred = hits * 256 < shots * 251;
+     channel_state->uniform_buffer_skip_cache_size = skip_preferred ? DEFAULT_SKIP_CACHE_SIZE : 0;
++    // rp4: debug.eden.ubo_skip=<bytes> always streams uniform buffers up to that size (mapped stream
++    // buffer, no in-order CopyBuffer + barriers), whatever the cache hit rate. 0/unset = stock heuristic.
++    if (const long rp4_skip = Common::Rp4Trace::PropInt("debug.eden.ubo_skip", 0); rp4_skip > 0) {
++        channel_state->uniform_buffer_skip_cache_size = static_cast<u32>(rp4_skip);
++    }
+ 
+     // If we can obtain the memory info, use it instead of the estimate.
+     if (runtime.CanReportMemoryUsage()) {
+@@ -835,7 +868,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
              flags[Dirty::VertexBuffer0 + index] = false;
              const u32 stride = maxwell3d->regs.vertex_streams[index].stride;
              const u32 offset = buffer.Offset(binding.device_addr);
@@ -234,7 +286,7 @@ index b36dd4617..e31bf0464 100644
              if (!bindings.buffers.empty() && index != last_index + 1) {
                  flush_bindings();
              }
-@@ -878,7 +878,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
+@@ -878,7 +911,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
  
                  const u32 stride = maxwell3d->regs.vertex_streams[index].stride;
                  const u32 offset = buffer.Offset(binding.device_addr);
@@ -243,7 +295,7 @@ index b36dd4617..e31bf0464 100644
  
                  host_bindings.buffers.push_back(&buffer);
                  host_bindings.offsets.push_back(offset);
-@@ -989,7 +989,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
+@@ -989,7 +1022,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
      if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
          channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
      }
@@ -256,7 +308,7 @@ index b36dd4617..e31bf0464 100644
      if constexpr (NEEDS_BIND_UNIFORM_INDEX) {
          runtime.BindUniformBuffer(stage, binding_index, buffer, offset, size);
      } else {
-@@ -1706,6 +1710,11 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
+@@ -1706,6 +1743,12 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
              copy.src_offset += upload_staging.offset;
          }
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
@@ -265,10 +317,11 @@ index b36dd4617..e31bf0464 100644
 +                runtime.Rp4PrepareUpload(buffer, copies);
 +            }
 +        }
++        Rp4Up::Count(0, can_reorder, total_size_bytes);
          runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
      }
  }
-@@ -1748,6 +1757,11 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+@@ -1748,6 +1791,12 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
          u8* const src_pointer = upload_staging.mapped_span.data();
          std::memcpy(src_pointer, inlined_buffer.data(), copy_size);
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
@@ -277,6 +330,7 @@ index b36dd4617..e31bf0464 100644
 +                runtime.Rp4PrepareUpload(buffer, copies);
 +            }
 +        }
++        Rp4Up::Count(1, can_reorder, copy_size);
          runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
      } else {
          buffer.ImmediateUpload(buffer.Offset(dest_address), inlined_buffer.first(copy_size));

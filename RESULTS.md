@@ -1761,3 +1761,37 @@ light loop. WLS sizing is 4 instances per core, as intended.
 **A/B at the castle, PanVK `6b`, skipping only that binary (`debug.mesa.panvk.rp4.skip.bin=10880`): 24.31 fps, GPU 44 %
 vs 10.52 fps, GPU 94.5 % without the skip.** (On the title screen the same skip changed nothing; the castle is where it
 dominates.) So PM on PanVK is now mainly "make this shader as fast as on stock".
+
+## Breath of the Wild (new, 2026-12-09)
+Owner's files from `~/Downloads` (7z, stored): base v0 (14.5 GB, copied in 1 GiB chunks straight from the archive,
+md5 equal on laptop and device), update v1.6.0, DLC 1. Bench `harness/run_botw_bench.sh` (no save: boot, 12 A presses
+through the Shrine of Resurrection wake-up, 20 s walking; `THR=` per-thread CPU, `TRACE=1` Eden frame trace). 30 fps game.
+
+| config | fps | p50 ms | GPU |
+|---|---|---|---|
+| official app, PanVK `5m` (global) | 17.05 | 66.7 | 60 % |
+| official app, PanVK `6a` | 16.32 | 66.7 | 63 % |
+| official app, stock pin-2 | 12.73 | 83.4 | 56 % |
+| `5m` at 0.5x (diagnostic) | 18.68 | 50.0 | 55 % |
+| Eden RP4 np6, `6a` / + noevent / + noevent + lazy_clear | 14.99 / 15.67 / 15.81 | 66.7 | 62–65 % |
+| RP4 + `copy_vtxonly` / `xfer.nofrag` / both | 15.65 / 15.63 / 15.60 | 66.7 | |
+| **Eden RP4 np7, `debug.eden.ubo_skip=65536`** | **20.04 / 20.00 / 20.04** | 50.0 | 73 % |
+| np7, `ubo_skip=4096` (the stock size) / off | 15.59 / 15.61 | 66.7 | |
+
+(The stock pin-4 run never got in game: BotW didn't boot and the harness's A presses started ANIMAL WELL from the list.)
+The shrine looks dark and hazy on every driver, stock included.
+
+**Why 15 fps:** the Eden frame trace has the GPU thread waiting ~33 ms per frame for the host GPU (`AppletCapture`
+`SemWait`), yet the GPU is 60 % busy. PanVK atom trace (`results/atrace/botw-6a`): ~400 render passes per guest frame, and
+fragment work waits 627 ms / 3 s behind ~10 300 in-order `BufferCacheRuntime::CopyBuffer` uploads (barriered: each
+waits for the previous pass and the next pass waits for it, the chain `vtc<-cmp<-frag` 83 times per 60-Hz frame).
+np7's `debug.eden.uplog=1` counts them: ~3 900/s in-order synced-memory uploads of ~4 KB (pages the CPU wrote), 0 inline.
+Eden only streams uniform buffers up to 4 KB, and only while the uniform cache hit rate is below 98 %. Everything else
+goes through the cached path, which re-uploads the dirty page in order. **np7 `debug.eden.ubo_skip=<bytes>`** always
+streams uniform buffers up to that size; at 64 KB (the Maxwell maximum) in-order uploads drop 7 800 → 1 300 per 2 s and the
+GPU-side chain mostly goes away (`results/atrace/botw-np7-ubo64k`).
+**Now (20 fps, 50 ms):** CPU-bound on the 4 big cores: CPUCore_2 75 %, GPU thread 73 %, CPUCore_0 70 %, VulkanWorker 68 %,
+CPUCore_1 54 % (+ audio/fencing/timing ~30 %). PanVK in-process profile of VulkanWorker: `prepare_push_uniforms` 53 %
+inclusive, ~30 % of it `memcpy` reading streamed UBO contents for the rp4 UBO push from write-combined memory (each draw's
+UBO now sits at a new stream-buffer address, so the per-thread copy cache never hits). GPU thread: `DmaPusher`/macro
+HLE fallback (`HLE_DrawIndexedIndirect::Fallback` 38 %), `GraphicsPipeline::Configure` 44 %.

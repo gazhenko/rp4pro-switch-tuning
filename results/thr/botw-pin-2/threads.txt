@@ -1,0 +1,16 @@
+/sdcard/s0.txt: 1 file pulled, 0 skipped. 0.6 MB/s (2425 bytes in 0.004s)
+/sdcard/s1.txt: 1 file pulled, 0 skipped. 1.2 MB/s (2430 bytes in 0.002s)
+  59.4%  16565 mali-cmar-backe
+  41.1%  16545 CPUCore_2
+  36.3%  16543 CPUCore_0
+  33.4%  16544 CPUCore_1
+  29.7%  16590 GPU
+  24.2%  16566 VulkanWorker
+   9.9%  16716 DSP_AudioRender
+   8.7%  16363 HostTiming
+   4.5%  16717 AudioRenderSyst
+   4.1%  16580 audio
+   3.8%  16574 GPUFencingThrea
+   2.6%  16344 n.eden_emulator
+   2.5%  16713 AudioTrack
+   0.7%  16567 VulkanPresent

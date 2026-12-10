@@ -18,6 +18,8 @@ declare -A FILE=(
   [lgp]="Pokémon Let's Go, Pikachu! [010003F003A34000][v0].nsp"
   [octo]="Octopath Traveler [010057D006492000][v0].nsp"
   [acnh]="Animal Crossing New Horizons [01006F8002326000][v0](eShop).nsp"
+  [smo]="Super Mario Odyssey [0100000000010000].xci"
+  [botw]="The Legend of Zelda Breath of the Wild [01007EF00011E000][v0].nsp"
 )
 for k in ${@:-ff1 ff2 ff3 ff5 ff7 ff8 catq blanc hades kirby pmok lgp octo}; do
   bash $H/devlock.sh take survey-$k; adb logcat -c
