@@ -8,7 +8,7 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-09, ~23:30): PanVK `6e` (second UBO vectorize pass) cuts LA's fragment-shader load/store cycles by 32 %, but LA only moves 51.8 → 52.3 (Eden RP4): 12 % of frames still miss vsync, from render-pass/upload dependency waits (~4 ms per frame) and Eden's serial CPU chain, not shader cost. PM castle on PanVK +0.2. Streaming uniform buffers doesn't help LA. **Metroid Prime Remastered** (owner) is downloading; it goes through the new-title survey when done. Still short: LA ~52, PM castle ~25 (30 cap), BotW 20 (30 cap). Global driver `5m`, 720p everywhere.**
+**Right now (2026-12-10, ~00:45): **Metroid Prime Remastered** (owner, new) passes on the global config: Frigate Orpheon **59.0–59.7**, landing pad 59.96. PanVK `6e` (second UBO vectorize pass) cuts LA's fragment-shader load/store cycles by 32 %, but LA only moves 51.8 → 52.3 (Eden RP4): 12 % of frames still miss vsync, from mid-frame in-order buffer uploads (~270/s, each draining the fragment queue) and Eden's serial CPU chain. PM castle on PanVK +0.2. The demo thread has the device for recordings. Still short: LA ~52, PM castle ~25 (30 cap), BotW 20 (30 cap). Global driver `5m`, 720p everywhere.**
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
