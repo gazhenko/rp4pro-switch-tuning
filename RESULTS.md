@@ -2092,5 +2092,22 @@ These were tried on LA back when it ran on stock and wasn't GPU-bound. Re-run on
 | + `debug.eden.query_nopost=1` | 56.95 | 56.53 |
 | + `debug.eden.rp_barrier=1` | 56.13 | 56.67 |
 | + `debug.eden.lazy_wfi=1` + `lazy_fb=1` | 56.41 | 54.91 |
+| + `debug.eden.capture_images=2` (default 3; same session 56.55 / 56.57) | 56.91 | 56.56 |
+| + `debug.eden.capture_images=4` | 56.10 | 55.93 |
 
 No gain from any of them.
+
+### BotW with LA's GPU levers (2026-12-10)
+Eden RP4 np26, `run_botw_bench.sh`, per-game config as is (PanVK `5m`, `rp4_ubo_stream`) vs driver `6e-afbc-sc10` (AFBC on
+storage-flagged targets + skipcache 10) vs that + `cpu_accuracy=2` (Unsafe, which enables np17's local exclusive monitor):
+
+| | r1 | r2 | GPU load |
+|---|---|---|---|
+| config as is | 20.24 | 20.22 | 80 / 79 % |
+| `6e-afbc-sc10` | 20.23 | 20.36 | 71 / 76 % |
+| `6e-afbc-sc10` + Unsafe | 20.48 | 20.47 | 74 / 76 % |
+
+The driver cuts GPU time per frame from ~40 to ~37 ms and the shrine renders the same, but every frame still takes 3 vsyncs
+(p50 50 ms). The Eden GPU thread (~35 ms per frame) is the other stage above 33 ms; its `HLE_DrawIndexedIndirect::Fallback`
+share is simply the inclusive draw path (`DrawManager::DrawIndex` → `GraphicsPipeline::Configure`), not extra work.
+BotW's config is unchanged; it stays at 20 of 30.
