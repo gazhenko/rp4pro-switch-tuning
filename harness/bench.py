@@ -26,6 +26,7 @@ L = layer()
 frames = set()
 temps = []
 gpu = []
+clk = []
 t_end = time.time() + secs
 while time.time() < t_end:
     out = sh(f"dumpsys SurfaceFlinger --latency '{L}'")
@@ -38,6 +39,7 @@ while time.time() < t_end:
     t = sh("cat /sys/class/thermal/thermal_zone*/type /sys/class/thermal/thermal_zone*/temp 2>/dev/null")
     m = re.search(r"mtktscpu", t)
     gpu.append(sh("cat /sys/module/ged/parameters/gpu_loading").strip())
+    clk.append(sh("cat /sys/class/misc/mali0/device/clock").strip())
     temps.append(sh("for z in /sys/class/thermal/thermal_zone*; do [ \"$(cat $z/type)\" = mtktscpu ] && cat $z/temp; done").strip())
     time.sleep(1.0)
 
@@ -57,6 +59,8 @@ res = {
     "ft_ms_p99": round(pct(0.99), 2), "ft_ms_max": round(s[-1], 2),
     "fps_1pct_low": round(1000 / pct(0.99), 2),
     "gpu_load_pct_avg": round(sum(int(x) for x in gpu if x.isdigit()) / max(1, sum(1 for x in gpu if x.isdigit())), 1),
+    "gpu_mhz_avg": round(sum(int(x) for x in clk if x.isdigit()) / max(1, sum(1 for x in clk if x.isdigit())) / 1000, 1),
+    "gpu_mhz_min": round(min([int(x) for x in clk if x.isdigit()] or [0]) / 1000, 1),
     "cpu_temp_c": [round(int(x) / 1000, 1) for x in temps if x.isdigit()],
 }
 path = f"{outdir}/bench-{label}-{time.strftime('%H%M%S')}.json"

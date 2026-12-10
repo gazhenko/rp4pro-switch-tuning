@@ -1,0 +1,8 @@
+# emit 0x76fa7a3df4
+1838 VulkanWorker
+1839 VulkanPresent
+1846 GPUFencingThrea
+1857 nvservices
+1859 vi
+1862 GPU
+1881 VSyncThread

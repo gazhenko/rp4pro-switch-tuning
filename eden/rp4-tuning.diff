@@ -1663,7 +1663,7 @@ index 98062a78d..d869246fb 100644
              sync_values_stash.clear();
              return;
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 3c3367cfd..1e348d261 100644
+index 3c3367cfd..d406b19c9 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 @@ -4,8 +4,13 @@
@@ -1877,7 +1877,28 @@ index 3c3367cfd..1e348d261 100644
          scheduler.Record([clear_depth = regs.clear_depth, clear_stencil = regs.clear_stencil,
                            clear_rect, aspect_flags](vk::CommandBuffer cmdbuf) {
              VkClearAttachment attachment;
-@@ -811,17 +954,43 @@ void RasterizerVulkan::WaitForIdle() {
+@@ -582,7 +725,20 @@ void RasterizerVulkan::DispatchCompute() {
+     };
+     scheduler.Record([](vk::CommandBuffer cmdbuf) { cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                0, READ_BARRIER); });
++    // rp4-tuning: with debug.eden.gpuprof=1, time each direct dispatch (tagged with its pipeline).
++    static const bool rp4_prof_dispatch = Common::Rp4Trace::PropFlag("debug.eden.gpuprof", false);
++    if (rp4_prof_dispatch) {
++        Common::Rp4Trace::Instant(Common::Rp4Trace::Ev::GpuDispatch,
++                                  static_cast<u32>(reinterpret_cast<uintptr_t>(pipeline) >> 4));
++        Common::Rp4Trace::Instant(Common::Rp4Trace::Ev::GpuDispatchDim,
++                                  (std::min)(dim[0], 2047u) | (std::min)(dim[1], 2047u) << 11 |
++                                      (std::min)(dim[2], 1023u) << 22);
++        scheduler.Rp4ProfBegin();
++    }
+     scheduler.Record([dim](vk::CommandBuffer cmdbuf) { cmdbuf.Dispatch(dim[0], dim[1], dim[2]); });
++    if (rp4_prof_dispatch) {
++        scheduler.Rp4ProfEnd();
++    }
+ 
+     // Log compute dispatch
+     if (Settings::values.gpu_logging_enabled.GetValue() &&
+@@ -811,17 +967,43 @@ void RasterizerVulkan::WaitForIdle() {
          flags |= VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT;
      }
  
@@ -2237,7 +2258,7 @@ index fdaf9baac..39b0fb5f7 100644
          num_renderpass_images = 0;
      }
 diff --git a/src/video_core/renderer_vulkan/vk_scheduler.h b/src/video_core/renderer_vulkan/vk_scheduler.h
-index 0709c3a37..9154a5c8d 100644
+index 0709c3a37..df98c277c 100644
 --- a/src/video_core/renderer_vulkan/vk_scheduler.h
 +++ b/src/video_core/renderer_vulkan/vk_scheduler.h
 @@ -11,6 +11,7 @@
@@ -2307,7 +2328,7 @@ index 0709c3a37..9154a5c8d 100644
      /// Returns true when a render pass is currently active in the scheduler state.
      bool IsRenderPassActive() const {
          return state.renderpass != VK_NULL_HANDLE;
-@@ -241,6 +294,28 @@ private:
+@@ -241,6 +294,30 @@ private:
          alignas(std::max_align_t) std::array<u8, 0x8000> data{};
      };
  
@@ -2322,8 +2343,10 @@ index 0709c3a37..9154a5c8d 100644
 +    VkEvent pending_wfi_event{};
 +    // rp4-tuning: per-render-pass GPU timestamps (debug.eden.gpuprof=1).
 +    static constexpr u32 RP4_PROF_PAIRS = 4096;
++public:
 +    void Rp4ProfBegin();
 +    void Rp4ProfEnd();
++private:
 +    void Rp4ProfCollect();
 +    bool rp4_prof = false;
 +    vk::QueryPool rp4_prof_pool;

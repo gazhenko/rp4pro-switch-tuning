@@ -2111,3 +2111,72 @@ The driver cuts GPU time per frame from ~40 to ~37 ms and the shrine renders the
 (p50 50 ms). The Eden GPU thread (~35 ms per frame) is the other stage above 33 ms; its `HLE_DrawIndexedIndirect::Fallback`
 share is simply the inclusive draw path (`DrawManager::DrawIndex` → `GraphicsPipeline::Configure`), not extra work.
 BotW's config is unchanged; it stays at 20 of 30.
+
+### LA: where the GPU time goes on the adopted config (2026-12-10)
+Eden RP4 np26 + PanVK `6e-afbc-sc10`, Mabe Village walk.
+
+- **Clock:** `harness/bench.py` now also samples `/sys/class/misc/mali0/device/clock` (`gpu_mhz_avg` / `gpu_mhz_min`).
+  During the walk the GPU sits at its top OPP, **836 MHz** (min 836), at 90–92 % load, 56.3–56.6 fps. DVFS is not the limit.
+- **Pass profile** (`debug.eden.gpuprof=1`, `results/trace/la-gpuprof2`). The timestamps serialize the GPU, so that run
+  drops to 38.7 fps; the shares still hold. The summed pass time is 19.8 ms per frame:
+
+| Passes | per frame | GPU ms per frame |
+|---|---|---|
+| 1280×720, colour + depth (main scene, 2 framebuffers) | 3.0 | 7.94 |
+| 1280×720, one colour target (post-processing) | 13.7 | 4.99 |
+| 2048×2048 depth (shadow map, already AFBC D24S8) | 1.0 | 2.69 |
+| 512×288 … 40×22 (blur chain) | ~27 | ~3.0 |
+
+- **Hardware counters** (`tools/malicnt`, 200 ms samples over 10 s, `results/counters/la-cnt26b.bin`), per frame, next to
+  the 12-07 captures:
+
+| per frame | now (56.3 fps) | PanVK `4t` (37.2 fps) | stock Arm (43.7 fps) |
+|---|---|---|---|
+| GPU_ACTIVE | 13.4 M cycles (16.0 ms) | 16.1 M | 13.1 M |
+| FRAG_ACTIVE (9 cores) | 98.0 M | 111.1 M | 83.3 M |
+| COMPUTE_ACTIVE (9 cores) | 19.3 M | 18.2 M | 15.2 M |
+| quads rasterized / EZS-killed | 9.27 M / 1.89 M | 12.4 M / 3.94 M | 14.8 M / 3.89 M |
+| FMA / CVT / SFU warp instructions | 25.7 / 16.2 / 2.8 M | 25.3 / 19.6 / 2.6 M | 26.5 / 19.1 / 2.3 M |
+| external read + write | 120 MB | 130 MB | 180 MB |
+
+  Per frame, PanVK's GPU time now nearly matches stock's (13.4 vs 13.1 M cycles) and it runs 13 fps faster. The arithmetic
+  units issue on ~21 % of core cycles (two engines per core), and bandwidth is ~6.7 GB/s. So the fragment shaders are
+  **latency-bound**: cores wait on texture, varying and UBO loads with too few warps resident to hide them. PanVK still
+  spends ~18 % more fragment cycles than stock for a similar instruction count.
+- **Why occupancy can't simply be raised:** shaderdb on `6e-afbc-sc10` (`results/counters/la-6e-sc10-shaderdb.txt`):
+  81 of 178 fragment shaders use more than 32 registers (half occupancy). Liveness on the post-RA IR of the heaviest one
+  (1234 instructions, 49 registers, light loop) shows:
+  - 30 registers are live across the whole loop:
+    - the world position varying (3)
+    - 15 surface terms computed before the loop (normal, view vector, material factors)
+    - 8 light accumulators and counters
+    - 4 others
+  - The loop body peaks at 45.
+  - Getting to 32 would mean spilling or rematerializing ~13 values per iteration. The load/store unit is already the
+    co-bottleneck (17 LS vs 24 FMA cycles), and the 4u/4v spill experiment faulted on the device.
+  - Not pursued.
+- **Compute is not the lever.** Eden RP4 np27 adds compute dispatches to the pass profiler
+  (`results/trace/la-gpuprof27`). The game's own dispatches take ~0.6 ms per frame (a 20×12-group dispatch ~0.26 ms,
+  the rest small). PanVK atom trace (`tools/atrace`, 3 s): the compute slot is busy 136 ms (~0.8 ms per frame) in all.
+  Most of the counters' COMPUTE_ACTIVE is vertex shading, which runs as compute warps on Valhall.
+- **The fragment slot waits ~17 % of the time** (497 ms of 2993 in the atom trace, ~3 ms per frame), mostly on the
+  next render pass's vertex/tiler job. Narrowing Eden's post-pass barrier (`debug.eden.rp_barrier=1`) leaves the same
+  dependency chains (557 ms).
+
+### PanVK `6g`: up to 16 tiler heaps — LA +1.5–2 fps (2026-12-10)
+On the JM path, a render pass's vertex/tiler job waits for the fragment job that last used the same tiler heap
+(`half_frag_atom[heap_half]`), so the heap count is how many passes the vertex chain can run ahead. `g77-3j` raised it
+from 2 to 4. LA has ~51 render passes per frame, many tiny ones. `6g` allows 2–16 heaps (`PANVK_RP4_HEAPS` /
+`debug.mesa.panvk.rp4.heaps`, default still 4; 512 MiB of GPU VA each, committed on fault; per-heap TLS/WLS slots up to 16).
+
+Same driver binary, AFBC-storage + skipcache 10 set by prop, alternating:
+
+| tiler heaps | r1 | r2 | more |
+|---|---|---|---|
+| 4 | 55.66 | 55.86 | |
+| 8 | 57.60 | 57.23 | 57.17 / 57.82 / 57.28 / 56.82 / 56.52 / 56.75 / 57.30 |
+| 16 | 57.65 | 57.62 | |
+
+(A first "12/16" round silently ran 8 heaps: Eden reuses the extracted driver when a zip keeps its name, so test builds
+need a new zip name.) LA's per-game driver is now `6g-afbc-sc10-h16` (AFBC on storage-flagged targets, skipcache 10,
+16 heaps baked in). `panvk/0003-rp4-g77-perf-cumulative.patch` is now `6g`.

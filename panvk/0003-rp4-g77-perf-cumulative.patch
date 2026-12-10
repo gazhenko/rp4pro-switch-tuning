@@ -1136,7 +1136,7 @@ index c828b25..280a9ca 100644
  /* The workgroup count is derived from the copy size on the command stream
   * and may be capped, so each thread loops until the whole size is covered.
 diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
-index 6c46f16..20911b6 100644
+index 6c46f16..7e282d5 100644
 --- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
 @@ -6,6 +6,75 @@
@@ -1261,7 +1261,7 @@ index 6c46f16..20911b6 100644
        uint64_t tls_ptr, wls_ptr;
        uint64_t tls_size, wls_size;
 -   } tls_half[2];
-+   } tls_half[6]; /* rp4pro: [0..3] heap slots, [4] no framebuffer, [5] query resets */
++   } tls_half[18]; /* rp4pro: [0..15] heap slots, [16] no framebuffer, [17] query resets */
 +   /* rp4pro: a barrier is waiting for the next batch / ended the buffer. */
 +   bool rp4_pending_wait;
 +   bool rp4_tail_wait;
@@ -1314,7 +1314,7 @@ index 3f832c6..5ee31b3 100644
  
  VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_event, base, VkEvent, VK_OBJECT_TYPE_EVENT)
 diff --git a/src/panfrost/vulkan/jm/panvk_queue.h b/src/panfrost/vulkan/jm/panvk_queue.h
-index 2c8665a..67ef3f0 100644
+index 2c8665a..0ab8d1d 100644
 --- a/src/panfrost/vulkan/jm/panvk_queue.h
 +++ b/src/panfrost/vulkan/jm/panvk_queue.h
 @@ -38,8 +38,29 @@ struct panvk_gpu_queue {
@@ -1322,7 +1322,7 @@ index 2c8665a..67ef3f0 100644
     uint64_t last_any_atom;
     /* v67b: last fragment atom per tiler heap half, last vtc atom */
 -   uint64_t half_frag_atom[2];
-+   uint64_t half_frag_atom[4];
++   uint64_t half_frag_atom[16];
     uint64_t last_vtc_atom;
 +   /* rp4pro (PANVK_RP4_SCHED): free vertex/compute atoms newer than
 +    * last_any_atom; a barrier still needs earlier fragment work done; this
@@ -1349,7 +1349,7 @@ index 2c8665a..67ef3f0 100644
     uint64_t stats_busy_ns;
  #if PAN_ARCH == 9
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
-index e5239dc..b85c569 100644
+index e5239dc..785b156 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
 @@ -1,3 +1,4 @@
@@ -1378,8 +1378,8 @@ index e5239dc..b85c569 100644
 +rp4_tls_slot(const struct panvk_batch *batch)
 +{
 +   if (panvk_rp4_sched() && !batch->fb.desc.gpu)
-+      return batch->rp4_reset_only ? 5 : 4;
-+   return batch->heap_half & 3;
++      return batch->rp4_reset_only ? 17 : 16;
++   return batch->heap_half & 15;
 +}
 +
 +/* rp4pro (PANVK_RP4_SCHED): write the availability of the occlusion queries
@@ -2926,7 +2926,7 @@ index d401cf8..23c57ad 100644
     return VK_SUCCESS;
  }
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
-index 6b50d5c..d734be5 100644
+index 6b50d5c..72643d9 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 @@ -1,3 +1,7 @@
@@ -3440,7 +3440,7 @@ index 6b50d5c..d734be5 100644
              const uint64_t dep0 =
 -                v67_ov ? queue->half_frag_atom[batch->heap_half & 1] : /* v67b */
 +                rp4_direct && queue->rp4_cmp_cov_frag ? 0 :
-+                v67_ov ? queue->half_frag_atom[batch->heap_half & 3] : /* v67b */
++                v67_ov ? queue->half_frag_atom[batch->heap_half & 15] : /* v67b */
 +                rp4 ? rp4_all_atom(dev, queue) :
                  (queue->last_any_atom ? queue->last_any_atom : queue->last_frag_atom);
 +            RP4_SITE();
@@ -3525,7 +3525,7 @@ index 6b50d5c..d734be5 100644
           assert(frag_atom);
           note_submitted(queue, frag_atom);
 -         queue->half_frag_atom[batch->heap_half & 1] = frag_atom; /* v67b */
-+         queue->half_frag_atom[batch->heap_half & 3] = frag_atom; /* v67b */
++         queue->half_frag_atom[batch->heap_half & 15] = frag_atom; /* v67b */
           queue->last_frag_atom = frag_atom; queue->last_any_atom = frag_atom;
 +         queue->rp4_cmp_fresh = false;
 +         queue->rp4_frag_covers_vtc =
@@ -3895,7 +3895,7 @@ index 35b796f..18e251b 100644
  #define MAX_DYNAMIC_BUFFERS                                                    \
     (MAX_DYNAMIC_UNIFORM_BUFFERS + MAX_DYNAMIC_STORAGE_BUFFERS)
 diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
-index 0801fa8..b19b214 100644
+index 0801fa8..3c0628d 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
 @@ -56,6 +56,19 @@ enum panvk_queue_family {
@@ -3903,14 +3903,14 @@ index 0801fa8..b19b214 100644
  };
  
 +#include "util/os_misc.h"
-+/* rp4pro: number of v9 tiler heaps (2..4, default 4). */
++/* rp4pro: number of v9 tiler heaps (2..16, default 4). */
 +static inline unsigned
 +panvk_rp4_heaps(void)
 +{
 +   static int v = -1;
 +   if (v < 0) {
 +      const char *e = os_get_option("PANVK_RP4_HEAPS");
-+      v = e ? CLAMP(atoi(e), 2, 4) : 4;
++      v = e ? CLAMP(atoi(e), 2, 16) : 4;
 +   }
 +   return v;
 +}
@@ -3925,7 +3925,7 @@ index 0801fa8..b19b214 100644
 +   /* rp4pro (v9, PANVK_RP4_HEAPS, default 4): more tiler heaps, so a render
 +    * pass's vertex/tiler job waits for the fragment job of the pass
 +    * PANVK_RP4_HEAPS earlier instead of two earlier. */
-+   struct panvk_priv_bo *tiler_heap_more[2];
++   struct panvk_priv_bo *tiler_heap_more[14];
     struct panvk_priv_bo *indirect_varying_buffer;
     /* v6/v7 tessellation (jm-v7 014), see panvk_gs.h. NULL elsewhere. */
     struct panvk_priv_bo *tess_arena;
@@ -5274,7 +5274,7 @@ index ab9eefb..fe2b20e 100644
  #if PAN_ARCH < 9
     else if (binding_layout->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) {
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index 468659b..431229f 100644
+index 468659b..b1107cd 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -697,12 +697,353 @@ panvk_finish_null_descs(struct panvk_device *dev)
@@ -5659,8 +5659,8 @@ index 468659b..431229f 100644
     panvk_priv_bo_unref(device->tess_gs_scratch[1]);
     panvk_priv_bo_unref(device->tiler_heap);
     panvk_priv_bo_unref(device->tiler_heap2);
-+   panvk_priv_bo_unref(device->tiler_heap_more[0]);
-+   panvk_priv_bo_unref(device->tiler_heap_more[1]);
++   for (unsigned i = 0; i < ARRAY_SIZE(device->tiler_heap_more); i++)
++      panvk_priv_bo_unref(device->tiler_heap_more[i]);
     for (unsigned i = 0; i < PANVK_SLAB_CACHE_COUNT; i++)
        panvk_slab_cache_finish(&device->slab_cache[i]);
     panvk_device_cleanup_mempools(device);
@@ -5668,8 +5668,8 @@ index 468659b..431229f 100644
      panvk_priv_bo_unref(device->tess_gs_scratch[1]);
      panvk_priv_bo_unref(device->tiler_heap);
      panvk_priv_bo_unref(device->tiler_heap2);
-+    panvk_priv_bo_unref(device->tiler_heap_more[0]);
-+    panvk_priv_bo_unref(device->tiler_heap_more[1]);
++    for (unsigned i = 0; i < ARRAY_SIZE(device->tiler_heap_more); i++)
++       panvk_priv_bo_unref(device->tiler_heap_more[i]);
      panvk_priv_bo_unref(device->sample_positions);
      panvk_device_cleanup_tls(device);
      panvk_priv_bo_unref(device->gpu_prerast_syncs);

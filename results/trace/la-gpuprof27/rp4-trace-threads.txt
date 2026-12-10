@@ -1,0 +1,8 @@
+# emit 0x76fa36ce24
+16432 VulkanWorker
+16433 VulkanPresent
+16440 GPUFencingThrea
+16451 nvservices
+16453 vi
+16456 GPU
+16474 VSyncThread

@@ -102,3 +102,13 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     (Valhall v9) can AFBC-compress; such images are created without `MUTABLE_FORMAT` since 64-bit view formats can't alias
     them. Only for games that don't need the alpha or sign of their RGBA16F targets (and don't upload/download them via the
     CPU). See RESULTS.md (LA).
+25. **np25: `rp4_drawcopy`** (`debug.eden.drawcopy`, per-game `rp4_drawcopy`, off by default): `TextureCache::CopyImage`
+    does a single same-format, uncompressed, non-integer, 1-sample, 1-layer 2D colour copy as a point-filtered blit draw
+    (`runtime.BlitImage`, Vulkan only) instead of `vkCmdCopyImage`, so it stays on the fragment slot. No gain on LA.
+26. **np26: `debug.eden.rt_nostorage`** (off by default; keep list `debug.eden.storage_keep` = `fmt:w:h,...`):
+    `Rp4DropStorage` removes `STORAGE` usage from colour-attachment images before `vkCreateImage`, so stock drivers can
+    compress them. `debug.eden.storagelog=1` logs, once per image, every colour image that gets a storage view
+    (`ImageView::StorageView`). No change on the PM castle (the one RT it stores to is the lit scene). See RESULTS.md.
+27. **np27: compute dispatches in the pass profiler.** With `debug.eden.gpuprof=1`, `RasterizerVulkan::DispatchCompute`
+    also wraps each direct dispatch in timestamps and traces it (`GpuDispatch` = pipeline id, `GpuDispatchDim` = group
+    counts); `tools/edentrace/gpupasses.py` lists them as `csXxYxZ` entries next to the render passes.
