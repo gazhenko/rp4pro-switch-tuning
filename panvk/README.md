@@ -45,7 +45,7 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 `debug.mesa.panvk.kbase.import.sync 0` disables the per-submit dma-buf clean (no measurable effect in BF).
 
 ## Performance patch for the Mali-G77: `0003-rp4-g77-perf-cumulative.patch`
-`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-5s` (re-exported 2026-12-09; the `rp4-g77-1` numbers below are for the earlier build). Results are in
+`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-6e` (re-exported 2026-12-09 late; the `rp4-g77-1` numbers below are for the earlier build). Results are in
 `../RESULTS.md` ("Driver-level work on PanVK"): SM3DW 1-1 60.0 fps and Bowser's Fury 47.4 fps at 720p, vs
 55.8 / 33.3 on the stock Arm driver.
 
@@ -80,6 +80,8 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 | Transfer-only barriers skip the fragment wait: a barrier whose first scope is transfer-only waits for earlier fragment jobs only if a transfer drew (`meta_gfx_start`) since the last fragment wait or the command buffer just began | `jm/panvk_vX_cmd_buffer.c`, `jm/panvk_cmd_buffer.h`, `panvk_vX_cmd_meta.c` | off by default; `debug.mesa.panvk.rp4.xfer.nofrag=1` (`5z`) |
 | Dispatch call stacks: frame-pointer stacks of the first N dispatches that open their own atom, tagged with why they could not merge, for `tools/prof/symbolize.py` | `jm/panvk_vX_cmd_dispatch.c` | `debug.mesa.panvk.rp4.dstack=<n>`, `.dstack.delay` (100 s), `.dstack.out` (`5r`) |
 | In-process sampling profiler: per-thread CPU-time timers, SIGPROF handler records pc/lr/frame-pointer chain; writes samples + `/proc/self/maps` for `tools/prof/symbolize.py` | `vulkan/panvk_vX_device.c` | `debug.mesa.panvk.prof=<thread prefixes>`, `.prof.delay`, `.prof.secs`, `.prof.us`, `.prof.out` (off by default) |
+| Late UBO vectorize: a second UBO-only `nir_opt_load_store_vectorize` after the last optimize loop merges adjacent UBO loads the early pass saw in different blocks (LA fragment LS cycles −32 %, light-loop shaders 35 → 22; LA +0.5 fps). Also UBO is dropped from the vectorizer's robust modes (no effect on LA) | compiler `bifrost/bifrost_nir.c` | env `BIFROST_RP4_UBO_VEC2`, `BIFROST_RP4_UBO_VEC` (default on, `6e`) |
+| Loop-invariant code motion for shaders: after GCM, `nir_opt_licm` hoists scalar ALU, constants and `load_ubo` that dominate the loop exit (GCM skips loops of 100+ instructions). The hoist happens in LA's light loop, but LA and the Paper Mario castle gain nothing (LA 51.9 vs 51.7; PM 10.40 vs 10.52) | compiler `bifrost/bifrost_nir.c` | env `BIFROST_RP4_LICM` (default on, `6c`) |
 
 The UBO push trusts that set-0 uniform buffers the app has host-mapped are written by the CPU before
 the draw is recorded. That holds for Eden, which copies each guest constant buffer of 4 KB or less into a host-visible ring at bind time.

@@ -1813,3 +1813,24 @@ fragment shaders; the heavy ones are ~1000–1275 instructions, 25–48 static c
 one loop, 0 spills, **39–52 registers → half occupancy** (39 of 99 shaders at half occupancy). The heaviest: 48 `LD_PKA`
 (dynamically indexed UBO loads), 15 texture ops, ~690 FMA. Handed (with the PM lighting shader) to an offline compiler
 deep-dive (Gemini 4 Neon, xhigh): why LS-bound, can they fit 32 registers, what to change in the Bifrost/Valhall compiler.
+
+### PanVK `6c`–`6e`: LA's light-loop shaders (2026-12-09 late)
+LA's heaviest fragment shaders loop over lights. Each light is a 0x90-byte struct in a UBO, read with a dynamic offset
+(`light × 0x90 + k`). The shaderdb capture (`harness/la_sdb.sh`, 192 fragment shaders, Mabe Village) showed them load/store-bound
+(LS cycles = total cycles, 35 per shader, 39–52 registers, so half occupancy).
+
+| Build | Change | What the capture shows | LA fps (Eden RP4 np8, noevent + lazy_clear, 3 alternating rounds) |
+|---|---|---|---|
+| `6c` | `nir_opt_licm` after GCM (scalar ALU, constants and `load_ubo` that dominate the loop exit; GCM skips loops of 100+ instructions) | Hoist happens (the loop-invariant UBO load moves out), Σ LS unchanged | 52.14 / 51.78 / 51.65 vs `6a` 51.43 / 51.85 / 51.79: no change. PM castle 10.40 vs 10.52 |
+| `6d` | UBO dropped from the vectorizer's `robust_modes` | Byte-identical shaders: robustness wasn't what stopped the merge | not run |
+| `6e` | Second UBO-only `nir_opt_load_store_vectorize` after the late optimize loop (+ copy-prop/CSE/DCE) | Adjacent loads (`+0x40` i64 / `+0x48` i32 etc.) now merge. Σ fragment LS 2267 → **1534** (−32 %), Σ cycles 2410 → 1922; light-loop shaders 35 → **22** LS cycles (now ~20 FMA, balanced). Registers +1 on some | **52.45 / 52.10 / 52.27** vs `6c` 51.73 / 52.11 / 51.49 (+0.5) |
+
+Why the first vectorize misses them: it runs before the late optimize loop, when these loads still sit in different
+blocks or have unfolded offsets. Peephole-select / `opt_if` later put them side by side, and nothing re-ran the vectorizer.
+Render is correct (`shots/la-6e-end.png`). Env gates: `BIFROST_RP4_LICM`, `BIFROST_RP4_UBO_VEC`, `BIFROST_RP4_UBO_VEC2`
+(all default on).
+
+LA frame times on `6e`: p50 16.68 ms. Of 1650 frames, ~1440 take 1 vsync, ~190 take 2, and ~25 take 3. So 12 % of frames
+miss vsync, scattered about every 8 frames. The shaders now cost a third less LS time but fps moved only 0.5. That fits the
+earlier finding that LA at 0.5x still tops out at ~57.6: the misses come from Eden's serial guest → GPU thread → submit chain
+as much as from GPU time.
