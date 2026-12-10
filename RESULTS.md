@@ -1913,3 +1913,15 @@ hasn't shown up since np8. This is now LA's config in `configs/per-game-rp4/0100
 official app's stock config (50.2), but still short of 60.
 Paper Mario castle (`run_pm_castle.sh`, Eden RP4 np13, PM's RP4 per-game config on stock): without `rp4_cubo_stream`
 21.49 / 20.44, with 19.33 / 19.90. No gain, so it stays LA-only.
+
+### PanVK `6f`: compute waits from fragment-side barriers go on the fragment atom — no gain (2026-12-10)
+The np13 atom trace (`results/atrace/la-np13`) still shows the fragment slot ~23 % idle on dependencies. The top blame is
+render-pass vertex/tiler atoms (285 ms / 3 s) that wait on compute-chain atoms (Eden's `CopyImage`, 74 ms; in-order
+`CopyBuffer`, 115 ms; dispatches, 49 ms). Eden's `CopyImage` post-barrier only names fragment-side stages (late fragment
+tests, color output, compute, transfer). `6f` (`PANVK_RP4_CMPFRAG`, `jm/panvk_vX_cmd_buffer.c` + `jm/panvk_vX_gpu_queue.c`)
+uses that: if every compute wait recorded into a render batch came from barriers with no pre-rasterization stage in the
+second scope, the batch's vertex/tiler atom no longer waits for the compute atom, and the fragment atom's second dependency
+slot joins it instead.
+LA (np13 config, 3 alternating rounds): `6e` 52.65 / 52.28 / 52.92 vs `6f` 52.77 / 52.53 / 52.38. No change: the idle
+time is the copy itself (it must follow the previous pass's fragment job), not the short vertex job behind it.
+LA stays on `6e`.
