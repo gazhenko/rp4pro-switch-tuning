@@ -27,15 +27,16 @@ index fb2bdda14..469f6cfa2 100644
      demangle.cpp
      demangle.h
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..82933902e 100644
+index e10f5105a..9fa35984f 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -395,6 +395,18 @@ struct Values {
+@@ -395,6 +395,19 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
 +    // rp4-tuning: turn full clears at the start of a render pass into LOAD_OP_CLEAR (per-game; see eden/README.md).
 +    SwitchableSetting<bool> rp4_lazy_clear{linkage, false, "rp4_lazy_clear", Category::Renderer};
++    SwitchableSetting<bool> rp4_lazy_dontcare{linkage, false, "rp4_lazy_dontcare", Category::Renderer};
 +    // rp4-tuning: keep the render pass open across a guest wait-for-idle (per-game; see eden/README.md).
 +    SwitchableSetting<bool> rp4_lazy_wfi{linkage, false, "rp4_lazy_wfi", Category::Renderer};
 +    SwitchableSetting<bool> rp4_wfi_noquery{linkage, false, "rp4_wfi_noquery", Category::Renderer};
@@ -1491,7 +1492,7 @@ index b73fcd162..291985779 100644
          guest_descriptor_queue.AddBuffer(buffer, offset, size);
      }
 diff --git a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
-index 43fbefe42..5dad6fdc3 100644
+index 43fbefe42..09557decf 100644
 --- a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
 +++ b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
 @@ -513,6 +513,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
@@ -1507,14 +1508,31 @@ index 43fbefe42..5dad6fdc3 100644
      ConfigureDraw(rescaling, render_area);
  
      return true;
-@@ -521,6 +527,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
+@@ -521,6 +527,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
  void GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                       const RenderAreaPushConstant& render_area) {
      scheduler.RequestRenderpass(texture_cache.GetFramebuffer());
++    scheduler.rp4_first_draw = scheduler.Rp4PatchableBegin() != nullptr;
 +    scheduler.rp4_pass_has_draws = true;
      if (!is_built.load(std::memory_order::relaxed)) {
          // Wait for the pipeline to be built
          scheduler.Record([this](vk::CommandBuffer) {
+diff --git a/src/video_core/renderer_vulkan/vk_graphics_pipeline.h b/src/video_core/renderer_vulkan/vk_graphics_pipeline.h
+index 1a41e50a3..b0843a6d2 100644
+--- a/src/video_core/renderer_vulkan/vk_graphics_pipeline.h
++++ b/src/video_core/renderer_vulkan/vk_graphics_pipeline.h
+@@ -128,6 +128,11 @@ public:
+         gpu_memory = gpu_memory_;
+     }
+ 
++    /// rp4-tuning: fragment shader can discard (KIL lowers to demote) or doesn't write color RT \p rt.
++    bool Rp4FragMayLeaveHoles(size_t rt) const {
++        return stage_infos[4].uses_demote_to_helper_invocation || !stage_infos[4].stores_frag_color[rt];
++    }
++
+ private:
+     template <typename Spec>
+     bool ConfigureImpl(bool is_indexed);
 diff --git a/src/video_core/renderer_vulkan/vk_master_semaphore.cpp b/src/video_core/renderer_vulkan/vk_master_semaphore.cpp
 index b535097b3..25c1b2fd7 100644
 --- a/src/video_core/renderer_vulkan/vk_master_semaphore.cpp
@@ -1600,10 +1618,10 @@ index 98062a78d..d869246fb 100644
              sync_values_stash.clear();
              return;
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 3c3367cfd..bbcc3868a 100644
+index 3c3367cfd..1e348d261 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-@@ -4,6 +4,10 @@
+@@ -4,8 +4,13 @@
  // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
  // SPDX-License-Identifier: GPL-2.0-or-later
  
@@ -1613,8 +1631,91 @@ index 3c3367cfd..bbcc3868a 100644
 +#endif
  #include <algorithm>
  #include <array>
++#include <cmath>
  #include <memory>
-@@ -473,8 +477,56 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+ #include <mutex>
+ 
+@@ -252,11 +257,79 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
+     draw_func();
+ }
+ 
++// rp4-tuning: debug.eden.lazy_dontcare=1. When the first draw of a render pass is a tiny opaque draw
++// whose viewport covers the whole surface into a single colour target (a full-screen post-process pass),
++// the target's previous contents are about to be overwritten, so load it with LOAD_OP_DONT_CARE and
++// let the tiler skip preloading it from memory. A heuristic: it cannot see vertex positions.
++void RasterizerVulkan::Rp4LazyDontCare(u32 num_vertices, u32 num_instances,
++                                       Maxwell::PrimitiveTopology topology) {
++    static const bool enabled_prop = Common::Rp4Trace::PropFlag("debug.eden.lazy_dontcare", false);
++    if (!(enabled_prop || Settings::values.rp4_lazy_dontcare.GetValue()) || num_instances != 1 || num_vertices == 0 || num_vertices > 6) {
++        return;
++    }
++    if (topology != Maxwell::PrimitiveTopology::Triangles &&
++        topology != Maxwell::PrimitiveTopology::TriangleStrip &&
++        topology != Maxwell::PrimitiveTopology::TriangleFan &&
++        topology != Maxwell::PrimitiveTopology::Quads) {
++        return;
++    }
++    auto* const begin = scheduler.Rp4FirstDrawBegin();
++    if (!begin || begin->clear_mask != 0) {
++        return;
++    }
++    using VideoCore::Surface::PixelFormat;
++    const Framebuffer* const framebuffer = texture_cache.GetFramebuffer();
++    RenderPassKey key = framebuffer->Key();
++    if (key.color_formats[0] == PixelFormat::Invalid || key.depth_format != PixelFormat::Invalid ||
++        key.samples != VK_SAMPLE_COUNT_1_BIT || key.dontcare_mask != 0) {
++        return;
++    }
++    for (size_t i = 1; i < key.color_formats.size(); ++i) {
++        if (key.color_formats[i] != PixelFormat::Invalid) {
++            return;
++        }
++    }
++    GraphicsPipeline* const pipeline = pipeline_cache.CurrentGraphicsPipeline();
++    if (!pipeline || pipeline->Rp4FragMayLeaveHoles(0)) {
++        return;
++    }
++    const auto& regs = maxwell3d->regs;
++    const auto& mask = regs.color_mask[0];
++    if (!mask.R || !mask.G || !mask.B || !mask.A || regs.blend.enable[0] != 0 ||
++        regs.alpha_test_enabled != 0 || regs.stencil_enable != 0 || regs.logic_op.enable != 0) {
++        return;
++    }
++    const float width = static_cast<float>(regs.surface_clip.width);
++    const float height = static_cast<float>(regs.surface_clip.height);
++    if (width == 0.0f || height == 0.0f) {
++        return;
++    }
++    const auto& vp = regs.viewport_transform[0];
++    const float sx = std::fabs(vp.scale_x), sy = std::fabs(vp.scale_y);
++    if (vp.translate_x - sx > 0.5f || vp.translate_y - sy > 0.5f ||
++        vp.translate_x + sx < width - 0.5f || vp.translate_y + sy < height - 0.5f) {
++        return;
++    }
++    const auto& sc = regs.scissor_test[0];
++    if (sc.enable != 0 && (sc.min_x != 0 || sc.min_y != 0 || sc.max_x < regs.surface_clip.width ||
++                           sc.max_y < regs.surface_clip.height)) {
++        return;
++    }
++    key.dontcare_mask = 1;
++    begin->renderpass = render_pass_cache.Get(key);
++    static u64 hits = 0;
++    if ((++hits & (hits - 1)) == 0) {
++        LOG_INFO(Render_Vulkan, "rp4 lazy_dontcare: {} passes ({}x{}, {} verts)", hits,
++                 regs.surface_clip.width.Value(), regs.surface_clip.height.Value(), num_vertices);
++    }
++}
++
+ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
+     PrepareDraw(is_indexed, [this, is_indexed, instance_count] {
+         const auto& draw_state = maxwell3d->draw_manager.draw_state;
+         const u32 num_instances{instance_count};
+         const DrawParams draw_params{MakeDrawParams(draw_state, num_instances, is_indexed)};
++        Rp4LazyDontCare(draw_params.num_vertices, draw_params.num_instances, draw_state.topology);
+ 
+         scheduler.Record([draw_params](vk::CommandBuffer cmdbuf) {
+             if (draw_params.is_indexed) {
+@@ -473,8 +546,56 @@ void RasterizerVulkan::Clear(u32 layer_count) {
      if (!clamp_rect_to_render_area(clear_rect.rect)) {
          return;
      }
@@ -1671,7 +1772,7 @@ index 3c3367cfd..bbcc3868a 100644
      if (use_color && framebuffer->HasAspectColorBit(color_attachment)) {
          const auto format = VideoCore::Surface::PixelFormatFromRenderTargetFormat(regs.rt[color_attachment].format);
          bool is_integer = IsPixelFormatInteger(format);
-@@ -492,14 +544,21 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -492,14 +613,21 @@ void RasterizerVulkan::Clear(u32 layer_count) {
          }
  
          if (regs.clear_surface.R && regs.clear_surface.G && regs.clear_surface.B && regs.clear_surface.A) {
@@ -1701,7 +1802,7 @@ index 3c3367cfd..bbcc3868a 100644
          } else {
              u8 color_mask = u8(regs.clear_surface.R | regs.clear_surface.G << 1 | regs.clear_surface.B << 2 | regs.clear_surface.A << 3);
              Region2D dst_region = {
-@@ -507,6 +566,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -507,6 +635,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
                  Offset2D{.x = clear_rect.rect.offset.x + s32(clear_rect.rect.extent.width),
                           .y = clear_rect.rect.offset.y + s32(clear_rect.rect.extent.height)}};
              blit_image.ClearColor(framebuffer, color_mask, regs.clear_color, dst_region);
@@ -1709,7 +1810,7 @@ index 3c3367cfd..bbcc3868a 100644
          }
      }
  
-@@ -533,7 +593,21 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -533,7 +662,21 @@ void RasterizerVulkan::Clear(u32 layer_count) {
          blit_image.ClearDepthStencil(framebuffer, use_depth, regs.clear_depth,
                                       u8(regs.stencil_front_mask), regs.clear_stencil,
                                       regs.stencil_front_func_mask, dst_region);
@@ -1731,7 +1832,7 @@ index 3c3367cfd..bbcc3868a 100644
          scheduler.Record([clear_depth = regs.clear_depth, clear_stencil = regs.clear_stencil,
                            clear_rect, aspect_flags](vk::CommandBuffer cmdbuf) {
              VkClearAttachment attachment;
-@@ -811,17 +885,43 @@ void RasterizerVulkan::WaitForIdle() {
+@@ -811,17 +954,43 @@ void RasterizerVulkan::WaitForIdle() {
          flags |= VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT;
      }
  
@@ -1780,26 +1881,42 @@ index 3c3367cfd..bbcc3868a 100644
      // We already put barriers when a render pass finishes
      scheduler.RequestOutsideRenderPassOperationContext();
  }
+diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.h b/src/video_core/renderer_vulkan/vk_rasterizer.h
+index 841933d31..bdd925055 100644
+--- a/src/video_core/renderer_vulkan/vk_rasterizer.h
++++ b/src/video_core/renderer_vulkan/vk_rasterizer.h
+@@ -153,6 +153,9 @@ private:
+ 
+     static constexpr VkDeviceSize DEFAULT_BUFFER_SIZE = 4 * sizeof(float);
+ 
++    void Rp4LazyDontCare(u32 num_vertices, u32 num_instances,
++                         Tegra::Engines::Maxwell3D::Regs::PrimitiveTopology topology);
++
+     template <typename Func>
+     void PrepareDraw(bool is_indexed, Func&&);
+ 
 diff --git a/src/video_core/renderer_vulkan/vk_render_pass_cache.cpp b/src/video_core/renderer_vulkan/vk_render_pass_cache.cpp
-index 118b2a083..33531b309 100644
+index 118b2a083..07e56b312 100644
 --- a/src/video_core/renderer_vulkan/vk_render_pass_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_render_pass_cache.cpp
-@@ -44,7 +44,8 @@ using VideoCore::Surface::SurfaceType;
+@@ -44,7 +44,9 @@ using VideoCore::Surface::SurfaceType;
          }
  
          VkAttachmentDescription AttachmentDescription(const Device& device, PixelFormat format,
 -                                                      VkSampleCountFlagBits samples) {
 +                                                      VkSampleCountFlagBits samples,
-+                                                      bool clear = false, bool clear_stencil = false) {
++                                                      bool clear = false, bool clear_stencil = false,
++                                                      bool dont_care = false) {
              using MaxwellToVK::SurfaceFormat;
  
              const SurfaceType surface_type = GetSurfaceType(format);
-@@ -55,9 +56,10 @@ using VideoCore::Surface::SurfaceType;
+@@ -55,9 +57,11 @@ using VideoCore::Surface::SurfaceType;
                  .flags = {},
                  .format = SurfaceFormat(device, FormatType::Optimal, true, format).format,
                  .samples = samples,
 -                .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
-+                .loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
++                .loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR
++                                 : (dont_care ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD),
                  .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
 -                .stencilLoadOp = has_stencil ? VK_ATTACHMENT_LOAD_OP_LOAD
 +                .stencilLoadOp = has_stencil ? (clear_stencil ? VK_ATTACHMENT_LOAD_OP_CLEAR
@@ -1807,17 +1924,18 @@ index 118b2a083..33531b309 100644
                                                   : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                  .stencilStoreOp = has_stencil ? VK_ATTACHMENT_STORE_OP_STORE
                                                    : VK_ATTACHMENT_STORE_OP_DONT_CARE,
-@@ -87,7 +89,8 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
+@@ -87,7 +91,9 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
              .layout = VK_IMAGE_LAYOUT_GENERAL,
          };
          if (is_valid) {
 -            descriptions.push_back(AttachmentDescription(*device, format, key.samples));
 +            descriptions.push_back(AttachmentDescription(*device, format, key.samples,
-+                                                         (key.clear_mask >> index) & 1));
++                                                         (key.clear_mask >> index) & 1, false,
++                                                         (key.dontcare_mask >> index) & 1));
              num_attachments = static_cast<u32>(index + 1);
              ++num_colors;
          }
-@@ -99,7 +102,9 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
+@@ -99,7 +105,9 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
              .attachment = num_colors,
              .layout = VK_IMAGE_LAYOUT_GENERAL,
          };
@@ -1829,23 +1947,25 @@ index 118b2a083..33531b309 100644
      const VkSubpassDescription subpass{
          .flags = 0,
 diff --git a/src/video_core/renderer_vulkan/vk_render_pass_cache.h b/src/video_core/renderer_vulkan/vk_render_pass_cache.h
-index 5c7b3c2ae..6bed99ce2 100644
+index 5c7b3c2ae..128f58e5e 100644
 --- a/src/video_core/renderer_vulkan/vk_render_pass_cache.h
 +++ b/src/video_core/renderer_vulkan/vk_render_pass_cache.h
-@@ -20,6 +20,8 @@ struct RenderPassKey {
+@@ -20,6 +20,9 @@ struct RenderPassKey {
      std::array<VideoCore::Surface::PixelFormat, 8> color_formats;
      VideoCore::Surface::PixelFormat depth_format;
      VkSampleCountFlagBits samples;
 +    /// rp4-tuning: attachments whose load op is CLEAR (bit i: color RT i, bit 8: depth, bit 9: stencil).
 +    u16 clear_mask = 0;
++    u16 dontcare_mask = 0; // rp4-tuning: bit i = color RT i loads with LOAD_OP_DONT_CARE
  };
  
  } // namespace Vulkan
-@@ -30,6 +32,7 @@ struct hash<Vulkan::RenderPassKey> {
+@@ -30,6 +33,8 @@ struct hash<Vulkan::RenderPassKey> {
      [[nodiscard]] size_t operator()(const Vulkan::RenderPassKey& key) const noexcept {
          size_t value = static_cast<size_t>(key.depth_format) << 48;
          value ^= static_cast<size_t>(key.samples) << 52;
 +        value ^= static_cast<size_t>(key.clear_mask) << 38;
++        value ^= static_cast<size_t>(key.dontcare_mask) << 50;
          for (size_t i = 0; i < key.color_formats.size(); ++i) {
              value ^= static_cast<size_t>(key.color_formats[i]) << (i * 6);
          }
@@ -2072,7 +2192,7 @@ index fdaf9baac..39b0fb5f7 100644
          num_renderpass_images = 0;
      }
 diff --git a/src/video_core/renderer_vulkan/vk_scheduler.h b/src/video_core/renderer_vulkan/vk_scheduler.h
-index 0709c3a37..eb540960c 100644
+index 0709c3a37..9154a5c8d 100644
 --- a/src/video_core/renderer_vulkan/vk_scheduler.h
 +++ b/src/video_core/renderer_vulkan/vk_scheduler.h
 @@ -11,6 +11,7 @@
@@ -2083,7 +2203,7 @@ index 0709c3a37..eb540960c 100644
  #include <utility>
  #include <queue>
  
-@@ -63,6 +64,49 @@ public:
+@@ -63,6 +64,58 @@ public:
      /// of a renderpass.
      void RequestOutsideRenderPassOperationContext();
  
@@ -2130,10 +2250,19 @@ index 0709c3a37..eb540960c 100644
 +        return rp4_begin.get();
 +    }
 +
++    /// rp4-tuning (lazy dont-care): the begin info if the draw being recorded is the first one in its pass.
++    Rp4Begin* Rp4FirstDrawBegin() {
++        if (!rp4_first_draw || state.renderpass == VK_NULL_HANDLE || !rp4_begin ||
++            dispatch_serial != rp4_begin_serial) {
++            return nullptr;
++        }
++        return rp4_begin.get();
++    }
++
      /// Returns true when a render pass is currently active in the scheduler state.
      bool IsRenderPassActive() const {
          return state.renderpass != VK_NULL_HANDLE;
-@@ -241,6 +285,27 @@ private:
+@@ -241,6 +294,28 @@ private:
          alignas(std::max_align_t) std::array<u8, 0x8000> data{};
      };
  
@@ -2142,6 +2271,7 @@ index 0709c3a37..eb540960c 100644
 +    u64 dispatch_serial = 0;
 +    u64 rp4_begin_serial = 0;
 +public:
++    bool rp4_first_draw = false; // rp4-tuning: set by ConfigureDraw for the first draw of a patchable pass
 +    bool rp4_pass_has_draws = false; // rp4-tuning trace: a draw was recorded in the current pass
 +private:
 +    VkEvent pending_wfi_event{};

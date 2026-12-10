@@ -2000,3 +2000,30 @@ No gain from either setting. Async GPU emulation is now slower as well as flashi
 fragment shaders on `6e` need 40–52 registers (`results/counters/la-6e-sdb.txt`); fitting 32 would mean spilling 8–20
 values inside the light loop, which the `4u`/`4v` occupancy experiment showed costs more than it gains (and faulted). LA
 stays at ~52.5–53.
+
+### LA: AFBC on Eden's storage-flagged render targets is back (+3.5 fps), lazy DONT_CARE loads (2026-12-10)
+LA at 0.5x now reaches 59.6–59.9 (np21), so at 720p it is limited by GPU pixel work. Two GPU-side levers, Eden RP4 np22,
+LA's RP4 per-game config (PanVK `6e`), Mabe Village walk:
+
+| variant | unrecorded r1 / r2 | screen-recorded r1 / r2 | flashes (recorded) |
+|---|---|---|---|
+| config as is | 52.56 / 52.25 | 50.39 / 50.48 | 0 / 1264, 0 / 1271 |
+| `debug.mesa.panvk.afbc.storage=1` | **56.10 / 55.17** (p99 33.4 ms) | **53.99 / 54.30** | 0 / 1356, 0 / 1354 |
+| `debug.mesa.panvk.debug=no_crc` | 52.37 / 53.63 | — | — |
+| `debug.eden.lazy_dontcare=1` (np22) | — | 52.82 / 51.15 | 0 / 1324, 0 / 1285 |
+| both | — | 53.59 / 54.32 | 0 / 1344, 0 / 1355 |
+
+(Screen recording costs ~2 fps on its own.) End-of-walk screenshots match the base.
+
+- **AFBC on storage-flagged colour targets** (the `PANVK_AFBC_STORAGE` hack, off by default since `6a` because it blacked out
+  Paper Mario, which really writes such an image from a shader): +3.5 fps on LA and p99 drops from 50 to 33 ms (no more
+  3-vsync frames). LA renders correctly with no flashes. Because PM needs it off, it is enabled per game through a driver
+  variant: **PanVK `6e-afbc`** = `6e` with the hack's default flipped to on (`debug.mesa.panvk.afbc.storage=0` turns it
+  off). LA's per-game `driver_path` points at it; every other game keeps `6e`/`5m`.
+- **Lazy DONT_CARE** (Eden RP4 np22, `debug.eden.lazy_dontcare=1`; np23 adds the per-game setting `rp4_lazy_dontcare`):
+  when the first draw of a render pass is a ≤ 6-vertex, single-instance, opaque draw (full colour mask, no blend, alpha
+  test, stencil or logic op, no fragment discard, shader writes RT 0) into a single colour target with no depth, and the
+  viewport and scissor cover the whole surface, the target is loaded with `LOAD_OP_DONT_CARE`, so the tiler skips
+  preloading it. It hits LA's bloom/blur chain (320×180, 160×90 … passes, ~130 k passes per run). Worth ~+1.5 alone and
+  nothing on top of AFBC (both 53.6 / 54.3 vs AFBC 54.0 / 54.3): with AFBC the preloads are already cheap. Off by default.
+- `no_crc` (transaction elimination off): no change.
