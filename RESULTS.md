@@ -2027,3 +2027,29 @@ LA's RP4 per-game config (PanVK `6e`), Mabe Village walk:
   preloading it. It hits LA's bloom/blur chain (320×180, 160×90 … passes, ~130 k passes per run). Worth ~+1.5 alone and
   nothing on top of AFBC (both 53.6 / 54.3 vs AFBC 54.0 / 54.3): with AFBC the preloads are already cheap. Off by default.
 - `no_crc` (transaction elimination off): no change.
+
+**Adopted (2026-12-10):** LA's per-game `driver_path` → `Mesa-PanVK-26.3.1-rp4-g77-6e-afbc.zip`, Eden RP4 np23, no props:
+**55.51 / 55.33** (p99 33.4 ms, GPU 90–91 %), end screenshot correct.
+
+### LA: what is still uncompressed, and two more Eden experiments (np24/np25, 2026-12-10)
+PanVK image log (`debug.mesa.panvk.image.log=1`) on the adopted config: every ≥ 640×360 colour target is AFBC except the
+**RGBA16F ones (1280×720, and 1152×648 / 1024×576 when the game's dynamic resolution drops)**, which stay u-interleaved.
+Mesa only allows 16-bit-per-channel AFBC from Valhall v10; the G77 is v9. LA already renders other HDR targets as
+B10G11R11 (AFBC on).
+
+- **np24 `debug.eden.hdr11` / per-game `rp4_hdr11`**: store RGBA16F images as B10G11R11 (no alpha, no negatives).
+  LA renders correctly (tilt-shift blur intact, 0 flashes in 2 × ~1360 recorded frames). Unrecorded, alternating:
+  base 55.89 / 55.67 / 56.09, hdr11 55.91 / 56.28 / 56.34 (+0.3); np25 round below +0.9. **Not adopted**: under 1 fps,
+  and dropping alpha could break scenes not checked here (only Mabe Village was verified).
+- **np25 `debug.eden.drawcopy` / `rp4_drawcopy`**: same-format colour image copies (LA's 160×90 ↔ 192×90 alias copies,
+  ~4 per frame) done as a draw (`BlitImageHelper::BlitColor`) instead of `vkCmdCopyImage`, so they stay on the
+  fragment slot instead of a compute job between passes. Renders correctly, 0 flashes. No gain:
+
+| np25, unrecorded | r1 | r2 | r3 |
+|---|---|---|---|
+| base | 55.40 | 55.27 | 55.32 |
+| drawcopy | 55.78 | 55.63 | 54.74 |
+| drawcopy + hdr11 | 55.72 | 56.69 | 56.27 |
+
+Also seen once: an np24 base run froze at boot (black, 0 fps, no crash log); the next 6 launches were fine.
+LA stays at **~55.5** with the adopted config.

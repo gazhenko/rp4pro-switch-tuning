@@ -27,16 +27,18 @@ index fb2bdda14..469f6cfa2 100644
      demangle.cpp
      demangle.h
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..9fa35984f 100644
+index e10f5105a..286da6ff5 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -395,6 +395,19 @@ struct Values {
+@@ -395,6 +395,21 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
 +    // rp4-tuning: turn full clears at the start of a render pass into LOAD_OP_CLEAR (per-game; see eden/README.md).
 +    SwitchableSetting<bool> rp4_lazy_clear{linkage, false, "rp4_lazy_clear", Category::Renderer};
 +    SwitchableSetting<bool> rp4_lazy_dontcare{linkage, false, "rp4_lazy_dontcare", Category::Renderer};
++    SwitchableSetting<bool> rp4_hdr11{linkage, false, "rp4_hdr11", Category::Renderer};
++    SwitchableSetting<bool> rp4_drawcopy{linkage, false, "rp4_drawcopy", Category::Renderer};
 +    // rp4-tuning: keep the render pass open across a guest wait-for-idle (per-game; see eden/README.md).
 +    SwitchableSetting<bool> rp4_lazy_wfi{linkage, false, "rp4_lazy_wfi", Category::Renderer};
 +    SwitchableSetting<bool> rp4_wfi_noquery{linkage, false, "rp4_wfi_noquery", Category::Renderer};
@@ -1166,10 +1168,14 @@ index 789f4da2e..f6510f078 100644
                        this](vk::CommandBuffer cmdbuf) {
          const VkOffset2D offset{
 diff --git a/src/video_core/renderer_vulkan/maxwell_to_vk.cpp b/src/video_core/renderer_vulkan/maxwell_to_vk.cpp
-index 930f06daf..91f46d4d3 100644
+index 930f06daf..839db8aed 100644
 --- a/src/video_core/renderer_vulkan/maxwell_to_vk.cpp
 +++ b/src/video_core/renderer_vulkan/maxwell_to_vk.cpp
-@@ -13,6 +13,7 @@
+@@ -10,9 +10,11 @@
+ #include "common/common_types.h"
+ #include "common/logging.h"
+ #include "common/settings.h"
++#include "common/rp4_trace.h"
  #include "video_core/engines/maxwell_3d.h"
  #include "video_core/renderer_vulkan/maxwell_to_vk.h"
  #include "video_core/surface.h"
@@ -1177,7 +1183,19 @@ index 930f06daf..91f46d4d3 100644
  #include "video_core/vulkan_common/vulkan_device.h"
  #include "video_core/vulkan_common/vulkan_wrapper.h"
  
-@@ -255,7 +256,14 @@ FormatInfo SurfaceFormat(const Device& device, FormatType format_type, bool with
+@@ -116,6 +118,11 @@ constexpr bool IsZetaFormat(PixelFormat pixel_format) {
+     return pixel_format >= PixelFormat::MaxColorFormat && pixel_format < PixelFormat::MaxDepthStencilFormat;
+ }
+ 
++bool Rp4Hdr11Enabled() {
++    static const bool prop = Common::Rp4Trace::PropFlag("debug.eden.hdr11", false);
++    return prop || Settings::values.rp4_hdr11.GetValue();
++}
++
+ FormatInfo SurfaceFormat(const Device& device, FormatType format_type, bool with_srgb, PixelFormat pixel_format) {
+     u32 const usage_attachable = 1 << 0;
+     u32 const usage_storage = 1 << 1;
+@@ -255,7 +262,14 @@ FormatInfo SurfaceFormat(const Device& device, FormatType format_type, bool with
      }
      // Transcode on hardware that doesn't support BCn natively
      if (!device.IsOptimalBcnSupported() && VideoCore::Surface::IsPixelFormatBCn(pixel_format)) {
@@ -1193,6 +1211,33 @@ index 930f06daf..91f46d4d3 100644
              tuple.format = VK_FORMAT_R8_SNORM;
          } else if (pixel_format == PixelFormat::BC4_UNORM) {
              tuple.format = VK_FORMAT_R8_UNORM;
+@@ -271,6 +285,12 @@ FormatInfo SurfaceFormat(const Device& device, FormatType format_type, bool with
+             tuple.format = VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+         }
+     }
++    // rp4-tuning experiment (debug.eden.hdr11 / per-game rp4_hdr11): store RGBA16F images as B10G11R11
++    // (no alpha, no negatives). Mali-G77 (Valhall v9) can AFBC-compress B10G11R11 but no 16-bit format.
++    if (pixel_format == PixelFormat::R16G16B16A16_FLOAT && format_type == FormatType::Optimal &&
++        Rp4Hdr11Enabled()) {
++        tuple = {VK_FORMAT_B10G11R11_UFLOAT_PACK32, usage_attachable | usage_storage};
++    }
+     bool const attachable = (tuple.usage & usage_attachable) != 0;
+     bool const storage = (tuple.usage & usage_storage) != 0;
+     VkFormatFeatureFlags usage{};
+diff --git a/src/video_core/renderer_vulkan/maxwell_to_vk.h b/src/video_core/renderer_vulkan/maxwell_to_vk.h
+index 8e97e48c8..690a116b0 100644
+--- a/src/video_core/renderer_vulkan/maxwell_to_vk.h
++++ b/src/video_core/renderer_vulkan/maxwell_to_vk.h
+@@ -37,6 +37,9 @@ struct FormatInfo {
+     bool storage;
+ };
+ 
++/// rp4-tuning: RGBA16F images are stored as B10G11R11 (debug.eden.hdr11 / rp4_hdr11).
++bool Rp4Hdr11Enabled();
++
+ /**
+  * Returns format properties supported in the host
+  * @param device       Host device
 diff --git a/src/video_core/renderer_vulkan/present/layer.cpp b/src/video_core/renderer_vulkan/present/layer.cpp
 index b462c672c..40fee6543 100644
 --- a/src/video_core/renderer_vulkan/present/layer.cpp
@@ -2320,10 +2365,21 @@ index 7e31f9cf6..16751225b 100644
      const VkPresentInfoKHR present_info{
          .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
 diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.cpp b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
-index f099db74c..722f3092d 100644
+index f099db74c..be1420b92 100644
 --- a/src/video_core/renderer_vulkan/vk_texture_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
-@@ -27,12 +27,20 @@
+@@ -12,6 +12,10 @@
+ #include <boost/container/small_vector.hpp>
+ #include <bit>
+ #include <numeric>
++#include <cstdio>
++#include <mutex>
++#include <sys/system_properties.h>
++#include "common/rp4_trace.h"
+ #include "common/bit_util.h"
+ #include "common/settings.h"
+ 
+@@ -27,12 +31,20 @@
  #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
  #include "video_core/surface.h"
  #include "video_core/texture_cache/formatter.h"
@@ -2344,7 +2400,72 @@ index f099db74c..722f3092d 100644
  
  namespace Vulkan {
  
-@@ -880,6 +888,7 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
+@@ -163,6 +175,43 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
+     };
+ }
+ 
++// rp4-tuning experiment (debug.eden.rt_nostorage=1): Mali (stock and PanVK) won't AFBC-compress an image that
++// carries STORAGE usage, and Eden adds STORAGE to almost every colour image. This drops it from colour
++// attachment images, except those listed in debug.eden.storage_keep as "fmt:w:h[,fmt:w:h...]" (PixelFormat
++// number and size; w or h 0 = any). For measuring only: a storage view of a dropped image is invalid.
++[[nodiscard]] bool Rp4DropStorage(const ImageInfo& info) {
++    static const bool enabled = Common::Rp4Trace::PropFlag("debug.eden.rt_nostorage", false);
++    if (!enabled) {
++        return false;
++    }
++    static const std::vector<std::array<u32, 3>> keep = [] {
++        std::vector<std::array<u32, 3>> out;
++        char value[PROP_VALUE_MAX]{};
++        __system_property_get("debug.eden.storage_keep", value);
++        const char* p = value;
++        while (*p) {
++            unsigned f = 0, w = 0, h = 0;
++            if (std::sscanf(p, "%u:%u:%u", &f, &w, &h) == 3) {
++                out.push_back({f, w, h});
++            }
++            while (*p && *p != ',') {
++                ++p;
++            }
++            if (*p == ',') {
++                ++p;
++            }
++        }
++        return out;
++    }();
++    for (const auto& k : keep) {
++        if (k[0] == static_cast<u32>(info.format) && (k[1] == 0 || k[1] == info.size.width) &&
++            (k[2] == 0 || k[2] == info.size.height)) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ [[nodiscard]] vk::Image MakeImage(const Device& device, const MemoryAllocator& allocator,
+                                   const ImageInfo& info, std::span<const VkFormat> view_formats) {
+     if (info.type == ImageType::Buffer) {
+@@ -175,7 +224,9 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
+         .viewFormatCount = static_cast<u32>(view_formats.size()),
+         .pViewFormats = view_formats.data(),
+     };
+-    if (view_formats.size() > 1) {
++    // rp4-tuning (hdr11): the other 64-bit view formats can't alias a 32-bit B10G11R11 image.
++    if (view_formats.size() > 1 && !(info.format == PixelFormat::R16G16B16A16_FLOAT &&
++                                     MaxwellToVK::Rp4Hdr11Enabled())) {
+         image_ci.flags |=
+             VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+ 
+@@ -192,6 +243,9 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
+             image_ci.pNext = &image_format_list;
+         }
+     }
++    if ((image_ci.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && Rp4DropStorage(info)) {
++        image_ci.usage &= ~VK_IMAGE_USAGE_STORAGE_BIT;
++    }
+     return allocator.CreateImage(image_ci);
+ }
+ 
+@@ -880,6 +934,7 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
      : device{device_}, scheduler{scheduler_}, memory_allocator{memory_allocator_},
        staging_buffer_pool{staging_buffer_pool_}, blit_image_helper{blit_image_helper_},
        render_pass_cache{render_pass_cache_}, resolution{Settings::values.resolution_info} {
@@ -2352,7 +2473,7 @@ index f099db74c..722f3092d 100644
      if (Settings::values.accelerate_astc.GetValue() == Settings::AstcDecodeMode::Gpu) {
          astc_decoder_pass.emplace(device, scheduler, descriptor_pool, staging_buffer_pool,
                                    compute_pass_descriptor_queue, memory_allocator);
-@@ -1447,8 +1456,45 @@ bool TextureCacheRuntime::IsFormatScalable(PixelFormat format) {
+@@ -1447,8 +1502,45 @@ bool TextureCacheRuntime::IsFormatScalable(PixelFormat format) {
      }
  }
  
@@ -2398,7 +2519,29 @@ index f099db74c..722f3092d 100644
      // As per the size-compatible formats section of vulkan, copy manually via ReinterpretImage
      // these images that aren't size-compatible
      if (BytesPerBlock(src.info.format) != BytesPerBlock(dst.info.format)) {
-@@ -2456,6 +2502,8 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
+@@ -2274,6 +2366,21 @@ VkImageView ImageView::ColorView() {
+ 
+ VkImageView ImageView::StorageView(Shader::TextureType texture_type,
+                                    Shader::ImageFormat image_format) {
++    // rp4-tuning (debug.eden.storagelog=1): log each image the guest binds as a storage image, once.
++    static const bool storagelog = Common::Rp4Trace::PropFlag("debug.eden.storagelog", false);
++    if (storagelog && image_handle && slot_images) {
++        static std::mutex log_mutex;
++        static std::vector<VkImage> seen;
++        std::scoped_lock lock{log_mutex};
++        if (std::find(seen.begin(), seen.end(), image_handle) == seen.end() && seen.size() < 4096) {
++            seen.push_back(image_handle);
++            const Image& img = (*slot_images)[image_id];
++            LOG_WARNING(Render_Vulkan, "rp4 storage image: fmt {} {}x{}x{} levels {} usage {:#x}{}",
++                        static_cast<u32>(img.info.format), img.info.size.width, img.info.size.height,
++                        img.info.size.depth, img.info.resources.levels, img.UsageFlags(),
++                        (img.UsageFlags() & VK_IMAGE_USAGE_STORAGE_BIT) ? "" : " NO-STORAGE");
++        }
++    }
+     if (image_handle) {
+         if (image_format == Shader::ImageFormat::Typeless) {
+             return Handle(texture_type);
+@@ -2456,6 +2563,8 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
      renderpass_key.samples = samples;
  
      renderpass = runtime.render_pass_cache.Get(renderpass_key);
@@ -2447,10 +2590,18 @@ index 4bb9687ab..7c297ab59 100644
      bool has_stencil{};
      bool is_rescaled{};
 diff --git a/src/video_core/texture_cache/texture_cache.h b/src/video_core/texture_cache/texture_cache.h
-index 5a1c68083..0cb7834d7 100644
+index 5a1c68083..d68748a16 100644
 --- a/src/video_core/texture_cache/texture_cache.h
 +++ b/src/video_core/texture_cache/texture_cache.h
-@@ -227,6 +227,25 @@ void TextureCache<P>::FillComputeImageViews(std::span<ImageViewInOut> views) {
+@@ -14,6 +14,7 @@
+ 
+ #include "common/alignment.h"
+ #include "common/settings.h"
++#include "common/rp4_trace.h"
+ #include "video_core/control/channel_state.h"
+ #include "video_core/dirty_flags.h"
+ #include "video_core/engines/kepler_compute.h"
+@@ -227,6 +228,25 @@ void TextureCache<P>::FillComputeImageViews(std::span<ImageViewInOut> views) {
                           views);
  }
  
@@ -2476,6 +2627,55 @@ index 5a1c68083..0cb7834d7 100644
  template <class P>
  void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views) {
      if (!Settings::values.barrier_feedback_loops.GetValue()) {
+@@ -2661,6 +2681,48 @@ void TextureCache<P>::CopyImage(ImageId dst_id, ImageId src_id, std::vector<Imag
+             }
+         }
+     }
++    // rp4-tuning (debug.eden.drawcopy / per-game rp4_drawcopy): copy a same-format colour image with a draw
++    // instead of vkCmdCopyImage. On PanVK a transfer copy is a compute job that must wait for the previous
++    // pass's fragment job and that the next pass waits for; a draw stays in order on the fragment slot.
++    static const bool rp4_drawcopy_prop = Common::Rp4Trace::PropFlag("debug.eden.drawcopy", false);
++    if ((rp4_drawcopy_prop || Settings::values.rp4_drawcopy.GetValue()) && copies.size() == 1 &&
++        dst.info.format == src.info.format &&
++        GetFormatType(dst.info.format) == SurfaceType::ColorTexture &&
++        !VideoCore::Surface::IsPixelFormatInteger(dst.info.format) && VideoCore::Surface::DefaultBlockWidth(dst.info.format) == 1 &&
++        VideoCore::Surface::DefaultBlockHeight(dst.info.format) == 1 && dst.info.type == ImageType::e2D &&
++        src.info.type == ImageType::e2D && dst.info.num_samples == 1 && src.info.num_samples == 1) {
++        const ImageCopy& copy = copies.front();
++        if (copy.dst_subresource.num_layers == 1 && copy.src_subresource.num_layers == 1 &&
++            copy.extent.depth == 1 && copy.src_offset.z == 0 && copy.dst_offset.z == 0) {
++            const SubresourceRange dst_range{
++                .base = {.level = copy.dst_subresource.base_level,
++                         .layer = copy.dst_subresource.base_layer},
++                .extent = {.levels = 1, .layers = 1}};
++            const SubresourceRange src_range{
++                .base = {.level = copy.src_subresource.base_level,
++                         .layer = copy.src_subresource.base_layer},
++                .extent = {.levels = 1, .layers = 1}};
++            const ImageViewInfo dst_view_info(ImageViewType::e2D, dst.info.format, dst_range);
++            const ImageViewInfo src_view_info(ImageViewType::e2D, src.info.format, src_range);
++            const auto [dst_framebuffer_id, dst_view_id] = RenderTargetFromImage(dst_id, dst_view_info);
++            const ImageViewId src_view_id = FindOrEmplaceImageView(src_id, src_view_info);
++            Framebuffer* const dst_framebuffer = &slot_framebuffers[dst_framebuffer_id];
++            ImageView& dst_view = slot_image_views[dst_view_id];
++            ImageView& src_view = slot_image_views[src_view_id];
++            const s32 w = static_cast<s32>(copy.extent.width);
++            const s32 h = static_cast<s32>(copy.extent.height);
++            const Region2D dst_region{{copy.dst_offset.x, copy.dst_offset.y},
++                                      {copy.dst_offset.x + w, copy.dst_offset.y + h}};
++            const Region2D src_region{{copy.src_offset.x, copy.src_offset.y},
++                                      {copy.src_offset.x + w, copy.src_offset.y + h}};
++            if constexpr (!FRAMEBUFFER_BLITS) {
++                runtime.BlitImage(dst_framebuffer, dst_view, src_view, dst_region, src_region,
++                                  Tegra::Engines::Fermi2D::Filter::Point,
++                                  Tegra::Engines::Fermi2D::Operation::SrcCopy);
++                return;
++            }
++        }
++    }
+     const auto dst_format_type = GetFormatType(dst.info.format);
+     const auto src_format_type = GetFormatType(src.info.format);
+     if (src_format_type == dst_format_type) {
 diff --git a/src/video_core/texture_cache/texture_cache_base.h b/src/video_core/texture_cache/texture_cache_base.h
 index 47f52c5c9..51490bb95 100644
 --- a/src/video_core/texture_cache/texture_cache_base.h

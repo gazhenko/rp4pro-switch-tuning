@@ -91,3 +91,14 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     36-bit address space and gives them the 39-bit layout; `debug.eden.as39=1` (+ `as39low=1`, code at 0x800'0000) does the
     same on Dynarmic. BotW fails with the 39-bit layout on both (jump to 0 in early startup; with the low code address a
     userspace panic after unmapped accesses), so it needs its 36-bit layout. np21 is installed; all of these are off by default.
+23. **np22/np23: lazy DONT_CARE loads** (`debug.eden.lazy_dontcare`, per-game `rp4_lazy_dontcare` from np23, off by default).
+    `RenderPassKey::dontcare_mask`; `Scheduler::Rp4FirstDrawBegin` (set by `GraphicsPipeline::ConfigureDraw`);
+    `RasterizerVulkan::Rp4LazyDontCare` patches the still-unrecorded render-pass begin to a render pass whose colour target
+    loads with `LOAD_OP_DONT_CARE` when the pass's first draw is a ≤ 6-vertex opaque full-surface draw into a single colour
+    target with no depth (no blend, alpha test, stencil, logic op, fragment discard; full colour mask; viewport and scissor
+    cover the surface). Render passes differing only in load ops are compatible, so pipelines and framebuffers are reused.
+24. **np24: `rp4_hdr11`** (`debug.eden.hdr11`, per-game `rp4_hdr11`, off by default): `MaxwellToVK::SurfaceFormat` stores
+    `R16G16B16A16_FLOAT` optimal images as `B10G11R11_UFLOAT_PACK32` (no alpha, no negatives, 32 bpp), which Mali-G77
+    (Valhall v9) can AFBC-compress; such images are created without `MUTABLE_FORMAT` since 64-bit view formats can't alias
+    them. Only for games that don't need the alpha or sign of their RGBA16F targets (and don't upload/download them via the
+    CPU). See RESULTS.md (LA).
