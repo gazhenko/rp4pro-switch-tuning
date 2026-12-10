@@ -2062,3 +2062,22 @@ Mali drivers don't AFBC-compress images with STORAGE usage, and Eden adds STORAG
 dropped image logged; renders correctly). Per-game stock `pin-4`, `run_pm_castle.sh`, alternating:
 no-STORAGE 20.71 / 20.00 vs base 19.86 / 20.85 (storage-log baseline run 23.12). **No effect on stock**, so it is not
 adopted, and the general "add STORAGE only when first bound as storage" change isn't worth building for PM.
+
+### LA: query results at fences only + skip end-of-atom cache flushes (2026-12-10)
+Two older switches LA's config never had: Eden RP4 `rp4_wfi_noquery` (occlusion results synced at fences, not at every
+guest WFI; +2 on SMB Wonder) and PanVK `debug.mesa.panvk.rp4.skipcache=10` (skip the L2 clean/invalidate at the end of
+fragment and vertex atoms; the subset that rendered correctly on SMB Wonder). LA uses occlusion queries around every clear.
+Eden RP4 np26, LA config (PanVK `6e-afbc`), alternating:
+
+| | r1 | r2 |
+|---|---|---|
+| base | 55.00 | 55.30 |
+| `debug.eden.wfi_noquery=1` | 55.77 | 55.80 |
+| `skipcache=10` | 55.92 | 56.10 |
+| both | **56.61** | **56.88** |
+
+Adopted through the per-game config only (no props): `rp4_wfi_noquery=true` in LA's ini and a driver variant
+**PanVK `6e-afbc-sc10`** (`6e-afbc` with the skipcache default 10; `debug.mesa.panvk.rp4.skipcache=0` restores the flushes).
+Config route: **56.94** (a second run ended on the game's idle "wake up" screen and doesn't count), screen-recorded 55.01 with
+**0 flashes / 1377 frames** (recorded AFBC-only runs were 54.0 / 54.3). Render correct.
+5-min soak through the per-game config: **54.59** (p99 33.4 ms; old config's soak 51.51), no freeze, render correct (`shots/la-nqcfg-soak-end.png`). LA is now **~56.9 short runs / ~54.6 soak**.
