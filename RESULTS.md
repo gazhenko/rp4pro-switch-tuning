@@ -1834,3 +1834,10 @@ LA frame times on `6e`: p50 16.68 ms. Of 1650 frames, ~1440 take 1 vsync, ~190 t
 miss vsync, scattered about every 8 frames. The shaders now cost a third less LS time but fps moved only 0.5. That fits the
 earlier finding that LA at 0.5x still tops out at ~57.6: the misses come from Eden's serial guest → GPU thread → submit chain
 as much as from GPU time.
+
+**LA atom trace on `6e`** (`results/atrace/la-6e`, 3 s, Eden RP4 np8 + noevent + lazy_clear): the fragment slot is busy 2257 ms of 2994
+(75 %) and waits on dependencies 644 ms (~4 ms per frame). `stacks.py` puts most of those waits on render-pass openings
+(`Scheduler::RequestRenderpass` → vertex/tiler atom, 240 ms) and in-order buffer uploads (`BufferCacheRuntime::CopyBuffer`
+line 467, 203 ms), then `TextureCacheRuntime::CopyImage` (72 ms) and query copies (32 ms). Streaming the uniform buffers
+(`rp4_ubo_stream`, which fixed BotW's uploads) changes nothing on LA: **6e 52.00 / 52.18 / 52.20 vs 6e + stream 51.80 / 52.19 / 51.84**.
+LA's in-order copies are not uniform buffers.
