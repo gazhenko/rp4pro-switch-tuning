@@ -2181,6 +2181,10 @@ Same driver binary, AFBC-storage + skipcache 10 set by prop, alternating:
 need a new zip name.) LA's per-game driver is now `6g-afbc-sc10-h16` (AFBC on storage-flagged targets, skipcache 10,
 16 heaps baked in). `panvk/0003-rp4-g77-perf-cumulative.patch` is now `6g`.
 
+On the device with Eden RP4 np30 (2026-12-10 afternoon): Mabe Village walk **57.25** (GPU 91 %), a second run 55.69
+(an unrelated 2.5 GB adb transfer was running), the flash-check recording 53.25 with **0 flashes**, and a **5-minute soak
+55.19** (the `6e-afbc-sc10` config soaked 54.59). Still short of 60.
+
 ## Metroid Prime Remastered: out-of-memory system restarts, fixed in Eden RP4 np30 (2026-12-10)
 
 The owner reported that Metroid crashes after a few minutes and the handheld restarts. It is not a kernel reboot (uptime
@@ -2216,3 +2220,76 @@ be played in the RP4 app.
 **Performance mode had reset.** The first two np30 benches gave 48.6 / 47.5 with the GPU stuck at 512 MHz.
 `settings get system performance_mode` returned 1 (Standard) rather than 2 (High Performance), probably reset by one
 of the `system_server` restarts. Setting it back to 2 (fan mode 5) brought the GPU back to 836 MHz and MPR back to 59.2 / 59.6.
+
+## Metroid Prime Remastered: morph ball frame drops, settings not saving, artifacts (2026-12-10 evening)
+
+The owner reported three things after playing on np30: frame drops when switching to the morph ball, single-frame screen
+artifacts "farther into the level", and Eden settings (the game library setting) not being saved.
+
+**Settings not saving: caused by this harness, now fixed.** Files pushed with `adb push` are created owned by `shell` with
+mode 644. Eden runs as its own app user (in group `ext_data_rw`), so it could read `config.ini` and the per-game inis but
+not write them back, and setting changes were lost. `harness/setcfg.py` and `harness/la_sdb.sh` now `chmod 664` after
+every push, and `config.ini` plus every `custom/*.ini` in both apps were fixed on the device. Eden has since rewritten the
+Metroid ini itself, so writes work again. Not a user error.
+
+**Morph ball: transform feedback capture.** `harness/run_mpr_ball.sh` (new game → Frigate Orpheon landing pad, 20 s
+rolling in the ball, then 20 s walking in first person; Y toggles the ball; the first press right after the cutscene can
+be dropped, so the script waits 5 s first):
+
+| Driver (Metroid per-game) | Ball | First person |
+|---|---|---|
+| `6h7` (6g + bbox + stream mask; same as before for capture) | 31.27 (p50 33.3 ms, GPU 90 %) | 59.97 |
+| `6h6` + capture skipped (`noxfb`; renders without the effect's captured geometry) | 60.02 (GPU 63 %) | 60.02 |
+| `6h13` multi-workgroup capture, 3 jobs | 54.64 (p50 16.66, GPU 79 %) | 59.97 |
+| `6h16` count+scan fused (L2 atomics) | 53.38 | 57.72 |
+| **`6i` (3 jobs, bbox on; final)** | **52.53 (p50 16.66)** | **60.02 (GPU 48 %)** |
+
+What the ball does: ~190 (at 30 fps; ~340 at 55 fps) draws per second run a geometry shader (max 3 vertices, 1
+invocation, 3 outputs, up to 34k input vertices) with transform feedback on. PanVK v9 emulates the GS and the capture
+in compute jobs, and `panlib_xfb_capture` ran as one 256-thread workgroup walking every GS slot (~126 serial
+iterations of dependent global loads per draw). An atom trace put 2.4 s of 4 s of GPU compute in the batches that
+follow Eden's `BeginTransformFeedback` barrier. Scanning only the streams that are used (`6h7`) changed nothing; the
+serial walk is the cost.
+
+`6h8`+ replaces it, for direct GS draws whose captured outputs go to one stream, with three barrier jobs:
+`panlib_xfb_gs_count` (one thread per GS slot counts its primitives; workgroup exclusive prefix plus a per-workgroup sum),
+`panlib_xfb_gs_scan` (one workgroup scans the sums, snapshots and advances the buffer offsets, updates the queries) and
+`panlib_xfb_gs_emit` (one thread per slot writes its primitives at its global index). Same order and the same per-buffer
+bounds check as before. Anything else (indirect draws, several streams, no GS) still uses the old kernel.
+
+The first version (`6h9`–`6h12`) lost the device ~90 s into the cutscene, every time on the first draw of a new GS
+(record stride 32, 3 outputs, captured into a stride-12 buffer): `Unhandled Page fault ... READ` at a garbage address
+`0x76…`, from the count job (identified by extending the failed-atom chain dump to print the first job that had not
+completed). The walk kept per-stream state in dynamically indexed private arrays, which go to the stack (TLS 0x1f0 /
+0x270 bytes per thread). With one workgroup this had worked; across all cores it read garbage vertex indices. `6h13` walks
+only stream s0 with scalars: no TLS in any of the three kernels, and no faults since (10+ runs, incl. the 50 s
+recordings and the Tallon save).
+
+Where the remaining ~5 fps go (`debug.mesa.panvk.rp4.xfbmw` cost modes, ball): nothing captured 59.93 (GPU 65 %);
+count+scan only 55.89; full capture with the offsets put back afterwards 52.52. So it is the capture jobs themselves,
+not the extra geometry drawn from the captured data, and folding the scan into the count job (`6h16`) did not help
+either: the cost is in having two more barrier jobs per GS draw (~6.5 per frame) rather than in their work. Possible next
+steps: express the capture's dependencies with JM job dependencies instead of full barriers, or do the counting in the GS
+kernel itself.
+
+Also in `6i`: **fragment job bounds shrunk to the draws' scissor union** (`rp4_dbox`, default on in `6i`): a pass that
+only draws into part of the target no longer has its whole framebuffer loaded and stored. First person in Metroid:
+GPU 75.8 % → 47.5 %, 59.0 → 59.97 fps; 38.7k of 553k fragment jobs were shrunk, 728M of 824M tiles skipped. It did not
+help the ball. Requires a single viewport, no CLEAR loads and 1 sample.
+
+**Artifacts.** The owner's recordings show single frames with saturated magenta/blue garbage along edges and some solid
+red/blue/green blocks (13:07 clip: frames ~115–141 and ~377–430). `tools/magenta.py` (counts frames with saturated
+magenta/blue pixels) finds 28 such frames in that clip. On `6i`: **0 of 2838 frames** in a 50 s landing-pad recording
+with four morph ball toggles (56.76 fps), and **0 of 3395 frames** in 60 s on the owner's own save in Tallon Overworld
+(walking, looking around, ball toggles; 56.1 fps, GPU 70 %). The owner had been on the global `5m` driver. The comparison
+recording on `5m` ended on a paused screen, so whether `5m` alone produces them is not confirmed. Recordings are in
+`results/rec/` (gitignored).
+
+Device state: Metroid's per-game ini in Eden RP4 uses `Mesa-PanVK-26.3.1-rp4-g77-6i.zip`
+(also in `~/Developer/eden-rp4-apks/drivers/`), the owner's save (Tallon Overworld, 19916 bytes) is restored and
+unchanged (md5 checked), and no debug properties are left set for these tests.
+
+**Keys update: MK8D and LEGO Horizon now boot.** Another session added the missing key entries (incl. `master_key_11`) to
+both apps. After restarting Eden RP4: Mario Kart 8 Deluxe reaches its title screen at 59.9 fps
+(`shots/mk8d-keys-boot.png`), LEGO Horizon Adventures reaches its data-consent screen at ~57 fps
+(`shots/lego-keys-boot.png`). Neither is benchmarked in gameplay yet.

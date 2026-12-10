@@ -6,7 +6,7 @@ H=$(cd "$(dirname "$0")" && pwd); R=$(dirname "$H"); L=$1; INI=$2
 export EDEN_PKG=dev.eden.eden_emulator.rp4
 D=/sdcard/Android/data/$EDEN_PKG/files; F=$D/sdb.txt; C=$D/config/custom/01006BB00C6F0000.ini
 adb shell am force-stop $EDEN_PKG
-adb push "$INI" $C >/dev/null
+adb push "$INI" $C >/dev/null; adb shell chmod 664 $C
 adb shell "rm -f $F; setprop debug.mesa.bifrost.mesa.debug ${SDB:-shaderdb}; setprop debug.mesa.panvk.stderr $F; setprop debug.mesa.shader.cache.disable true"
 bash $H/title.sh $L "The Legend of Zelda Link’s Awakening [01006BB00C6F0000][v0].nsp" ${BOOT_S:-100} Renderer.use_vulkan_driver_pipeline_cache=false >/dev/null
 bash $H/pad.sh a 0.3; sleep 15; bash $H/pad.sh start; sleep 12
@@ -20,6 +20,6 @@ bash $H/shot.sh $L-end >/dev/null
 adb shell am force-stop $EDEN_PKG
 mkdir -p $R/results/counters; adb pull $F $R/results/counters/$L-sdb.txt >/dev/null
 adb shell "setprop debug.mesa.bifrost.mesa.debug ''; setprop debug.mesa.panvk.stderr ''; setprop debug.mesa.shader.cache.disable ''; rm -f $F"
-adb push $R/configs/per-game-rp4/01006BB00C6F0000.ini $C >/dev/null
+adb push $R/configs/per-game-rp4/01006BB00C6F0000.ini $C >/dev/null; adb shell chmod 664 $C
 python3 -I $H/setcfg.py Renderer.use_vulkan_driver_pipeline_cache=true >/dev/null
 ls -la $R/results/counters/$L-sdb.txt

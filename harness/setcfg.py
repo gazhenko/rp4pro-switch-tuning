@@ -30,3 +30,5 @@ for a in args:
 if not show:
     with tempfile.NamedTemporaryFile("w", delete=False) as f: f.write("\n".join(lines) + "\n")
     adb("push", f.name, REMOTE); os.unlink(f.name)
+    # adb push leaves the file shell-owned 644: Eden (group ext_data_rw) could then no longer save settings.
+    adb("shell", f"chmod 664 {REMOTE}")
