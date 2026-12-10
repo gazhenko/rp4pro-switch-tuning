@@ -1841,3 +1841,19 @@ as much as from GPU time.
 line 467, 203 ms), then `TextureCacheRuntime::CopyImage` (72 ms) and query copies (32 ms). Streaming the uniform buffers
 (`rp4_ubo_stream`, which fixed BotW's uploads) changes nothing on LA: **6e 52.00 / 52.18 / 52.20 vs 6e + stream 51.80 / 52.19 / 51.84**.
 LA's in-order copies are not uniform buffers.
+
+## Metroid Prime Remastered (new, 2026-12-10)
+Owner's download (7.26 GB NSP, base v0, key generation 0x0b), copied to internal `Games/switch`, MD5 identical on device.
+Boots on the device keys. `harness/run_mpr_bench.sh` starts a new game on slot 1 (Normal), skips to the Frigate Orpheon
+landing pad (~4 min from launch, no save needed), walks into the frigate entrance and benches while strafing and firing.
+
+| Run (official Eden app, PanVK `5m`, 720p) | fps | p99 ms | GPU % |
+|---|---|---|---|
+| Opening cutscene (survey) | 59.91 | 16.7 | 37 |
+| Landing pad, walking | 59.96 | 16.7 | 67 |
+| Frigate entrance, first visit (shaders compiling) | 57.44 | 33.4 | 72 |
+| Frigate entrance, `run_mpr_bench.sh` r1 / r2 | **58.99 / 59.66** | 33.4 / 16.7 | 68 / 62 |
+
+Passes on the global config. The RP4 build (np8 + `rp4_wfi_noevent`) could not be compared: in one run Metroid exited
+during the menus and the harness's A presses started Animal Well from the list; in a second run it sat on the difficulty
+screen after seven presses (dropped presses). Not pursued, since the official app is already at target.

@@ -34,6 +34,7 @@ Device locations: SD card `Games/roms/switch` (original 15 titles) and internal 
 | Untitled Goose Game | Nextcloud `Switch/new` (rar) | ✅ SD (already there) | ✅ | ✅ |
 | The Legend of Zelda: Breath of the Wild | owner, `Downloads` (7z, 2026-12-09) | ✅ internal (md5 checked) | ✅ v1.6.0 + DLC 1 | ⚠️ 17 of 30 (GPU serialized) |
 | Super Mario Odyssey | owner, `Downloads` (xci, 2026-12-09) | ✅ internal | ✅ v1.4.1 | ✅ 59.9 (opening) |
+| Metroid Prime Remastered | owner, `Downloads` (nsp, 2026-12-10, md5 checked on device) | ✅ internal | — (v0) | ✅ 59.3–59.7 (Frigate Orpheon) |
 
 Titles that were already on the SD card before the scan (ANIMAL WELL, Little Kitty Big City, Mario Kart 8 Deluxe,
 Pokémon Brilliant Diamond, Sea of Stars, Stardew Valley, SM3DW + Bowser's Fury, The Alto Collection, Tinykin) are
