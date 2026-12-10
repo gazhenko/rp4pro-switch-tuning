@@ -1677,10 +1677,10 @@ index 7e31f9cf6..16751225b 100644
      const VkPresentInfoKHR present_info{
          .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
 diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.cpp b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
-index f099db74c..1fe255031 100644
+index f099db74c..722f3092d 100644
 --- a/src/video_core/renderer_vulkan/vk_texture_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
-@@ -27,6 +27,7 @@
+@@ -27,12 +27,20 @@
  #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
  #include "video_core/surface.h"
  #include "video_core/texture_cache/formatter.h"
@@ -1688,7 +1688,20 @@ index f099db74c..1fe255031 100644
  #include "video_core/texture_cache/samples_helper.h"
  #include "video_core/texture_cache/util.h"
  #include "video_core/vulkan_common/vulkan_device.h"
-@@ -880,6 +881,7 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
+ #include "video_core/vulkan_common/vulkan_memory_allocator.h"
+ #include "video_core/vulkan_common/vulkan_wrapper.h"
+ #include "video_core/textures/decoders.h"
++#include "common/rp4_trace.h"
++#include <chrono>
++#include <cstring>
++#ifdef __ANDROID__
++#include <android/log.h>
++#include <dlfcn.h>
++#endif
+ 
+ namespace Vulkan {
+ 
+@@ -880,6 +888,7 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
      : device{device_}, scheduler{scheduler_}, memory_allocator{memory_allocator_},
        staging_buffer_pool{staging_buffer_pool_}, blit_image_helper{blit_image_helper_},
        render_pass_cache{render_pass_cache_}, resolution{Settings::values.resolution_info} {
@@ -1696,7 +1709,53 @@ index f099db74c..1fe255031 100644
      if (Settings::values.accelerate_astc.GetValue() == Settings::AstcDecodeMode::Gpu) {
          astc_decoder_pass.emplace(device, scheduler, descriptor_pool, staging_buffer_pool,
                                    compute_pass_descriptor_queue, memory_allocator);
-@@ -2456,6 +2458,8 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
+@@ -1447,8 +1456,45 @@ bool TextureCacheRuntime::IsFormatScalable(PixelFormat format) {
+     }
+ }
+ 
++namespace {
++// rp4: debug.eden.copylog=1 logs, every 2 s, how many TextureCacheRuntime::CopyImage calls came from each caller
++// (return address as an offset into libyuzu-android.so) and the formats/sizes of the most frequent ones.
++void Rp4CopyLog(void* ra, const VideoCommon::ImageInfo& d, const VideoCommon::ImageInfo& s) {
++    static int on = -1;
++    if (on < 0) on = Common::Rp4Trace::PropFlag("debug.eden.copylog", false) ? 1 : 0;
++    if (!on) return;
++    static uintptr_t who[16]; static unsigned cnt[16]; static u32 fmt[16][12];
++    static auto t0 = std::chrono::steady_clock::now();
++    const uintptr_t r = reinterpret_cast<uintptr_t>(ra);
++    unsigned k = 0;
++    for (; k < 16 && who[k] && who[k] != r; ++k) {}
++    if (k < 16) {
++        if (!who[k]) { who[k] = r; fmt[k][0] = static_cast<u32>(s.format); fmt[k][1] = static_cast<u32>(d.format);
++                       fmt[k][2] = d.size.width; fmt[k][3] = d.size.height;
++                       fmt[k][4] = static_cast<u32>(d.type); fmt[k][5] = static_cast<u32>(d.resources.levels);
++                       fmt[k][6] = static_cast<u32>(d.resources.layers); fmt[k][7] = s.size.width; fmt[k][8] = s.size.height;
++                       fmt[k][9] = static_cast<u32>(s.type); fmt[k][10] = static_cast<u32>(s.resources.levels);
++                       fmt[k][11] = static_cast<u32>(s.resources.layers); }
++        cnt[k]++;
++    }
++    const auto now = std::chrono::steady_clock::now();
++    if (now - t0 >= std::chrono::seconds(2)) {
++#ifdef __ANDROID__
++        Dl_info di{};
++        const uintptr_t base = dladdr(reinterpret_cast<void*>(&Rp4CopyLog), &di) ? reinterpret_cast<uintptr_t>(di.dli_fbase) : 0;
++        for (unsigned i = 0; i < 16 && who[i]; ++i)
++            __android_log_print(ANDROID_LOG_INFO, "eden-rp4", "copyimage/2s: ra +0x%lx n %u fmt %u->%u dst %ux%u type %u lv %u ly %u src %ux%u type %u lv %u ly %u",
++                                static_cast<unsigned long>(who[i] - base), cnt[i], fmt[i][0], fmt[i][1], fmt[i][2], fmt[i][3],
++                                fmt[i][4], fmt[i][5], fmt[i][6], fmt[i][7], fmt[i][8], fmt[i][9], fmt[i][10], fmt[i][11]);
++#endif
++        t0 = now; std::memset(who, 0, sizeof(who)); std::memset(cnt, 0, sizeof(cnt));
++    }
++}
++} // namespace
++
+ void TextureCacheRuntime::CopyImage(Image& dst, Image& src,
+                                     std::span<const VideoCommon::ImageCopy> copies) {
++    Rp4CopyLog(__builtin_return_address(0), dst.info, src.info);
+     // As per the size-compatible formats section of vulkan, copy manually via ReinterpretImage
+     // these images that aren't size-compatible
+     if (BytesPerBlock(src.info.format) != BytesPerBlock(dst.info.format)) {
+@@ -2456,6 +2502,8 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
      renderpass_key.samples = samples;
  
      renderpass = runtime.render_pass_cache.Get(renderpass_key);

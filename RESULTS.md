@@ -1925,3 +1925,15 @@ slot joins it instead.
 LA (np13 config, 3 alternating rounds): `6e` 52.65 / 52.28 / 52.92 vs `6f` 52.77 / 52.53 / 52.38. No change: the idle
 time is the copy itself (it must follow the previous pass's fragment job), not the short vertex job behind it.
 LA stays on `6e`.
+
+### LA: what the image copies are (Eden RP4 np14/np15 `debug.eden.copylog`, 2026-12-10)
+np14/np15 log each `TextureCacheRuntime::CopyImage` caller and image shapes. In LA, all of them (~210/s, ~4 per frame) come from
+`TextureCache::SynchronizeAliases` (`texture_cache.h` `CopyImage` ← `PrepareImage`): format 12 → 12, **dst 160x90, src
+192x90**, both 2D, 1 level, 1 layer. The game uses one small post-processing buffer both as 160x90 and as 192x90 (its width
+padded to whole GOB columns). With a single block row (block height ≥ 90 rows) the two layouts coincide for x < 160, so the
+game can alias them; Eden can't join them (strict size, and different widths have different layouts in general), so it keeps
+two host images and copies the newer one into the other each time either is used. Each copy is a compute job between
+passes on PanVK, behind the previous pass's fragment job (the `vtc ← cmp ← frag` chain).
+Removing it would need the texture cache to render/sample the 160-wide image inside the 192-wide one (framebuffer smaller
+than the attachment, sampling with scaled coordinates). That's a large texture-cache change, so it's not done here. LA ends at
+**~52.5–52.9** (np13 config); np14/np15 only add the prop-gated log.
