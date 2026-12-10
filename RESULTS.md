@@ -1906,3 +1906,8 @@ Render correct (`shots/la-cubo-6e-lccs-r3-end.png`).
 the memory tracker doesn't flag, which then gets streamed stale from guest memory. With it on, r1 values were 52.28 (and
 52.11 with graphics uniform streaming as well) vs 51.81 / 52.52 without, so there's no clear gain anyway. In np13 it is an
 opt-in experiment only (`debug.eden.cssbo_stream=1`); `rp4_cubo_stream` covers just compute uniform buffers.
+**np13 (= np11 behaviour; compute SSBO streaming opt-in only)**, LA RP4 per-game config (`6e`, `rp4_wfi_noevent`,
+`rp4_lazy_clear`, `rp4_cubo_stream`, async GPU off, no props): **52.36 / 52.87 / 52.66**, 5-min soak **51.51**, no freezes
+(every run has a full frame count). Across ~40 RP4-app launches of LA today (np8–np13) none froze, so the old ~1-in-10 boot race
+hasn't shown up since np8. This is now LA's config in `configs/per-game-rp4/01006BB00C6F0000.ini`. It's +2–2.5 over the
+official app's stock config (50.2), but still short of 60.
