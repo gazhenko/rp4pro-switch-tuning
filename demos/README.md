@@ -1,0 +1,46 @@
+# Shareable 720p Gameplay Demos (RP4 Pro)
+
+Short (~35 s), shareable **< 10 MB** 60 fps H.264 MP4 gameplay captures (`1334×750`, `+faststart`, live Eden FPS + Retroid Pocket 4 Pro SoC overlay visible) for every title passing our 720p target bar in [STATUS.md](../STATUS.md).
+
+Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash harness/pack_demo.sh results/rec/<raw>.mp4 <slug>`).
+
+## Recorded Demos (2 / 28 passing titles)
+
+| Title | Video | Size | App / Driver | Recorded FPS (`bench.py`) | Target FPS (unrecorded) | Scene |
+|---|---|---:|---|---:|---:|---|
+| **Super Mario 3D World** | [sm3dw.mp4](sm3dw.mp4) | 8.6 MB | Official Eden + PanVK `5m` | **59.93** *(p99 16.70 ms, 1% low 59.88)* | 59.96 | World 1-1 gameplay |
+| **Pokémon Brilliant Diamond** | [pokemon-brilliant-diamond.mp4](pokemon-brilliant-diamond.mp4) | 8.5 MB | `Eden RP4` (`np7`) + PanVK `5m` | **56.00*** *(p50 16.68 ms, p90 16.69 ms)* | 59.68 | Twinleaf Town outdoors (200% limit, 1× speed) |
+
+*\*16 Mbps on-device `screenrecord` adds ~3–4 fps overhead on GPU-bound scenes; 90%+ of frames during capture still hit 16.68 ms.*
+
+## Passing Titles Queued for Demo Capture (26 remaining)
+
+High-priority showcase titles (tuned / fixed / beaten vs Reddit):
+- [ ] **Super Mario Bros. Wonder** (`59.92 fps`, `Eden RP4` + PanVK `5m`) → `demos/smb-wonder.mp4`
+- [ ] **Bowser's Fury** (`59.96 fps`, handheld 60 fps patch + PanVK `5m`) → `demos/bowsers-fury.mp4`
+- [ ] **Hades** (`59.8 fps`, `Eden RP4` + PanVK `5m`) → `demos/hades.mp4`
+- [ ] **Super Mario Odyssey** (`59.91 fps` opening, PanVK `5m`) → `demos/super-mario-odyssey.mp4`
+- [ ] **Kirby and the Forgotten Land** (`30.0 fps` cap, `Eden RP4` + PanVK `5m`) → `demos/kirby-forgotten-land.mp4`
+- [ ] **Animal Crossing: New Horizons** (`29.96 fps` island cap, PanVK `5m`) → `demos/acnh.mp4`
+- [ ] **Tinykin** (`59.80 fps`, stock + `stockpin`, 200% limit) → `demos/tinykin.mp4`
+- [ ] **BLANC** (`51.6 fps`, PanVK `5m` native `CLPER`) → `demos/blanc.mp4`
+- [ ] **Untitled Goose Game** (`59.96 fps`, stock + `stockpin`) → `demos/untitled-goose-game.mp4`
+- [ ] **Sea of Stars** (`59.8 fps`, PanVK `5m`) → `demos/sea-of-stars.mp4`
+- [ ] **Little Kitty, Big City** (`29.93 fps` cap, stock + `stockpin`) → `demos/little-kitty-big-city.mp4`
+- [ ] **Pokémon: Let's Go, Pikachu!** (`29.98 fps` cap, PanVK `5m`) → `demos/pokemon-lets-go-pikachu.mp4`
+
+Remaining passing titles:
+- [ ] **ANIMAL WELL** (`59.96`) → `demos/animal-well.mp4`
+- [ ] **Celeste** (`59.99`) → `demos/celeste.mp4`
+- [ ] **Stardew Valley** (`59.99`) → `demos/stardew-valley.mp4`
+- [ ] **The Alto Collection** (`59.96` / `59.89`) → `demos/alto-collection.mp4`
+- [ ] **FINAL FANTASY I** (`59.96`) → `demos/ff1.mp4`
+- [ ] **FINAL FANTASY II** (`59.96` / `59.11`) → `demos/ff2.mp4`
+- [ ] **FINAL FANTASY III** (`59.96` / `59.05`) → `demos/ff3.mp4`
+- [ ] **FINAL FANTASY IV** (`59.83`) → `demos/ff4.mp4`
+- [ ] **FINAL FANTASY V** (`59.96`) → `demos/ff5.mp4`
+- [ ] **FINAL FANTASY VI** (`59.96`) → `demos/ff6.mp4`
+- [ ] **FINAL FANTASY VII** (`30` / `~15` native) → `demos/ff7.mp4`
+- [ ] **FINAL FANTASY VIII Remastered** (`30.79` cap) → `demos/ff8.mp4`
+- [ ] **Cat Quest** (`59.96`) → `demos/cat-quest.mp4`
+- [ ] **Octopath Traveler** (`29.98` cap) → `demos/octopath-traveler.mp4`
