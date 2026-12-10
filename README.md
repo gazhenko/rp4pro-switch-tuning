@@ -10,14 +10,14 @@ The rules we hold ourselves to:
 - **Measure everything.** Every number below comes from a frame-time benchmark of real gameplay, with a
   screenshot to prove it rendered correctly.
 
-*Last updated 2026-12-10, 17:50 EST. Live per-game detail is in [STATUS.md](STATUS.md) and the full experiment log is in [RESULTS.md](RESULTS.md).*
+*Last updated 2026-12-10, 18:30 EST. Live per-game detail is in [STATUS.md](STATUS.md) and the full experiment log is in [RESULTS.md](RESULTS.md).*
 
 ![Status table](shots/status-table.png)
 
 ## Where things stand
 
-**29 of 34 games** hit their target at 720p, **3** are close but not there yet, and **2** can't be tested
-(they need newer Switch keys than we have).
+**28 of 34 games** hit their target at 720p, **4** are close but not there yet, and **2** now boot after a
+Switch keys update but haven't been benchmarked yet.
 
 For comparison, Reddit and the community compatibility sheets mostly report this device running heavy Switch games
 at 0.5x to 0.75x resolution, often with crashes. Every heavy game we could find a report for now runs as well or
@@ -31,7 +31,6 @@ better here, at full 720p.
 | Bowser's Fury | **59.9** | 26.6 (30 fps cap in handheld) | A game patch that removes the handheld 30 fps cap, plus driver work |
 | Super Mario Bros. Wonder | **59.9** | 35.8 | Driver work, then fixes in our own Eden build |
 | Super Mario Odyssey | **59.9** | 59.9 on first run | Nothing; ran at 60 out of the box (opening kingdom so far) |
-| Metroid Prime Remastered | **59.4** | ran out of memory a few minutes in | Fixed in our own Eden build: the game asks for a 4 GB GPU buffer that it never fills, which made Android kill apps. Play it in the RP4 build. |
 | Hades | **59.8** | 36.0 | Fixes in our own Eden build |
 | Pokémon Brilliant Diamond | **59.7** | 30 (game's own cap) | Lifted the cap with the speed-limit trick (below), then Eden fixes |
 | Tinykin | **59.8** | didn't boot, then 30 | Installed its update; speed-limit trick |
@@ -57,14 +56,16 @@ better here, at full 720p.
 
 | Game | Now (720p) | Target | What's in the way |
 |---|---|---|---|
-| Zelda: Link's Awakening | **57.3** (was 43.7 with flickering lights) | 60 | The lighting flicker is fixed. It runs on our Eden build with its own driver variant (more compressed render targets, more GPU work queues). At half resolution it hits 60, so the last ~3 fps are GPU pixel work at 720p. Newest number is a single run, with a soak test still to come. |
+| Zelda: Link's Awakening | **57.3** (was 43.7 with flickering lights) | 60 | The lighting flicker is fixed. It runs on our Eden build with its own driver variant (more compressed render targets, more GPU work queues). At half resolution it hits 60, so the last ~3 fps are GPU pixel work at 720p. A 5-minute soak averages 55.2 with no flashing. |
+| Metroid Prime Remastered | **60** walking, **52.5** in morph ball (was 31) | 60 | The out-of-memory restarts are fixed in our Eden build. The morph ball's glow uses a GPU feature (transform feedback) the Mali driver has to emulate; a new driver variant (`6i`) spreads that work across the whole GPU. The last ~7 fps are extra waits the driver adds around each use of it. Play it in the RP4 build. |
 | Paper Mario: The Origami King | **30** in the opening, 28–29 in town, **~20–25** in the castle | 30 | It used to crash or render black. The castle is limited by GPU pixel work. |
 | Zelda: Breath of the Wild | **20** (was 15.6) | 30 | BotW is a 32-bit game, so the emulator has to translate its CPU code rather than run it directly. That translation is now the limit. |
 
-### Can't test
+### Boot now, not benchmarked yet
 
-**Mario Kart 8 Deluxe** and **LEGO Horizon Adventures** need a newer set of Switch keys (`master_key_11`) than the
-ones on the device.
+**Mario Kart 8 Deluxe** and **LEGO Horizon Adventures** used to need newer Switch keys (`master_key_11`) than the
+ones on the device. With updated keys both boot in the RP4 build: Mario Kart reaches its title screen at 59.9 fps and
+LEGO reaches its first menu at about 57. Neither has a gameplay benchmark yet.
 
 ## Demo videos
 
@@ -83,7 +84,7 @@ Click a thumbnail to open the video.
 <td align="center" width="50%"><a href="demos/super-mario-odyssey.mp4"><img src="demos/thumbs/super-mario-odyssey.jpg" width="400" alt="Super Mario Odyssey gameplay on the RP4 Pro"></a><br><b>Super Mario Odyssey</b><br>59.7 fps while recording · <a href="demos/super-mario-odyssey.mp4">▶ watch</a></td>
 </tr>
 <tr>
-<td align="center" width="50%"><a href="demos/metroid-prime-remastered.mp4"><img src="demos/thumbs/metroid-prime-remastered.jpg" width="400" alt="Metroid Prime Remastered gameplay on the RP4 Pro"></a><br><b>Metroid Prime Remastered</b><br>59.1 fps while recording · <a href="demos/metroid-prime-remastered.mp4">▶ watch</a></td>
+<td align="center" width="50%"><a href="demos/metroid-prime-remastered.mp4"><img src="demos/thumbs/metroid-prime-remastered.jpg" width="400" alt="Metroid Prime Remastered gameplay on the RP4 Pro"></a><br><b>Metroid Prime Remastered</b><br>59.1 fps while recording (walking) · <a href="demos/metroid-prime-remastered.mp4">▶ watch</a></td>
 <td align="center" width="50%"><a href="demos/hades.mp4"><img src="demos/thumbs/hades.jpg" width="400" alt="Hades gameplay on the RP4 Pro"></a><br><b>Hades</b><br>59.8 fps while recording · <a href="demos/hades.mp4">▶ watch</a></td>
 </tr>
 <tr>
