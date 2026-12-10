@@ -1901,3 +1901,8 @@ LA, prop-free RP4 config (`6e`, `rp4_wfi_noevent`, `rp4_lazy_clear`, async GPU o
 | `rp4_cubo_stream` | **52.17** | **52.67** | **52.65** | 102–231 | 0 |
 
 Render correct (`shots/la-cubo-6e-lccs-r3-end.png`).
+**np12: also stream read-only compute storage buffers — rejected.** In-order uploads drop to 0 per 2 s, but LA froze in 2 of
+4 runs (B r2 and C r2: 126 frames, then GPU 0 %). The cause is likely storage data written by the GPU or a copy engine that
+the memory tracker doesn't flag, which then gets streamed stale from guest memory. With it on, r1 values were 52.28 (and
+52.11 with graphics uniform streaming as well) vs 51.81 / 52.52 without, so there's no clear gain anyway. In np13 it is an
+opt-in experiment only (`debug.eden.cssbo_stream=1`); `rp4_cubo_stream` covers just compute uniform buffers.

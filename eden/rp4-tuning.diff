@@ -224,7 +224,7 @@ index be53b7139..39428f2a8 100644
  target_link_libraries(video_core PRIVATE ${FFmpeg_LIBRARIES})
  target_link_options(video_core PRIVATE ${FFmpeg_LDFLAGS})
 diff --git a/src/video_core/buffer_cache/buffer_cache.h b/src/video_core/buffer_cache/buffer_cache.h
-index b36dd4617..0f44d9685 100644
+index b36dd4617..089979062 100644
 --- a/src/video_core/buffer_cache/buffer_cache.h
 +++ b/src/video_core/buffer_cache/buffer_cache.h
 @@ -11,11 +11,47 @@
@@ -431,14 +431,14 @@ index b36dd4617..0f44d9685 100644
          TouchBuffer(buffer, binding.buffer_id);
          const u32 size = binding.size;
 +        if constexpr (!IS_OPENGL) {
-+            // rp4-tuning: with rp4_cubo_stream, read-only compute storage buffers the GPU hasn't written are
-+            // streamed like uniform buffers instead of an in-order upload into the cached buffer.
-+            static const bool rp4_cubo_prop = Common::Rp4Trace::PropFlag("debug.eden.cubo_stream", false);
-+            static const bool rp4_cssbo_off = Common::Rp4Trace::PropFlag("debug.eden.cssbo_nostream", false);
++            // rp4-tuning: read-only compute storage buffers the GPU hasn't written, streamed like uniform buffers
++            // instead of an in-order upload into the cached buffer.
++            // Experiment only (debug.eden.cssbo_stream=1): froze LA in 2 of 4 runs, so it is off by default and
++            // not tied to rp4_cubo_stream.
++            static const bool rp4_cssbo_on = Common::Rp4Trace::PropFlag("debug.eden.cssbo_stream", false);
 +            const bool is_written_rp4 = ((channel_state->written_compute_storage_buffers >> index) & 1) != 0;
-+            if (!rp4_cssbo_off && !is_written_rp4 && binding.buffer_id != NULL_BUFFER_ID && size != 0 &&
-+                size <= 64_KiB && (rp4_cubo_prop || Settings::values.rp4_cubo_stream.GetValue()) &&
-+                !IsRegionGpuModified(binding.device_addr, size)) {
++            if (rp4_cssbo_on && !is_written_rp4 && binding.buffer_id != NULL_BUFFER_ID && size != 0 &&
++                size <= 64_KiB && !IsRegionGpuModified(binding.device_addr, size)) {
 +                auto upload_staging = runtime.UploadStagingBuffer(size);
 +                device_memory.ReadBlockUnsafe(binding.device_addr, upload_staging.mapped_span.data(), size);
 +                runtime.BindStorageBuffer(upload_staging.buffer, static_cast<u32>(upload_staging.offset), size,
