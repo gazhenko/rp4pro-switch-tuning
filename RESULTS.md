@@ -1876,3 +1876,9 @@ graphics passes (atom trace: `vtc ← cmp ← frag` is the main fragment-idle ch
 cheap. On a tile-based GPU each one ends the pass (tile store + reload) and drains the fragment queue. Fixing it would mean Eden
 moving dispatches out from between draws, which needs dependency tracking between the dispatch and the open pass. That is
 out of scope here; graphics-binding uploads split only ~0.5 passes per frame. Counters are kept in np10 (prop-gated).
+LA's own compute (PanVK `rp4.displog`, per ~0.1 s ≈ 5–6 frames): binary 384 (16x16 groups, 33 per dispatch) 20–24 dispatches,
+5632 (64x1, 8 groups) 15–18, 4352 (1x1, 240 groups) 5–6; plus small 1-group helpers. That's ~7 game dispatches per frame.
+They are small post-processing kernels over earlier passes' output (the 33-tile 16x16 shape fits a downsample/luminance
+step; auto-exposure is what flashed with async GPU on). They read what the preceding passes drew, so they can't be moved ahead
+of those passes. The remaining LA gap is structural on this GPU: compute between passes ends each pass and drains the
+fragment queue, on top of Eden's serial CPU chain (0.5x still tops out at ~57.6).
