@@ -1802,3 +1802,14 @@ HLE fallback (`HLE_DrawIndexedIndirect::Fallback` 38 %), `GraphicsPipeline::Conf
 spend 69–78 % in JIT code. Per 50 ms frame the busiest guest core is busy ~38 ms and the GPU thread ~35 ms, so 30 fps
 (33 ms) needs both to shrink. `cpu_accuracy=Unsafe` (adds reduced-error FP and ignore-global-monitor over Auto): 20.08, no
 change. Big cores held 2.6 GHz during the run (no throttling).
+
+### Paper Mario castle on stock and LA shader capture (2026-12-09 evening)
+PM castle, Eden RP4 np8, per-game stock pin-4: frame trace (`results/trace/pm-np8-stock-tr`, 25.0 fps): present thread blocked
+~35 ms per frame in `vkQueuePresent`, GPU thread ~18 ms per frame waiting on the host GPU (`AppletCapture`), GPUFencingThread
+waiting 93 % of the time. **At 0.5x (diagnostic only): 29.3 fps vs 24.66 at 1x**, so the castle is GPU (pixel) bound on stock
+too; 720p restored. On PanVK, skipping only the lighting compute shader gave 24.3, so PanVK minus that shader ≈ stock.
+LA shader capture (`harness/la_sdb.sh`, PanVK `6a`, `SDB=shaders,shaderdb`, Mabe Village, not committed: 53 MB): 99 unique
+fragment shaders; the heavy ones are ~1000–1275 instructions, 25–48 static cycles, **all load/store-bound (cycles == ls)**,
+one loop, 0 spills, **39–52 registers → half occupancy** (39 of 99 shaders at half occupancy). The heaviest: 48 `LD_PKA`
+(dynamically indexed UBO loads), 15 texture ops, ~690 FMA. Handed (with the PM lighting shader) to an offline compiler
+deep-dive (Gemini 4 Neon, xhigh): why LS-bound, can they fit 32 registers, what to change in the Bifrost/Valhall compiler.
