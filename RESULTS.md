@@ -1886,3 +1886,18 @@ fragment queue, on top of Eden's serial CPU chain (0.5x still tops out at ~57.6)
 no debug props): 50.93 / 51.17 / 50.89, 5-min soak **50.65** (no freeze, render fine: `shots/la-6elc-soak-end.png`). That's only
 ~+0.7 over the official app's stock config (50.2), and the RP4 build has LA's intermittent boot race. So LA stays on the
 official app; the RP4 config is kept as a scratch file only.
+
+### Eden RP4 np11: stream compute uniform buffers (`rp4_cubo_stream`) — LA 51.2 → 52.5 (2026-12-10)
+Eden streams small *graphics* uniform buffers through the mapped stream buffer, but *compute* uniform buffers always take
+the cached path: if the guest CPU changed the page, an in-order upload with an `ALL_COMMANDS` barrier pair goes right
+before the dispatch, so the dispatch waits for the earlier fragment work and the next pass waits for the copy. np11 adds per-game
+`rp4_cubo_stream` (prop `debug.eden.cubo_stream`). It streams compute uniform buffers up to 64 KiB that the GPU hasn't
+written, the same way the graphics fast path does (`BindMappedUniformBuffer` + `ReadBlockUnsafe`).
+LA, prop-free RP4 config (`6e`, `rp4_wfi_noevent`, `rp4_lazy_clear`, async GPU off), 3 alternating rounds:
+
+| | r1 | r2 | r3 | in-order uploads / 2 s | of which compute UBO |
+|---|---|---|---|---|---|
+| without | 51.04 | 51.06 | 51.43 | 446–518 | 99–125 |
+| `rp4_cubo_stream` | **52.17** | **52.67** | **52.65** | 102–231 | 0 |
+
+Render correct (`shots/la-cubo-6e-lccs-r3-end.png`).

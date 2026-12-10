@@ -27,10 +27,10 @@ index fb2bdda14..469f6cfa2 100644
      demangle.cpp
      demangle.h
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..fed8fbb0f 100644
+index e10f5105a..82933902e 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -395,6 +395,17 @@ struct Values {
+@@ -395,6 +395,18 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
@@ -45,6 +45,7 @@ index e10f5105a..fed8fbb0f 100644
 +    SwitchableSetting<bool> rp4_wfi_noevent{linkage, false, "rp4_wfi_noevent", Category::Renderer};
 +    SwitchableSetting<bool> rp4_copy_vtxonly{linkage, false, "rp4_copy_vtxonly", Category::Renderer};
 +    SwitchableSetting<bool> rp4_ubo_stream{linkage, false, "rp4_ubo_stream", Category::Renderer};
++    SwitchableSetting<bool> rp4_cubo_stream{linkage, false, "rp4_cubo_stream", Category::Renderer};
      // *nix platforms may have issues with the borderless windowed fullscreen mode.
      // Default to exclusive fullscreen on these platforms for now.
      SwitchableSetting<FullscreenMode, true> fullscreen_mode{linkage,
@@ -223,7 +224,7 @@ index be53b7139..39428f2a8 100644
  target_link_libraries(video_core PRIVATE ${FFmpeg_LIBRARIES})
  target_link_options(video_core PRIVATE ${FFmpeg_LDFLAGS})
 diff --git a/src/video_core/buffer_cache/buffer_cache.h b/src/video_core/buffer_cache/buffer_cache.h
-index b36dd4617..fdd67dce6 100644
+index b36dd4617..0f44d9685 100644
 --- a/src/video_core/buffer_cache/buffer_cache.h
 +++ b/src/video_core/buffer_cache/buffer_cache.h
 @@ -11,11 +11,47 @@
@@ -400,7 +401,24 @@ index b36dd4617..fdd67dce6 100644
              SynchronizeBuffer(buffer, binding.device_addr, size);
              MarkWrittenBuffer(binding.buffer_id, binding.device_addr, size);
              offset = buffer.Offset(binding.device_addr);
-@@ -1122,6 +1180,7 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
+@@ -1113,8 +1171,15 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
+                 return alignment > 1 && (offset % alignment) != 0;
+             }
+         }();
++        // rp4-tuning: rp4_cubo_stream (or debug.eden.cubo_stream=1) streams compute uniform buffers the GPU
++        // hasn't written, like the graphics fast path, instead of an in-order cached-buffer upload that ends the
++        // render pass and serializes behind earlier fragment work.
++        static const bool rp4_cubo_prop = Common::Rp4Trace::PropFlag("debug.eden.cubo_stream", false);
++        const bool rp4_cstream = has_host_buffer && size <= 64_KiB &&
++                                 (rp4_cubo_prop || Settings::values.rp4_cubo_stream.GetValue()) &&
++                                 !IsRegionGpuModified(binding.device_addr, size);
+         if constexpr (!IS_OPENGL) {
+-            if (needs_alignment_stream) {
++            if (needs_alignment_stream || rp4_cstream) {
+                 const std::span<u8> span =
+                     runtime.BindMappedUniformBuffer(0, binding_index, size);
+                 device_memory.ReadBlockUnsafe(binding.device_addr, span.data(), size);
+@@ -1122,6 +1187,7 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
              }
          }
  
@@ -408,15 +426,31 @@ index b36dd4617..fdd67dce6 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          buffer.MarkUsage(offset, size);
-@@ -1142,6 +1201,7 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
+@@ -1142,6 +1208,23 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
          Buffer& buffer = slot_buffers[binding.buffer_id];
          TouchBuffer(buffer, binding.buffer_id);
          const u32 size = binding.size;
++        if constexpr (!IS_OPENGL) {
++            // rp4-tuning: with rp4_cubo_stream, read-only compute storage buffers the GPU hasn't written are
++            // streamed like uniform buffers instead of an in-order upload into the cached buffer.
++            static const bool rp4_cubo_prop = Common::Rp4Trace::PropFlag("debug.eden.cubo_stream", false);
++            static const bool rp4_cssbo_off = Common::Rp4Trace::PropFlag("debug.eden.cssbo_nostream", false);
++            const bool is_written_rp4 = ((channel_state->written_compute_storage_buffers >> index) & 1) != 0;
++            if (!rp4_cssbo_off && !is_written_rp4 && binding.buffer_id != NULL_BUFFER_ID && size != 0 &&
++                size <= 64_KiB && (rp4_cubo_prop || Settings::values.rp4_cubo_stream.GetValue()) &&
++                !IsRegionGpuModified(binding.device_addr, size)) {
++                auto upload_staging = runtime.UploadStagingBuffer(size);
++                device_memory.ReadBlockUnsafe(binding.device_addr, upload_staging.mapped_span.data(), size);
++                runtime.BindStorageBuffer(upload_staging.buffer, static_cast<u32>(upload_staging.offset), size,
++                                          false);
++                return;
++            }
++        }
 +        Common::Rp4Trace::up_site = 12;
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const u32 offset = buffer.Offset(binding.device_addr);
-@@ -1168,6 +1228,7 @@ void BufferCache<P>::BindHostComputeTextureBuffers() {
+@@ -1168,6 +1251,7 @@ void BufferCache<P>::BindHostComputeTextureBuffers() {
          const TextureBufferBinding& binding = channel_state->compute_texture_buffers[index];
          Buffer& buffer = slot_buffers[binding.buffer_id];
          const u32 size = binding.size;
@@ -424,7 +458,7 @@ index b36dd4617..fdd67dce6 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const bool is_written =
-@@ -1706,6 +1767,12 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
+@@ -1706,6 +1790,12 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
              copy.src_offset += upload_staging.offset;
          }
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
@@ -437,7 +471,7 @@ index b36dd4617..fdd67dce6 100644
          runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
      }
  }
-@@ -1736,6 +1803,7 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+@@ -1736,6 +1826,7 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
  
      BufferId buffer_id = FindBuffer(dest_address, static_cast<u32>(copy_size));
      auto& buffer = slot_buffers[buffer_id];
@@ -445,7 +479,7 @@ index b36dd4617..fdd67dce6 100644
      SynchronizeBuffer(buffer, dest_address, static_cast<u32>(copy_size));
  
      if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
-@@ -1748,6 +1816,12 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+@@ -1748,6 +1839,12 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
          u8* const src_pointer = upload_staging.mapped_span.data();
          std::memcpy(src_pointer, inlined_buffer.data(), copy_size);
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
