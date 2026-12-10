@@ -10,7 +10,7 @@ The rules we hold ourselves to:
 - **Measure everything.** Every number below comes from a frame-time benchmark of real gameplay, with a
   screenshot to prove it rendered correctly.
 
-*Last updated 2026-12-10. Live per-game detail is in [STATUS.md](STATUS.md) and the full experiment log is in [RESULTS.md](RESULTS.md).*
+*Last updated 2026-12-10, 17:50 EST. Live per-game detail is in [STATUS.md](STATUS.md) and the full experiment log is in [RESULTS.md](RESULTS.md).*
 
 ![Status table](shots/status-table.png)
 
@@ -31,7 +31,7 @@ better here, at full 720p.
 | Bowser's Fury | **59.9** | 26.6 (30 fps cap in handheld) | A game patch that removes the handheld 30 fps cap, plus driver work |
 | Super Mario Bros. Wonder | **59.9** | 35.8 | Driver work, then fixes in our own Eden build |
 | Super Mario Odyssey | **59.9** | 59.9 on first run | Nothing; ran at 60 out of the box (opening kingdom so far) |
-| Metroid Prime Remastered | **59.5** | 59.5 on first run | Nothing; ran at 60 out of the box |
+| Metroid Prime Remastered | **59.4** | ran out of memory a few minutes in | Fixed in our own Eden build: the game asks for a 4 GB GPU buffer that it never fills, which made Android kill apps. Play it in the RP4 build. |
 | Hades | **59.8** | 36.0 | Fixes in our own Eden build |
 | Pokémon Brilliant Diamond | **59.7** | 30 (game's own cap) | Lifted the cap with the speed-limit trick (below), then Eden fixes |
 | Tinykin | **59.8** | didn't boot, then 30 | Installed its update; speed-limit trick |
@@ -57,7 +57,7 @@ better here, at full 720p.
 
 | Game | Now (720p) | Target | What's in the way |
 |---|---|---|---|
-| Zelda: Link's Awakening | **56.9** (5-min soak 54.6; was 43.7 with flickering lights) | 60 | The lighting flicker is fixed. It now runs on our Eden build with its own driver variant that compresses more of the game's render targets. At half resolution it hits 60, so the last ~3 fps are GPU pixel work at 720p. |
+| Zelda: Link's Awakening | **57.3** (was 43.7 with flickering lights) | 60 | The lighting flicker is fixed. It runs on our Eden build with its own driver variant (more compressed render targets, more GPU work queues). At half resolution it hits 60, so the last ~3 fps are GPU pixel work at 720p. Newest number is a single run, with a soak test still to come. |
 | Paper Mario: The Origami King | **30** in the opening, 28–29 in town, **~20–25** in the castle | 30 | It used to crash or render black. The castle is limited by GPU pixel work. |
 | Zelda: Breath of the Wild | **20** (was 15.6) | 30 | BotW is a 32-bit game, so the emulator has to translate its CPU code rather than run it directly. That translation is now the limit. |
 
