@@ -1857,3 +1857,22 @@ landing pad (~4 min from launch, no save needed), walks into the frigate entranc
 Passes on the global config. The RP4 build (np8 + `rp4_wfi_noevent`) could not be compared: in one run Metroid exited
 during the menus and the harness's A presses started Animal Well from the list; in a second run it sat on the difficulty
 screen after seven presses (dropped presses). Not pursued, since the official app is already at target.
+
+### LA: what the in-order uploads are (Eden RP4 np9/np10, 2026-12-10)
+np9/np10 add two counters to `debug.eden.uplog`: in-order (barriered) buffer copies issued while a render pass is open, and
+which buffer-cache caller synchronized the buffer (`Common::Rp4Trace::up_site`, set before every `SynchronizeBuffer`).
+LA on PanVK `6e`, Mabe Village walk, per 2 s:
+
+| | count / 2 s |
+|---|---|
+| in-order synced uploads | 470–760 (~5–7 MB) |
+| … issued while a render pass with draws was open | 220–475 (~3 per frame) |
+| … of those, from compute UBO / compute SSBO binding | 110–181 / 69–113 |
+| … from graphics UBO / graphics SSBO / vertex | 19–54 / 0–31 / 9–63 |
+
+So ~85 % of the "upload splits a pass" cases come right before a **compute dispatch**. A dispatch has to leave the render
+pass anyway, so the upload isn't what splits the pass. LA interleaves ~10 compute dispatches per frame with its
+graphics passes (atom trace: `vtc ← cmp ← frag` is the main fragment-idle chain). On the Switch that interleave is
+cheap. On a tile-based GPU each one ends the pass (tile store + reload) and drains the fragment queue. Fixing it would mean Eden
+moving dispatches out from between draws, which needs dependency tracking between the dispatch and the open pass. That is
+out of scope here; graphics-binding uploads split only ~0.5 passes per frame. Counters are kept in np10 (prop-gated).
