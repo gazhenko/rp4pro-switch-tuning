@@ -8,7 +8,7 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-10, ~00:45): **Metroid Prime Remastered** (owner, new) passes on the global config: Frigate Orpheon **59.0–59.7**, landing pad 59.96. PanVK `6e` (second UBO vectorize pass) cuts LA's fragment-shader load/store cycles by 32 %, but LA only moves 51.8 → 52.3 (Eden RP4): 12 % of frames still miss vsync, from mid-frame in-order buffer uploads (~270/s, each draining the fragment queue) and Eden's serial CPU chain. PM castle on PanVK +0.2. The demo thread has the device for recordings. Still short: LA ~52, PM castle ~25 (30 cap), BotW 20 (30 cap). Global driver `5m`, 720p everywhere.**
+**Right now (2026-12-10, ~01:40): every title passes except three that are at a structural limit on this hardware. **Link's Awakening ~50–52**: ~7 post-processing compute dispatches per frame sit between graphics passes (each ends a tile pass and drains the fragment queue), plus Eden's serial CPU chain (0.5x still ~57.6); PanVK `6e` shader work (−32 % fragment LS cycles) gave +0.5; stays on the official app (stock, async off, 0 flashes). **Paper Mario castle ~25 of 30**: GPU pixel-bound on stock (0.5x 29.3). **BotW 20 of 30**: 32-bit Dynarmic + GPU/Vulkan threads saturate the 4 big cores. Newest title **Metroid Prime Remastered 59.0–59.7** ✅. Global driver `5m`, 720p everywhere.**
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
