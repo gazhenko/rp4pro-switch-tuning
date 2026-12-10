@@ -1984,3 +1984,19 @@ past its modules. So BotW needs its 36-bit layout. Native execution would need N
 host addresses below 64 GiB, working around Android's own low mappings (ART's heap at 0x12c0'0000–0x32c0'0000 and boot
 images at ~0x70c0'0000 sit inside the guest's 128 MiB–2 GiB code/stack region). That's a large kernel/memory change and
 not done. **BotW stays at 20 of 30.**
+
+### LA: untested Eden settings and async GPU emulation on the RP4 config (2026-12-10)
+Eden RP4 np21, LA's RP4 per-game config (PanVK `6e`, `rp4_wfi_noevent`, `rp4_lazy_clear`, `rp4_cubo_stream`, async off),
+Mabe Village walk, 2 alternating rounds:
+
+| variant | r1 | r2 |
+|---|---|---|
+| config as is | 52.79 | 53.19 |
+| + `use_optimized_vertex_buffers` (off on Android, always on in desktop Eden) | 52.48 | 52.56 |
+| + `skip_cpu_inner_invalidation` | 52.78 | 52.21 |
+| async GPU emulation on (screen-recorded) | 48.07, **15.6 flashes per 100 frames** | stopped |
+
+No gain from either setting. Async GPU emulation is now slower as well as flashing, so it stays off. The 40 half-occupancy
+fragment shaders on `6e` need 40–52 registers (`results/counters/la-6e-sdb.txt`); fitting 32 would mean spilling 8–20
+values inside the light loop, which the `4u`/`4v` occupancy experiment showed costs more than it gains (and faulted). LA
+stays at ~52.5–53.
