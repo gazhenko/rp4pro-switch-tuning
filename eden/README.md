@@ -78,3 +78,16 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     `tracker_nv` in `Buffer`, `BufferCacheRuntime::Rp4PrepareUpload`). See RESULTS.md, "In-order upload barrier".
 19. **np6**: the lazy-WFI path (`Scheduler::EndRenderPass`, deferred WFI barrier) now also honours `rp4_wfi_noevent` /
     `debug.eden.wfi_noevent`. Before, lazy WFI + no-event put the PanVK event wait back.
+20. **np7–np15** (documented in RESULTS.md): `debug.eden.ubo_skip` / per-game `rp4_ubo_stream` (np7/np8), upload split
+    counters in `debug.eden.uplog` (np9/np10), per-game `rp4_cubo_stream` (np11), opt-in compute SSBO streaming
+    `debug.eden.cssbo_stream` (np12/np13), `debug.eden.copylog` image-copy caller log (np14/np15).
+21. **np16/np17: Dynarmic arm64 backend.** A direct-mapped fast-dispatch cache (65 536 entries) in front of
+    `AddressSpace::GetOrEmit` for the A32 and A64 dispatchers (the arm64 backend had no FastDispatch; every indirect branch
+    did a hash-map lookup). On by default; `debug.eden.nofastdisp=1` turns it off. Entries are cleared in
+    `InvalidateBasicBlocks` and `ClearCache`. Also `Unsafe_IgnoreGlobalMonitor` for arm64 (as in the x64 backend): with CPU
+    accuracy Unsafe, exclusive loads/stores use a per-core local monitor and a host compare-and-swap instead of the global
+    monitor's spin lock. Only Dynarmic games are affected (BotW in this library; the others run on NCE).
+22. **np18–np21: NCE for 36-bit programs (experiment, off).** `debug.eden.nce36=1` enables NCE for 64-bit programs with a
+    36-bit address space and gives them the 39-bit layout; `debug.eden.as39=1` (+ `as39low=1`, code at 0x800'0000) does the
+    same on Dynarmic. BotW fails with the 39-bit layout on both (jump to 0 in early startup; with the low code address a
+    userspace panic after unmapped accesses), so it needs its 36-bit layout. np21 is installed; all of these are off by default.

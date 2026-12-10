@@ -1937,3 +1937,50 @@ passes on PanVK, behind the previous pass's fragment job (the `vtc ← cmp ← f
 Removing it would need the texture cache to render/sample the 160-wide image inside the 192-wide one (framebuffer smaller
 than the attachment, sampling with scaled coordinates). That's a large texture-cache change, so it's not done here. LA ends at
 **~52.5–52.9** (np13 config); np14/np15 only add the prop-gated log.
+
+## Breath of the Wild: Dynarmic arm64 fast dispatch, local exclusive monitor, and NCE for 36-bit (2026-12-10)
+**Correction:** BotW is a *64-bit* program, not 32-bit. It runs on Dynarmic because its address space is 36-bit, and Eden
+only allows NCE for 39-bit programs (`Settings::SetNceEnabled`). The in-process profile shows `ArmDynarmic64::RunThread`.
+
+**Settings first** (Eden RP4 np15, PanVK `5m`, `run_botw_bench.sh`, 2 alternating rounds):
+
+| per-game config | r1 | r2 |
+|---|---|---|
+| `rp4_ubo_stream` (current) | 20.11 | 20.04 |
+| + `rp4_wfi_noevent` + `rp4_lazy_clear` + `rp4_cubo_stream` | 20.19 | 20.17 |
+| same + `debug.mesa.panvk.ubo.push=0` | 20.43 | 20.38 |
+
+**Profile of the busiest guest core** (np15, `debug.mesa.panvk.prof`, symbolized with the unstripped lib): ~67 % JIT code,
+**~9 % `AddressSpace::GetOrEmit`** (an `ankerl::unordered_dense` lookup on every indirect branch: the arm64 backend has
+no FastDispatch, it's a TODO upstream), **~8 % exclusive monitor** (`ExclusiveMonitor::ReadAndMark` + `Dynarmic::SpinLock`,
+the global lock every LDXR/STXR takes; the arm64 backend never implemented `Unsafe_IgnoreGlobalMonitor`, which is why
+`cpu_accuracy=Unsafe` changed nothing earlier), ~7 % `svcSleepThread` / scheduler.
+
+**np16/np17** (eden/README.md #21): fast-dispatch cache in front of `GetOrEmit` (A32 + A64 dispatchers), and a per-core
+local monitor + host CAS for exclusives under Unsafe. np16 only did A32, so it didn't apply to BotW; np17 adds A64.
+np17 + Unsafe profile: `GetOrEmit` 8.7 % → 1.1 %, spin lock gone. Per-thread CPU (`thr.sh`, same scene):
+
+| thread | np16, cache off | np17, cache + local monitor |
+|---|---|---|
+| CPUCore_2 | 72.7 % | 67.5 % |
+| CPUCore_0 | 66.0 % | 60.2 % |
+| CPUCore_1 | 51.2 % | 47.0 % |
+| GPU | 71.1 % | 69.9 % |
+| VulkanWorker | 50.3 % | 50.5 % |
+
+fps unchanged: 20.1–20.3 on every variant (np16: off 20.14 / 20.13, cache 20.13 / 20.11, cache + Unsafe 20.19 / 20.10;
+np17 + Unsafe 20.33). BotW is a 30 fps game, and at 20 fps every frame takes 3 vsyncs (p50 50.0 ms). A frame only gets
+faster once all of its serial work fits in 2 vsyncs. Per 50 ms frame the busiest guest core is busy ~34 ms, Eden's GPU
+thread ~35 ms, VulkanWorker ~25 ms and the GPU ~39 ms (78 %). Cutting the guest cores by 8 % doesn't change the cadence.
+The fast-dispatch cache stays on (default; LA on np21 52.16, no regression); BotW's per-game config is unchanged (no
+Unsafe).
+
+**NCE for BotW (np18–np21, `debug.eden.nce36` / `as39`, off by default):** with NCE, Eden maps guest memory 1:1 into the
+host and shifts the guest address space by a host reservation ≥ 64 GiB. That only fits the 39-bit layout. Allowing NCE for
+the 36-bit program as-is fails to load (code address past the 36-bit end). Giving BotW the 39-bit layout: on NCE it jumps
+to address 0 within a second of starting; the same layout on Dynarmic does the same (so it's the layout, not NCE); with the
+code kept at the 36-bit address (0x800'0000), Dynarmic gets further and then the game panics after unmapped accesses just
+past its modules. So BotW needs its 36-bit layout. Native execution would need NCE support for the 36-bit layout at
+host addresses below 64 GiB, working around Android's own low mappings (ART's heap at 0x12c0'0000–0x32c0'0000 and boot
+images at ~0x70c0'0000 sit inside the guest's 128 MiB–2 GiB code/stack region). That's a large kernel/memory change and
+not done. **BotW stays at 20 of 30.**

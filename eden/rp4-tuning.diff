@@ -49,6 +49,54 @@ index e10f5105a..82933902e 100644
      // *nix platforms may have issues with the borderless windowed fullscreen mode.
      // Default to exclusive fullscreen on these platforms for now.
      SwitchableSetting<FullscreenMode, true> fullscreen_mode{linkage,
+diff --git a/src/core/arm/dynarmic/arm_dynarmic_32.cpp b/src/core/arm/dynarmic/arm_dynarmic_32.cpp
+index c0d6ff951..00ac9a364 100644
+--- a/src/core/arm/dynarmic/arm_dynarmic_32.cpp
++++ b/src/core/arm/dynarmic/arm_dynarmic_32.cpp
+@@ -5,6 +5,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "common/settings.h"
++#include "common/rp4_trace.h"
+ #include "core/arm/dynarmic/arm_dynarmic.h"
+ #include "core/arm/dynarmic/arm_dynarmic_32.h"
+ #include "core/arm/dynarmic/dynarmic_cp15.h"
+@@ -219,6 +220,11 @@ void ArmDynarmic32::MakeJit(Common::PageTable* page_table) {
+         config.code_cache_size = std::uint32_t(8_MiB);
+     }
+ 
++    // rp4pro: A/B switch for the arm64 backend's fast-dispatch cache (on by default).
++    if (Common::Rp4Trace::PropFlag("debug.eden.nofastdisp", false)) {
++        config.optimizations &= ~Dynarmic::OptimizationFlag::FastDispatch;
++    }
++
+     // Safe optimizations
+     switch (Settings::values.cpu_accuracy.GetValue()) {
+     case Settings::CpuAccuracy::Debugging:
+diff --git a/src/core/arm/dynarmic/arm_dynarmic_64.cpp b/src/core/arm/dynarmic/arm_dynarmic_64.cpp
+index 63cc33d9c..1f6acb350 100644
+--- a/src/core/arm/dynarmic/arm_dynarmic_64.cpp
++++ b/src/core/arm/dynarmic/arm_dynarmic_64.cpp
+@@ -5,6 +5,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "common/settings.h"
++#include "common/rp4_trace.h"
+ #include "core/arm/dynarmic/arm_dynarmic.h"
+ #include "core/arm/dynarmic/arm_dynarmic_64.h"
+ #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
+@@ -271,6 +272,11 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
+         config.code_cache_size = std::uint32_t(8_MiB);
+     }
+ 
++    // rp4pro: A/B switch for the arm64 backend's fast-dispatch cache (on by default).
++    if (Common::Rp4Trace::PropFlag("debug.eden.nofastdisp", false)) {
++        config.optimizations &= ~Dynarmic::OptimizationFlag::FastDispatch;
++    }
++
+     switch (Settings::values.cpu_accuracy.GetValue()) {
+     // Debug mode
+     case Settings::CpuAccuracy::Debugging:
 diff --git a/src/core/arm/nce/arm_nce.cpp b/src/core/arm/nce/arm_nce.cpp
 index 63d5638fc..99330ce5e 100644
 --- a/src/core/arm/nce/arm_nce.cpp
@@ -105,6 +153,49 @@ index 63d5638fc..99330ce5e 100644
      // For data aborts, skip the instruction and return to guest code.
      // This will allow games to continue in many scenarios where they would otherwise crash.
      if (!is_prefetch_abort) {
+diff --git a/src/core/hle/kernel/k_process.cpp b/src/core/hle/kernel/k_process.cpp
+index 70e578f22..4c1871164 100644
+--- a/src/core/hle/kernel/k_process.cpp
++++ b/src/core/hle/kernel/k_process.cpp
+@@ -7,6 +7,7 @@
+ #include <random>
+ #include "common/scope_exit.h"
+ #include "common/settings.h"
++#include "common/rp4_trace.h"
+ #include "core/arm/dynarmic/arm_dynarmic.h"
+ #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
+ #include "core/core.h"
+@@ -1203,14 +1204,28 @@ Result KProcess::LoadFromMetadata(const FileSys::ProgramMetadata& metadata, std:
+     }
+ 
+     // Set the address space type and code address.
+-    switch (metadata.GetAddressSpaceType()) {
++    auto as_type = metadata.GetAddressSpaceType();
++    bool rp4_as39_lowcode = false;
++#ifdef HAS_NCE
++    // rp4pro: debug.eden.nce36=1 runs a 64-bit program built for the 36-bit address space with the 39-bit
++    // layout, so it can use NCE (the loader enabled it). Experimental.
++    if (pool == KMemoryManager::Pool::Application && metadata.Is64BitProgram() &&
++        as_type == FileSys::ProgramAddressSpaceType::Is36Bit &&
++        ((Settings::IsNceEnabled() && Common::Rp4Trace::PropFlag("debug.eden.nce36", false)) ||
++         Common::Rp4Trace::PropFlag("debug.eden.as39", false))) {
++        LOG_WARNING(Kernel, "rp4: 36-bit program given the 39-bit address space for NCE");
++        as_type = FileSys::ProgramAddressSpaceType::Is39Bit;
++        rp4_as39_lowcode = Common::Rp4Trace::PropFlag("debug.eden.as39low", false);
++    }
++#endif
++    switch (as_type) {
+     case FileSys::ProgramAddressSpaceType::Is39Bit:
+         // For 39-bit processes, the ASLR region starts at 0x800'0000 and is ~512GiB large.
+         // However, some (buggy) programs/libraries like skyline incorrectly depend on the
+         // existence of ASLR pages before the entry point, so we will adjust the load address
+         // to point to about 2GiB into the ASLR region.
+         flag |= Svc::CreateProcessFlag::AddressSpace64Bit;
+-        code_address = 0x8000'0000 + aslr_space_offset;
++        code_address = (rp4_as39_lowcode ? 0x800'0000 : 0x8000'0000) + aslr_space_offset;
+         break;
+     case FileSys::ProgramAddressSpaceType::Is36Bit:
+         flag |= Svc::CreateProcessFlag::AddressSpace64BitDeprecated;
 diff --git a/src/core/hle/service/nvdrv/devices/nvdisp_disp0.cpp b/src/core/hle/service/nvdrv/devices/nvdisp_disp0.cpp
 index f26f5347e..30e3363e6 100644
 --- a/src/core/hle/service/nvdrv/devices/nvdisp_disp0.cpp
@@ -197,6 +288,428 @@ index 801a135dd..bb10e6c74 100644
          manager.SignalVsync();
      }
  }
+diff --git a/src/core/loader/deconstructed_rom_directory.cpp b/src/core/loader/deconstructed_rom_directory.cpp
+index afa5cdbc3..45e808435 100644
+--- a/src/core/loader/deconstructed_rom_directory.cpp
++++ b/src/core/loader/deconstructed_rom_directory.cpp
+@@ -8,6 +8,7 @@
+ #include "common/logging.h"
+ #include "common/random.h"
+ #include "common/settings.h"
++#include "common/rp4_trace.h"
+ #include "core/core.h"
+ #include "core/file_sys/content_archive.h"
+ #include "core/file_sys/control_metadata.h"
+@@ -180,8 +181,16 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
+     metadata.Print();
+ 
+     // Enable NCE only for applications with 39-bit address space.
++    // rp4pro: debug.eden.nce36=1 also allows NCE for 64-bit programs with a 36-bit address space
++    // (guest VAs 128 MiB..64 GiB, mapped 1:1 into the host process). Experimental.
++    const bool rp4_nce36 = metadata.Is64BitProgram() &&
++        metadata.GetAddressSpaceType() == FileSys::ProgramAddressSpaceType::Is36Bit &&
++        Common::Rp4Trace::PropFlag("debug.eden.nce36", false);
+     const bool is_39bit =
+-        metadata.GetAddressSpaceType() == FileSys::ProgramAddressSpaceType::Is39Bit;
++        metadata.GetAddressSpaceType() == FileSys::ProgramAddressSpaceType::Is39Bit || rp4_nce36;
++    if (rp4_nce36) {
++        LOG_WARNING(Loader, "rp4: NCE enabled for a 36-bit address space program (debug.eden.nce36)");
++    }
+     const bool is_application = metadata.GetPoolPartition() == FileSys::PoolPartition::Application;
+     Settings::SetNceEnabled(is_39bit);
+ 
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
+index da51220e9..efe72e726 100644
+--- a/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -6,6 +6,7 @@
+  * SPDX-License-Identifier: 0BSD
+  */
+ 
++#include <cstring>
+ #include "dynarmic/backend/arm64/a32_address_space.h"
+ 
+ #include "dynarmic/backend/arm64/a32_jitstate.h"
+@@ -23,6 +24,16 @@
+ 
+ namespace Dynarmic::Backend::Arm64 {
+ 
++namespace {
++struct Rp4LocalMonitor {
++    A32::VAddr address = ~A32::VAddr(0);
++    u64 value = 0;
++};
++// One per emulated core (indexed by processor_id); each core's JIT runs on one host thread at a time.
++Rp4LocalMonitor rp4_local_monitor[16];
++}  // namespace
++
++
+ template<auto mfp, typename T>
+ static void* EmitCallTrampoline(oaknut::CodeGenerator& code, T* this_) {
+     using namespace oaknut::util;
+@@ -85,6 +96,17 @@ static void* EmitExclusiveReadCallTrampoline(oaknut::CodeGenerator& code, const
+             return (conf.callbacks->*callback)(vaddr);
+         });
+     };
++    // rp4pro: Unsafe_IgnoreGlobalMonitor (as in the x64 backend): a per-core local monitor, no global lock.
++    // The paired exclusive write is a host compare-and-swap against the value read here.
++    auto fn_local = [](const A32::UserConfig& conf, A32::VAddr vaddr) -> T {
++        const T value = (conf.callbacks->*callback)(vaddr);
++        auto& m = rp4_local_monitor[conf.processor_id & 15];
++        m.address = vaddr;
++        m.value = 0;
++        std::memcpy(&m.value, &value, sizeof(T));
++        return value;
++    };
++    const bool local = conf.HasOptimization(OptimizationFlag::Unsafe_IgnoreGlobalMonitor);
+ 
+     void* target = code.xptr<void*>();
+     code.LDR(X0, l_this);
+@@ -95,7 +117,7 @@ static void* EmitExclusiveReadCallTrampoline(oaknut::CodeGenerator& code, const
+     code.l(l_this);
+     code.dx(std::bit_cast<u64>(&conf));
+     code.l(l_addr);
+-    code.dx(std::bit_cast<u64>(Common::FptrCast(fn)));
++    code.dx(local ? std::bit_cast<u64>(Common::FptrCast(fn_local)) : std::bit_cast<u64>(Common::FptrCast(fn)));
+ 
+     return target;
+ }
+@@ -143,6 +165,17 @@ static void* EmitExclusiveWriteCallTrampoline(oaknut::CodeGenerator& code, const
+                  ? 0
+                  : 1;
+     };
++    auto fn_local = [](const A32::UserConfig& conf, A32::VAddr vaddr, T value) -> u32 {
++        auto& m = rp4_local_monitor[conf.processor_id & 15];
++        if (m.address != vaddr) {
++            return 1;
++        }
++        m.address = ~A32::VAddr(0);
++        T expected;
++        std::memcpy(&expected, &m.value, sizeof(T));
++        return (conf.callbacks->*callback)(vaddr, value, expected) ? 0 : 1;
++    };
++    const bool local = conf.HasOptimization(OptimizationFlag::Unsafe_IgnoreGlobalMonitor);
+ 
+     void* target = code.xptr<void*>();
+     code.LDR(X0, l_this);
+@@ -153,7 +186,7 @@ static void* EmitExclusiveWriteCallTrampoline(oaknut::CodeGenerator& code, const
+     code.l(l_this);
+     code.dx(std::bit_cast<u64>(&conf));
+     code.l(l_addr);
+-    code.dx(std::bit_cast<u64>(Common::FptrCast(fn)));
++    code.dx(local ? std::bit_cast<u64>(Common::FptrCast(fn_local)) : std::bit_cast<u64>(Common::FptrCast(fn)));
+ 
+     return target;
+ }
+@@ -305,6 +338,23 @@ void A32AddressSpace::EmitPrelude() {
+             code.B(LE, return_from_run_code);
+         }
+ 
++        oaknut::Label l_table, l_miss;
++        const bool fast = conf.HasOptimization(OptimizationFlag::FastDispatch);
++        if (fast) {
++            // X0 = location descriptor (regs[15] | upper_location_descriptor << 32)
++            static_assert(offsetof(A32JitState, regs) + 16 * sizeof(u32) == offsetof(A32JitState, upper_location_descriptor));
++            code.LDUR(X0, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
++            code.EOR(X1, X0, X0, LSR, 32);
++            code.UBFX(X1, X1, 1, fast_dispatch_bits);
++            code.LDR(X2, l_table);
++            code.ADD(X2, X2, X1, LSL, 4);
++            code.LDP(X3, X4, X2);
++            code.CMP(X3, X0);
++            code.B(NE, l_miss);
++            code.BR(X4);
++            code.l(l_miss);
++        }
++
+         code.LDR(X0, l_this);
+         code.MOV(X1, Xstate);
+         code.LDR(Xscratch0, l_addr);
+@@ -314,12 +364,17 @@ void A32AddressSpace::EmitPrelude() {
+         const auto fn = [](A32AddressSpace& self, A32JitState& context) -> CodePtr {
+             return self.GetOrEmit(context.GetLocationDescriptor());
+         };
++        const auto fn_fast = [](A32AddressSpace& self, A32JitState& context) -> CodePtr {
++            return self.GetOrEmitFast(context.GetLocationDescriptor());
++        };
+ 
+         code.align(8);
+         code.l(l_this);
+         code.dx(std::bit_cast<u64>(this));
+         code.l(l_addr);
+-        code.dx(std::bit_cast<u64>(Common::FptrCast(fn)));
++        code.dx(fast ? std::bit_cast<u64>(Common::FptrCast(fn_fast)) : std::bit_cast<u64>(Common::FptrCast(fn)));
++        code.l(l_table);
++        code.dx(std::bit_cast<u64>(fast_dispatch_table.get()));
+     }
+ 
+     prelude_info.return_from_run_code = code.xptr<void*>();
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/a64_address_space.cpp b/src/dynarmic/src/dynarmic/backend/arm64/a64_address_space.cpp
+index 2c71ffe28..0fb451256 100644
+--- a/src/dynarmic/src/dynarmic/backend/arm64/a64_address_space.cpp
++++ b/src/dynarmic/src/dynarmic/backend/arm64/a64_address_space.cpp
+@@ -6,6 +6,7 @@
+  * SPDX-License-Identifier: 0BSD
+  */
+ 
++#include <cstring>
+ #include "dynarmic/backend/arm64/a64_address_space.h"
+ 
+ #include "dynarmic/backend/arm64/a64_jitstate.h"
+@@ -22,6 +23,16 @@
+ 
+ namespace Dynarmic::Backend::Arm64 {
+ 
++namespace {
++// rp4pro: Unsafe_IgnoreGlobalMonitor (as in the x64 backend): per-core local monitor, no global lock.
++// The paired exclusive write is a host compare-and-swap against the value read here.
++struct Rp4LocalMonitor64 {
++    A64::VAddr address = ~A64::VAddr(0);
++    A64::Vector value{};
++};
++Rp4LocalMonitor64 rp4_local_monitor64[16];
++}  // namespace
++
+ template<auto mfp, typename T>
+ static void* EmitCallTrampoline(oaknut::CodeGenerator& code, T* this_) {
+     using namespace oaknut::util;
+@@ -84,6 +95,15 @@ static void* EmitExclusiveReadCallTrampoline(oaknut::CodeGenerator& code, const
+             return (conf.callbacks->*callback)(vaddr);
+         });
+     };
++    auto fn_local = [](const A64::UserConfig& conf, A64::VAddr vaddr) -> T {
++        const T value = (conf.callbacks->*callback)(vaddr);
++        auto& m = rp4_local_monitor64[conf.processor_id & 15];
++        m.address = vaddr;
++        m.value = {};
++        std::memcpy(m.value.data(), &value, sizeof(T));
++        return value;
++    };
++    const bool local = conf.HasOptimization(OptimizationFlag::Unsafe_IgnoreGlobalMonitor);
+ 
+     void* target = code.xptr<void*>();
+     code.LDR(X0, l_this);
+@@ -94,7 +114,7 @@ static void* EmitExclusiveReadCallTrampoline(oaknut::CodeGenerator& code, const
+     code.l(l_this);
+     code.dx(std::bit_cast<u64>(&conf));
+     code.l(l_addr);
+-    code.dx(std::bit_cast<u64>(Common::FptrCast(fn)));
++    code.dx(local ? std::bit_cast<u64>(Common::FptrCast(fn_local)) : std::bit_cast<u64>(Common::FptrCast(fn)));
+ 
+     return target;
+ }
+@@ -142,6 +162,17 @@ static void* EmitExclusiveWriteCallTrampoline(oaknut::CodeGenerator& code, const
+                  ? 0
+                  : 1;
+     };
++    auto fn_local = [](const A64::UserConfig& conf, A64::VAddr vaddr, T value) -> u32 {
++        auto& m = rp4_local_monitor64[conf.processor_id & 15];
++        if (m.address != vaddr) {
++            return 1;
++        }
++        m.address = ~A64::VAddr(0);
++        T expected;
++        std::memcpy(&expected, m.value.data(), sizeof(T));
++        return (conf.callbacks->*callback)(vaddr, value, expected) ? 0 : 1;
++    };
++    const bool local = conf.HasOptimization(OptimizationFlag::Unsafe_IgnoreGlobalMonitor);
+ 
+     void* target = code.xptr<void*>();
+     code.LDR(X0, l_this);
+@@ -152,7 +183,7 @@ static void* EmitExclusiveWriteCallTrampoline(oaknut::CodeGenerator& code, const
+     code.l(l_this);
+     code.dx(std::bit_cast<u64>(&conf));
+     code.l(l_addr);
+-    code.dx(std::bit_cast<u64>(Common::FptrCast(fn)));
++    code.dx(local ? std::bit_cast<u64>(Common::FptrCast(fn_local)) : std::bit_cast<u64>(Common::FptrCast(fn)));
+ 
+     return target;
+ }
+@@ -222,6 +253,14 @@ static void* EmitExclusiveRead128CallTrampoline(oaknut::CodeGenerator& code, con
+             return conf.callbacks->MemoryRead128(vaddr);
+         });
+     };
++    auto fn_local = [](const A64::UserConfig& conf, A64::VAddr vaddr) -> Vector {
++        const Vector value = conf.callbacks->MemoryRead128(vaddr);
++        auto& m = rp4_local_monitor64[conf.processor_id & 15];
++        m.address = vaddr;
++        m.value = value;
++        return value;
++    };
++    const bool local = conf.HasOptimization(OptimizationFlag::Unsafe_IgnoreGlobalMonitor);
+ 
+     void* target = code.xptr<void*>();
+     ABI_PushRegisters(code, (1ull << 29) | (1ull << 30), 0);
+@@ -237,7 +276,7 @@ static void* EmitExclusiveRead128CallTrampoline(oaknut::CodeGenerator& code, con
+     code.l(l_this);
+     code.dx(std::bit_cast<u64>(&conf));
+     code.l(l_addr);
+-    code.dx(std::bit_cast<u64>(Common::FptrCast(fn)));
++    code.dx(local ? std::bit_cast<u64>(Common::FptrCast(fn_local)) : std::bit_cast<u64>(Common::FptrCast(fn)));
+ 
+     return target;
+ }
+@@ -307,6 +346,15 @@ static void* EmitExclusiveWrite128CallTrampoline(oaknut::CodeGenerator& code, co
+                  ? 0
+                  : 1;
+     };
++    auto fn_local = [](const A64::UserConfig& conf, A64::VAddr vaddr, Vector value) -> u32 {
++        auto& m = rp4_local_monitor64[conf.processor_id & 15];
++        if (m.address != vaddr) {
++            return 1;
++        }
++        m.address = ~A64::VAddr(0);
++        return conf.callbacks->MemoryWriteExclusive128(vaddr, value, m.value) ? 0 : 1;
++    };
++    const bool local = conf.HasOptimization(OptimizationFlag::Unsafe_IgnoreGlobalMonitor);
+ 
+     void* target = code.xptr<void*>();
+     code.LDR(X0, l_this);
+@@ -319,7 +367,7 @@ static void* EmitExclusiveWrite128CallTrampoline(oaknut::CodeGenerator& code, co
+     code.l(l_this);
+     code.dx(std::bit_cast<u64>(&conf));
+     code.l(l_addr);
+-    code.dx(std::bit_cast<u64>(Common::FptrCast(fn)));
++    code.dx(local ? std::bit_cast<u64>(Common::FptrCast(fn_local)) : std::bit_cast<u64>(Common::FptrCast(fn)));
+ 
+     return target;
+ }
+@@ -479,6 +527,27 @@ void A64AddressSpace::EmitPrelude() {
+             code.B(LE, return_from_run_code);
+         }
+ 
++        oaknut::Label l_table, l_miss;
++        const bool fast = conf.HasOptimization(OptimizationFlag::FastDispatch);
++        if (fast) {
++            // rp4pro fast dispatch: X0 = location descriptor, same as A64JitState::GetLocationDescriptor()
++            code.LDR(X0, Xstate, offsetof(A64JitState, pc));
++            code.AND(X0, X0, A64::LocationDescriptor::pc_mask);
++            code.LDR(W1, Xstate, offsetof(A64JitState, fpcr));
++            code.MOV(W2, A64::LocationDescriptor::fpcr_mask);
++            code.AND(W1, W1, W2);
++            code.ORR(X0, X0, X1, LSL, A64::LocationDescriptor::fpcr_shift);
++            code.EOR(X1, X0, X0, LSR, 32);
++            code.UBFX(X1, X1, 1, fast_dispatch_bits);
++            code.LDR(X2, l_table);
++            code.ADD(X2, X2, X1, LSL, 4);
++            code.LDP(X3, X4, X2);
++            code.CMP(X3, X0);
++            code.B(NE, l_miss);
++            code.BR(X4);
++            code.l(l_miss);
++        }
++
+         code.LDR(X0, l_this);
+         code.MOV(X1, Xstate);
+         code.LDR(Xscratch0, l_addr);
+@@ -488,12 +557,17 @@ void A64AddressSpace::EmitPrelude() {
+         const auto fn = [](A64AddressSpace& self, A64JitState& context) -> CodePtr {
+             return self.GetOrEmit(context.GetLocationDescriptor());
+         };
++        const auto fn_fast = [](A64AddressSpace& self, A64JitState& context) -> CodePtr {
++            return self.GetOrEmitFast(context.GetLocationDescriptor());
++        };
+ 
+         code.align(8);
+         code.l(l_this);
+         code.dx(std::bit_cast<u64>(this));
+         code.l(l_addr);
+-        code.dx(std::bit_cast<u64>(Common::FptrCast(fn)));
++        code.dx(fast ? std::bit_cast<u64>(Common::FptrCast(fn_fast)) : std::bit_cast<u64>(Common::FptrCast(fn)));
++        code.l(l_table);
++        code.dx(std::bit_cast<u64>(fast_dispatch_table.get()));
+     }
+ 
+     prelude_info.return_from_run_code = code.xptr<void*>();
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp b/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+index aa3611983..e0cacaa9a 100644
+--- a/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
++++ b/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+@@ -33,6 +33,9 @@ AddressSpace::AddressSpace(std::size_t code_cache_size)
+ {
+     ASSERT(code_cache_size <= 128 * 1024 * 1024 && "code_cache_size > 128 MiB not currently supported");
+ 
++    fast_dispatch_table = std::make_unique<FastDispatchEntry[]>(std::size_t(1) << fast_dispatch_bits);
++    FastDispatchClear();
++
+     exception_handler.Register(mem, code_cache_size);
+     exception_handler.SetFastmemCallback([this](u64 host_pc) {
+         return FastmemCallback(host_pc);
+@@ -75,6 +78,18 @@ CodePtr AddressSpace::GetOrEmit(IR::LocationDescriptor descriptor) {
+     return block_info.entry_point;
+ }
+ 
++void AddressSpace::FastDispatchClear() {
++    for (std::size_t i = 0; i < (std::size_t(1) << fast_dispatch_bits); i++) {
++        fast_dispatch_table[i] = {fast_dispatch_invalid, nullptr};
++    }
++}
++
++CodePtr AddressSpace::GetOrEmitFast(IR::LocationDescriptor descriptor) {
++    const CodePtr ptr = GetOrEmit(descriptor);
++    fast_dispatch_table[FastDispatchIndex(descriptor.Value())] = {descriptor.Value(), ptr};
++    return ptr;
++}
++
+ void AddressSpace::InvalidateBasicBlocks(const ankerl::unordered_dense::set<IR::LocationDescriptor>& descriptors) {
+     UnprotectCodeMemory();
+ 
+@@ -88,6 +103,11 @@ void AddressSpace::InvalidateBasicBlocks(const ankerl::unordered_dense::set<IR::
+         // and the currently executing block may have references to itself which need to be unlinked.
+         RelinkForDescriptor(descriptor, nullptr);
+ 
++        auto& fd = fast_dispatch_table[FastDispatchIndex(descriptor.Value())];
++        if (fd.location == descriptor.Value()) {
++            fd = {fast_dispatch_invalid, nullptr};
++        }
++
+         block_entries.erase(iter);
+     }
+ 
+@@ -95,6 +115,7 @@ void AddressSpace::InvalidateBasicBlocks(const ankerl::unordered_dense::set<IR::
+ }
+ 
+ void AddressSpace::ClearCache() {
++    FastDispatchClear();
+     block_entries.clear();
+     reverse_block_entries.clear();
+     block_infos.clear();
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/address_space.h b/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
+index fba199aef..fc07d313c 100644
+--- a/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
++++ b/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
+@@ -9,6 +9,7 @@
+ #pragma once
+ 
+ #include <map>
++#include <memory>
+ #include <optional>
+ 
+ #include "common/common_types.h"
+@@ -44,7 +45,23 @@ public:
+     void InvalidateBasicBlocks(const ankerl::unordered_dense::set<IR::LocationDescriptor>& descriptors);
+ 
+     void ClearCache();
++
++    // rp4pro: direct-mapped fast-dispatch cache for the dispatcher (the arm64 backend had no
++    // FastDispatch; every indirect branch went through GetOrEmit's hash map).
++    struct FastDispatchEntry {
++        u64 location;
++        CodePtr code_ptr;
++    };
++    static constexpr std::size_t fast_dispatch_bits = 16;
++    static constexpr u64 fast_dispatch_invalid = ~u64(0);
++    static std::size_t FastDispatchIndex(u64 loc) {
++        return ((loc ^ (loc >> 32)) >> 1) & ((std::size_t(1) << fast_dispatch_bits) - 1);
++    }
++    CodePtr GetOrEmitFast(IR::LocationDescriptor descriptor);
+ protected:
++    void FastDispatchClear();
++    std::unique_ptr<FastDispatchEntry[]> fast_dispatch_table;
++
+     virtual EmitConfig GetEmitConfig() = 0;
+     virtual void RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo& block_info) = 0;
+ 
 diff --git a/src/video_core/CMakeLists.txt b/src/video_core/CMakeLists.txt
 index be53b7139..39428f2a8 100644
 --- a/src/video_core/CMakeLists.txt
