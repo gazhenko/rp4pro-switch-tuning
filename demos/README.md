@@ -4,7 +4,7 @@ Short (~35 s), shareable **< 10 MB** 60 fps H.264 MP4 gameplay captures (`1334×
 
 Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash harness/pack_demo.sh results/rec/<raw>.mp4 <slug>`).
 
-## Recorded Demos (6 / 28 passing titles)
+## Recorded Demos (7 / 28 passing titles)
 
 | Title | Video | Size | App / Driver | Recorded FPS (`bench.py`) | Target FPS (unrecorded) | Scene |
 |---|---|---:|---|---:|---:|---|
@@ -14,13 +14,13 @@ Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash 
 | **Hades** | [hades.mp4](hades.mp4) | 8.6 MB | `Eden RP4` (`lazy_wfi`+`lazy_clear`) + PanVK `5m` | **59.76** *(p99 16.70 ms, 1% low 59.87)* | 59.8 | First Tartarus chamber (running & casting) |
 | **Super Mario Odyssey** | [super-mario-odyssey.mp4](super-mario-odyssey.mp4) | 8.6 MB | Official Eden + PanVK `5m` | **59.73** *(p99 16.71 ms, 1% low 59.83)* | 59.91 | Cap Kingdom arrival (opening; heavier kingdoms TBD) |
 | **Pokémon Brilliant Diamond** | [pokemon-brilliant-diamond.mp4](pokemon-brilliant-diamond.mp4) | 8.5 MB | `Eden RP4` (`np7`) + PanVK `5m` | **56.00*** *(p50 16.68 ms, p90 16.69 ms)* | 59.68 | Twinleaf Town outdoors (200% limit, 1× speed) |
+| **Kirby and the Forgotten Land** | [kirby-forgotten-land.mp4](kirby-forgotten-land.mp4) | 8.8 MB | `Eden RP4` (`noevent` per-game ini) + PanVK `5m` | **30.00** *(30 fps game; p50 33.36 ms)* | 30.0 | Point of Arrival beach (first island) |
 
 *\*16 Mbps on-device `screenrecord` adds ~1–4 fps overhead on GPU-bound scenes; 90%+ of frames during capture still hit 16.68 ms.*
 
-## Passing Titles Queued for Demo Capture (22 remaining)
+## Passing Titles Queued for Demo Capture (21 remaining)
 
 High-priority showcase titles (tuned / fixed / beaten vs Reddit):
-- [ ] **Kirby and the Forgotten Land** (`30.0 fps` cap, `Eden RP4` + PanVK `5m`) → `demos/kirby-forgotten-land.mp4`
 - [ ] **Animal Crossing: New Horizons** (`29.96 fps` island cap, PanVK `5m`) → `demos/acnh.mp4`
 - [ ] **Tinykin** (`59.80 fps`, stock + `stockpin`, 200% limit) → `demos/tinykin.mp4`
 - [ ] **BLANC** (`51.6 fps`, PanVK `5m` native `CLPER`) → `demos/blanc.mp4`
