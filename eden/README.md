@@ -112,3 +112,12 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
 27. **np27: compute dispatches in the pass profiler.** With `debug.eden.gpuprof=1`, `RasterizerVulkan::DispatchCompute`
     also wraps each direct dispatch in timestamps and traces it (`GpuDispatch` = pipeline id, `GpuDispatchDim` = group
     counts); `tools/edentrace/gpupasses.py` lists them as `csXxYxZ` entries next to the render passes.
+28. **np28: guest memory clears free pages instead of writing zeros.** `HostMemory::ClearBackingRegion` uses
+    `madvise(MADV_REMOVE)` on the memfd backing for zero fills of 64 KiB or more, and only memsets the unaligned edges.
+    Before this, Metroid Prime Remastered's boot touched ~3 GB of guest heap with `memset`, and all of it stayed resident.
+29. **np29: `debug.eden.memlog=<MiB>`** logs every Vulkan image, buffer or memory commit of at least that size, with running
+    totals (logcat `rp4 memlog`). Debug only.
+30. **np30: transform feedback buffers are capped.** `UpdateTransformFeedbackBuffer` clamps sizes of 64 MiB or more to
+    the mapped contiguous range and then to 64 MiB, the same way vertex buffers are clamped. Metroid Prime Remastered binds
+    transform feedback with a ~4 GiB size when the opening cutscene starts. The buffer cache created a 4 GiB VkBuffer, the
+    driver committed it, and the low-memory killer then killed system_server, which looks like a phone restart.

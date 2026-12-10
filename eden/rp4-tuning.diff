@@ -26,6 +26,47 @@ index fb2bdda14..469f6cfa2 100644
      container_hash.h
      demangle.cpp
      demangle.h
+diff --git a/src/common/host_memory.cpp b/src/common/host_memory.cpp
+index 04f3a6577..fdefc8632 100644
+--- a/src/common/host_memory.cpp
++++ b/src/common/host_memory.cpp
+@@ -623,6 +623,11 @@ public:
+     u8* virtual_base{reinterpret_cast<u8*>(MAP_FAILED)};
+     u8* virtual_map_base{reinterpret_cast<u8*>(MAP_FAILED)};
+ 
++    /// rp4-tuning: the backing is a shared memfd (MADV_REMOVE frees pages in every mapping of it).
++    bool HasBackingFd() const {
++        return fd >= 0;
++    }
++
+ private:
+     /// Release all resources in the object
+     void Release() {
+@@ -725,6 +730,24 @@ void HostMemory::Protect(size_t virtual_offset, size_t length, MemoryPermission
+ }
+ 
+ void HostMemory::ClearBackingRegion(size_t physical_offset, size_t length, u32 fill_value) {
++#if defined(__linux__)
++    // rp4-tuning: zero a large region by dropping its pages from the memfd backing (MADV_REMOVE punches a hole, so
++    // every shared mapping of it reads zeros and the pages are only committed again when the guest writes them).
++    // A memset commits all of it: Metroid Prime Remastered's boot-time heap made ~5 GB resident on an 8 GB device,
++    // and the GPU caches growing on top of that ended in low-memory kills of everything, system_server included.
++    static constexpr size_t RemoveThreshold = 64 * 1024;
++    if (fill_value == 0 && length >= RemoveThreshold && impl && impl->HasBackingFd()) {
++        u8* const begin = backing_base + physical_offset;
++        u8* const end = begin + length;
++        u8* const a = reinterpret_cast<u8*>(Common::AlignUp(reinterpret_cast<uintptr_t>(begin), PageAlignment));
++        u8* const b = reinterpret_cast<u8*>(Common::AlignDown(reinterpret_cast<uintptr_t>(end), PageAlignment));
++        if (b > a && madvise(a, static_cast<size_t>(b - a), MADV_REMOVE) == 0) {
++            std::memset(begin, 0, static_cast<size_t>(a - begin));
++            std::memset(b, 0, static_cast<size_t>(end - b));
++            return;
++        }
++    }
++#endif
+     std::memset(backing_base + physical_offset, fill_value, length);
+ }
+ 
 diff --git a/src/common/settings.h b/src/common/settings.h
 index e10f5105a..286da6ff5 100644
 --- a/src/common/settings.h
@@ -740,7 +781,7 @@ index be53b7139..39428f2a8 100644
  target_link_libraries(video_core PRIVATE ${FFmpeg_LIBRARIES})
  target_link_options(video_core PRIVATE ${FFmpeg_LDFLAGS})
 diff --git a/src/video_core/buffer_cache/buffer_cache.h b/src/video_core/buffer_cache/buffer_cache.h
-index b36dd4617..089979062 100644
+index b36dd4617..9aa0c2d6b 100644
 --- a/src/video_core/buffer_cache/buffer_cache.h
 +++ b/src/video_core/buffer_cache/buffer_cache.h
 @@ -11,11 +11,47 @@
@@ -974,7 +1015,40 @@ index b36dd4617..089979062 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const bool is_written =
-@@ -1706,6 +1790,12 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
+@@ -1379,12 +1463,31 @@ template <class P>
+ void BufferCache<P>::UpdateTransformFeedbackBuffer(u32 index) {
+     const auto& binding = maxwell3d->regs.transform_feedback.buffers[index];
+     const GPUVAddr gpu_addr = binding.Address() + binding.start_offset;
+-    const u32 size = binding.size;
++    u32 size = binding.size;
+     const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
+     if (binding.enable == 0 || size == 0 || !device_addr) {
+         channel_state->transform_feedback_buffers[index] = NULL_BINDING;
+         return;
+     }
++    // rp4-tuning: some games (Metroid Prime Remastered) bind transform feedback with a ~4 GiB size.
++    // Creating a host buffer that large commits 4 GiB on unified-memory GPUs and the low-memory
++    // killer then takes down the whole system. Clamp to the mapped contiguous range like vertex
++    // buffers do, and cap it at 64 MiB.
++    if (size >= 64_MiB) {
++        const u32 clamped = static_cast<u32>((std::min)(
++            gpu_memory->MaxContinuousRange(gpu_addr, size), static_cast<size_t>(64_MiB)));
++        static int rp4_tfb_logs = 0;
++        if (rp4_tfb_logs < 16) {
++            ++rp4_tfb_logs;
++            LOG_WARNING(HW_GPU, "rp4: transform feedback buffer {} size {:#x} clamped to {:#x}",
++                        index, size, clamped);
++        }
++        size = clamped;
++        if (size == 0) {
++            channel_state->transform_feedback_buffers[index] = NULL_BINDING;
++            return;
++        }
++    }
+     const BufferId buffer_id = FindBuffer(*device_addr, size);
+     channel_state->transform_feedback_buffers[index] = Binding{
+         .device_addr = *device_addr,
+@@ -1706,6 +1809,12 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
              copy.src_offset += upload_staging.offset;
          }
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
@@ -987,7 +1061,7 @@ index b36dd4617..089979062 100644
          runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
      }
  }
-@@ -1736,6 +1826,7 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+@@ -1736,6 +1845,7 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
  
      BufferId buffer_id = FindBuffer(dest_address, static_cast<u32>(copy_size));
      auto& buffer = slot_buffers[buffer_id];
@@ -995,7 +1069,7 @@ index b36dd4617..089979062 100644
      SynchronizeBuffer(buffer, dest_address, static_cast<u32>(copy_size));
  
      if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
-@@ -1748,6 +1839,12 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+@@ -1748,6 +1858,12 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
          u8* const src_pointer = upload_staging.mapped_span.data();
          std::memcpy(src_pointer, inlined_buffer.data(), copy_size);
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
@@ -2785,6 +2859,70 @@ index 13fe1b371..67c4641e2 100644
      /// Returns true if descriptor aliasing is natively supported.
      bool IsDescriptorAliasingSupported() const {
          return GetDriverID() != VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+diff --git a/src/video_core/vulkan_common/vulkan_memory_allocator.cpp b/src/video_core/vulkan_common/vulkan_memory_allocator.cpp
+index 9c7cd8a61..d5479b817 100644
+--- a/src/video_core/vulkan_common/vulkan_memory_allocator.cpp
++++ b/src/video_core/vulkan_common/vulkan_memory_allocator.cpp
+@@ -24,8 +24,25 @@
+ #include "video_core/vulkan_common/vulkan_wrapper.h"
+ #include "video_core/gpu_logging/gpu_logging.h"
+ #include "common/settings.h"
++#include "common/rp4_trace.h"
++#include <atomic>
+ 
+ namespace Vulkan {
++    // rp4-tuning: debug.eden.memlog=<MiB> logs every Vulkan allocation of at least that size (and a running total
++    // per kind) to find what fills RAM (Metroid Prime Remastered: ~4.6 GB of GPU-mapped memory within 10 s).
++    namespace {
++        std::atomic<u64> rp4_mem_total[3];
++        void Rp4MemLog(int kind, u64 size, u32 usage, u32 a, u32 b, u32 c) {
++            static const long thr = Common::Rp4Trace::PropInt("debug.eden.memlog", 0);
++            const u64 total = rp4_mem_total[kind].fetch_add(size) + size;
++            if (thr <= 0 || size < static_cast<u64>(thr) << 20) {
++                return;
++            }
++            static const char* const names[3] = {"image", "buffer", "commit"};
++            LOG_WARNING(Render_Vulkan, "rp4 memlog: {} {} MiB usage {:#x} ({} {} {}), {} total {} MiB", names[kind],
++                        size >> 20, usage, a, b, c, names[kind], total >> 20);
++        }
++    }
+     namespace {
+ 
+ // Helpers translating MemoryUsage to flags/usage
+@@ -241,6 +258,8 @@ namespace Vulkan {
+         VmaAllocation allocation{};
+         VmaAllocationInfo alloc_info{};
+         vk::Check(vmaCreateImage(allocator, &ci, &alloc_ci, &handle, &allocation, &alloc_info));
++        Rp4MemLog(0, alloc_info.size, ci.usage, ci.extent.width, ci.extent.height,
++                  static_cast<u32>(ci.format) | (ci.arrayLayers << 16));
+ 
+         // Log GPU memory allocation for images
+         if (Settings::values.gpu_logging_enabled.GetValue() &&
+@@ -277,6 +296,8 @@ namespace Vulkan {
+ 
+         vk::Check(vmaCreateBuffer(allocator, &ci, &alloc_ci, &handle, &allocation, &alloc_info));
+         vmaGetAllocationMemoryProperties(allocator, allocation, &property_flags);
++        Rp4MemLog(1, alloc_info.size, ci.usage, static_cast<u32>(usage), property_flags,
++                  alloc_info.pMappedData != nullptr);
+ 
+         // Log GPU memory allocation for buffers
+         if (Settings::values.gpu_logging_enabled.GetValue() &&
+@@ -327,6 +348,7 @@ namespace Vulkan {
+         }
+ 
+         vk::Check(res);
++        Rp4MemLog(2, info.size, reqs.memoryTypeBits, static_cast<u32>(usage), 0, 0);
+         return MemoryCommit(allocator, a, info);
+     }
+ 
+@@ -364,6 +386,7 @@ namespace Vulkan {
+         }
+ 
+         vk::Check(res);
++        Rp4MemLog(2, info.size, 0, static_cast<u32>(usage), 1, 0);
+         vk::Check(vmaBindBufferMemory2(allocator, a, 0, raw, nullptr));
+         return MemoryCommit(allocator, a, info);
+     }
 diff --git a/src/video_core/vulkan_common/vulkan_wrapper.cpp b/src/video_core/vulkan_common/vulkan_wrapper.cpp
 index 871ce5267..306f350aa 100644
 --- a/src/video_core/vulkan_common/vulkan_wrapper.cpp

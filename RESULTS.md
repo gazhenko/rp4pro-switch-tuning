@@ -2180,3 +2180,39 @@ Same driver binary, AFBC-storage + skipcache 10 set by prop, alternating:
 (A first "12/16" round silently ran 8 heaps: Eden reuses the extracted driver when a zip keeps its name, so test builds
 need a new zip name.) LA's per-game driver is now `6g-afbc-sc10-h16` (AFBC on storage-flagged targets, skipcache 10,
 16 heaps baked in). `panvk/0003-rp4-g77-perf-cumulative.patch` is now `6g`.
+
+## Metroid Prime Remastered: out-of-memory system restarts, fixed in Eden RP4 np30 (2026-12-10)
+
+The owner reported that Metroid crashes after a few minutes and the handheld restarts. It is not a kernel reboot (uptime
+keeps counting). Android's low-memory killer runs out of other things to kill and takes down `system_server`, which
+restarts the whole UI. Memory traces (`harness/mpr_memwatch.sh`, samples every 3 s, force-stops Eden when free memory
+drops below 1.5 GB) are in `results/memwatch/`.
+
+Two separate causes:
+
+1. **Boot: ~3 GB of guest heap written with zeros.** `HostMemory::ClearBackingRegion` cleared freed guest memory with
+   `memset`, which makes every page resident in the shared memfd. MPR clears ~3 GB at boot. np28 drops those pages with
+   `madvise(MADV_REMOVE)` instead: the backing's shmem after boot goes from ~5 GB to ~1.9 GB. Not enough on its own, because
+   free memory still collapsed about 2.5 minutes in (`mpr-np28.tsv`, 248 MB free when the guard stopped it).
+2. **Opening cutscene: a 4 GiB transform feedback buffer.** The game binds transform feedback buffer 0 with size
+   `0xffd40000`. The buffer cache creates a host `VkBuffer` of that size, VMA gives it dedicated memory, and PanVK commits it,
+   about 4.6 GB of RSS on `/dev/mali0`. Found with np29 `debug.eden.memlog` and a PanVK debug build that logs the call stack
+   of every large BO (`UpdateTransformFeedbackBuffer` → `FindBuffer` → `CreateBuffer` → `vmaCreateBuffer`, 4093 MiB). With
+   the bolog driver the 4 GiB allocation failed outright and Eden crashed instead.
+
+np30 clamps transform feedback bindings of 64 MiB or more to the GPU-mapped contiguous range, capped at 64 MiB. Vertex
+buffers are already clamped the same way. For MPR the range is `0x7c0000` (7.75 MiB).
+
+| Build | Result |
+|---|---|
+| before the fixes | free memory 710 MB at 152 s, then the guard stopped it |
+| np28 (MADV_REMOVE only) | 248 MB free at 153 s |
+| **np30** | **16.5 min (boot, cutscene, ~12 min walking and firing): free memory steady at 2.0–2.1 GB, Eden RSS 4.7 GB** |
+
+Frigate bench (`run_mpr_bench.sh`), Eden RP4 np30, global PanVK `5m`: **59.22 / 59.56** (p50 16.66 ms, GPU 74–76 %,
+836 MHz). It renders normally after the clamp (`shots/mpr-mem30-end.png`). The official Eden app has no fix, so MPR has to
+be played in the RP4 app.
+
+**Performance mode had reset.** The first two np30 benches gave 48.6 / 47.5 with the GPU stuck at 512 MHz.
+`settings get system performance_mode` returned 1 (Standard) rather than 2 (High Performance), probably reset by one
+of the `system_server` restarts. Setting it back to 2 (fan mode 5) brought the GPU back to 836 MHz and MPR back to 59.2 / 59.6.
