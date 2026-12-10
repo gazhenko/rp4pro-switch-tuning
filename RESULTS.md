@@ -2053,3 +2053,12 @@ B10G11R11 (AFBC on).
 
 Also seen once: an np24 base run froze at boot (black, 0 fps, no crash log); the next 6 launches were fine.
 LA stays at **~55.5** with the adopted config.
+
+### Paper Mario castle: STORAGE usage off the render targets, stock driver (np26, 2026-12-10)
+Mali drivers don't AFBC-compress images with STORAGE usage, and Eden adds STORAGE to nearly every colour image. np26
+`debug.eden.storagelog=1` logs each image the guest binds as a storage image: in the castle run only two, both 1152×648
+(fmt 0 RGBA8 and fmt 21 B10G11R11, the lighting compute's outputs). np26 `debug.eden.rt_nostorage=1` +
+`debug.eden.storage_keep=0:1152:648,21:1152:648` drops STORAGE from every other colour attachment image (0 binds of a
+dropped image logged; renders correctly). Per-game stock `pin-4`, `run_pm_castle.sh`, alternating:
+no-STORAGE 20.71 / 20.00 vs base 19.86 / 20.85 (storage-log baseline run 23.12). **No effect on stock**, so it is not
+adopted, and the general "add STORAGE only when first bound as storage" change isn't worth building for PM.
