@@ -1911,3 +1911,5 @@ opt-in experiment only (`debug.eden.cssbo_stream=1`); `rp4_cubo_stream` covers j
 (every run has a full frame count). Across ~40 RP4-app launches of LA today (np8–np13) none froze, so the old ~1-in-10 boot race
 hasn't shown up since np8. This is now LA's config in `configs/per-game-rp4/01006BB00C6F0000.ini`. It's +2–2.5 over the
 official app's stock config (50.2), but still short of 60.
+Paper Mario castle (`run_pm_castle.sh`, Eden RP4 np13, PM's RP4 per-game config on stock): without `rp4_cubo_stream`
+21.49 / 20.44, with 19.33 / 19.90. No gain, so it stays LA-only.
