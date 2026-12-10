@@ -2081,3 +2081,16 @@ Adopted through the per-game config only (no props): `rp4_wfi_noquery=true` in L
 Config route: **56.94** (a second run ended on the game's idle "wake up" screen and doesn't count), screen-recorded 55.01 with
 **0 flashes / 1377 frames** (recorded AFBC-only runs were 54.0 / 54.3). Render correct.
 5-min soak through the per-game config: **54.59** (p99 33.4 ms; old config's soak 51.51), no freeze, render correct (`shots/la-nqcfg-soak-end.png`). LA is now **~56.9 short runs / ~54.6 soak**.
+
+### LA: older Eden switches re-checked on the GPU-bound config (2026-12-10)
+These were tried on LA back when it ran on stock and wasn't GPU-bound. Re-run on the adopted config (np26, `6e-afbc-sc10`,
+`rp4_wfi_noquery`), alternating:
+
+| | r1 | r2 |
+|---|---|---|
+| config as is | 56.80 | 56.39 |
+| + `debug.eden.query_nopost=1` | 56.95 | 56.53 |
+| + `debug.eden.rp_barrier=1` | 56.13 | 56.67 |
+| + `debug.eden.lazy_wfi=1` + `lazy_fb=1` | 56.41 | 54.91 |
+
+No gain from any of them.
