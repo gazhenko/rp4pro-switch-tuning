@@ -1882,3 +1882,7 @@ They are small post-processing kernels over earlier passes' output (the 33-tile 
 step; auto-exposure is what flashed with async GPU on). They read what the preceding passes drew, so they can't be moved ahead
 of those passes. The remaining LA gap is structural on this GPU: compute between passes ends each pass and drains the
 fragment queue, on top of Eden's serial CPU chain (0.5x still tops out at ~57.6).
+**Prop-free LA config for the RP4 app** (np10, PanVK `6e`, per-game `rp4_wfi_noevent` + `rp4_lazy_clear`, async GPU off,
+no debug props): 50.93 / 51.17 / 50.89, 5-min soak **50.65** (no freeze, render fine: `shots/la-6elc-soak-end.png`). That's only
+~+0.7 over the official app's stock config (50.2), and the RP4 build has LA's intermittent boot race. So LA stays on the
+official app; the RP4 config is kept as a scratch file only.
