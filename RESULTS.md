@@ -1795,3 +1795,10 @@ CPUCore_1 54 % (+ audio/fencing/timing ~30 %). PanVK in-process profile of Vulka
 inclusive, ~30 % of it `memcpy` reading streamed UBO contents for the rp4 UBO push from write-combined memory (each draw's
 UBO now sits at a new stream-buffer address, so the per-thread copy cache never hits). GPU thread: `DmaPusher`/macro
 HLE fallback (`HLE_DrawIndexedIndirect::Fallback` 38 %), `GraphicsPipeline::Configure` 44 %.
+**np8: per-game `rp4_ubo_stream`** (= `ubo_skip` 64 KiB): BotW per-game ini 19.99 on `6a`, **20.08 on `5m`** (kept,
+`configs/per-game-rp4/01007EF00011E000.ini`). Same switch elsewhere (prop, Eden RP4, per-game-rp4 inis on stock): LA 51.48 vs
+49.51 without (within LA's run-to-run spread), PM castle 21.11 vs 24.66 (worse). So it stays BotW-only.
+**BotW is guest-CPU-bound:** it's a 32-bit (AArch32) game, so Eden runs it on Dynarmic, not NCE: the profiled guest cores
+spend 69–78 % in JIT code. Per 50 ms frame the busiest guest core is busy ~38 ms and the GPU thread ~35 ms, so 30 fps
+(33 ms) needs both to shrink. `cpu_accuracy=Unsafe` (adds reduced-error FP and ignore-global-monitor over Auto): 20.08, no
+change. Big cores held 2.6 GHz during the run (no throttling).
