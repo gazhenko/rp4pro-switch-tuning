@@ -2404,6 +2404,29 @@ Kept the three-setting config on `5m` (`configs/per-game-rp4/010073C01AF34000.in
 blow-out on `6e-afbc-sc10` looks like MK8D's glare on `5m`. Possible common cause: float render targets (AFBC
 in 6e, something else in 5m). Next lead for both.
 
+**Follow-up (2026-12-11):**
+- 60 s warm-cache soak with the committed config: **27.43** (p50 33.32 ms, p99 50 ms, GPU 79 % at a steady 836 MHz).
+  Frame times: 1384 two-vsync, 349 three-vsync, 29 one-vsync. Unlike TotK, warm-up isn't the gap.
+- GPU atom trace (`debug.mesa.panvk.rp4.atrace`, driver `6k`, 3 s, raw trace kept locally, not committed): the fragment slot was
+  busy only 1403 ms of 2952. It waited 1228 ms on dependency chains (vertex/tiler ← compute ← compute ← CPU), so
+  it isn't a plain throughput limit. `tools/atrace/stacks.py` blames:
+  - Eden's query-result copies (`QueryCacheRuntime::SyncValues` → `CopyBuffer`): 495 ms
+  - texture-cache `CopyImage`: 243 ms
+  - buffer-cache copies: 218 ms
+  - `BeginRenderPass`: 152 ms
+- Eden switches aimed at those waits, 40 s runs:
+
+| config (on top of ubo3) | fps |
+|---|---|
+| base (repeat pair) | 27.67 / 26.86 |
+| `rp4_wfi_noquery` + `rp4_query_nopost` | 27.62 |
+| + `rp4_drawcopy` | 28.42, repeats 27.22 / 27.61 |
+| + `rp4_skip_query_sync` | 27.98 |
+| + `rp4_query_nopre` | 27.84 |
+
+  All within run-to-run noise (~±0.5), so none were adopted. The dependency waits move rather than disappear:
+  removing the query syncs leaves GPU load higher (82–84 %) at the same fps. LEGO stays at ~27 of 30.
+
 ## Link's Awakening: flashing re-check on the current build (2026-12-11)
 Fresh check of the owner's flashing and artifact report on the build the device runs now (Eden RP4 np33,
 per-game PanVK `6g-afbc-sc10-h16`, async GPU emulation off, all debug props cleared). Mabe Village walk,

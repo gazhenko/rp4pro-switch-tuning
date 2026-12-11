@@ -1,5 +1,5 @@
 diff --git a/src/panfrost/compiler/bifrost/bi_opt_push_ubo.c b/src/panfrost/compiler/bifrost/bi_opt_push_ubo.c
-index 35d15f2..ae8718e 100644
+index 35d15f234..ae8718e1c 100644
 --- a/src/panfrost/compiler/bifrost/bi_opt_push_ubo.c
 +++ b/src/panfrost/compiler/bifrost/bi_opt_push_ubo.c
 @@ -28,7 +28,18 @@ bi_is_pushable_ubo(bi_context *ctx, bi_instr *ins)
@@ -54,7 +54,7 @@ index 35d15f2..ae8718e 100644
  
     ctx->ubo_reloc.start = fau->count;
 diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifrost/bi_ra.c
-index 9987f20..21449d4 100644
+index 9987f2042..21449d481 100644
 --- a/src/panfrost/compiler/bifrost/bi_ra.c
 +++ b/src/panfrost/compiler/bifrost/bi_ra.c
 @@ -4,6 +4,7 @@
@@ -106,7 +106,7 @@ index 9987f20..21449d4 100644
  
           /* By default, we use packed TLS addressing on Valhall.
 diff --git a/src/panfrost/compiler/bifrost/bifrost_compile.c b/src/panfrost/compiler/bifrost/bifrost_compile.c
-index 4c61608..04073e8 100644
+index 4c616080f..04073e8ae 100644
 --- a/src/panfrost/compiler/bifrost/bifrost_compile.c
 +++ b/src/panfrost/compiler/bifrost/bifrost_compile.c
 @@ -885,7 +885,8 @@ bi_emit_load_ubo(bi_builder *b, nir_intrinsic_instr *instr)
@@ -141,7 +141,7 @@ index 4c61608..04073e8 100644
        assert(instr->src[0].ssa->bit_size <= 32);
        enum bi_inactive_result inactive_result = BI_INACTIVE_RESULT_ZERO;
 diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler/bifrost/bifrost_nir.c
-index 4237378..7efd3c5 100644
+index 423737842..6f68498fb 100644
 --- a/src/panfrost/compiler/bifrost/bifrost_nir.c
 +++ b/src/panfrost/compiler/bifrost/bifrost_nir.c
 @@ -5,6 +5,7 @@
@@ -204,6 +204,17 @@ index 4237378..7efd3c5 100644
     NIR_PASS(_, nir, pan_nir_lower_bool_to_bitsize);
     NIR_PASS(_, nir, nir_lower_alu_width, bi_vectorize_filter, &gpu_id);
     NIR_PASS(_, nir, nir_opt_vectorize, bi_vectorize_filter, &gpu_id);
+@@ -1089,8 +1128,8 @@ bifrost_postprocess_nir(nir_shader *nir,
+          nir->info.outputs_written & (BITFIELD_BIT(FRAG_RESULT_DEPTH) |
+                                       BITFIELD_BIT(FRAG_RESULT_STENCIL));
+       const bool skip_atest = inputs->is_blit && !emit_zs;
+-      NIR_PASS(_, nir, pan_nir_lower_fs_outputs, skip_atest,
+-               inputs->fragcolor_nr_cbufs);
++      NIR_PASS(_, nir, pan_nir_lower_fs_outputs, skip_atest, gpu_arch,
++               inputs->gpu_id, inputs->fragcolor_nr_cbufs);
+    } else if (nir->info.stage == MESA_SHADER_VERTEX) {
+       if (!inputs->skip_viewport_transform)
+          NIR_PASS(_, nir, nir_lower_viewport_transform);
 @@ -1147,6 +1186,17 @@ bifrost_postprocess_nir(nir_shader *nir,
     if (!(inputs->robust_modes & nir_var_mem_ssbo))
        vectorize_opts.modes |= nir_var_mem_ssbo;
@@ -283,7 +294,7 @@ index 4237378..7efd3c5 100644
  
  static bool
 diff --git a/src/panfrost/compiler/bifrost/valhall/va_lower_constants.c b/src/panfrost/compiler/bifrost/valhall/va_lower_constants.c
-index 086ba04..f3a928d 100644
+index 086ba04a2..f3a928d51 100644
 --- a/src/panfrost/compiler/bifrost/valhall/va_lower_constants.c
 +++ b/src/panfrost/compiler/bifrost/valhall/va_lower_constants.c
 @@ -250,11 +250,83 @@ va_resolve_swizzles(bi_context *ctx, bi_instr *I, unsigned s)
@@ -371,7 +382,7 @@ index 086ba04..f3a928d 100644
        if (I->src[s].type == BI_INDEX_CONSTANT) {
           /* abs(#c) is pointless, but -#c occurs in transcendental sequences */
 diff --git a/src/panfrost/compiler/pan_compiler.h b/src/panfrost/compiler/pan_compiler.h
-index b71fac1..a611d4b 100644
+index b71fac104..a611d4b96 100644
 --- a/src/panfrost/compiler/pan_compiler.h
 +++ b/src/panfrost/compiler/pan_compiler.h
 @@ -61,6 +61,10 @@ struct pan_compile_inputs {
@@ -385,8 +396,75 @@ index b71fac1..a611d4b 100644
        /* Whether the backend may promote immediates into the FAU */
        bool promote_immediates;
     } fau;
+diff --git a/src/panfrost/compiler/pan_nir.h b/src/panfrost/compiler/pan_nir.h
+index 7b53fc6f3..39faee0b6 100644
+--- a/src/panfrost/compiler/pan_nir.h
++++ b/src/panfrost/compiler/pan_nir.h
+@@ -352,7 +352,8 @@ bool pan_nir_lower_framebuffer(nir_shader *shader,
+                                unsigned blend_shader_nr_samples,
+                                bool broken_ld_special);
+ 
+-bool pan_nir_lower_fs_outputs(nir_shader *shader, bool skip_atest,
++bool pan_nir_lower_fs_outputs(nir_shader *shader, bool skip_atest, unsigned arch,
++                              uint64_t gpu_id,
+                               unsigned fragcolor_nr_cbufs);
+ 
+ uint32_t pan_nir_collect_noperspective_varyings_fs(nir_shader *s);
+diff --git a/src/panfrost/compiler/pan_nir_lower_fs_outputs.c b/src/panfrost/compiler/pan_nir_lower_fs_outputs.c
+index 2acc691fc..14431d3ae 100644
+--- a/src/panfrost/compiler/pan_nir_lower_fs_outputs.c
++++ b/src/panfrost/compiler/pan_nir_lower_fs_outputs.c
+@@ -3,7 +3,9 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include "panfrost/model/pan_model.h"
+ #include "pan_nir.h"
++#include "util/u_debug.h"
+ #include "nir_builder.h"
+ 
+ struct pan_nir_fs_outputs {
+@@ -88,7 +90,8 @@ gather_output_intrin(nir_builder *b, nir_intrinsic_instr *intrin, void *_data)
+ }
+ 
+ bool
+-pan_nir_lower_fs_outputs(nir_shader *shader, bool skip_atest,
++pan_nir_lower_fs_outputs(nir_shader *shader, bool skip_atest, unsigned arch,
++                         uint64_t gpu_id,
+                          unsigned fragcolor_nr_cbufs)
+ {
+    nir_function_impl *impl = nir_shader_get_entrypoint(shader);
+@@ -147,9 +150,27 @@ pan_nir_lower_fs_outputs(nir_shader *shader, bool skip_atest,
+     * alpha value is only used for alpha-to-coverage, a stage which is
+     * skipped for pure integer framebuffers, so the issue is moot.
+     */
+-   if (!skip_atest)
++   if (!skip_atest) {
+       coverage = nir_atest_pan(b, coverage, alpha);
+ 
++      /* Mali-G77 has a hardware bug where it does not automatically demote
++       * threads, it instead needs to call DISCARD manually.  The bug has been
++       * fixed in G78
++       */
++      /* rp4pro 6l: backport of upstream 03bc0ff2b, adapted to gpu_id (this
++       * tree has no pan_model in the compile inputs).
++       * PAN_RP4_ATEST_DISCARD (debug.mesa.pan.rp4.atest.discard) = 0 turns
++       * it off for A/B tests. */
++      static int rp4_atest_discard = -1;
++      if (rp4_atest_discard < 0)
++         rp4_atest_discard = (int)debug_get_num_option("PAN_RP4_ATEST_DISCARD", 1);
++      bool needs_manual_discard = rp4_atest_discard && arch == 9 &&
++         (gpu_id == 0 || PAN_ARCH_MINOR(gpu_id) < 2);
++      if (needs_manual_discard) {
++         nir_demote_if(b, nir_ieq_imm(b, nir_u2u16(b, coverage), 0));
++      }
++   }
++
+    /* We discard depth/stencil writes if early fragment tests is forced. */
+    if ((out.depth || out.stencil) && !shader->info.fs.early_fragment_tests) {
+       /* EMIT_ZS requires an ATEST */
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index aad56a3..44793bd 100644
+index aad56a3c3..44793bdbc 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
 @@ -152,8 +152,105 @@ struct kbase_atom_slot {
@@ -1041,7 +1119,7 @@ index aad56a3..44793bd 100644
     .dev_create             = kbase_kmod_dev_create,
     .dev_destroy            = kbase_kmod_dev_destroy,
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
-index 223a2cf..45c7b06 100644
+index 223a2cf37..45c7b0658 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.h
 +++ b/src/panfrost/lib/kmod/kbase_kmod.h
 @@ -33,12 +33,23 @@ struct base_external_resource {
@@ -1079,7 +1157,7 @@ index 223a2cf..45c7b06 100644
  /* JM only: track the time with atoms in flight (enable once, for
   * PANVK_GPU_STATS), and read it in ns. */
 diff --git a/src/panfrost/lib/pan_jc.h b/src/panfrost/lib/pan_jc.h
-index 4fb2469..fbec4b6 100644
+index 4fb246902..fbec4b62b 100644
 --- a/src/panfrost/lib/pan_jc.h
 +++ b/src/panfrost/lib/pan_jc.h
 @@ -136,6 +136,21 @@ job_uses_tiling(enum mali_job_type type)
@@ -1115,7 +1193,7 @@ index 4fb2469..fbec4b6 100644
        else if (PAN_ARCH <= 5)
           global_dep = jc->write_value_index;
 diff --git a/src/panfrost/libpan/draw_helper.cl b/src/panfrost/libpan/draw_helper.cl
-index 57cf2d3..50e943c 100644
+index 57cf2d37f..50e943ce8 100644
 --- a/src/panfrost/libpan/draw_helper.cl
 +++ b/src/panfrost/libpan/draw_helper.cl
 @@ -869,6 +869,16 @@ panlib_xfb_capture(constant struct panlib_xfb_params *x)
@@ -1444,7 +1522,7 @@ index 57cf2d3..50e943c 100644
  #endif
  
 diff --git a/src/panfrost/libpan/libpan_copy.cl b/src/panfrost/libpan/libpan_copy.cl
-index c828b25..280a9ca 100644
+index c828b25a7..280a9caf4 100644
 --- a/src/panfrost/libpan/libpan_copy.cl
 +++ b/src/panfrost/libpan/libpan_copy.cl
 @@ -68,6 +68,20 @@ panlib_copy_mem(global uchar *dst, global const uchar *src, uint64_t size)
@@ -1468,8 +1546,21 @@ index c828b25..280a9ca 100644
  #if PAN_ARCH >= 10
  /* The workgroup count is derived from the copy size on the command stream
   * and may be capped, so each thread loops until the whole size is covered.
+diff --git a/src/panfrost/model/pan_model.h b/src/panfrost/model/pan_model.h
+index 3858b734f..4ba319c8a 100644
+--- a/src/panfrost/model/pan_model.h
++++ b/src/panfrost/model/pan_model.h
+@@ -39,6 +39,8 @@ struct pan_tiler_features {
+ #define PAN_PROD_ID(arch_major, arch_minor, prod_major)                        \
+    (((arch_major) << 16) | ((arch_minor) << 8) | (prod_major))
+ 
++#define PAN_PROD_ID_ARCH_MINOR(prod_id) (((prod_id) >> 8) & 0xff)
++
+ /* GPU revision (rXpY) */
+ #define PAN_REV(ver_major, ver_minor) (((ver_major) << 8) | ((ver_minor)))
+ 
 diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
-index 6c46f16..db63a84 100644
+index 6c46f1627..db63a84f8 100644
 --- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
 @@ -6,6 +6,75 @@
@@ -1635,7 +1726,7 @@ index 6c46f16..db63a84 100644
  #if PAN_ARCH <= 9
  void panvk_per_arch(cmd_cond_render_begin)(struct panvk_cmd_buffer *cmdbuf,
 diff --git a/src/panfrost/vulkan/jm/panvk_event.h b/src/panfrost/vulkan/jm/panvk_event.h
-index 3f832c6..5ee31b3 100644
+index 3f832c69f..5ee31b3ba 100644
 --- a/src/panfrost/vulkan/jm/panvk_event.h
 +++ b/src/panfrost/vulkan/jm/panvk_event.h
 @@ -17,6 +17,12 @@ struct panvk_event {
@@ -1652,7 +1743,7 @@ index 3f832c6..5ee31b3 100644
  
  VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_event, base, VkEvent, VK_OBJECT_TYPE_EVENT)
 diff --git a/src/panfrost/vulkan/jm/panvk_queue.h b/src/panfrost/vulkan/jm/panvk_queue.h
-index 2c8665a..0ab8d1d 100644
+index 2c8665aae..0ab8d1dbf 100644
 --- a/src/panfrost/vulkan/jm/panvk_queue.h
 +++ b/src/panfrost/vulkan/jm/panvk_queue.h
 @@ -38,8 +38,29 @@ struct panvk_gpu_queue {
@@ -1687,7 +1778,7 @@ index 2c8665a..0ab8d1d 100644
     uint64_t stats_busy_ns;
  #if PAN_ARCH == 9
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
-index e5239dc..76b97d5 100644
+index e5239dcc6..76b97d5ac 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
 @@ -1,3 +1,4 @@
@@ -2504,7 +2595,7 @@ index e5239dc..76b97d5 100644
     vk_command_buffer_begin(&cmdbuf->vk, pBeginInfo);
     cmdbuf->one_time_submit =
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
-index d60f4f2..ebd4fad 100644
+index d60f4f267..ebd4fad40 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
 @@ -52,10 +52,28 @@ panvk_per_arch(cmd_dispatch_prepare_tls)(
@@ -2832,7 +2923,7 @@ index d60f4f2..ebd4fad 100644
     if (groupCountX == 0 || groupCountY == 0 || groupCountZ == 0)
        return;
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
-index b9d56a2..52b0285 100644
+index b9d56a2cb..52b0285d7 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
 @@ -2276,6 +2276,18 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
@@ -3198,7 +3289,7 @@ index b9d56a2..52b0285 100644
        const struct pan_fb_load *fb_load = &cmdbuf->state.gfx.render.fb.load;
        bool always_load = fb_load->z.always || fb_load->s.always;
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
-index 4d88ee7..409e7be 100644
+index 4d88ee702..409e7be6e 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
 @@ -20,6 +20,7 @@
@@ -3538,7 +3629,7 @@ index 4d88ee7..409e7be 100644
     /* XXX: Do we really need that barrier when EndQuery already handle it? */
     if ((flags & VK_QUERY_RESULT_WAIT_BIT) && cmd->cur_batch != NULL) {
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_event.c b/src/panfrost/vulkan/jm/panvk_vX_event.c
-index d401cf8..23c57ad 100644
+index d401cf891..23c57ad86 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_event.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_event.c
 @@ -48,9 +48,14 @@ panvk_per_arch(GetEventStatus)(VkDevice _device, VkEvent _event)
@@ -3574,7 +3665,7 @@ index d401cf8..23c57ad 100644
     return VK_SUCCESS;
  }
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
-index 6b50d5c..72643d9 100644
+index 6b50d5ccb..72643d94a 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 @@ -1,3 +1,7 @@
@@ -4462,7 +4553,7 @@ index 6b50d5c..72643d9 100644
      * PERMON and write jobs), so the busy time is the CPU-observed time with
      * atoms in flight. It is reported as consecutive intervals on a busy-time
 diff --git a/src/panfrost/vulkan/panvk_cmd_desc_state.h b/src/panfrost/vulkan/panvk_cmd_desc_state.h
-index 1532f3a..6dc4576 100644
+index 1532f3abe..6dc457684 100644
 --- a/src/panfrost/vulkan/panvk_cmd_desc_state.h
 +++ b/src/panfrost/vulkan/panvk_cmd_desc_state.h
 @@ -54,7 +54,7 @@ panvk_shader_res_table_count(struct panvk_shader_desc_state *shader_desc_state)
@@ -4475,7 +4566,7 @@ index 1532f3a..6dc4576 100644
  
  struct panvk_descriptor_state {
 diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
-index 5947c04..5819c9d 100644
+index 5947c048d..5819c9d7c 100644
 --- a/src/panfrost/vulkan/panvk_cmd_draw.h
 +++ b/src/panfrost/vulkan/panvk_cmd_draw.h
 @@ -187,6 +187,8 @@ struct panvk_frag_written {
@@ -4505,7 +4596,7 @@ index 5947c04..5819c9d 100644
  #endif
  #if PAN_ARCH >= 10
 diff --git a/src/panfrost/vulkan/panvk_cmd_meta.h b/src/panfrost/vulkan/panvk_cmd_meta.h
-index e468a38..1ec0219 100644
+index e468a38e3..1ec0219eb 100644
 --- a/src/panfrost/vulkan/panvk_cmd_meta.h
 +++ b/src/panfrost/vulkan/panvk_cmd_meta.h
 @@ -24,7 +24,7 @@ struct panvk_cmd_meta_compute_save_ctx {
@@ -4527,7 +4618,7 @@ index e468a38..1ec0219 100644
        uint32_t desc_count;
        bool dirty;
 diff --git a/src/panfrost/vulkan/panvk_descriptor_set_layout.h b/src/panfrost/vulkan/panvk_descriptor_set_layout.h
-index 35b796f..18e251b 100644
+index 35b796f2d..18e251bdd 100644
 --- a/src/panfrost/vulkan/panvk_descriptor_set_layout.h
 +++ b/src/panfrost/vulkan/panvk_descriptor_set_layout.h
 @@ -23,6 +23,11 @@
@@ -4543,7 +4634,7 @@ index 35b796f..18e251b 100644
  #define MAX_DYNAMIC_BUFFERS                                                    \
     (MAX_DYNAMIC_UNIFORM_BUFFERS + MAX_DYNAMIC_STORAGE_BUFFERS)
 diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
-index 0801fa8..3c0628d 100644
+index 0801fa869..3c0628df2 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
 @@ -56,6 +56,19 @@ enum panvk_queue_family {
@@ -4588,7 +4679,7 @@ index 0801fa8..3c0628d 100644
  
     struct {
 diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
-index 506e2db..0cbbb0b 100644
+index 506e2db35..0cbbb0bd3 100644
 --- a/src/panfrost/vulkan/panvk_device_memory.c
 +++ b/src/panfrost/vulkan/panvk_device_memory.c
 @@ -17,6 +17,10 @@
@@ -5027,7 +5118,7 @@ index 506e2db..0cbbb0b 100644
        void *reserved =
           os_mmap(mem->addr.host, pan_kmod_bo_size(mem->bo), PROT_NONE,
 diff --git a/src/panfrost/vulkan/panvk_device_memory.h b/src/panfrost/vulkan/panvk_device_memory.h
-index 6fc545b..64f3e40 100644
+index 6fc545b6a..64f3e4013 100644
 --- a/src/panfrost/vulkan/panvk_device_memory.h
 +++ b/src/panfrost/vulkan/panvk_device_memory.h
 @@ -25,8 +25,43 @@ struct panvk_device_memory {
@@ -5075,7 +5166,7 @@ index 6fc545b..64f3e40 100644
                                 VK_OBJECT_TYPE_DEVICE_MEMORY)
  
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index 305a11b..a3a98a4 100644
+index 305a11b95..a3a98a445 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
 @@ -12,6 +12,10 @@
@@ -5193,7 +5284,7 @@ index 305a11b..a3a98a4 100644
     /* Some modifiers like AFBC affect some decisions we make for vkmeta, but
      * we don't want to outright prevent these modifiers. If those weren't used,
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 06c661e..1084af6 100644
+index 06c661e74..1084af627 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
 @@ -717,6 +717,8 @@ kbase_cpu_sync_signal(UNUSED struct vk_device *device, struct vk_sync *sync,
@@ -5244,7 +5335,7 @@ index 06c661e..1084af6 100644
     ks_dst->result = ks_src->result;
     ks_dst->pending_data = ks_src->pending_data;
 diff --git a/src/panfrost/vulkan/panvk_query_pool.h b/src/panfrost/vulkan/panvk_query_pool.h
-index 26b0696..a4c234f 100644
+index 26b0696cb..a4c234f77 100644
 --- a/src/panfrost/vulkan/panvk_query_pool.h
 +++ b/src/panfrost/vulkan/panvk_query_pool.h
 @@ -42,6 +42,12 @@ struct panvk_query_pool {
@@ -5261,7 +5352,7 @@ index 26b0696..a4c234f 100644
  
  VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_query_pool, vk.base, VkQueryPool,
 diff --git a/src/panfrost/vulkan/panvk_v7_knobs.h b/src/panfrost/vulkan/panvk_v7_knobs.h
-index 15bdb7a..392a747 100644
+index 15bdb7a3f..392a74725 100644
 --- a/src/panfrost/vulkan/panvk_v7_knobs.h
 +++ b/src/panfrost/vulkan/panvk_v7_knobs.h
 @@ -139,6 +139,16 @@ panvk_v7_tls_share(void)
@@ -5282,7 +5373,7 @@ index 15bdb7a..392a747 100644
  static inline bool
  panvk_v7_overlap_on(void)
 diff --git a/src/panfrost/vulkan/panvk_vX_blend.c b/src/panfrost/vulkan/panvk_vX_blend.c
-index 99bb053..0c9b1e7 100644
+index 99bb05321..0c9b1e747 100644
 --- a/src/panfrost/vulkan/panvk_vX_blend.c
 +++ b/src/panfrost/vulkan/panvk_vX_blend.c
 @@ -16,6 +16,9 @@
@@ -5432,7 +5523,7 @@ index 99bb053..0c9b1e7 100644
         * pixel kill must not drop the fragments it combines with. A partial
         * write mask is caught by pan_blend_reads_dest(). */
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
-index 6963e7e..5529a6c 100644
+index 6963e7ea3..5529a6c06 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
 @@ -474,6 +474,14 @@ push_desc_set_write(struct panvk_cmd_buffer *cmd,
@@ -5466,7 +5557,7 @@ index 6963e7e..5529a6c 100644
     panvk_per_arch(descriptor_set_write_template)(
        push_set, template, pPushDescriptorSetWithTemplateInfo->pData, true);
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index 0255f17..227ae31 100644
+index 0255f17e1..227ae31ca 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 @@ -4,6 +4,7 @@
@@ -5602,7 +5693,7 @@ index 0255f17..227ae31 100644
     meta_compute_start(cmdbuf, &save);
     vk_meta_update_buffer(&cmdbuf->vk, &dev->meta, dstBuffer, dstOffset,
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
-index 0e8eebd..50a8c04 100644
+index 0e8eebd83..50a8c0419 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
 @@ -3,15 +3,241 @@
@@ -5890,7 +5981,7 @@ index 0e8eebd..50a8c04 100644
  #endif
  
 diff --git a/src/panfrost/vulkan/panvk_vX_descriptor_set.c b/src/panfrost/vulkan/panvk_vX_descriptor_set.c
-index ab9eefb..fe2b20e 100644
+index ab9eefb59..fe2b20e69 100644
 --- a/src/panfrost/vulkan/panvk_vX_descriptor_set.c
 +++ b/src/panfrost/vulkan/panvk_vX_descriptor_set.c
 @@ -23,6 +23,7 @@
@@ -5922,7 +6013,7 @@ index ab9eefb..fe2b20e 100644
  #if PAN_ARCH < 9
     else if (binding_layout->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) {
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index 468659b..b1107cd 100644
+index 468659b63..b1107cd7f 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -697,12 +697,353 @@ panvk_finish_null_descs(struct panvk_device *dev)
@@ -6322,7 +6413,7 @@ index 468659b..b1107cd 100644
      panvk_device_cleanup_tls(device);
      panvk_priv_bo_unref(device->gpu_prerast_syncs);
 diff --git a/src/panfrost/vulkan/panvk_vX_query_pool.c b/src/panfrost/vulkan/panvk_vX_query_pool.c
-index 9ea833a..2129fa1 100644
+index 9ea833a8c..2129fa1c3 100644
 --- a/src/panfrost/vulkan/panvk_vX_query_pool.c
 +++ b/src/panfrost/vulkan/panvk_vX_query_pool.c
 @@ -32,6 +32,14 @@ reset_query_pool(struct panvk_query_pool *pool, uint32_t firstQuery,
@@ -6362,7 +6453,7 @@ index 9ea833a..2129fa1 100644
  }
  
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 55e2a6f..487d777 100644
+index 55e2a6f1f..75997a78b 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
 @@ -14,6 +14,7 @@
@@ -6670,7 +6761,14 @@ index 55e2a6f..487d777 100644
  
  #if PAN_ARCH >= 9
           if (result == VK_SUCCESS && merge_wg)
-@@ -5497,9 +5731,11 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -5492,14 +5726,16 @@ panvk_compile_shader(struct panvk_device *dev,
+        * to a driver-provided FAU instead of using the blend descriptors
+        * uploaded by the hardware.  See panvk_vX_blend.c for details.
+        */
+-      NIR_PASS(_, nir, pan_nir_lower_fs_outputs, false,
+-               0 /* fragcolor_nr_cbufs */);
++      NIR_PASS(_, nir, pan_nir_lower_fs_outputs, false, PAN_ARCH,
++               inputs.gpu_id, 0 /* fragcolor_nr_cbufs */);
  
        variant->own_bin = true;
  
@@ -6683,7 +6781,7 @@ index 55e2a6f..487d777 100644
           panvk_shader_destroy(&dev->vk, &shader->vk, pAllocator);
           return result;
 diff --git a/src/util/u_gralloc/u_gralloc_fallback.c b/src/util/u_gralloc/u_gralloc_fallback.c
-index 3630434..6a3720d 100644
+index 3630434ec..6a3720d54 100644
 --- a/src/util/u_gralloc/u_gralloc_fallback.c
 +++ b/src/util/u_gralloc/u_gralloc_fallback.c
 @@ -312,6 +312,17 @@ panvk_v19_init_mapper(void)
@@ -6705,7 +6803,7 @@ index 3630434..6a3720d 100644
  panvk_v19_import(const native_handle_t *raw, panvk_v19_buffer_handle_t *out)
  {
 diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
-index 97637ed..69b59e4 100644
+index 97637edc7..69b59e484 100644
 --- a/src/vulkan/runtime/vk_android.c
 +++ b/src/vulkan/runtime/vk_android.c
 @@ -34,6 +34,8 @@
@@ -6943,7 +7041,7 @@ index 97637ed..69b59e4 100644
  }
  
 diff --git a/src/vulkan/runtime/vk_android.h b/src/vulkan/runtime/vk_android.h
-index ed20e97..243c469 100644
+index ed20e979d..243c469da 100644
 --- a/src/vulkan/runtime/vk_android.h
 +++ b/src/vulkan/runtime/vk_android.h
 @@ -39,6 +39,9 @@ struct vk_device;
@@ -6957,7 +7055,7 @@ index ed20e97..243c469 100644
  struct u_gralloc *vk_android_get_ugralloc(void);
  
 diff --git a/src/vulkan/runtime/vk_fence.c b/src/vulkan/runtime/vk_fence.c
-index 8e43ea0..779eae8 100644
+index 8e43ea09e..779eae8ff 100644
 --- a/src/vulkan/runtime/vk_fence.c
 +++ b/src/vulkan/runtime/vk_fence.c
 @@ -365,6 +365,24 @@ vk_common_ImportFenceFdKHR(VkDevice _device,
@@ -6986,7 +7084,7 @@ index 8e43ea0..779eae8 100644
                                         0 /* initial_value */, &temporary);
        if (result != VK_SUCCESS)
 diff --git a/src/vulkan/runtime/vk_semaphore.c b/src/vulkan/runtime/vk_semaphore.c
-index 534eaa7..93759e7 100644
+index 534eaa764..93759e79d 100644
 --- a/src/vulkan/runtime/vk_semaphore.c
 +++ b/src/vulkan/runtime/vk_semaphore.c
 @@ -568,6 +568,24 @@ vk_common_ImportSemaphoreFdKHR(VkDevice _device,

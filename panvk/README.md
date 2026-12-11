@@ -45,7 +45,7 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 `debug.mesa.panvk.kbase.import.sync 0` disables the per-submit dma-buf clean (no measurable effect in BF).
 
 ## Performance patch for the Mali-G77: `0003-rp4-g77-perf-cumulative.patch`
-`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-6k` (re-exported 2026-12-11: `6i`, Metroid Prime Remastered's per-game driver, plus the off-by-default `rtclamp` and `ftz` experiments; earlier exports were `6e`; the `rp4-g77-1` numbers below are for the earlier build). Results are in
+`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-6l` (re-exported 2026-12-11: `6k` plus five upstream Mesa compiler fixes, see "Upstream sync" below; `6k` = `6i`, Metroid Prime Remastered's per-game driver, plus the off-by-default `rtclamp` and `ftz` experiments; earlier exports were `6e`; the `rp4-g77-1` numbers below are for the earlier build). Results are in
 `../RESULTS.md` ("Driver-level work on PanVK"): SM3DW 1-1 60.0 fps and Bowser's Fury 47.4 fps at 720p, vs
 55.8 / 33.3 on the stock Arm driver.
 
@@ -86,6 +86,7 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 | Fragment job bounds shrunk to the tile-aligned union of the pass's scissor boxes (single viewport, no CLEAR load, 1 sample) | `jm/panvk_cmd_buffer.h`, `jm/panvk_vX_cmd_draw.c`, `jm/panvk_vX_cmd_buffer.c` | `debug.mesa.panvk.rp4.dbox` (default 1 from `6i`; 2 also logs counts) |
 | Experiment (MK8D white speckle, no fix): clamp fp32 fragment colour outputs to ±65504; mode 2 also turns NaN into 0 (tints MK8D's frame, so some outputs carry data) | `vulkan/panvk_vX_shader.c` | `debug.mesa.panvk.rp4.rtclamp` (default 0, `6j`) |
 | Experiment (MK8D speckle, no fix): run shaders that don't request FTZ in FP32 flush-to-zero (DX11) mode instead of preserve | `vulkan/panvk_vX_shader.c` (`shader_ftz_mode`) | `debug.mesa.panvk.rp4.ftz` (default 0, `6k`) |
+| Upstream backport (`6l`): G77 (v9 first gen) doesn't demote helper threads after ATEST, so pixels with zero coverage must be discarded explicitly (upstream `03bc0ff2b`, adapted to `gpu_id`) | `compiler/pan_nir_lower_fs_outputs.c` | `debug.mesa.pan.rp4.atest.discard` (default 1 = fix on) |
 | Debug: `PANVK_RP4_XFBLOG` (per-2 s transform feedback draw stats), `PANVK_RP4_XFBBUF` (each new XFB buffer range and per-GS capture parameters), `PANVK_RP4_NOXFB` (skip capture; wrong output); the failed-atom chain dump also prints the first job that had not completed | `jm/panvk_vX_cmd_draw.c`, `lib/kmod/kbase_kmod.c` | `debug.mesa.panvk.rp4.{xfblog,xfbbuf,noxfb}` |
 
 The UBO push trusts that set-0 uniform buffers the app has host-mapped are written by the CPU before
@@ -102,3 +103,21 @@ jm-v7-wip and fails on `gs_bo_pool`), `git apply` this patch, then `build-androi
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).
+
+## Upstream sync (2026-12-11)
+The owner asked for regular checks of upstream PanVK. Two sources:
+- **The kbase fork** we build on ([zenithblue-oss/panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android)):
+  the latest release is still v26.3.1 (2026-10-31) and `main` is still cf70e02, so our base is current. The only
+  branch pushed since is D3D12 docs (`feature/dx12-12_0-implementation`, 2026-11-20). Upstream Mesa can't be used
+  directly: it has no kbase (Android Mali kernel driver) backend.
+- **Mesa main**: 491 panfrost commits since our base (5a07217f, 2026-09-18). Most of them are the new Rust
+  compiler (`kraid`), CSF (v10+) work, and features (descriptor buffers, geometry shaders). Backported into `6l`
+  because they fix Valhall / G77 code generation:
+  - `03bc0ff2b` pan/compiler: Fix missing discard after atest on v9 first gen (G57/G77 hardware bug). Adapted:
+    our compile inputs carry `gpu_id`, not `pan_model`.
+  - `ea40598a6` pan/va: fix out-of-bounds read propagating swizzles on pseudo instructions
+  - `4be8828ef`, `763ae2afa` pan/bi: deps-bitset fixes in helper-invocation analysis (out-of-bounds bit writes)
+  - `aa0c65155` pan/bi: rewrite small-constant and power-of-two `fpow` into `fmul` chains
+  MK8D's sparkle is unchanged on `6l` (`shots/mk8d-6l-intro5.png`). Too big to take whole: descriptor buffers and
+  push-set rework (conflict with our UBO/push patches), geometry shaders.
+
