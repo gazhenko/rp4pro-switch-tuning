@@ -2351,6 +2351,24 @@ Same-scene comparison, start line: the stock driver draws Mario's kart with dark
 the material or reflection shading differs, possibly a bright environment/reflection sample. Next step would be a
 per-pass capture to find the draw, which is a bigger job. Not fixed yet.
 
+**More MK8D sparkle tests (2026-12-11):**
+- Measured, same start-line frame, stock vs PanVK: road, sky and banners match within ~1–5 levels (same exposure),
+  but the kart is +30 levels brighter (clipped pixels 5.4 % → 11.4 %) and the water +17. Only shiny surfaces
+  differ, so it's the reflection/specular term, not tone mapping or bloom.
+- Stock also shows white highlights on the tyre treads up close; PanVK has more of them and they're brighter.
+- Our default-on PanVK patches are not the cause. Each of these runs still sparkles:
+  - native subgroup shuffle off (`debug.mesa.pan.native.shuffle=0`)
+  - LICM, UBO load vectorization (`ubo.vec`, `ubo.vec2`), UBO bulk/cache, 64-bit constant FAU and UBO push all
+    off at once
+  Both runs had shader caches disabled.
+- Eden's device report shows the *stock* driver lacks dual-source blending, demote-to-helper, clip/cull distances,
+  logicOp, multi-viewport and others. PanVK has all of them (it lacks only `shaderFloat16`), so Eden takes different
+  shader paths on the two drivers. np34 `debug.eden.stocklike=31` makes the profile match the stock driver's: the
+  sparkle stays. The difference is inside the driver for the same work.
+- Not BC6H decoding (native in hardware) and not anisotropic filtering (globally off).
+- Next step, if it's worth it: a PanVK switch that paints a hash-selected subset of fragment shaders magenta, to
+  bisect which shader draws the kart and inspect its NIR. Parked; MK8D also stays well short of 60 fps.
+
 ## Tears of the Kingdom (new, 2026-12-10 night)
 Owner's 7z from `~/Downloads`: a 32 GB untrimmed XCI. Trimmed to the header's valid-data end (16.3 GiB, the removed 14.4 GB
 tail verified all 0xFF), plus update v1.4.3; md5 matches on the laptop and the device. To make room, the PS1 folder (257

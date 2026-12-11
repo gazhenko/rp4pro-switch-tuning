@@ -134,3 +134,8 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
 33. **np33: `debug.eden.swap_cap=N`** (off by default, experiment): clamps guest swap intervals 2–4 to at most N in
     `NormalizeSwapInterval`. BotW asks for interval 3 (20 fps) on every frame in the Shrine of Resurrection. The np32
     trace shows the composer skipping at `since = 2` and acquiring at `since = 3`.
+34. **np34: `debug.eden.stocklike=<mask>`** (diagnostic, default 0): makes the shader profile look like the stock
+    Mali driver's, which lacks these features: 1 = no dual-source fragment output, 2 = no demote-to-helper (OpKill),
+    4 = no clip distances, 8 = no denorm / NaN-preserve float controls, 16 = no multi-viewport / VS layer output.
+    Used to test whether MK8D's PanVK-only sparkle came from Eden using features the stock driver doesn't have
+    (it didn't: mask 31 changes nothing).
