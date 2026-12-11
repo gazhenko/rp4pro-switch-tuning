@@ -2359,3 +2359,18 @@ game. Eden RP4 np33, PanVK `5m`:
 Kept the three-setting config (`configs/per-game-rp4/0100F2C0115B6000.ini`); clear-on-begin adds nothing measurable and
 froze LA, so it stays off. Rendering correct (`shots/totk-5m-ubo3-end.png`). The shader cache was still warming up
 during these runs.
+
+## LEGO Horizon Adventures (2026-12-10 night)
+Boots since the keys update. The game ignores the harness's 0.2 s presses on its menus; ~1 s holds work
+(`harness/run_lego_bench.sh`: consent → title → save slot → prologue, 20 s walking). 30 fps on Switch. Eden RP4 np33:
+
+| config | fps (p50 33.3 ms) | GPU |
+|---|---|---|
+| global `5m` | 25.39 / 25.67 (first walk 25.12 / 26.20) | 77 % |
+| **per-game `rp4_ubo_stream` + `rp4_wfi_noevent` + `rp4_cubo_stream`** | **26.46 / 27.24** | 80 % |
+| same + driver `6e-afbc-sc10` | 27.72, **frame blown out pink/white** (`shots/lego-ubo3-6e-afbc-sc10-end.png`) | 78 % |
+| same + driver `6i` | 24.59 | 80 % |
+
+Kept the three-setting config on `5m` (`configs/per-game-rp4/010073C01AF34000.ini`). GPU-bound at ~80 % load. The
+blow-out on `6e-afbc-sc10` looks like MK8D's glare on `5m`. Possible common cause: float render targets (AFBC
+in 6e, something else in 5m). Next lead for both.
