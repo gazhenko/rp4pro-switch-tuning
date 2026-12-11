@@ -2726,3 +2726,19 @@ driver. So that part is an upstream Eden-on-Mali problem with BotW 1.6+, not som
 Add-ons screen to see the corruption. Eden RP4 is back to np35. The np38–np43 diagnostic builds are in
 `~/Developer/eden-rp4-apks/`. Their switches are default off, apart from np39's DMA guard, which has been reverted
 in the source.
+
+## Updates in the internal folder now apply (2026-12-11, evening)
+The internal `/sdcard/Games/switch` folder (with its `updates/`) is added to Eden RP4 as a second deep-scanned game
+folder (`Paths\gamedirs\2`; the app already held a persisted read grant for it). Until now, none of the updates there
+were applied in either Eden app. BotW's internal DLC moved to `/sdcard/Games/switch-old-updates/`, since it needs an
+update and BotW's update stays disabled. Re-checks on Eden RP4 np35 with the updated versions:
+
+| game | update now applied | result |
+|---|---|---|
+| Hades | v589824 (0.9.0) | **60.02** (p99 16.68 ms), was 59.8 |
+| Paper Mario TOK, castle (`run_pm_castle.sh`) | v65536 | **25.41**, p50 33.3 ms (was 18.9–23.3); p99 150 ms, one run |
+| Cat Quest | v131072 | 59.97 |
+| Octopath Traveler | v327680 | 29.99 (native 30) |
+| Pokémon Let's Go Pikachu | v131072 | 29.99 (native 30) |
+| Animal Crossing NH | v1835008 (2.0) | 29.95 (game cap); the first boot after the update exited to the launcher once, the second was fine |
+| Super Mario Odyssey | v393216 (1.4.1) | 57.06 in the survey's opening cutscene (was 59.9 in the opening) |
