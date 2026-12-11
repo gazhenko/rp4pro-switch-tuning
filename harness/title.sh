@@ -14,8 +14,9 @@ sleep $W
 TID=$(printf '%s' "$F" | grep -oiE '0100[0-9a-f]{12}' | head -1 | tr a-f A-F)
 if [ -n "$TID" ]; then
   # Eden rewrites custom/<TID>.ini when that game starts (its log is buffered, so it can't be checked yet).
-  AGE=$(adb shell "echo \$(( \$(date +%s) - \$(stat -c %Y /sdcard/Android/data/${EDEN_PKG:-dev.eden.eden_emulator}/files/config/custom/$TID.ini 2>/dev/null || echo 0) ))" | tr -d '\r')
-  if [ "${AGE:-99999}" -gt $(( W + 90 )) ]; then
+  # Games without a per-game config can't be checked this way (no file is written for them).
+  AGE=$(adb shell "f=/sdcard/Android/data/${EDEN_PKG:-dev.eden.eden_emulator}/files/config/custom/$TID.ini; [ -f \$f ] && echo \$(( \$(date +%s) - \$(stat -c %Y \$f) )) || echo 0" | tr -d '\r')
+  if [ "${AGE:-0}" -gt $(( W + 90 )) ]; then
     echo "title.sh: WRONG GAME (expected $TID, its config is ${AGE}s old), stopping Eden" | tee -a $R/results/wrong-game.log >&2
     adb shell am force-stop ${EDEN_PKG:-dev.eden.eden_emulator}
   fi
