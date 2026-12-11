@@ -83,10 +83,10 @@ index 04f3a6577..fdefc8632 100644
  }
  
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..286da6ff5 100644
+index e10f5105a..4412cf757 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -395,6 +395,21 @@ struct Values {
+@@ -395,6 +395,24 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
@@ -104,6 +104,9 @@ index e10f5105a..286da6ff5 100644
 +    SwitchableSetting<bool> rp4_wfi_noevent{linkage, false, "rp4_wfi_noevent", Category::Renderer};
 +    SwitchableSetting<bool> rp4_copy_vtxonly{linkage, false, "rp4_copy_vtxonly", Category::Renderer};
 +    SwitchableSetting<bool> rp4_ubo_stream{linkage, false, "rp4_ubo_stream", Category::Renderer};
++    // rp4: per-game; the texture cache makes a new image instead of a format-reinterpreting view
++    // (Mali AFBC render targets reused under another format, e.g. BotW 1.6+).
++    SwitchableSetting<bool> rp4_strict_views{linkage, false, "rp4_strict_views", Category::Renderer};
 +    SwitchableSetting<bool> rp4_cubo_stream{linkage, false, "rp4_cubo_stream", Category::Renderer};
      // *nix platforms may have issues with the borderless windowed fullscreen mode.
      // Default to exclusive fullscreen on these platforms for now.
@@ -212,6 +215,53 @@ index 63d5638fc..99330ce5e 100644
      // For data aborts, skip the instruction and return to guest code.
      // This will allow games to continue in many scenarios where they would otherwise crash.
      if (!is_prefetch_abort) {
+diff --git a/src/core/file_sys/patch_manager.cpp b/src/core/file_sys/patch_manager.cpp
+index 80372ec94..283a7f59e 100644
+--- a/src/core/file_sys/patch_manager.cpp
++++ b/src/core/file_sys/patch_manager.cpp
+@@ -9,7 +9,9 @@
+ #include <cstddef>
+ #include <cstring>
+ 
++#include <fstream>
+ #include "common/hex_util.h"
++#include "common/rp4_trace.h"
+ #include "common/logging.h"
+ #include "common/settings.h"
+ #ifndef _WIN32
+@@ -708,6 +710,32 @@ VirtualFile PatchManager::PatchRomFS(const NCA* base_nca, VirtualFile base_romfs
+         ApplyLayeredFS(romfs, title_id, type, fs_controller);
+     }
+ 
++    // rp4 debug: debug.eden.romfs_dump=1 copies the files listed in files/rp4-romfs-dump.txt out of
++    // the final (update-patched) RomFS into files/rp4-romfs-dump/, to compare with a reference extractor.
++    if (type == ContentRecordType::Program && romfs != nullptr &&
++        Common::Rp4Trace::PropFlag("debug.eden.romfs_dump", false)) {
++        const std::string root = "/sdcard/Android/data/dev.eden.eden_emulator.rp4/files/";
++        std::ifstream list(root + "rp4-romfs-dump.txt");
++        const auto dir = ExtractRomFS(romfs);
++        std::string path;
++        while (dir != nullptr && std::getline(list, path)) {
++            if (path.empty()) {
++                continue;
++            }
++            const auto file = dir->GetFileRelative(path);
++            if (file == nullptr) {
++                LOG_WARNING(Loader, "rp4 romfs dump: missing {}", path);
++                continue;
++            }
++            const auto bytes = file->ReadAllBytes();
++            std::string name = path;
++            std::replace(name.begin(), name.end(), '/', '_');
++            std::ofstream(root + "rp4-romfs-dump/" + name, std::ios::binary)
++                .write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
++            LOG_INFO(Loader, "rp4 romfs dump: {} {} bytes", path, bytes.size());
++        }
++    }
++
+     return romfs;
+ }
+ 
 diff --git a/src/core/hle/kernel/k_process.cpp b/src/core/hle/kernel/k_process.cpp
 index 70e578f22..4c1871164 100644
 --- a/src/core/hle/kernel/k_process.cpp
@@ -1203,6 +1253,114 @@ index 473cc6842..56f399310 100644
      void BindHostDrawIndirectBuffers();
  
      void BindHostGraphicsUniformBuffers(size_t stage);
+diff --git a/src/video_core/engines/maxwell_dma.cpp b/src/video_core/engines/maxwell_dma.cpp
+index 089d118a0..bddc5206e 100644
+--- a/src/video_core/engines/maxwell_dma.cpp
++++ b/src/video_core/engines/maxwell_dma.cpp
+@@ -9,6 +9,9 @@
+ #include "common/logging.h"
+ #include <ranges>
+ #include "common/settings.h"
++#include "common/rp4_trace.h"
++#include <atomic>
++#include <chrono>
+ #include "core/core.h"
+ #include "video_core/engines/maxwell_3d.h"
+ #include "video_core/engines/maxwell_dma.h"
+@@ -17,6 +20,44 @@
+ #include "video_core/renderer_base.h"
+ #include "video_core/textures/decoders.h"
+ 
++
++namespace {
++// rp4 debug: debug.eden.dmastat=1 logs DMA engine path counts / bytes every 2 s.
++const char* const kRp4DmaNames[] = {"ml_bl2bl", "ml_p2p", "ml_bl2p", "ml_p2bl", "ml_p2bl_accel",
++                                     "ml_bl2p_accel", "1d_const", "1d_blk2p", "1d_p2blk", "1d_copy_accel",
++                                     "1d_copy_soft"};
++constexpr int kRp4DmaN = 11;
++std::atomic<uint64_t> g_rp4_dma_cnt[kRp4DmaN];
++std::atomic<uint64_t> g_rp4_dma_bytes[kRp4DmaN];
++bool Rp4DmaStat() {
++    static const bool on = Common::Rp4Trace::PropFlag("debug.eden.dmastat", false);
++    return on;
++}
++void Rp4DmaCount(int id, uint64_t bytes) {
++    if (!Rp4DmaStat()) {
++        return;
++    }
++    g_rp4_dma_cnt[id]++;
++    g_rp4_dma_bytes[id] += bytes;
++    static std::atomic<int64_t> last{0};
++    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
++                            std::chrono::steady_clock::now().time_since_epoch()).count();
++    int64_t prev = last.load();
++    if (now - prev < 2000 || !last.compare_exchange_strong(prev, now)) {
++        return;
++    }
++    std::string out;
++    for (int i = 0; i < kRp4DmaN; ++i) {
++        const uint64_t c = g_rp4_dma_cnt[i].exchange(0);
++        const uint64_t b = g_rp4_dma_bytes[i].exchange(0);
++        if (c != 0) {
++            out += fmt::format(" {}={}/{}KB", kRp4DmaNames[i], c, b / 1024);
++        }
++    }
++    LOG_INFO(HW_GPU, "rp4 dmastat:{}", out);
++}
++} // namespace
++
+ namespace Tegra::Engines {
+ 
+ using namespace Texture;
+@@ -69,6 +110,8 @@ void MaxwellDMA::Launch() {
+         const bool is_src_pitch = launch.src_memory_layout == LaunchDMA::MemoryLayout::PITCH;
+         const bool is_dst_pitch = launch.dst_memory_layout == LaunchDMA::MemoryLayout::PITCH;
+         memory_manager.FlushCaching();
++        Rp4DmaCount(!is_src_pitch && !is_dst_pitch ? 0 : is_src_pitch && is_dst_pitch ? 1 : !is_src_pitch ? 2 : 3,
++                    uint64_t(regs.line_length_in) * regs.line_count);
+         if (!is_src_pitch && !is_dst_pitch) {
+             // If both the source and the destination are in block layout, assert.
+             CopyBlockLinearToBlockLinear();
+@@ -98,6 +141,7 @@ void MaxwellDMA::Launch() {
+         if (regs.launch_dma.remap_enable != 0 && is_const_a_dst) {
+             const u32 component_size = regs.remap_const.component_size_minus_one + 1;
+             ASSERT(component_size == 1 || component_size == 2 || component_size == 4);
++            Rp4DmaCount(6, uint64_t(regs.line_length_in) * component_size);
+             if (component_size == 4) {
+                 accelerate.BufferClear(regs.offset_out, regs.line_length_in, regs.remap_const.remap_consta_value);
+             }
+@@ -114,6 +158,7 @@ void MaxwellDMA::Launch() {
+             const auto dst_kind = memory_manager.GetPageKind(regs.offset_out);
+             const bool is_src_pitch = IsPitchKind(src_kind);
+             const bool is_dst_pitch = IsPitchKind(dst_kind);
++            Rp4DmaCount(!is_src_pitch && is_dst_pitch ? 7 : is_src_pitch && !is_dst_pitch ? 8 : 9, regs.line_length_in);
+             if (!is_src_pitch && is_dst_pitch) {
+                 UNIMPLEMENTED_IF(regs.line_length_in % 16 != 0);
+                 UNIMPLEMENTED_IF(regs.offset_in % 16 != 0);
+@@ -141,6 +186,7 @@ void MaxwellDMA::Launch() {
+                 }
+             } else {
+                 if (!accelerate.BufferCopy(regs.offset_in, regs.offset_out, regs.line_length_in)) {
++                    Rp4DmaCount(10, regs.line_length_in);
+                     Tegra::Memory::GpuGuestMemoryScoped<
+                         u8, Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
+                         tmp_write_buffer(memory_manager, regs.offset_in, regs.line_length_in,
+@@ -173,6 +219,7 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
+     copy_info.length_y = regs.line_count;
+     auto& accelerate = rasterizer->AccessAccelerateDMA();
+     if (accelerate.ImageToBuffer(copy_info, src_operand, dst_operand)) {
++        Rp4DmaCount(5, uint64_t(regs.line_length_in) * regs.line_count);
+         return;
+     }
+ 
+@@ -246,6 +293,7 @@ void MaxwellDMA::CopyPitchToBlockLinear() {
+     copy_info.length_y = regs.line_count;
+     auto& accelerate = rasterizer->AccessAccelerateDMA();
+     if (accelerate.BufferToImage(copy_info, src_operand, dst_operand)) {
++        Rp4DmaCount(4, uint64_t(regs.line_length_in) * regs.line_count);
+         return;
+     }
+ 
 diff --git a/src/video_core/gpu_thread.cpp b/src/video_core/gpu_thread.cpp
 index d7c8ac391..9e3dde8e1 100644
 --- a/src/video_core/gpu_thread.cpp
@@ -2772,10 +2930,19 @@ index 7e31f9cf6..16751225b 100644
      const VkPresentInfoKHR present_info{
          .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
 diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.cpp b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
-index f099db74c..be1420b92 100644
+index f099db74c..459fc4b2e 100644
 --- a/src/video_core/renderer_vulkan/vk_texture_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
-@@ -12,6 +12,10 @@
+@@ -5,6 +5,8 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+ #include <algorithm>
++#include <tuple>
++#include <set>
+ #include <array>
+ #include <span>
+ #include <memory>
+@@ -12,6 +14,10 @@
  #include <boost/container/small_vector.hpp>
  #include <bit>
  #include <numeric>
@@ -2786,7 +2953,7 @@ index f099db74c..be1420b92 100644
  #include "common/bit_util.h"
  #include "common/settings.h"
  
-@@ -27,12 +31,20 @@
+@@ -27,12 +33,20 @@
  #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
  #include "video_core/surface.h"
  #include "video_core/texture_cache/formatter.h"
@@ -2807,7 +2974,7 @@ index f099db74c..be1420b92 100644
  
  namespace Vulkan {
  
-@@ -163,6 +175,43 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
+@@ -163,6 +177,43 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
      };
  }
  
@@ -2851,7 +3018,7 @@ index f099db74c..be1420b92 100644
  [[nodiscard]] vk::Image MakeImage(const Device& device, const MemoryAllocator& allocator,
                                    const ImageInfo& info, std::span<const VkFormat> view_formats) {
      if (info.type == ImageType::Buffer) {
-@@ -175,7 +224,9 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
+@@ -175,7 +226,9 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
          .viewFormatCount = static_cast<u32>(view_formats.size()),
          .pViewFormats = view_formats.data(),
      };
@@ -2862,7 +3029,7 @@ index f099db74c..be1420b92 100644
          image_ci.flags |=
              VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
  
-@@ -192,6 +243,9 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
+@@ -192,6 +245,9 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
              image_ci.pNext = &image_format_list;
          }
      }
@@ -2872,7 +3039,7 @@ index f099db74c..be1420b92 100644
      return allocator.CreateImage(image_ci);
  }
  
-@@ -880,6 +934,7 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
+@@ -880,6 +936,7 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, Scheduler& sched
      : device{device_}, scheduler{scheduler_}, memory_allocator{memory_allocator_},
        staging_buffer_pool{staging_buffer_pool_}, blit_image_helper{blit_image_helper_},
        render_pass_cache{render_pass_cache_}, resolution{Settings::values.resolution_info} {
@@ -2880,7 +3047,7 @@ index f099db74c..be1420b92 100644
      if (Settings::values.accelerate_astc.GetValue() == Settings::AstcDecodeMode::Gpu) {
          astc_decoder_pass.emplace(device, scheduler, descriptor_pool, staging_buffer_pool,
                                    compute_pass_descriptor_queue, memory_allocator);
-@@ -1447,8 +1502,45 @@ bool TextureCacheRuntime::IsFormatScalable(PixelFormat format) {
+@@ -1447,8 +1504,45 @@ bool TextureCacheRuntime::IsFormatScalable(PixelFormat format) {
      }
  }
  
@@ -2926,7 +3093,32 @@ index f099db74c..be1420b92 100644
      // As per the size-compatible formats section of vulkan, copy manually via ReinterpretImage
      // these images that aren't size-compatible
      if (BytesPerBlock(src.info.format) != BytesPerBlock(dst.info.format)) {
-@@ -2274,6 +2366,21 @@ VkImageView ImageView::ColorView() {
+@@ -2143,6 +2237,24 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
+         }
+     }
+     const auto format_info = MaxwellToVK::SurfaceFormat(*device, FormatType::Optimal, true, format);
++    {
++        // rp4 debug: debug.eden.viewlog=1 logs each distinct (image format -> view format) pair.
++        static const bool rp4_viewlog = Common::Rp4Trace::PropFlag("debug.eden.viewlog", false);
++        if (rp4_viewlog && format != image.info.format) {
++            static std::mutex m;
++            static std::set<std::tuple<u32, u32, u32, u32, u32>> seen;
++            const auto key = std::make_tuple(u32(image.info.format), u32(format), image.info.size.width,
++                                             image.info.size.height, u32(info.type));
++            std::scoped_lock lk{m};
++            if (seen.insert(key).second) {
++                LOG_INFO(Render_Vulkan, "rp4 view: img fmt {} -> view fmt {} {}x{} imgtype {} viewtype {} rt {} vkfmt {} -> {} flags {:x}",
++                         u32(image.info.format), u32(format), image.info.size.width, image.info.size.height,
++                         u32(image.info.type), u32(info.type), info.IsRenderTarget(),
++                         u32(MaxwellToVK::SurfaceFormat(*device, FormatType::Optimal, true, image.info.format).format),
++                         u32(format_info.format), u32(image.flags));
++            }
++        }
++    }
+     const VkImageUsageFlags requested_view_usage = ImageUsageFlags(format_info, format);
+     const VkImageUsageFlags image_usage = image.UsageFlags();
+     const VkImageUsageFlags clamped_view_usage = requested_view_usage & image_usage;
+@@ -2274,6 +2386,21 @@ VkImageView ImageView::ColorView() {
  
  VkImageView ImageView::StorageView(Shader::TextureType texture_type,
                                     Shader::ImageFormat image_format) {
@@ -2948,7 +3140,7 @@ index f099db74c..be1420b92 100644
      if (image_handle) {
          if (image_format == Shader::ImageFormat::Typeless) {
              return Handle(texture_type);
-@@ -2456,6 +2563,8 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
+@@ -2456,6 +2583,8 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
      renderpass_key.samples = samples;
  
      renderpass = runtime.render_pass_cache.Get(renderpass_key);
@@ -2958,10 +3150,18 @@ index f099db74c..be1420b92 100644
      render_area.height = (std::min)(render_area.height, height);
  
 diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.h b/src/video_core/renderer_vulkan/vk_texture_cache.h
-index 4bb9687ab..7c297ab59 100644
+index 4bb9687ab..b921e7a1e 100644
 --- a/src/video_core/renderer_vulkan/vk_texture_cache.h
 +++ b/src/video_core/renderer_vulkan/vk_texture_cache.h
-@@ -12,6 +12,7 @@
+@@ -6,12 +6,15 @@
+ 
+ #pragma once
+ 
++#include "common/rp4_trace.h"
++#include "common/settings.h"
+ #include <span>
+ 
+ #include "video_core/texture_cache/texture_cache_base.h"
  
  #include "shader_recompiler/shader_info.h"
  #include "video_core/renderer_vulkan/vk_compute_pass.h"
@@ -2969,7 +3169,21 @@ index 4bb9687ab..7c297ab59 100644
  #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
  #include "video_core/texture_cache/image_view_base.h"
  #include "video_core/vulkan_common/vulkan_memory_allocator.h"
-@@ -209,6 +210,17 @@ public:
+@@ -99,8 +102,11 @@ public:
+     void TransitionImageLayout(Image& image);
+ 
+     bool HasBrokenTextureViewFormats() const noexcept {
+-        // No known Vulkan driver has broken image views
+-        return false;
++        // rp4: debug.eden.broken_views=1 makes the texture cache create a new image instead of a
++        // format-reinterpreting view (Mali AFBC images cannot be viewed with a different layout).
++        // Per-game rp4_strict_views does the same.
++        static const bool rp4_broken_views = Common::Rp4Trace::PropFlag("debug.eden.broken_views", false);
++        return rp4_broken_views || Settings::values.rp4_strict_views.GetValue();
+     }
+ 
+     bool HasNativeBgr() const noexcept {
+@@ -209,6 +215,17 @@ public:
          return is_rescaled;
      }
  
@@ -2987,7 +3201,7 @@ index 4bb9687ab..7c297ab59 100644
  private:
      vk::Framebuffer framebuffer;
      VkRenderPass renderpass{};
-@@ -219,6 +231,8 @@ private:
+@@ -219,6 +236,8 @@ private:
      std::array<VkImage, 9> images{};
      std::array<VkImageSubresourceRange, 9> image_ranges{};
      std::array<size_t, NUM_RT> rt_map{};
@@ -2997,18 +3211,19 @@ index 4bb9687ab..7c297ab59 100644
      bool has_stencil{};
      bool is_rescaled{};
 diff --git a/src/video_core/texture_cache/texture_cache.h b/src/video_core/texture_cache/texture_cache.h
-index 5a1c68083..d68748a16 100644
+index 5a1c68083..d403bc479 100644
 --- a/src/video_core/texture_cache/texture_cache.h
 +++ b/src/video_core/texture_cache/texture_cache.h
-@@ -14,6 +14,7 @@
+@@ -14,6 +14,8 @@
  
  #include "common/alignment.h"
  #include "common/settings.h"
++#include <atomic>
 +#include "common/rp4_trace.h"
  #include "video_core/control/channel_state.h"
  #include "video_core/dirty_flags.h"
  #include "video_core/engines/kepler_compute.h"
-@@ -227,6 +228,25 @@ void TextureCache<P>::FillComputeImageViews(std::span<ImageViewInOut> views) {
+@@ -227,6 +229,25 @@ void TextureCache<P>::FillComputeImageViews(std::span<ImageViewInOut> views) {
                           views);
  }
  
@@ -3034,7 +3249,31 @@ index 5a1c68083..d68748a16 100644
  template <class P>
  void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views) {
      if (!Settings::values.barrier_feedback_loops.GetValue()) {
-@@ -2661,6 +2681,48 @@ void TextureCache<P>::CopyImage(ImageId dst_id, ImageId src_id, std::vector<Imag
+@@ -1185,6 +1206,23 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging)
+ 
+     Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead> swizzle_data(
+         *gpu_memory, gpu_addr, image.guest_size_bytes, &swizzle_data_buffer);
++    // rp4 debug: debug.eden.dmastat=1 also logs the first 3000 texture uploads.
++    static const bool rp4_uplog = Common::Rp4Trace::PropFlag("debug.eden.dmastat", false);
++    static std::atomic<int> rp4_uplog_n{0};
++    if (rp4_uplog && rp4_uplog_n.fetch_add(1) < 3000) {
++        u64 sum = 0;
++        for (size_t i = 0; i < swizzle_data.size(); i += 64) {
++            sum = sum * 31 + swizzle_data[i];
++        }
++        LOG_INFO(HW_GPU,
++                 "rp4 up fmt={} type={} {}x{}x{} lv={} ly={} tiled={} bh={} bd={} tws={} conv={} bytes={} sum={:x} addr={:x}",
++                 u32(image.info.format), u32(image.info.type), image.info.size.width,
++                 image.info.size.height, image.info.size.depth, image.info.resources.levels,
++                 image.info.resources.layers, image.info.type != ImageType::Linear,
++                 image.info.block.height, image.info.block.depth, image.info.tile_width_spacing,
++                 True(image.flags & ImageFlagBits::Converted), image.guest_size_bytes, sum,
++                 gpu_addr);
++    }
+     if (True(image.flags & ImageFlagBits::Converted)) {
+         unswizzle_data_buffer.resize_destructive(image.unswizzled_size_bytes);
+         auto copies = FixSmallVectorADL(UnswizzleImage(*gpu_memory, gpu_addr, image.info, swizzle_data, unswizzle_data_buffer));
+@@ -2661,6 +2699,48 @@ void TextureCache<P>::CopyImage(ImageId dst_id, ImageId src_id, std::vector<Imag
              }
          }
      }

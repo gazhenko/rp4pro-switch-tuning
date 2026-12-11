@@ -150,3 +150,11 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     pass), and the next Begin resumes from there. Before, the render pass was ended to copy the counter. Metroid
     Prime Remastered writes one after every morph ball effect draw. Within noise in Metroid's morph ball, because a
     guest fragment barrier still ends the pass at each effect draw (RESULTS.md, 2026-12-11).
+38. **np38–np43: BotW update diagnostics** (all default off, 2026-12-11).
+    - `debug.eden.romfs_dump=1` copies the files listed in `files/rp4-romfs-dump.txt` out of the final patched RomFS.
+    - `debug.eden.dmastat=1` logs DMA engine path counts every 2 s and checksums the first 3000 texture uploads.
+    - `debug.eden.viewlog=1` logs each image → view format reinterpretation.
+    - `debug.eden.broken_views=1`, or per-game `rp4_strict_views`, makes the texture cache create a new image instead
+      of a format-reinterpreting view.
+
+    None of these fixes BotW 1.6+/1.9.0 corruption on this device (RESULTS.md, 2026-12-11).

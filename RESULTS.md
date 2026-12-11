@@ -2664,3 +2664,65 @@ magenta/blue artifact blocks**. A contact sheet of 6 frames spread over the clip
   (`afbc.storage=1`, `rp4.skipcache=10`, `rp4.heaps=16`), alternating with LA's `6g-afbc-sc10-h16`:
   `6l` 57.19 / 56.40 / 56.56 vs `6g` 56.71 / 57.19 / 56.78 (GPU ~91 % at 836 MHz). No difference; the upstream
   `fpow` rewrite and the correctness fixes don't move LA. LA stays on `6g-afbc-sc10-h16`.
+
+## BotW updates 1.6.0 / 1.9.0: installed, but render corrupt on this device (2026-12-11)
+
+**Discovery:** the Eden RP4 app never applied BotW's update or DLC. Its only game folder is the SD card's
+`Games/roms/switch` (deep scan). The internal `/sdcard/Games/switch/updates` folder that held update 1.6.0 isn't
+scanned. Every earlier BotW number (20 of 30) is the **base game v1.0.0**. (The base game itself stays on internal
+storage and is launched by URI.)
+
+**Install:** the owner's 1.9.0 update (`v1114112`, md5 matches the laptop copy) is now in the SD card's
+`updates/` folder. Eden applies it (`RomFS: Update (v0.17.0) applied`; ExeFS from the update). The old 1.6.0 file
+was moved to `/sdcard/Games/switch-old-updates/`. An SD copy of it and DLC 1 are in `/storage/2C32-CEEB/Games/parked/`
+(not scanned).
+
+**Problem:** with any update applied, the world renders as noise. Link, floor and walls are covered in colored
+~16 px screen-aligned blocks. Fog and lighting look right. With 1.9.0, Shrine of Resurrection walk, fps / screenshot:
+
+| run | fps | picture |
+|---|---|---|
+| 1.9.0, live config (np35 + `5m` + `rp4_ubo_stream`) | 22.73 | colored blocks |
+| 1.9.0, no `rp4_ubo_stream` | 14.71 | colored blocks |
+| 1.9.0, stock Mali driver (pin-2) | 18.81 | finer corruption |
+| 1.9.0, GPU accuracy High + DMA accuracy Safe | 22.7 | colored blocks |
+| 1.6.0 (`v786432`), live config | 21.44 | colored blocks |
+| 1.6.0 without DLC | 21.42 | colored blocks |
+| 1.6.0, official Eden app v0.2.1 + `5m` | 16.09 | colored blocks |
+| 1.6.0, **official Eden app v0.2.1 + stock Mali driver** (no rp4 changes at all) | 13.39 | **fine grain/speckle**, no colored blocks |
+| 1.6.0, PanVK `PANVK_DEBUG=noafbc` | 18.98 | fine grain/speckle, no colored blocks |
+| base v1.0.0 (update disabled) | 20.14 | clean |
+
+**Ruled out:**
+- *Bad files.* An on-device SHA-256 of every NCA matches its content ID: the base program NCA and both updates' NCAs.
+  Only two small metadata NCAs in the base (264 KB and 1.2 MB, control/legal) differ.
+- *Eden's base+update merge (BKTR).* A hactool built for Android (`/work/hactool-arm`, patched to read an NCA
+  inside an NSP by `path@offset@size`; keys never left the device and were deleted afterwards) verifies the merged
+  1.6.0 RomFS: superblock and all IVFC levels 0–5 GOOD over the whole 15 GB. A debug hook in Eden
+  (`debug.eden.romfs_dump`) copies six files out of Eden's own patched RomFS: four from the base and two from the
+  update, texture archives and packs. All are byte-identical to hactool's extraction.
+- *Texture data.* With `debug.eden.dmastat`, the first 3000 texture uploads are checksummed. The 575 BC1 uploads are
+  identical between v1.0.0 and v1.6.0. BC1 is native on this GPU (no CPU decode). The fork's BCn→ETC2 transcode is
+  off here.
+- *DMA engine.* It isn't used at all in this scene.
+- *CPU emulation.* Dynarmic instead of NCE, and CPU accuracy Accurate: same corruption.
+- *Shader cache.* A fresh one gives the same corruption.
+- *Async GPU.* Turning it off gives the same corruption.
+
+**Mixing versions** crashes at boot: v1.6.0 code with v1.0.0 data, and v1.0.0 code with v1.6.0 data.
+
+**What differs:** `debug.eden.viewlog` shows 1.6.0 reusing render target memory under another format. It creates
+views RGBA8 ↔ R11G11B10F at 1280×720 / 640×360 / 576×324 / 512×288, RGBA8 → A2B10G10R10 at 1280×720, and
+R16F → RG8. v1.0.0 makes none. On PanVK these images are AFBC (v9+ allows AFBC with MUTABLE_FORMAT), so a different
+AFBC layout reads back as noise. That matches the colored blocks going away with `noafbc`.
+
+Forcing Eden to make a new image instead of a view (`debug.eden.broken_views=1` / per-game `rp4_strict_views`, np42/43)
+removes all reinterpreting views. One 1.6.0 run looked clean, but the repeat and 1.9.0 were corrupt again, so the
+corruption varies from run to run. The remaining fine grain also appears on the official app with the stock Mali
+driver. So that part is an upstream Eden-on-Mali problem with BotW 1.6+, not something in this tuning.
+
+**Left on the device:** 1.9.0 is installed on the SD card but **disabled in Eden RP4** (Add-ons, `Update` for
+01007EF00011E000). BotW boots clean as v1.0.0 (20.14 fps, `botw-final`). Turn the update back on in the game's
+Add-ons screen to see the corruption. Eden RP4 is back to np35. The np38–np43 diagnostic builds are in
+`~/Developer/eden-rp4-apks/`. Their switches are default off, apart from np39's DMA guard, which has been reverted
+in the source.
