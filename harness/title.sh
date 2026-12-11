@@ -9,5 +9,16 @@ adb shell input keyevent WAKEUP; adb shell am force-stop dev.eden.eden_emulator;
 adb shell monkey -p ${EDEN_PKG:-dev.eden.eden_emulator} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep ${LIST_S:-15}
 bash $H/launch.sh "$F" >/dev/null
 sleep $W
+# 2026-12-11: Eden once reopened the previous game instead of this one (Animal Crossing benched as Paper Mario).
+# Check the booted title ID in Eden's log; on a mismatch stop Eden so the bench can't record the wrong game.
+TID=$(printf '%s' "$F" | grep -oiE '0100[0-9a-f]{12}' | head -1 | tr a-f A-F)
+if [ -n "$TID" ]; then
+  # Eden rewrites custom/<TID>.ini when that game starts (its log is buffered, so it can't be checked yet).
+  AGE=$(adb shell "echo \$(( \$(date +%s) - \$(stat -c %Y /sdcard/Android/data/${EDEN_PKG:-dev.eden.eden_emulator}/files/config/custom/$TID.ini 2>/dev/null || echo 0) ))" | tr -d '\r')
+  if [ "${AGE:-99999}" -gt $(( W + 90 )) ]; then
+    echo "title.sh: WRONG GAME (expected $TID, its config is ${AGE}s old), stopping Eden" | tee -a $R/results/wrong-game.log >&2
+    adb shell am force-stop ${EDEN_PKG:-dev.eden.eden_emulator}
+  fi
+fi
 mkdir -p $R/shots; adb exec-out screencap -p > $R/shots/$L-boot.png; sips -Z 640 $R/shots/$L-boot.png >/dev/null
 echo $R/shots/$L-boot.png

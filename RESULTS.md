@@ -2736,9 +2736,16 @@ update and BotW's update stays disabled. Re-checks on Eden RP4 np35 with the upd
 | game | update now applied | result |
 |---|---|---|
 | Hades | v589824 (0.9.0) | **60.02** (p99 16.68 ms), was 59.8 |
-| Paper Mario TOK, castle (`run_pm_castle.sh`) | v65536 | **25.41**, p50 33.3 ms (was 18.9–23.3); p99 150 ms, one run |
+| Paper Mario TOK, castle (`run_pm_castle.sh`) | v65536 | **25.41 / 23.69 / 24.44** (Dynarmic), p50 33.3 ms, GPU ~62 % (was 18.9–23.3). NCE still hangs to black with the update |
 | Cat Quest | v131072 | 59.97 |
 | Octopath Traveler | v327680 | 29.99 (native 30) |
 | Pokémon Let's Go Pikachu | v131072 | 29.99 (native 30) |
 | Animal Crossing NH | v1835008 (2.0) | 29.95 (game cap); the first boot after the update exited to the launcher once, the second was fine |
 | Super Mario Odyssey | v393216 (1.4.1) | 57.06 in the survey's opening cutscene (was 59.9 in the opening) |
+
+**Harness fixes from these runs:**
+- `title.sh` now checks that the booted game's `custom/<TID>.ini` was rewritten at launch. One run had Eden reopen the
+  previous game (Animal Crossing benched as "Paper Mario"). On a mismatch it stops Eden and logs to
+  `results/wrong-game.log`.
+- Per-game ini gotcha: with `<key>\\default=true` Eden ignores the stored value. So switching Paper Mario back to Dynarmic
+  needs `cpu_backend\\default=false` as well as `cpu_backend=0`; one "Dynarmic" run had really been NCE.
