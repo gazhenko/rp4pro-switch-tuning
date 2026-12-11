@@ -2435,3 +2435,13 @@ GPU 89 %). `tools/flashcount.py`: **0 flashes in 1375 frames**. `tools/magenta.p
 magenta/blue artifact blocks**. A contact sheet of 6 frames spread over the clip shows correct rendering
 (tilt-shift blur, water, shadows). Flashing and artifacting stay fixed.
 
+## PanVK `6l` (upstream G77 fixes): game checks (2026-12-11)
+- MK8D: sparkle unchanged (`shots/mk8d-6l-intro5.png`).
+- Metroid Prime Remastered: an A/B against `6i` was **invalid**. The title menu now defaults to the owner's own save
+  (Tallon IV Landing Site), so `run_mpr_ball.sh` loaded it and its Start press opened the map. The "60 fps" runs
+  were the map screen; the files were moved out of the repo. Skipping Start reached gameplay (60.0, GPU 63 %), but
+  the stick input didn't move Samus, so it isn't a morph-ball bench either. The frigate scene now needs a new game
+  in a free slot, which risks the owner's save, so it wasn't done. The MPR saves are backed up on the laptop
+  (`~/Developer/rp4-save-backups/mpr-2026-12-11`). MPR stays on `6i`; `6l` is built and on the device, but no
+  game uses it yet.
+

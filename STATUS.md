@@ -8,7 +8,7 @@ Driver: tuned PanVK by default; games where the stock Arm driver is faster use i
 (`panvk/0003-rp4-g77-perf-cumulative.patch`). Metric: `bench.py` (SurfaceFlinger presented frames), 30 s windows
 of gameplay after loading.
 
-**Right now (2026-12-11, ~00:35):** Every game targets its **native Switch frame rate** (owner decision; no 60 fps mods). **Tears of the Kingdom ✅ 29.7 of 30** on a 60 s warm-cache soak with its per-game config (shorter runs were shader-cache warm-up). **Link's Awakening flashing re-checked** on the current build: 0 flashes in 1375 recorded frames, no artifact frames; ~55–57 of 60. **MK8D** races at 28–47 fps with a PanVK-only white speckle (compiler opts, BC, fp16, NaN/overflow, AFBC, sync and denormals all ruled out). **BotW** stays at 20 of 30 (the game picks 20 fps mode; Eden's GPU thread is the limit). **LEGO Horizon** ~27 of 30 (GPU-bound). Silksong 59.5 ✅.
+**Right now (2026-12-11, ~02:10):** Every game targets its **native Switch frame rate** (owner decision; no 60 fps mods). **Tears of the Kingdom ✅ 29.7 of 30** (60 s warm-cache soak). **Link's Awakening flashing re-checked**: 0 flashes in 1375 recorded frames; ~55–57 of 60. **LEGO Horizon** ~27.4 of 30: a GPU trace shows the fragment unit idle 42 % waiting on Eden's query and copy chains, but the query switches gain nothing beyond noise. **PanVK upstream check** (owner request, now routine): the kbase fork has no newer release; five upstream Mesa G77 compiler fixes backported into `6l`. **MK8D** 28–47 fps; its sparkle is a PanVK-only specular difference, not caused by our patches or by Eden's feature use; still open. **BotW** 20 of 30 (Eden GPU thread). Silksong 59.5 ✅.
 
 | Title | Title ID | Keys | Status | fps @ 720p | Notes |
 |---|---|---|---|---|---|
