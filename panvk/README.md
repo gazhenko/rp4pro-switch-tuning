@@ -45,7 +45,7 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 `debug.mesa.panvk.kbase.import.sync 0` disables the per-submit dma-buf clean (no measurable effect in BF).
 
 ## Performance patch for the Mali-G77: `0003-rp4-g77-perf-cumulative.patch`
-`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-6i` (re-exported 2026-12-10 evening, Metroid Prime Remastered's per-game driver; earlier exports were `6e`; the `rp4-g77-1` numbers below are for the earlier build). Results are in
+`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-6j` (re-exported 2026-12-10 night: `6i`, Metroid Prime Remastered's per-game driver, plus the off-by-default `rtclamp` experiment; earlier exports were `6e`; the `rp4-g77-1` numbers below are for the earlier build). Results are in
 `../RESULTS.md` ("Driver-level work on PanVK"): SM3DW 1-1 60.0 fps and Bowser's Fury 47.4 fps at 720p, vs
 55.8 / 33.3 on the stock Arm driver.
 
@@ -84,6 +84,7 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 | Loop-invariant code motion for shaders: after GCM, `nir_opt_licm` hoists scalar ALU, constants and `load_ubo` that dominate the loop exit (GCM skips loops of 100+ instructions). The hoist happens in LA's light loop, but LA and the Paper Mario castle gain nothing (LA 51.9 vs 51.7; PM 10.40 vs 10.52) | compiler `bifrost/bifrost_nir.c` | env `BIFROST_RP4_LICM` (default on, `6c`) |
 | Multi-workgroup transform feedback capture (v9 JM): direct geometry-shader draws whose captured outputs go to one stream run `panlib_xfb_gs_count` (one thread per GS slot, workgroup prefix sums), `panlib_xfb_gs_scan` (workgroup offsets, buffer offsets, queries) and `panlib_xfb_gs_emit` (one thread per slot) instead of the single-workgroup `panlib_xfb_capture`. No private arrays (an earlier version kept the per-stream walk state on the stack and faulted the GPU). Metroid Prime Remastered morph ball 31 → 52–55 fps | `libpan/draw_helper.cl`, `jm/panvk_vX_cmd_draw.c` | `debug.mesa.panvk.rp4.xfbmw` (0 = old single workgroup, 1 = count+scan fused via L2 atomics, 5 = three jobs, default; 2/3/4/6/7 are cost-bound modes with wrong output) |
 | Fragment job bounds shrunk to the tile-aligned union of the pass's scissor boxes (single viewport, no CLEAR load, 1 sample) | `jm/panvk_cmd_buffer.h`, `jm/panvk_vX_cmd_draw.c`, `jm/panvk_vX_cmd_buffer.c` | `debug.mesa.panvk.rp4.dbox` (default 1 from `6i`; 2 also logs counts) |
+| Experiment (MK8D white speckle, no fix): clamp fp32 fragment colour outputs to ±65504; mode 2 also turns NaN into 0 (tints MK8D's frame, so some outputs carry data) | `vulkan/panvk_vX_shader.c` | `debug.mesa.panvk.rp4.rtclamp` (default 0, `6j`) |
 | Debug: `PANVK_RP4_XFBLOG` (per-2 s transform feedback draw stats), `PANVK_RP4_XFBBUF` (each new XFB buffer range and per-GS capture parameters), `PANVK_RP4_NOXFB` (skip capture; wrong output); the failed-atom chain dump also prints the first job that had not completed | `jm/panvk_vX_cmd_draw.c`, `lib/kmod/kbase_kmod.c` | `debug.mesa.panvk.rp4.{xfblog,xfbbuf,noxfb}` |
 
 The UBO push trusts that set-0 uniform buffers the app has host-mapped are written by the CPU before

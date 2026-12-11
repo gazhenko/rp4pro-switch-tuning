@@ -6362,7 +6362,7 @@ index 9ea833a..2129fa1 100644
  }
  
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 55e2a6f..2eac037 100644
+index 55e2a6f..eda6fd6 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
 @@ -14,6 +14,7 @@
@@ -6403,7 +6403,7 @@ index 55e2a6f..2eac037 100644
  #if PAN_ARCH >= 9
     const bool robust_ssbo_vec = PANVK_DEBUG(ROBUST_SSBO_VEC);
     _mesa_blake3_update(&blake3_ctx, &robust_ssbo_vec, sizeof(robust_ssbo_vec));
-@@ -3578,6 +3593,150 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
+@@ -3578,6 +3593,187 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
     }
  }
  
@@ -6551,13 +6551,55 @@ index 55e2a6f..2eac037 100644
 +                nsh, nloc, (unsigned long long)mp, (unsigned long long)any);
 +}
 +
++/* rp4pro 6j: PANVK_RP4_RTCLAMP (debug.mesa.panvk.rp4.rtclamp). Clamp fp32
++ * colour outputs of fragment shaders to the fp16 range before they are
++ * converted for the render target: 1 = clamp to +-65504, 2 = also NaN -> 0.
++ * Experiment for white speckle / glare (Inf or NaN reaching fp16 targets and
++ * spread by bloom), off by default. */
++static int
++rp4_rtclamp_mode(void)
++{
++   static int mode = -1;
++   if (mode < 0)
++      mode = (int)debug_get_num_option("PANVK_RP4_RTCLAMP", 0);
++   return mode;
++}
++
++static bool
++rp4_rtclamp_instr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
++{
++   if (intr->intrinsic != nir_intrinsic_store_output)
++      return false;
++   nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
++   if (sem.location < FRAG_RESULT_DATA0)
++      return false;
++   nir_alu_type t = nir_intrinsic_src_type(intr);
++   if (nir_alu_type_get_base_type(t) != nir_type_float ||
++       nir_alu_type_get_type_size(t) != 32)
++      return false;
++   b->cursor = nir_before_instr(&intr->instr);
++   nir_def *v = intr->src[0].ssa;
++   unsigned n = v->num_components;
++   nir_def *c = nir_fmin(b, nir_fmax(b, v, nir_replicate(b, nir_imm_float(b, -65504.0f), n)),
++                         nir_replicate(b, nir_imm_float(b, 65504.0f), n));
++   if (*(int *)data >= 2)
++      c = nir_bcsel(b, nir_fneu(b, v, v), nir_replicate(b, nir_imm_float(b, 0.0f), n), c);
++   nir_src_rewrite(&intr->src[0], c);
++   return true;
++}
++
  static void
  panvk_lower_nir_io(nir_shader *nir)
  {
-@@ -3594,9 +3753,14 @@ panvk_lower_nir_io(nir_shader *nir)
+@@ -3594,9 +3790,19 @@ panvk_lower_nir_io(nir_shader *nir)
      */
     NIR_PASS(_, nir, nir_opt_constant_folding);
  
++   if (nir->info.stage == MESA_SHADER_FRAGMENT && rp4_rtclamp_mode() > 0) {
++      int m = rp4_rtclamp_mode();
++      NIR_PASS(_, nir, nir_shader_intrinsics_pass, rp4_rtclamp_instr,
++               nir_metadata_control_flow, &m);
++   }
 +   rp4_mark_mediump_varyings(nir);
     pan_nir_lower_mediump_io(nir);
  }
@@ -6569,7 +6611,7 @@ index 55e2a6f..2eac037 100644
  static VkResult
  panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
                    VkShaderCreateFlagsEXT shader_flags,
-@@ -3634,6 +3798,17 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
+@@ -3634,6 +3840,17 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
      * promoted constants. */
     input.fau.reserved = shader->fau.total_count * 2;
     input.fau.promote_immediates = true;
@@ -6587,7 +6629,7 @@ index 55e2a6f..2eac037 100644
  
     struct util_dynarray binary = UTIL_DYNARRAY_INIT;
     pan_shader_compile(nir, &input, &binary, &shader->info);
-@@ -3704,6 +3879,13 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
+@@ -3704,6 +3921,13 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
     /* Pad the total to the 64-bit-aligned FAU count; it's used to initialize the
      * RSD in pan_shader_prepare_rsd().
      */
@@ -6601,7 +6643,7 @@ index 55e2a6f..2eac037 100644
     shader->info.fau.count = shader->fau.total_count * 2;
  
  #if PAN_ARCH < 9
-@@ -5042,9 +5224,11 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -5042,9 +5266,11 @@ panvk_compile_shader(struct panvk_device *dev,
           const bool merge_wg = gpu_lower && panvk_gpu_prerast_merge_wg(nir);
  #endif
  
@@ -6613,7 +6655,7 @@ index 55e2a6f..2eac037 100644
  
  #if PAN_ARCH >= 9
           if (result == VK_SUCCESS && merge_wg)
-@@ -5497,9 +5681,11 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -5497,9 +5723,11 @@ panvk_compile_shader(struct panvk_device *dev,
  
        variant->own_bin = true;
  

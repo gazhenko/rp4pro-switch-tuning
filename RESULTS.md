@@ -2315,3 +2315,29 @@ uniform-buffer binds 14 %, memcpy ~6 %, libc 21 % self (memcpy, mutexes, allocat
 under 33 ms. That means ~20 % off Eden's per-draw path, not a switch.
 **Not adopted:** `swap_cap` makes BotW present faster than the interval it asks for (+2 fps, uneven pacing) and may
 speed up game time, since the game set interval 3. `hwc_early` stays off (no gain). **BotW stays at 20 of 30.**
+
+## Mario Kart 8 Deluxe: race numbers and PanVK white speckle (2026-12-10 night)
+Bootable since the owner's keys update. `harness/run_mk8d_race.sh` (Grand Prix, Mushroom Cup, Mario Kart Stadium; 3 × 30 s
+driving with A held; `INTRO=1` screenshots the race intro instead; `harness/ingame.sh` stops the run if Eden left the
+game). Eden RP4, global PanVK `5m`:
+
+| run | r1 | r2 | r3 | notes |
+|---|---|---|---|---|
+| `5m` (`PROF=1`) | 42.87 | 27.56 | 46.85 | GPU 51–69 %; no thread saturated (CPUCore_0 52–62 %, GPU thread ~30 %); RAM nearly full, swap in use |
+| earlier `5m` runs | 44.28 / 28.18 | 41.34 / 28.72 | 44.82 / 41.65 | frequent "Building shaders" |
+| stock pin-2 | 23–26 | crash | | |
+| 0.5x | — | — | — | device loss right after boot (`BlitScaleHelper: Device does not support scaling format 95/96`) |
+| upstream PanVK 26.3.1 | — | — | — | crashes before the race |
+
+(An earlier "0.5x = 60 fps" result was Celeste: MK8D had crashed and the harness's A presses launched another game.)
+
+**White speckle:** on PanVK, roads, karts and walls glitter with white pixels, and bright scenes show a blown-out glare
+(`shots/mk8d-5m-c-end.png`, `shots/mk8d-5m-intro6.png`). The stock driver renders the same intro clean
+(`shots/mk8d-stock-start.png`). Ruled out:
+- Compiler optimizations: `BIFROST_MESA_DEBUG=noopt`, caches off; speckle stays.
+- BC texture emulation: already off on the G77 (`panvk: BC emulation off` in the log), and `no_bc_emul` doesn't change it.
+- fp16 overflow: `6j` `debug.mesa.panvk.rp4.rtclamp=2` clamps fragment colour outputs to ±65504 and NaN → 0. The speckle
+  stays, it just turns yellow; the NaN step also tints the whole frame, so some float outputs carry non-colour data.
+  `rtclamp` stays off by default.
+
+Not fixed yet.
