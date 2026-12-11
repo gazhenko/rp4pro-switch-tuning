@@ -6453,7 +6453,7 @@ index 9ea833a8c..2129fa1c3 100644
  }
  
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 55e2a6f1f..23f0f513f 100644
+index 55e2a6f1f..587ccce27 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
 @@ -14,6 +14,7 @@
@@ -6494,7 +6494,7 @@ index 55e2a6f1f..23f0f513f 100644
  #if PAN_ARCH >= 9
     const bool robust_ssbo_vec = PANVK_DEBUG(ROBUST_SSBO_VEC);
     _mesa_blake3_update(&blake3_ctx, &robust_ssbo_vec, sizeof(robust_ssbo_vec));
-@@ -3578,6 +3593,281 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
+@@ -3578,6 +3593,298 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
     }
  }
  
@@ -6707,6 +6707,8 @@ index 55e2a6f1f..23f0f513f 100644
 +   return true;
 +}
 +
++static __thread const struct vk_graphics_pipeline_state *rp4_fsmark_state;
++
 +static void
 +rp4_fsmark(nir_shader *nir)
 +{
@@ -6764,6 +6766,21 @@ index 55e2a6f1f..23f0f513f 100644
 +      snprintf(path, sizeof(path), "%s/fs-%.8s.nir", dump, str);
 +      FILE *df = fopen(path, "w");
 +      if (df) {
++         /* 6p: the pipeline's colour formats and attachment-0 blend state. */
++         const struct vk_graphics_pipeline_state *st = rp4_fsmark_state;
++         if (st && st->rp) {
++            fprintf(df, "// rp4 colour formats:");
++            for (unsigned a = 0; a < st->rp->color_attachment_count; a++)
++               fprintf(df, " %d", (int)st->rp->color_attachment_formats[a]);
++            fprintf(df, "\n");
++         }
++         if (st && st->cb && st->cb->attachment_count) {
++            const struct vk_color_blend_attachment_state *ba = &st->cb->attachments[0];
++            fprintf(df, "// rp4 blend0: enable %d color %d*src %d %d*dst alpha %d*src %d %d*dst wmask 0x%x\n",
++                    ba->blend_enable, ba->src_color_blend_factor, ba->color_blend_op,
++                    ba->dst_color_blend_factor, ba->src_alpha_blend_factor, ba->alpha_blend_op,
++                    ba->dst_alpha_blend_factor, ba->write_mask);
++         }
 +         nir_print_shader(nir, df);
 +         fclose(df);
 +      }
@@ -6776,7 +6793,7 @@ index 55e2a6f1f..23f0f513f 100644
  static void
  panvk_lower_nir_io(nir_shader *nir)
  {
-@@ -3594,9 +3884,20 @@ panvk_lower_nir_io(nir_shader *nir)
+@@ -3594,9 +3901,20 @@ panvk_lower_nir_io(nir_shader *nir)
      */
     NIR_PASS(_, nir, nir_opt_constant_folding);
  
@@ -6797,7 +6814,7 @@ index 55e2a6f1f..23f0f513f 100644
  static VkResult
  panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
                    VkShaderCreateFlagsEXT shader_flags,
-@@ -3634,6 +3935,17 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
+@@ -3634,6 +3952,17 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
      * promoted constants. */
     input.fau.reserved = shader->fau.total_count * 2;
     input.fau.promote_immediates = true;
@@ -6815,7 +6832,7 @@ index 55e2a6f1f..23f0f513f 100644
  
     struct util_dynarray binary = UTIL_DYNARRAY_INIT;
     pan_shader_compile(nir, &input, &binary, &shader->info);
-@@ -3704,6 +4016,13 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
+@@ -3704,6 +4033,13 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
     /* Pad the total to the 64-bit-aligned FAU count; it's used to initialize the
      * RSD in pan_shader_prepare_rsd().
      */
@@ -6829,7 +6846,7 @@ index 55e2a6f1f..23f0f513f 100644
     shader->info.fau.count = shader->fau.total_count * 2;
  
  #if PAN_ARCH < 9
-@@ -3785,6 +4104,14 @@ shader_ftz_mode(struct panvk_shader_variant *shader)
+@@ -3785,6 +4121,14 @@ shader_ftz_mode(struct panvk_shader_variant *shader)
         * should not be able to generate that.
         */
        assert(!shader->info.ftz_fp16 && !shader->info.ftz_fp32);
@@ -6844,7 +6861,15 @@ index 55e2a6f1f..23f0f513f 100644
        return MALI_FLUSH_TO_ZERO_MODE_PRESERVE_SUBNORMALS;
     }
  }
-@@ -5042,9 +5369,11 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -4682,6 +5026,7 @@ panvk_compile_shader(struct panvk_device *dev,
+                      const VkAllocationCallbacks *pAllocator,
+                      struct vk_shader **shader_out)
+ {
++   rp4_fsmark_state = state;
+    struct panvk_physical_device *phys_dev =
+       to_panvk_physical_device(dev->vk.physical);
+ 
+@@ -5042,9 +5387,11 @@ panvk_compile_shader(struct panvk_device *dev,
           const bool merge_wg = gpu_lower && panvk_gpu_prerast_merge_wg(nir);
  #endif
  
@@ -6856,7 +6881,7 @@ index 55e2a6f1f..23f0f513f 100644
  
  #if PAN_ARCH >= 9
           if (result == VK_SUCCESS && merge_wg)
-@@ -5492,14 +5821,16 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -5492,14 +5839,16 @@ panvk_compile_shader(struct panvk_device *dev,
         * to a driver-provided FAU instead of using the blend descriptors
         * uploaded by the hardware.  See panvk_vX_blend.c for details.
         */

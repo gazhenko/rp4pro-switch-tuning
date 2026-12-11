@@ -2399,9 +2399,18 @@ shader-compile hitches (async shaders don't remove them) and they aren't query s
   - `dfada20d` samples a cubemap at a UBO-given LOD (`txl` cube) and encodes it as RGBM (rgb / M; alpha =
     exp2(log2(sat(M · 1/x)) · 1/c), with M quantized via `ffloor`): the environment reflection map.
   - `f6d0f03b` is a screen-space composite (`tex` 2D at `in.xy · w / w`, implicit LOD).
-- Next lead: the RGBM path. Check the format of the render target `dfada20d` writes on PanVK vs stock (if alpha has
-  fewer bits on one of them, M is quantized differently and the decoded reflections get brighter), and the
-  `flog2`/`fexp2`/`frcp` precision on Valhall for small M.
+- `6p` also writes the pipeline's colour formats and blend state into the dump. `dfada20d` writes
+  `A8B8G8R8_UNORM` (8-bit alpha, so the RGBM multiplier isn't starved of precision); `f6d0f03b` writes `R8_UNORM`.
+  Neither blends.
+- Marked one at a time (`shots/mk8d-specular-split.png`):
+  - `dfada20d` (environment map) magenta: all shine gone, so it's the reflected light.
+  - `f6d0f03b` alone: the kart turns almost fully white specular, so its R8 output is a per-pixel reflection
+    mask (1 = full shine).
+  PanVK's overbright reflections mean this mask comes out higher than on stock. The shader is only a screen-space
+  copy (one implicit-LOD 2D sample at `in.xy · w / w`), so the error is in the texture it reads (whatever pass
+  produces it, and that texture's format on PanVK) or in the mip selected for that sample.
+- Next step: find the pass that writes the texture `f6d0f03b` samples (format and producer), and compare it
+  with stock.
 
 ## Tears of the Kingdom (new, 2026-12-10 night)
 Owner's 7z from `~/Downloads`: a 32 GB untrimmed XCI. Trimmed to the header's valid-data end (16.3 GiB, the removed 14.4 GB
