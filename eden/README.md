@@ -121,3 +121,16 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     the mapped contiguous range and then to 64 MiB, the same way vertex buffers are clamped. Metroid Prime Remastered binds
     transform feedback with a ~4 GiB size when the opening cutscene starts. The buffer cache created a 4 GiB VkBuffer, the
     driver committed it, and the low-memory killer then killed system_server, which looks like a phone restart.
+31. **np31: early framebuffer release** (`debug.eden.hwc_early=1`, off by default; read once per process).
+    `HardwareComposer` held each acquired guest framebuffer for `swap_interval` vsyncs before releasing it. A
+    double-buffered 30 fps game (BotW) blocks in `DequeueBuffer` until that release and queues its next frame ~2 ms
+    later, just after a vsync. The frame then waits ~15 ms for the next vsync to be acquired and another 33 ms of
+    hold: every frame takes exactly 3 vsyncs (50 ms), whatever the CPU/GPU cost (trace
+    `results/trace/botw-np7-ubo64k-tr`). With the switch on, a non-overlay buffer is released right after its
+    composite is recorded. The swap-interval pacing still counts from the acquire frame, and vsyncs without a new
+    buffer don't re-composite, so the guest can't overwrite a buffer that is still to be shown.
+32. **np32: more detail in the frame trace.** `Queue` and `Dequeue` carry the buffer slot. `HwcAcquire` carries
+    `result | frames_since_last_acquire << 4 | should_try_acquire << 12`. `analyze.py` masks the result with `& 15`.
+33. **np33: `debug.eden.swap_cap=N`** (off by default, experiment): clamps guest swap intervals 2–4 to at most N in
+    `NormalizeSwapInterval`. BotW asks for interval 3 (20 fps) on every frame in the Shrine of Resurrection. The np32
+    trace shows the composer skipping at `since = 2` and acquiring at `since = 3`.

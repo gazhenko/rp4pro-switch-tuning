@@ -129,6 +129,17 @@ bool PropFlag(const char* name, bool def) {
     return def;
 }
 
+long PropInt(const char* name, long def) {
+#ifdef __ANDROID__
+    char v[PROP_VALUE_MAX] = {};
+    if (__system_property_get(name, v) > 0) {
+        return std::strtol(v, nullptr, 0);
+    }
+#endif
+    (void)name;
+    return def;
+}
+
 uint32_t CodeOffset(const void* addr) {
     return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(addr) - reinterpret_cast<uintptr_t>(&Emit));
 }

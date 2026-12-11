@@ -1,0 +1,7 @@
+# emit 0x6eb2d6b2b4
+26017 VulkanWorker
+26018 VulkanPresent
+26025 GPUFencingThrea
+26038 vi
+26041 GPU
+26050 VSyncThread

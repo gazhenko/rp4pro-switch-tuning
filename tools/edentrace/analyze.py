@@ -47,7 +47,7 @@ for (tn, en), v in sorted(agg.items(), key=lambda kv: -sum(kv[1])):
           f'p50={v[len(v)//2]:6.2f}  p95={v[int(len(v)*.95)]:6.2f}  max={v[-1]:6.2f}')
 
 q = [ns for ns, tid, ev, a in instants if EV[ev] == 'Queue']
-acq = collections.Counter(a for ns, tid, ev, a in instants if EV[ev] == 'HwcAcquire')
+acq = collections.Counter(a & 15 for ns, tid, ev, a in instants if EV[ev] == 'HwcAcquire')
 print(f'\nHwcAcquire per vsync: {dict(acq)}  (0 none, 1 new frame, 2 repeated)')
 if len(q) > 2:
     iv = [(q[i + 1] - q[i]) / 1e6 for i in range(len(q) - 1)]

@@ -37,12 +37,24 @@ enum class Ev : uint16_t {
     RpArea = 23,       // with RpBegin: arg = width | height << 14 | num_images << 28
     ClearOp = 24,      // RasterizerVulkan::Clear (instant), arg bits: 0 no draw yet in this pass, 1 full render
                        // area, 2 color RGBA, 3 depth/stencil, 4 masked color (blit path)
+    GpuPassIdx = 25,   // with RpBegin (timestamp profiler, debug.eden.gpuprof=1): arg = query pair index
+    GpuPassTime = 26,  // readback: preceded by GpuPassIdx with the index; arg = end - begin in ns
+    GpuDispatch = 27,  // compute dispatch timed by the gpuprof (instant, just before its GpuPassIdx), arg = pipeline id
+    GpuDispatchDim = 28, // with GpuDispatch: arg = groups x | y << 11 | z << 22 (each clamped to 11/11/10 bits)
 };
 
 void Emit(Ev ev, uint16_t phase, uint32_t arg);
 
 /// Android system property as a flag ("1" = true), read each call; `def` when unset or off-Android.
 bool PropFlag(const char* name, bool def);
+
+/// Android system property as an integer, read each call; `def` when unset, empty or off-Android.
+// uplog: in-order buffer copies issued while a render pass was open [0], and while that pass had draws [1].
+inline long up_split[2];
+// uplog: which buffer-cache caller synchronized the buffer (set before SynchronizeBuffer), splits counted per caller.
+inline int up_site;
+inline long up_split_site[16];
+long PropInt(const char* name, long def);
 
 /// Code address relative to Emit(), for symbolizing caller addresses (rp4-trace-threads.txt records &Emit).
 uint32_t CodeOffset(const void* addr);

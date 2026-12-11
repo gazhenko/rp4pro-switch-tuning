@@ -2293,3 +2293,25 @@ unchanged (md5 checked), and no debug properties are left set for these tests.
 both apps. After restarting Eden RP4: Mario Kart 8 Deluxe reaches its title screen at 59.9 fps
 (`shots/mk8d-keys-boot.png`), LEGO Horizon Adventures reaches its data-consent screen at ~57 fps
 (`shots/lego-keys-boot.png`). Neither is benchmarked in gameplay yet.
+
+## BotW: the game picks 20 fps itself; Eden's GPU thread is the real limit (2026-12-10 night)
+Eden RP4 np31–np33, `run_botw_bench.sh`, BotW per-game config (PanVK `5m`, `rp4_ubo_stream`), Shrine of Resurrection walk.
+
+The np7 trace (`results/trace/botw-np7-ubo64k-tr`) showed the guest blocked in `DequeueBuffer` ~36 ms of every 50 ms
+frame. The suspected cause was Eden holding each composited buffer for `swap_interval` vsyncs.
+
+| build / switch | fps | notes |
+|---|---|---|
+| np31, `debug.eden.hwc_early=0` / `1` (release right after composite) | 19.98, 20.20 / 20.11, 20.17 | release works (no held buffers in the trace), but Dequeue still waits 37 ms |
+| np32 trace (slot + pacing detail in the markers) | 20.14 | composer skips at `since = 2`, acquires at `since = 3` on every frame: **BotW queues with swap interval 3 (20 fps) on its own** |
+| `fast_gpu_time` 1 / 2 | 20.95 / 20.38 | the game still picks interval 3 |
+| np33 `debug.eden.swap_cap=2` + early release / cap only | **22.15** / 22.02 | Dequeue wait gone (0.01 ms); frame interval p50 42.8 ms, uneven (28–60 ms) |
+| np33 cap 2 at 0.5x (diagnostic, 720p restored) | 23.28 | GPU 74 %, so barely resolution-bound |
+
+With the cap, the trace shows the real throughput limit: Eden's GPU thread is busy **~38–41 ms per frame** (GPU 82–84 %,
+~38 ms). In-process profile of the `GPU` thread (`results/prof-botw-np33-cap2.txt`, 2,357 samples) is diffuse:
+`DmaPusher::Step` 58 % inclusive, `GraphicsPipeline::Configure` 46 % (via `HLE_DrawIndexedIndirect::Fallback`),
+uniform-buffer binds 14 %, memcpy ~6 %, libc 21 % self (memcpy, mutexes, allocation); no single hot spot. 30 fps needs every stage
+under 33 ms. That means ~20 % off Eden's per-draw path, not a switch.
+**Not adopted:** `swap_cap` makes BotW present faster than the interval it asks for (+2 fps, uneven pacing) and may
+speed up game time, since the game set interval 3. `hwc_early` stays off (no gain). **BotW stays at 20 of 30.**

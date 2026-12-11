@@ -1,0 +1,25 @@
+Threads: 95 total,   0 running,  95 sleeping,   0 stopped,   0 zombie
+  Mem:  8076364K total,  7596576K used,   479788K free,     1100K buffers
+ Swap:  4435340K total,   466252K used,  3969088K free,  2272576K cached
+800%cpu 200%user   0%nice  96%sys 500%idle   0%iow   0%irq   4%sirq   0%host
+  TID USER         PR  NI VIRT  RES  SHR S[%CPU] %MEM     TIME+ THREAD          PROCESS
+ 6477 u0_a109      20   0 281G 5.4G 3.9G S 33.3  70.5   0:36.75 GPU             dev.eden.eden_emulator.rp4
+ 6437 u0_a109      20   0 281G 5.4G 3.9G S 33.3  70.5   1:05.95 CPUCore_1       dev.eden.eden_emulator.rp4
+ 6453 u0_a109      20   0 281G 5.4G 3.9G S 25.9  70.5   0:24.58 VulkanWorker    dev.eden.eden_emulator.rp4
+ 6436 u0_a109      20   0 281G 5.4G 3.9G S 25.9  70.5   1:36.50 CPUCore_0       dev.eden.eden_emulator.rp4
+ 6438 u0_a109      20   0 281G 5.4G 3.9G S 22.2  70.5   0:45.90 CPUCore_2       dev.eden.eden_emulator.rp4
+ 6523 u0_a109      20   0 281G 5.4G 3.9G S  7.4  70.5   0:10.06 DSP_AudioRender dev.eden.eden_emulator.rp4
+ 6524 u0_a109      20   0 281G 5.4G 3.9G S  3.7  70.5   0:05.42 AudioRenderSyst dev.eden.eden_emulator.rp4
+ 6467 u0_a109      20   0 281G 5.4G 3.9G S  3.7  70.5   0:05.20 audio           dev.eden.eden_emulator.rp4
+ 6461 u0_a109      20   0 281G 5.4G 3.9G S  3.7  70.5   0:01.42 GPUFencingThrea dev.eden.eden_emulator.rp4
+ 6254 u0_a109      10 -10 281G 5.4G 3.9G S  3.7  70.5   0:05.78 HostTiming      dev.eden.eden_emulator.rp4
+ 6236 u0_a109      10 -10 281G 5.4G 3.9G S  3.7  70.5   0:06.45 en_emulator.rp4 dev.eden.eden_emulator.rp4
+ 6541 u0_a109      20   0 281G 5.4G 3.9G S  0.0  70.5   0:00.00 PlayTimeReport  dev.eden.eden_emulator.rp4
+ 6522 u0_a109       4 -16 281G 5.4G 3.9G S  0.0  70.5   0:00.00 AudioTrack      dev.eden.eden_emulator.rp4
+ 6521 u0_a109       4 -16 281G 5.4G 3.9G S  0.0  70.5   0:00.00 AudioTrack      dev.eden.eden_emulator.rp4
+ 6520 u0_a109      -3 -16 281G 5.4G 3.9G S  0.0  70.5   0:03.61 AudioTrack      dev.eden.eden_emulator.rp4
+ 6519 u0_a109      -3 -16 281G 5.4G 3.9G S  0.0  70.5   0:00.00 AudioTrack      dev.eden.eden_emulator.rp4
+ 6493 u0_a109      20   0 281G 5.4G 3.9G S  0.0  70.5   0:00.02 VSyncThread     dev.eden.eden_emulator.rp4
+ 6492 u0_a109      20   0 281G 5.4G 3.9G S  0.0  70.5   0:00.00 am:EventObserve dev.eden.eden_emulator.rp4
+ 6491 u0_a109      20   0 281G 5.4G 3.9G S  0.0  70.5   0:01.13 VSyncThread     dev.eden.eden_emulator.rp4
+ 6483 u0_a109      39  19 281G 5.4G 3.9G S  0.0  70.5   0:00.23 dev.ede:disk$3  dev.eden.eden_emulator.rp4

@@ -1,0 +1,7 @@
+# emit 0x6eb37c42b4
+18969 VulkanWorker
+18970 VulkanPresent
+18977 GPUFencingThrea
+18990 vi
+18993 GPU
+19001 VSyncThread

@@ -1,0 +1,7 @@
+# emit 0x6eb576c2e4
+1622 VulkanWorker
+1623 VulkanPresent
+1630 GPUFencingThrea
+1644 vi
+1647 GPU
+1662 VSyncThread

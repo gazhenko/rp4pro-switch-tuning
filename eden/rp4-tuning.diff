@@ -291,7 +291,7 @@ index 927bd1d62..ff6c0f56e 100644
      bool is_auto_timestamp{};
      Common::Rectangle<s32> crop;
 diff --git a/src/core/hle/service/nvnflinger/hardware_composer.cpp b/src/core/hle/service/nvnflinger/hardware_composer.cpp
-index cfd999497..ff58c3097 100644
+index cfd999497..8c4791cf2 100644
 --- a/src/core/hle/service/nvnflinger/hardware_composer.cpp
 +++ b/src/core/hle/service/nvnflinger/hardware_composer.cpp
 @@ -4,6 +4,7 @@
@@ -302,7 +302,30 @@ index cfd999497..ff58c3097 100644
  #include <optional>
  
  #include <boost/container/small_vector.hpp>
-@@ -98,6 +99,7 @@ u32 HardwareComposer::ComposeLocked(f32* out_speed_scale, Display& display,
+@@ -19,6 +20,11 @@ namespace Service::Nvnflinger {
+ 
+ namespace {
+ 
++bool Rp4EarlyRelease() {
++    static const bool on = Common::Rp4Trace::PropInt("debug.eden.hwc_early", 0) != 0;
++    return on;
++}
++
+ s32 NormalizeSwapInterval(f32* out_speed_scale, s32 swap_interval) {
+     if (swap_interval <= 0) {
+         // As an extension, treat nonpositive swap interval as speed multiplier.
+@@ -81,7 +87,9 @@ u32 HardwareComposer::ComposeLocked(f32* out_speed_scale, Display& display,
+         bool should_try_acquire = true;
+         if (!layer->is_overlay) {
+             auto fb_it = m_framebuffers.find(consumer_id);
+-            if (fb_it != m_framebuffers.end() && fb_it->second.is_acquired) {
++            // rp4 (np31): with early release the buffer is no longer held, but the swap-interval pacing still
++            // applies from the frame it was acquired on.
++            if (fb_it != m_framebuffers.end() && (fb_it->second.is_acquired || Rp4EarlyRelease())) {
+                 const u64 frames_since_last_acquire = m_frame_number - fb_it->second.last_acquire_frame;
+                 const s32 expected_interval = NormalizeSwapInterval(nullptr, fb_it->second.item.swap_interval);
+ 
+@@ -98,6 +106,7 @@ u32 HardwareComposer::ComposeLocked(f32* out_speed_scale, Display& display,
                  ? CacheStatus::CachedBufferReused
                  : CacheStatus::NoBufferAvailable);
  
@@ -310,6 +333,19 @@ index cfd999497..ff58c3097 100644
          // If we failed, skip this layer.
          if (result == CacheStatus::NoBufferAvailable) {
              continue;
+@@ -235,7 +244,11 @@ bool HardwareComposer::TryAcquireFramebufferLocked(Layer& layer, Framebuffer& fr
+ 
+     // We succeeded, so set the new release frame info.
+     const s32 swap_interval = layer.is_overlay ? 1 : NormalizeSwapInterval(nullptr, framebuffer.item.swap_interval);
+-    framebuffer.release_frame_number = m_frame_number + swap_interval;
++    // rp4 (np31, debug.eden.hwc_early=1): release the guest buffer right after it is composited instead of holding it
++    // for swap_interval vsyncs. The composite has already recorded its read of the buffer on the host queue ahead of any
++    // later guest GPU work, and vsyncs without a new buffer don't re-composite. Holding it made a double-buffered guest
++    // (BotW) dequeue just after a vsync and miss the next one: every frame took exactly 3 vsyncs.
++    framebuffer.release_frame_number = m_frame_number + (Rp4EarlyRelease() && !layer.is_overlay ? 0 : swap_interval);
+     framebuffer.last_acquire_frame = m_frame_number;
+     framebuffer.is_acquired = true;
+ 
 diff --git a/src/core/hle/service/vi/conductor.cpp b/src/core/hle/service/vi/conductor.cpp
 index 801a135dd..bb10e6c74 100644
 --- a/src/core/hle/service/vi/conductor.cpp
