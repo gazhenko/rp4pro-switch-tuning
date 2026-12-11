@@ -2219,6 +2219,24 @@ into each game's per-game config, alternating with the live config:
 
 Not usable on this setup. Our builds stay.
 
+## Metroid Prime Remastered: morph ball re-check on a new game (2026-12-11)
+
+With the owner's OK, a new Normal game was started in **slot 2**. Slot 1, the owner's Tallon IV save, was not touched:
+it was backed up first, and `save.bin` still hashes the same afterwards. The new game hasn't saved yet. Setup: np35, PanVK `6i`.
+On the Frigate Orpheon landing pad, using `run_mpr_ball.sh`'s roll pattern:
+
+| | fps | p50 ms | p99 ms | GPU load |
+|---|---|---|---|---|
+| first person | 59.97 | 16.66 | 16.68 | 47 % |
+| morph ball, run 1 | 52.90 | 16.66 | 49.97 | 78 % |
+| morph ball, run 2 (warm) | 52.96 | 16.66 | 49.98 | 81 % |
+| morph ball, run 3 (warm) | 52.70 | 16.66 | 49.98 | 81 % |
+
+Of the 1124 frames in run 3, 984 took one vsync, 124 took two and 16 took three. Warm runs are no better than the
+first, so the drops aren't shader compilation. They are GPU frames running just past 16.7 ms in ball mode (the ball's
+effect draws; see the evening entry below). This matches the earlier 52.5 on the owner's save, so nothing has regressed.
+Still short of 60.
+
 ## Metroid Prime Remastered: out-of-memory system restarts, fixed in Eden RP4 np30 (2026-12-10)
 
 The owner reported that Metroid crashes after a few minutes and the handheld restarts. It is not a kernel reboot (uptime
