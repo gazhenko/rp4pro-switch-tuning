@@ -2322,6 +2322,15 @@ under 33 ms. That means ~20 % off Eden's per-draw path, not a switch.
 **Not adopted:** `swap_cap` makes BotW present faster than the interval it asks for (+2 fps, uneven pacing) and may
 speed up game time, since the game set interval 3. `hwc_early` stays off (no gain). **BotW stays at 20 of 30.**
 
+**Re-profiled on np35 (2026-12-11, no swap cap, 20.09 fps, `results/prof-botw-np35.txt`, GPU thread 2,006 samples):**
+still diffuse. Inclusive: `DmaPusher::Step` 54 %, `GraphicsPipeline::Configure` 44 % (via
+`HLE_DrawIndexedIndirect::Fallback`, the ordinary direct-draw path), uniform-buffer binds 14 % (`BindHostGraphicsUniformBuffer`
+11 %, mostly memcpy of guest UBO data, `ReadBlockUnsafe` 7 %), vertex/index binds 11.5 %, `CurrentGraphicsPipeline` 5.5 %,
+texture-view fill 4.9 %. Self time: libc 26 % (memcpy 7 %, mutex lock/unlock ~5 %, allocation ~2 %), `DmaPusher`
+command parsing ~7 %, and a long tail under 2 % each. Getting the frame under 33 ms (the game then picks swap interval 2)
+needs ~20 % off this whole path. No single change gets there: it would mean reworking Eden's per-draw state tracking
+(UBO copies, buffer-cache lookups, locks), a multi-day Eden project with an uncertain result. BotW stays at 20 of 30.
+
 ## Mario Kart 8 Deluxe: race numbers and PanVK white speckle (2026-12-10 night)
 Bootable since the owner's keys update. `harness/run_mk8d_race.sh` (Grand Prix, Mushroom Cup, Mario Kart Stadium; 3 × 30 s
 driving with A held; `INTRO=1` screenshots the race intro instead; `harness/ingame.sh` stops the run if Eden left the
