@@ -2369,6 +2369,20 @@ per-pass capture to find the draw, which is a bigger job. Not fixed yet.
 - Next step, if it's worth it: a PanVK switch that paints a hash-selected subset of fragment shaders magenta, to
   bisect which shader draws the kart and inspect its NIR. Parked; MK8D also stays well short of 60 fps.
 
+**Race fps experiments (2026-12-11, Eden RP4 np34, global `5m`, 3 × 30 s windows per boot):**
+
+| per-game setting | round 1 | round 2 |
+|---|---|---|
+| none (base) | 43.31 / 42.30 / 48.24 | 41.39 / 42.34 / 49.00; 59.99 / 43.14 / 27.60 |
+| `rp4_wfi_noquery` + `rp4_query_nopost` + `rp4_wfi_noevent` (the SMB Wonder set) | 43.41 / 30.47 / 47.70 | 44.69 / 36.07 / 49.28 |
+| `use_asynchronous_shaders` | 44.44 / 30.31 / 46.71 | (run stuck in menus, excluded) |
+
+Neither helps. Runs where the harness was still in menus (60 fps at GPU ~35 %) were excluded. The frame-time shape
+explains it: most windows have a 16.66 ms median, but whole windows drop to a 33.3 ms median at GPU ~60 %. On
+those stretches of track each frame needs a bit more than 16.7 ms, so vsync halves the rate. They aren't
+shader-compile hitches (async shaders don't remove them) and they aren't query stalls. Reaching 60 there needs
+~20–30 % less per-frame work, and no single thread is saturated. MK8D stays at ~28–49.
+
 ## Tears of the Kingdom (new, 2026-12-10 night)
 Owner's 7z from `~/Downloads`: a 32 GB untrimmed XCI. Trimmed to the header's valid-data end (16.3 GiB, the removed 14.4 GB
 tail verified all 0xFF), plus update v1.4.3; md5 matches on the laptop and the device. To make room, the PS1 folder (257
