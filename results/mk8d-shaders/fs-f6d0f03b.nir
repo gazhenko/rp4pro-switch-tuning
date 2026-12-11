@@ -1,0 +1,42 @@
+shader: MESA_SHADER_FRAGMENT
+source_blake3: {0x3bf0d0f6, 0x52fbc4e8, 0x24a948ff, 0xfc7cda86, 0x43e80ecb, 0xf0a51026, 0xc74e9c4b, 0x233261b9}
+num_textures: 1
+inputs_read: 32
+outputs_written: 4
+system_values_read: 0x00000000'00000000'00000000'00080000
+float_controls_execution_mode: 0x00000010
+max_subgroup_size: 16
+min_subgroup_size: 16
+bit_sizes_float: 0x20
+bit_sizes_int: 0x20
+known_interpolation_qualifiers: true
+needs_coarse_quad_helper_invocations: true
+origin_upper_left: true
+inputs: 1
+outputs: 1
+decl_var uniform INTERP_MODE_NONE restrict sampler2D fs_tex2_20 (~0, 0, 0)
+decl_var shader_in INTERP_MODE_NONE none vec4 in_attr0 (VARYING_SLOT_VAR0.xyzw, 0, 0)
+decl_var shader_out INTERP_MODE_NONE none vec4 frag_color0 (FRAG_RESULT_DATA0.xyzw, 0, 0)
+decl_function main () (entrypoint)
+
+impl main {
+    block b0:   // preds:
+    32x4   %0 = @load_frag_coord
+    32     %1 = deref_var &in_attr0 (shader_in vec4)
+    32     %2 = load_const (0x00000000)
+    32x2   %3 = @load_barycentric_pixel (interp_mode=INTERP_MODE_SMOOTH)
+    32x4   %4 = @load_interpolated_input (%3, %2 (0x0)) (base=0, component=0, dest_type=float32, io location=VARYING_SLOT_VAR0 slots=1)  // in_attr0
+    32     %5 = fmul %4.x, %0.w // preserve:sz,inf,nan
+    32     %6 = fmul %4.y, %0.w // preserve:sz,inf,nan
+    32     %7 = frcp %0.w // preserve:sz,inf,nan
+    32     %8 = fmul %7, %5 // exact, preserve:sz,inf,nan
+    32     %9 = fmul %7, %6 // exact, preserve:sz,inf,nan
+    32x2  %10 = vec2 %8, %9
+    32x4  %11 = (float32)tex %10 (coord), 16777216 (texture), 16777217 (sampler), 2D
+    32    %12 = deref_var &frag_color0 (shader_out vec4)
+    32    %13 = load_const (0x00000000)
+                @store_output (%11, %13 (0x0)) (base=0, range=1, wrmask=xyzw, component=0, src_type=float32, io location=FRAG_RESULT_DATA0 slots=1, xfb())  // frag_color0
+                // succs: b1
+    block b1:
+}
+

@@ -6453,7 +6453,7 @@ index 9ea833a8c..2129fa1c3 100644
  }
  
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 55e2a6f1f..75997a78b 100644
+index 55e2a6f1f..23f0f513f 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
 @@ -14,6 +14,7 @@
@@ -6494,7 +6494,7 @@ index 55e2a6f1f..75997a78b 100644
  #if PAN_ARCH >= 9
     const bool robust_ssbo_vec = PANVK_DEBUG(ROBUST_SSBO_VEC);
     _mesa_blake3_update(&blake3_ctx, &robust_ssbo_vec, sizeof(robust_ssbo_vec));
-@@ -3578,6 +3593,187 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
+@@ -3578,6 +3593,281 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
     }
  }
  
@@ -6679,10 +6679,104 @@ index 55e2a6f1f..75997a78b 100644
 +   return true;
 +}
 +
++/* rp4pro 6m: PANVK_RP4_FSMARK_N / _K (debug.mesa.panvk.rp4.fsmark.n / .k),
++ * diagnostic, off by default. Fragment shaders whose SPIR-V blake3 (first 4
++ * bytes, little endian) mod N == K write magenta to every 32-bit float colour
++ * output, and their hash is logged ("rp4 fsmark"). Used to bisect which shader
++ * draws an artifact (MK8D specular sparkle). Disable the shader caches. */
++static bool
++rp4_fsmark_instr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
++{
++   if (intr->intrinsic != nir_intrinsic_store_output)
++      return false;
++   nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
++   if (sem.location < FRAG_RESULT_DATA0)
++      return false;
++   nir_alu_type t = nir_intrinsic_src_type(intr);
++   if (nir_alu_type_get_base_type(t) != nir_type_float ||
++       nir_alu_type_get_type_size(t) != 32)
++      return false;
++   b->cursor = nir_before_instr(&intr->instr);
++   const unsigned n = intr->src[0].ssa->num_components;
++   const float m[4] = {1.0f, 0.0f, 1.0f, 1.0f};
++   nir_def *comps[4];
++   const unsigned first = nir_intrinsic_component(intr);
++   for (unsigned i = 0; i < n; i++)
++      comps[i] = nir_imm_float(b, m[(first + i) & 3]);
++   nir_src_rewrite(&intr->src[0], nir_vec(b, comps, n));
++   return true;
++}
++
++static void
++rp4_fsmark(nir_shader *nir)
++{
++   static int fs_n = -1, fs_k = 0;
++   if (fs_n < 0) {
++      fs_n = (int)debug_get_num_option("PANVK_RP4_FSMARK_N", 0);
++      fs_k = (int)debug_get_num_option("PANVK_RP4_FSMARK_K", 0);
++   }
++   if (fs_n <= 0 || nir->info.stage != MESA_SHADER_FRAGMENT)
++      return;
++   const uint8_t *h = (const uint8_t *)nir->info.source_blake3;
++   const uint32_t v = h[0] | (h[1] << 8) | (h[2] << 16) | ((uint32_t)h[3] << 24);
++   char str[BLAKE3_HEX_LEN];
++   _mesa_blake3_format(str, nir->info.source_blake3);
++   /* 6n: every FS is logged ("rp4 fsall") so sets can be built from the log.
++    * N = 1 and PANVK_RP4_FSMARK_FILE set: mark only shaders whose first 8 hex
++    * digits are listed in that file (one per line). */
++   mesa_logi("rp4 fsall: %s", str);
++   static int list_loaded;
++   static char (*list)[9];
++   static unsigned list_n;
++   if (!list_loaded) {
++      list_loaded = 1;
++      const char *path = os_get_option("PANVK_RP4_FSMARK_FILE");
++      FILE *f = path ? fopen(path, "r") : NULL;
++      if (f) {
++         list = calloc(8192, sizeof(*list));
++         char line[128];
++         while (list && list_n < 8192 && fgets(line, sizeof(line), f)) {
++            if (strlen(line) >= 8) {
++               memcpy(list[list_n], line, 8);
++               list[list_n][8] = 0;
++               list_n++;
++            }
++         }
++         fclose(f);
++         mesa_logi("rp4 fsmark: %u hashes from %s", list_n, path);
++      }
++   }
++   if (list) {
++      bool hit = false;
++      for (unsigned i = 0; i < list_n && !hit; i++)
++         hit = !strncmp(list[i], str, 8);
++      if (!hit)
++         return;
++   } else if ((int)(v % (uint32_t)fs_n) != fs_k) {
++      return;
++   }
++   mesa_logi("rp4 fsmark: %s", str);
++   /* 6o: PANVK_RP4_FSMARK_DUMP=<dir>: write the listed shaders' NIR to
++    * <dir>/fs-<hash>.nir and leave them unmarked. */
++   const char *dump = os_get_option("PANVK_RP4_FSMARK_DUMP");
++   if (dump && dump[0]) {
++      char path[512];
++      snprintf(path, sizeof(path), "%s/fs-%.8s.nir", dump, str);
++      FILE *df = fopen(path, "w");
++      if (df) {
++         nir_print_shader(nir, df);
++         fclose(df);
++      }
++      return;
++   }
++   NIR_PASS(_, nir, nir_shader_intrinsics_pass, rp4_fsmark_instr,
++            nir_metadata_control_flow, NULL);
++}
++
  static void
  panvk_lower_nir_io(nir_shader *nir)
  {
-@@ -3594,9 +3790,19 @@ panvk_lower_nir_io(nir_shader *nir)
+@@ -3594,9 +3884,20 @@ panvk_lower_nir_io(nir_shader *nir)
      */
     NIR_PASS(_, nir, nir_opt_constant_folding);
  
@@ -6691,6 +6785,7 @@ index 55e2a6f1f..75997a78b 100644
 +      NIR_PASS(_, nir, nir_shader_intrinsics_pass, rp4_rtclamp_instr,
 +               nir_metadata_control_flow, &m);
 +   }
++   rp4_fsmark(nir);
 +   rp4_mark_mediump_varyings(nir);
     pan_nir_lower_mediump_io(nir);
  }
@@ -6702,7 +6797,7 @@ index 55e2a6f1f..75997a78b 100644
  static VkResult
  panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
                    VkShaderCreateFlagsEXT shader_flags,
-@@ -3634,6 +3840,17 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
+@@ -3634,6 +3935,17 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
      * promoted constants. */
     input.fau.reserved = shader->fau.total_count * 2;
     input.fau.promote_immediates = true;
@@ -6720,7 +6815,7 @@ index 55e2a6f1f..75997a78b 100644
  
     struct util_dynarray binary = UTIL_DYNARRAY_INIT;
     pan_shader_compile(nir, &input, &binary, &shader->info);
-@@ -3704,6 +3921,13 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
+@@ -3704,6 +4016,13 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
     /* Pad the total to the 64-bit-aligned FAU count; it's used to initialize the
      * RSD in pan_shader_prepare_rsd().
      */
@@ -6734,7 +6829,7 @@ index 55e2a6f1f..75997a78b 100644
     shader->info.fau.count = shader->fau.total_count * 2;
  
  #if PAN_ARCH < 9
-@@ -3785,6 +4009,14 @@ shader_ftz_mode(struct panvk_shader_variant *shader)
+@@ -3785,6 +4104,14 @@ shader_ftz_mode(struct panvk_shader_variant *shader)
         * should not be able to generate that.
         */
        assert(!shader->info.ftz_fp16 && !shader->info.ftz_fp32);
@@ -6749,7 +6844,7 @@ index 55e2a6f1f..75997a78b 100644
        return MALI_FLUSH_TO_ZERO_MODE_PRESERVE_SUBNORMALS;
     }
  }
-@@ -5042,9 +5274,11 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -5042,9 +5369,11 @@ panvk_compile_shader(struct panvk_device *dev,
           const bool merge_wg = gpu_lower && panvk_gpu_prerast_merge_wg(nir);
  #endif
  
@@ -6761,7 +6856,7 @@ index 55e2a6f1f..75997a78b 100644
  
  #if PAN_ARCH >= 9
           if (result == VK_SUCCESS && merge_wg)
-@@ -5492,14 +5726,16 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -5492,14 +5821,16 @@ panvk_compile_shader(struct panvk_device *dev,
         * to a driver-provided FAU instead of using the blend descriptors
         * uploaded by the hardware.  See panvk_vX_blend.c for details.
         */

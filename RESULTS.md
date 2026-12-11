@@ -2383,6 +2383,26 @@ those stretches of track each frame needs a bit more than 16.7 ms, so vsync halv
 shader-compile hitches (async shaders don't remove them) and they aren't query stalls. Reaching 60 there needs
 ~20–30 % less per-frame work, and no single thread is saturated. MK8D stays at ~28–49.
 
+**Sparkle traced to the specular/reflection pass (2026-12-11, PanVK `6m`–`6o` shader marking):**
+- `6m`/`6n`: `debug.mesa.panvk.rp4.fsmark.n/.k` paints fragment shaders whose SPIR-V blake3 mod N == K magenta;
+  with N = 1, `.fsmark.file=<path>` marks only the 8-hex-digit hashes listed in that file. Every fragment shader is
+  logged as `rp4 fsall`. `6o`: `.fsmark.dump=<dir>` writes the listed shaders' NIR to `<dir>/fs-<hash>.nir`
+  instead of marking them. Scripts are in `tools/fsmark/`. Shader caches must be off.
+- MK8D compiles 942 unique fragment shaders, all at boot (Eden prebuilds its cached pipelines). An automated
+  bisection (`tools/fsmark/fsbisect.py`) hit the 2-hour task limit. By then it had found the full-screen passes
+  (`00000000` = driver/Eden internal, `f8b0a1c8`, `32d0c795`) and a 15-shader set that removed the kart's shine.
+  Manual halving 15 → 8 → 4 → 2: replacing shaders `dfada20d` + `f6d0f03b` removes all specular shine (no cap
+  highlight, matte tyres) without any visible magenta (`shots/mk8d-specular-crop.png`: unmarked PanVK | those
+  two marked | stock).
+- **The stock driver also draws white tyre-tread and cap highlights.** So the "sparkle" is the game's real specular,
+  not PanVK garbage; PanVK's specular is brighter (+30 levels on the kart). NIR in `results/mk8d-shaders/`:
+  - `dfada20d` samples a cubemap at a UBO-given LOD (`txl` cube) and encodes it as RGBM (rgb / M; alpha =
+    exp2(log2(sat(M · 1/x)) · 1/c), with M quantized via `ffloor`): the environment reflection map.
+  - `f6d0f03b` is a screen-space composite (`tex` 2D at `in.xy · w / w`, implicit LOD).
+- Next lead: the RGBM path. Check the format of the render target `dfada20d` writes on PanVK vs stock (if alpha has
+  fewer bits on one of them, M is quantized differently and the decoded reflections get brighter), and the
+  `flog2`/`fexp2`/`frcp` precision on Valhall for small M.
+
 ## Tears of the Kingdom (new, 2026-12-10 night)
 Owner's 7z from `~/Downloads`: a 32 GB untrimmed XCI. Trimmed to the header's valid-data end (16.3 GiB, the removed 14.4 GB
 tail verified all 0xFF), plus update v1.4.3; md5 matches on the laptop and the device. To make room, the PS1 folder (257
