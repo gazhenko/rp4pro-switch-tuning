@@ -2369,6 +2369,8 @@ Kept the three-setting config (`configs/per-game-rp4/0100F2C0115B6000.ini`); cle
 froze LA, so it stays off. Rendering correct (`shots/totk-5m-ubo3-end.png`). The shader cache was still warming up
 during these runs.
 
+**Warm-cache soak (2026-12-11):** `SECS=60 WALK=10` with the committed ubo3 config: **29.7 fps**, frame time p50 33.32 ms, p99 66.6 ms, GPU 70.7 %. The 28.8–29.3 short runs were shader-cache warm-up; once warm the game holds its 30 fps cap apart from rare single-frame hitches. Counted as ✅.
+
 ## LEGO Horizon Adventures (2026-12-10 night)
 Boots since the keys update. The game ignores the harness's 0.2 s presses on its menus; ~1 s holds work
 (`harness/run_lego_bench.sh`: consent → title → save slot → prologue, 20 s walking). 30 fps on Switch. Eden RP4 np33:
@@ -2383,3 +2385,12 @@ Boots since the keys update. The game ignores the harness's 0.2 s presses on its
 Kept the three-setting config on `5m` (`configs/per-game-rp4/010073C01AF34000.ini`). GPU-bound at ~80 % load. The
 blow-out on `6e-afbc-sc10` looks like MK8D's glare on `5m`. Possible common cause: float render targets (AFBC
 in 6e, something else in 5m). Next lead for both.
+
+## Link's Awakening: flashing re-check on the current build (2026-12-11)
+Fresh check of the owner's flashing and artifact report on the build the device runs now (Eden RP4 np33,
+per-game PanVK `6g-afbc-sc10-h16`, async GPU emulation off, all debug props cleared). Mabe Village walk,
+screen-recorded (`REC=1 harness/run_la_bench.sh la-np33-flashcheck`): **54.83 fps while recording** (p50 16.66 ms,
+GPU 89 %). `tools/flashcount.py`: **0 flashes in 1375 frames**. `tools/magenta.py`: **0 frames with
+magenta/blue artifact blocks**. A contact sheet of 6 frames spread over the clip shows correct rendering
+(tilt-shift blur, water, shadows). Flashing and artifacting stay fixed.
+

@@ -6,7 +6,7 @@ H=$(cd "$(dirname "$0")" && pwd); L=$1; shift; P=${EDEN_PKG:-dev.eden.eden_emula
 bash $H/title.sh $L "The Legend of Zelda Tears of the Kingdom [0100F2C0115B6000][v0].xci" ${BOOT_S:-100} "$@" >/dev/null
 for i in $(seq 1 ${APRESS:-5}); do bash $H/pad.sh a 0.2; sleep 7; done
 bash $H/shot.sh $L-pre >/dev/null
-(for i in 1 2 3; do bash $H/pad.sh stick 0 -32000 3; bash $H/pad.sh stick 32000 0 1.5; bash $H/pad.sh stick 0 32000 1.5; done) >/dev/null 2>&1 &
+(for i in $(seq 1 ${WALK:-3}); do bash $H/pad.sh stick 0 -32000 3; bash $H/pad.sh stick 32000 0 1.5; bash $H/pad.sh stick 0 32000 1.5; done) >/dev/null 2>&1 &
 [ -n "$THR" ] && { mkdir -p $THR; bash ${THR_SH:-$H/../tools/thr.sh} $P 15 $THR > $THR/threads.txt 2>&1 & }
 [ -n "$TRACE" ] && adb shell setprop debug.eden.trace 1
 echo "$L: $(python3 -I $H/bench.py $L ${SECS:-20} 2>&1 | grep -oE '"(fps_avg|ft_ms_p50|ft_ms_p99|gpu_load_pct_avg)": [0-9.]+' | tr '\n' ' ')"
