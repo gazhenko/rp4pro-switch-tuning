@@ -2639,6 +2639,9 @@ in 6e, something else in 5m). Next lead for both.
 
   All within run-to-run noise (~±0.5), so none were adopted. The dependency waits move rather than disappear:
   removing the query syncs leaves GPU load higher (82–84 %) at the same fps. LEGO stays at ~27 of 30.
+- **Driver `6g16`** (16 tiler heaps, +1.5–2 fps on LA), per-game, alternating with the live config (global `5m`), 20 s
+  prologue walk: base **26.66 / 26.27** (GPU 76–79 %) vs `6g16` **25.00 / 24.90** (GPU 81–82 %). Worse, like `6i`
+  (24.59): the `6g`+ drivers cost LEGO ~1.5 fps. Stays on `5m` (2026-12-11).
 
 ## Link's Awakening: flashing re-check on the current build (2026-12-11)
 Fresh check of the owner's flashing and artifact report on the build the device runs now (Eden RP4 np33,
