@@ -2458,4 +2458,7 @@ magenta/blue artifact blocks**. A contact sheet of 6 frames spread over the clip
   in a free slot, which risks the owner's save, so it wasn't done. The MPR saves are backed up on the laptop
   (`~/Developer/rp4-save-backups/mpr-2026-12-11`). MPR stays on `6i`; `6l` is built and on the device, but no
   game uses it yet.
-
+- Link's Awakening, Mabe Village walk, Eden RP4 np34. `6l` was given the same settings as LA's driver via props
+  (`afbc.storage=1`, `rp4.skipcache=10`, `rp4.heaps=16`), alternating with LA's `6g-afbc-sc10-h16`:
+  `6l` 57.19 / 56.40 / 56.56 vs `6g` 56.71 / 57.19 / 56.78 (GPU ~91 % at 836 MHz). No difference; the upstream
+  `fpow` rewrite and the correctness fixes don't move LA. LA stays on `6g-afbc-sc10-h16`.
