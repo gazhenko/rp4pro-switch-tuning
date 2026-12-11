@@ -2412,8 +2412,22 @@ shader-compile hitches (async shaders don't remove them) and they aren't query s
 - `6q` `debug.mesa.panvk.rp4.fsmark.mode=2` turns the listed shaders' implicit-LOD samples into LOD 0. Applied
   to `f6d0f03b`: no change (`shots/mk8d-specular-lod0.png`: PanVK | LOD 0 | stock), so mip selection is ruled
   out. The overbright mask comes from the *content* of the texture `f6d0f03b` reads.
-- Next step: find the pass that writes that texture (its format and producer) and compare it with stock.
-  That needs descriptor-level tracing (which image view is bound to `f6d0f03b`), a bigger tool.
+- All 942 fragment shaders dumped (`6r`; `6p` kept a pointer that could go stale, so `6r` copies the state).
+  Target formats: 465 write RGBA16F (97, the HDR scene), 324 B10G11R11 (122), 8 single-channel. `6738e096` writes
+  R8 = dot(scene rgb, weights), a luminance downsample for bloom/glare. So `f6d0f03b` (an R8 copy) is a step in
+  the bloom chain: forcing it to 1 blows the kart out white. The real difference sits upstream, in how bright
+  the HDR reflections are.
+- `6s` mode 2 also sets explicit LODs to 0. Applied to the environment-map encoder `dfada20d` (cube `txl` at a
+  UBO-given LOD): the kart's shine drops sharply, below stock (`shots/mk8d-envmap-lod0.png`: PanVK | env map LOD 0
+  | stock). Mip 0 of a light probe is expected to look darker than a blurred mip, so this alone doesn't prove
+  anything. But PanVK at the game's own LOD is brighter than stock, which points at **the cubemap's lower mip
+  levels holding too-bright data on PanVK**. They're generated at runtime, either by the game's downsample draws
+  into cube-face mips or by 2D-engine blits (Eden `BlitImage` → `vkCmdBlitImage` on PanVK).
+- Next step: find how those mips are produced (Eden `debug.eden.copylog` / blit logging around the cubemap) and
+  test PanVK's cube-face/mip render and blit paths for that format.
+- Unrelated, seen once during a slow dump boot: an Eden crash in the motion-sensor path
+  (`EmulationActivity.onSensorChanged` → `VirtualGamepad::SetMotionState` → `NPad::ControllerUpdate`, SIGSEGV at
+  0x188), a sensor event arriving before HID is ready. Worth a guard in the Eden fork.
 
 ## Tears of the Kingdom (new, 2026-12-10 night)
 Owner's 7z from `~/Downloads`: a 32 GB untrimmed XCI. Trimmed to the header's valid-data end (16.3 GiB, the removed 14.4 GB
