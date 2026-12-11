@@ -1,6 +1,8 @@
 # Library coverage: laptop + Nextcloud → device (checked 2026-12-08)
 
-Every Switch title and update found on the laptop and on the Nextcloud server is on the device. Status and
+Every Switch title and update found on the laptop and on the Nextcloud server is on the device.
+**Re-checked 2026-12-11:** the laptop has nothing new beyond Super Mario Odyssey (12-09), Silksong and Tears of the Kingdom
+(12-10), all on the device. The Nextcloud server still holds the same 3 Switch files, none added since 12-07. Status and
 fps for each title are in `STATUS.md`.
 
 Sources scanned:
