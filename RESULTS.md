@@ -2185,6 +2185,12 @@ On the device with Eden RP4 np30 (2026-12-10 afternoon): Mabe Village walk **57.
 (an unrelated 2.5 GB adb transfer was running), the flash-check recording 53.25 with **0 flashes**, and a **5-minute soak
 55.19** (the `6e-afbc-sc10` config soaked 54.59). Still short of 60.
 
+**Narrow post-pass barrier re-checked on the 16-heap config (2026-12-11):** Eden RP4 np34 + per-game
+`6g-afbc-sc10-h16`, Mabe Village walk, alternating `debug.eden.rp_barrier` 0/1: off 57.47 / 57.34 / 56.81, on
+56.73 / 57.14 / 56.78 (GPU 91 %, 836 MHz throughout). No gain: PanVK's JM scheduler already lets a pass's vertex/tiler
+job run ahead of barriers that only wait in fragment stages (`rp4_barrier_waits_frag`), so narrowing Eden's
+destination stages changes nothing. Not adopted.
+
 ## Metroid Prime Remastered: out-of-memory system restarts, fixed in Eden RP4 np30 (2026-12-10)
 
 The owner reported that Metroid crashes after a few minutes and the handheld restarts. It is not a kernel reboot (uptime
