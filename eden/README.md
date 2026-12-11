@@ -143,3 +143,10 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     `NPad::ControllerUpdate` before the HID service had created its applet resource (SIGSEGV at 0x188, seen once on
     an MK8D boot). It now returns early when the applet resource or the controller device isn't set up yet.
     LA smoke test on np35: 56.45 fps (unchanged).
+36. **np36: `-PRP4_CPU=cortex-a78`** builds the native code with `-mcpu=cortex-a78 -O3` instead of generic ARMv8
+    `-O2`. BotW was unchanged (20.19 vs 20.22), so np35 stays installed (RESULTS.md, 2026-12-11).
+37. **np37: `debug.eden.tfb_inpass=1`** (default off). When the guest writes a streaming byte count report while a
+    render pass is active, transform feedback ends straight into the query bank slot (End is allowed inside a render
+    pass), and the next Begin resumes from there. Before, the render pass was ended to copy the counter. Metroid
+    Prime Remastered writes one after every morph ball effect draw. Within noise in Metroid's morph ball, because a
+    guest fragment barrier still ends the pass at each effect draw (RESULTS.md, 2026-12-11).

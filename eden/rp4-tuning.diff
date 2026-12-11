@@ -1859,7 +1859,7 @@ index de854554c..d386a9eae 100644
  
      while (true) {
 diff --git a/src/video_core/renderer_vulkan/vk_query_cache.cpp b/src/video_core/renderer_vulkan/vk_query_cache.cpp
-index 98062a78d..d869246fb 100644
+index 98062a78d..27586ff87 100644
 --- a/src/video_core/renderer_vulkan/vk_query_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_query_cache.cpp
 @@ -23,6 +23,7 @@
@@ -1886,6 +1886,166 @@ index 98062a78d..d869246fb 100644
              pending_sync.clear();
              sync_values_stash.clear();
              return;
+@@ -596,6 +604,16 @@ private:
+     std::unique_ptr<QueriesPrefixScanPass> queries_prefix_scan_pass;
+ };
+ 
++// rp4-tuning: debug.eden.tfb_inpass=1 (default off; within noise in MPR, 2026-12-11). A guest streaming byte count report taken while a
++// render pass is active ends transform feedback straight into the query bank slot (End is allowed
++// inside a render pass) instead of ending the render pass to copy the counter there. Metroid Prime
++// Remastered writes one after every morph ball effect draw, and on tilers every render pass end
++// stores and reloads the whole framebuffer.
++static bool Rp4TfbInPass() {
++    static const bool on = Common::Rp4Trace::PropFlag("debug.eden.tfb_inpass", false);
++    return on;
++}
++
+ // Transform feedback queries
+ class TFBQueryBank : public VideoCommon::BankBase {
+ public:
+@@ -609,7 +627,10 @@ public:
+             .pNext = nullptr,
+             .flags = 0,
+             .size = QUERY_SIZE * BANK_SIZE,
+-            .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
++            // rp4-tuning: also a transform feedback counter buffer, see Rp4InPassCounter().
++            .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
++                     (Rp4TfbInPass() ? VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT
++                                     : VkBufferUsageFlags{0}),
+             .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+             .queueFamilyIndexCount = 0,
+             .pQueueFamilyIndices = nullptr,
+@@ -732,6 +753,7 @@ public:
+ 
+     void SyncWrites() override {
+         CloseCounter();
++        Rp4BankReadBarrier();
+         ankerl::unordered_dense::map<size_t, std::vector<HostSyncValues>> sync_values_stash;
+         for (auto q : pending_sync) {
+             auto* query = GetQuery(q);
+@@ -790,6 +812,16 @@ public:
+             return index;
+         }
+         
++        if (Rp4TfbInPass() && has_flushed_end_pending && scheduler.IsRenderPassActive()) {
++            auto [bank_slot, data_slot] = Rp4InPassCounter(slot);
++            new_query->start_bank_id = static_cast<u32>(bank_slot);
++            new_query->size_banks = 1;
++            new_query->start_slot = static_cast<u32>(data_slot);
++            new_query->size_slots = 1;
++            pending_sync.push_back(index);
++            pending_flush_queries.push_back(index);
++            return index;
++        }
+         scheduler.RequestOutsideRenderPassOperationContext();
+         CloseCounter();
+         auto [bank_slot, data_slot] = ProduceCounterBuffer(slot);
+@@ -827,6 +859,7 @@ public:
+ 
+     void PushUnsyncedQueries() override {
+         CloseCounter();
++        Rp4BankReadBarrier();
+         auto staging_ref = staging_pool.Request(
+             pending_flush_queries.size() * TFBQueryBank::QUERY_SIZE, MemoryUsage::Download, true);
+         size_t offset_base = staging_ref.offset;
+@@ -897,6 +930,7 @@ private:
+         // Refresh buffers state before beginning transform feedback so counters are up-to-date
+         UpdateBuffers();
+         if (!has_started || buffers_count == 0) {
++            rp4_resume_override = false;
+             // No counter buffers available: begin without counters
+             scheduler.Record([](vk::CommandBuffer cmdbuf) {
+                 cmdbuf.BeginTransformFeedbackEXT(0, 0, nullptr, nullptr);
+@@ -909,6 +943,18 @@ private:
+             .srcAccessMask = VK_ACCESS_TRANSFORM_FEEDBACK_COUNTER_WRITE_BIT_EXT,
+             .dstAccessMask = VK_ACCESS_TRANSFORM_FEEDBACK_COUNTER_READ_BIT_EXT,
+         };
++        if (rp4_resume_override) {
++            // Resume the slot from the bank slot its last in-pass report ended into.
++            rp4_resume_override = false;
++            scheduler.Record([total = static_cast<u32>(buffers_count), bufs = rp4_resume_buffers,
++                              offs = rp4_resume_offsets](vk::CommandBuffer cmdbuf) {
++                cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT,
++                                       VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT, 0,
++                                       COUNTER_RESUME_BARRIER);
++                cmdbuf.BeginTransformFeedbackEXT(0, total, bufs.data(), offs.data());
++            });
++            return;
++        }
+         scheduler.Record([this, total = static_cast<u32>(buffers_count)](vk::CommandBuffer cmdbuf) {
+             cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT,
+                                    VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT, 0,
+@@ -987,6 +1033,59 @@ private:
+         });
+     }
+ 
++    // rp4-tuning: see Rp4TfbInPass(). Ends transform feedback with slot_index's counter written to a
++    // fresh bank slot (the others to their usual counters), and has the next Begin resume that slot
++    // from there. Called with transform feedback begun inside the active render pass.
++    std::pair<size_t, size_t> Rp4InPassCounter(size_t slot_index) {
++        if (current_bank == nullptr || current_bank->IsClosed()) {
++            current_bank_id =
++                bank_pool.ReserveBank([this](std::deque<TFBQueryBank>& queue, size_t index) {
++                    queue.emplace_back(scheduler, memory_allocator, index);
++                });
++            current_bank = &bank_pool.GetBank(current_bank_id);
++        }
++        auto [dont_care, other] = current_bank->Reserve();
++        const size_t slot = other;
++        current_bank->AddReference();
++
++        has_flushed_end_pending = false;
++        UpdateBuffers();
++        std::array<VkBuffer, NUM_STREAMS> bufs = counter_buffers;
++        std::array<VkDeviceSize, NUM_STREAMS> offs = offsets;
++        if (slot_index < NUM_STREAMS) {
++            bufs[slot_index] = current_bank->GetBuffer();
++            offs[slot_index] = slot * TFBQueryBank::QUERY_SIZE;
++        }
++        const u32 total = static_cast<u32>(buffers_count);
++        scheduler.Record([total, bufs, offs](vk::CommandBuffer cmdbuf) {
++            cmdbuf.EndTransformFeedbackEXT(0, total, bufs.data(), offs.data());
++        });
++        rp4_resume_buffers = bufs;
++        rp4_resume_offsets = offs;
++        rp4_resume_override = true;
++        rp4_bank_written = true;
++        return {current_bank_id, slot};
++    }
++
++    // Counters ended into bank slots inside a render pass are read by transfer copies later.
++    void Rp4BankReadBarrier() {
++        if (!rp4_bank_written) {
++            return;
++        }
++        rp4_bank_written = false;
++        static constexpr VkMemoryBarrier BANK_READ_BARRIER{
++            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
++            .pNext = nullptr,
++            .srcAccessMask = VK_ACCESS_TRANSFORM_FEEDBACK_COUNTER_WRITE_BIT_EXT,
++            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
++        };
++        scheduler.RequestOutsideRenderPassOperationContext();
++        scheduler.Record([](vk::CommandBuffer cmdbuf) {
++            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT,
++                                   VK_PIPELINE_STAGE_TRANSFER_BIT, 0, BANK_READ_BARRIER);
++        });
++    }
++
+     std::pair<size_t, size_t> ProduceCounterBuffer(size_t slot_index) {
+         if (current_bank == nullptr || current_bank->IsClosed()) {
+             current_bank_id =
+@@ -1058,6 +1157,10 @@ private:
+     // state machine
+     bool has_started{};
+     bool has_flushed_end_pending{};
++    bool rp4_resume_override{};
++    bool rp4_bank_written{};
++    std::array<VkBuffer, NUM_STREAMS> rp4_resume_buffers{};
++    std::array<VkDeviceSize, NUM_STREAMS> rp4_resume_offsets{};
+     size_t buffers_count{};
+     std::array<VkBuffer, NUM_STREAMS> counter_buffers{};
+     std::array<VkDeviceSize, NUM_STREAMS> offsets{};
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 index 3c3367cfd..d406b19c9 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp

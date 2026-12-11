@@ -2259,6 +2259,42 @@ default **off**, and Metroid stays on `6i`. A real fix would need a records buff
 have to wait for the capture; that means reworking the gpu_prerast arena layout. A control run of `6x` with the option off
 was not done: the result was no better with it on, so there's no gain to confirm.
 
+### Morph ball: what ends the GPU batch at every effect draw (PanVK `6y`–`6z4`, Eden np37, 2026-12-11)
+
+Next, the batches. Driver logging (`PANVK_RP4_XFBLOG`, then `PANVK_RP4_CLOSELOG` + return-address symbolization) showed
+that **every one of the ~300 GS + transform feedback draws per second ends up in a batch of its own**. So the
+dependency tricks above had nothing to overlap with. Two causes, from the driver and Eden traces:
+
+1. Before each resumed `vkCmdBeginTransformFeedbackEXT`, Eden records a `TRANSFORM_FEEDBACK → TRANSFORM_FEEDBACK`
+   counter barrier. PanVK JM implements every pipeline barrier by closing the batch. `6z3`/`6z4` add
+   `PANVK_RP4_XFBBAR=1`, which skips the split for barriers between transform feedback stages on the counters only. That is
+   safe on v9 JM: the counter loads and stores and the captures are all barrier jobs in the same vertex/tiler chain. Log:
+   ~330 skipped barriers per second.
+2. The batch still ended at **`vkCmdEndRendering`** after every effect draw. Eden's trace (`debug.eden.trace`, `RpEnd` reasons)
+   has ~1000 render pass ends per second in morph ball. Most come back through `Maxwell3D::ProcessMethodCall` (a tail call: the
+   guest fragment barrier or similar). There are also a few hundred each from `GraphicsPipeline::Configure`, `NotifyWFI` and buffer copy barriers.
+   The transform feedback report the game writes after each effect draw also ended the pass (`WriteCounter` → copy the
+   counter outside the render pass). **Eden np37** adds `debug.eden.tfb_inpass=1`, which ends transform feedback straight
+   into the query bank slot inside the pass and resumes from there.
+
+Other things tried in the same sessions, all on the landing pad in the slot-2 game (20 s each, `ball1/2/3`):
+
+| build | ball | first person |
+|---|---|---|
+| `6y` with `GSDEP=7` (GS prologue fill without barrier, strip table and next VS job on job dependencies; the VS part never applied because the batch always ended) | 51.13 / 51.02 / 52.19 | 59.93 |
+| `6z3`, `XFBBAR` on | 54.48 / 52.86 / 53.27 | 59.83 |
+| np37 + `6z4` (`XFBBAR` + `tfb_inpass`) | 54.65 / 55.92 / 55.54 | 60.02 |
+| np37 + `6z4` + `debug.eden.lazy_fb=1` | 51.97 / 52.98 / 53.41 | 60.02 |
+| **A/B, back-to-back sessions:** np35 + `6z4` | 52.33 / 52.68 / 53.07 | 60.02 |
+| **A/B:** np37 + `6z4` | 51.12 / 53.84 / 53.69 | 60.02 |
+
+The 55.5 session didn't repeat. Session-to-session spread is about ±1.5 fps, and the back-to-back A/B shows no real gain.
+Even with both changes, the pass is still ended once per effect draw (the closelog still attributes every close after a
+GS draw to `CmdEndRendering`; the remaining reason is the guest-side barrier, and `lazy_fb` didn't help). Everything new
+stays in the trees, **default off**: `PANVK_RP4_XFBLATE`, `PANVK_RP4_GSDEP`, `PANVK_RP4_XFBBAR`, `debug.eden.tfb_inpass`.
+Metroid stays on np35 + `6i`. The owner's slot-1 save `save.bin` has the same md5 as its backup after all of these sessions.
+Driver zips `6x`–`6z4` are in `~/Developer/eden-rp4-apks/drivers/` (not adopted), and the np37 APK is in `~/Developer/eden-rp4-apks/`.
+
 ## Metroid Prime Remastered: out-of-memory system restarts, fixed in Eden RP4 np30 (2026-12-10)
 
 The owner reported that Metroid crashes after a few minutes and the handheld restarts. It is not a kernel reboot (uptime
