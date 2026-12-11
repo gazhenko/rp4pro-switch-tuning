@@ -2191,6 +2191,34 @@ On the device with Eden RP4 np30 (2026-12-10 afternoon): Mabe Village walk **57.
 job run ahead of barriers that only wait in fragment stages (`rp4_barrier_waits_frag`), so narrowing Eden's
 destination stages changes nothing. Not adopted.
 
+## Eden built for Cortex-A78 at -O3 (np36), and a third-party PanVK "RP4Pro-rc9" build (2026-12-11)
+
+**np36** = np35 with the native code compiled `-mcpu=cortex-a78 -O3` instead of generic ARMv8 `-O2`
+(`./gradlew … -PRP4_CPU=cortex-a78`; the RP4 Pro's big cores are Cortex-A78, the little ones A55, both ARMv8.2 with LSE
+atomics). The target was BotW, whose limit is Eden's GPU thread with a diffuse CPU profile. Alternating APKs
+(`adb install -r -d`), Shrine of Resurrection walk:
+
+| | np35 | np36 |
+|---|---|---|
+| BotW, normal (game picks swap interval 3) | 20.19 | 20.22 |
+| BotW, `debug.eden.swap_cap=2` (throughput diagnostic) | 22.06 / 22.07 | 22.03 / 22.11 |
+
+No gain, so the GPU thread's cost isn't instruction-level (it's memory traffic, locks and allocation). np35 stays.
+Two runs where an earlier A/B overlapped a later one on the device were discarded.
+
+**PanVK-RP4Pro-rc9** (from the owner; `meta.json`: "Mesa 26.3.0-devel (git-904876b38c8, rp4pro-rc9)", author
+panvk-kbase-android, built 2026-12-11). It is a kbase/JM build of the same fork family as ours, with many extra options
+(`PANVK_JM_*`, `PANVK_CPU_PLACE*`, `PANVK_ANDROID_PRESENT_THREAD`, …); its source commit isn't in the public fork. Swapped
+into each game's per-game config, alternating with the live config:
+
+| game | live config | rc9 |
+|---|---|---|
+| Link's Awakening (live: `6g-afbc-sc10-h16`) | 55.61 / 57.09 | crashed to the launcher both times |
+| MK8D race, 2 × 30 s (live: global `5m`) | 35.63, 44.05 / 45.06, 26.43 | 27.54, 26.94 / 41.20, 26.40; more road speckle (`shots/mk8d-rc9-alt-r1-end.png`) |
+| LEGO Horizon (live: global `5m` + Eden switches) | 26.83 / 27.07 | didn't reach gameplay either time |
+
+Not usable on this setup. Our builds stay.
+
 ## Metroid Prime Remastered: out-of-memory system restarts, fixed in Eden RP4 np30 (2026-12-10)
 
 The owner reported that Metroid crashes after a few minutes and the handheld restarts. It is not a kernel reboot (uptime

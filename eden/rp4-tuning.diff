@@ -1,8 +1,23 @@
 diff --git a/src/android/app/build.gradle.kts b/src/android/app/build.gradle.kts
-index ccc5b3cab..dbd4505c5 100644
+index ccc5b3cab..7b308e4b5 100644
 --- a/src/android/app/build.gradle.kts
 +++ b/src/android/app/build.gradle.kts
-@@ -139,7 +139,9 @@ android {
+@@ -91,6 +91,14 @@ android {
+                         *extraCMakeArgs.toTypedArray()
+                     )
+                 )
++                // rp4-tuning: -PRP4_CPU=cortex-a78 tunes the native code for the RP4 Pro's big cores
++                // (Dimensity 1100: Cortex-A78 + A55, both ARMv8.2 with LSE atomics) and builds it at -O3.
++                (project.findProperty("RP4_CPU") as String?)?.let { cpu ->
++                    cFlags += "-mcpu=$cpu"
++                    cppFlags += "-mcpu=$cpu"
++                    arguments.add("-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O3 -g -DNDEBUG")
++                    arguments.add("-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O3 -g -DNDEBUG")
++                }
+ 
+                 if (isNightly) {
+                     arguments.addAll(listOf(
+@@ -139,7 +147,9 @@ android {
                  applicationIdSuffix = ".nightly"
                  manifestPlaceholders += mapOf("appNameSuffix" to " Nightly")
              } else {
