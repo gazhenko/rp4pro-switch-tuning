@@ -2341,3 +2341,21 @@ game). Eden RP4, global PanVK `5m`:
   `rtclamp` stays off by default.
 
 Not fixed yet.
+
+## Tears of the Kingdom (new, 2026-12-10 night)
+Owner's 7z from `~/Downloads`: a 32 GB untrimmed XCI. Trimmed to the header's valid-data end (16.3 GiB, the removed 14.4 GB
+tail verified all 0xFF), plus update v1.4.3; md5 matches on the laptop and the device. To make room, the PS1 folder (257
+files, 18.4 GB) went to `~/Developer/rp4-roms-backup/PS1` (md5-verified) and was removed from the SD card (owner's choice).
+Bench `harness/run_totk_bench.sh`: boot, A through the title screen (Continue), 20 s walking in the opening cave. 30 fps
+game. Eden RP4 np33, PanVK `5m`:
+
+| per-game config | fps (p50 33.3 ms in all) | GPU |
+|---|---|---|
+| none (global) | 25.36 / 25.19 / 26.29 | 67–74 % |
+| `rp4_ubo_stream` | 27.25 | 71 % |
+| **`rp4_ubo_stream` + `rp4_wfi_noevent` + `rp4_cubo_stream`** | **28.87 / 28.78 / 29.27** | 70–75 % |
+| same + `rp4_lazy_clear` | 28.95 (p99 50 ms) | 70 % |
+
+Kept the three-setting config (`configs/per-game-rp4/0100F2C0115B6000.ini`); clear-on-begin adds nothing measurable and
+froze LA, so it stays off. Rendering correct (`shots/totk-5m-ubo3-end.png`). The shader cache was still warming up
+during these runs.
