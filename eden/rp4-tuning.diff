@@ -814,6 +814,32 @@ index fba199aef..fc07d313c 100644
      virtual EmitConfig GetEmitConfig() = 0;
      virtual void RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo& block_info) = 0;
  
+diff --git a/src/hid_core/resources/npad/npad.cpp b/src/hid_core/resources/npad/npad.cpp
+index 3a191f453..c73ad0f31 100644
+--- a/src/hid_core/resources/npad/npad.cpp
++++ b/src/hid_core/resources/npad/npad.cpp
+@@ -130,6 +130,11 @@ void NPad::ControllerUpdate(Core::HID::ControllerTriggerType type, std::size_t c
+         return;
+     }
+ 
++    // rp4-tuning: input callbacks (e.g. Android motion sensor events) can arrive while the game is
++    // still booting, before the HID service has set up its applet resource; that was a SIGSEGV here.
++    if (applet_resource_holder.applet_resource == nullptr) {
++        return;
++    }
+     for (std::size_t aruid_index = 0; aruid_index < AruidIndexMax; aruid_index++) {
+         if (controller_idx >= controller_data[aruid_index].size()) {
+             return;
+@@ -142,6 +147,9 @@ void NPad::ControllerUpdate(Core::HID::ControllerTriggerType type, std::size_t c
+         }
+ 
+         auto& controller = controller_data[aruid_index][controller_idx];
++        if (controller.device == nullptr) {
++            continue;
++        }
+         const auto is_connected = controller.device->IsConnected();
+         const auto npad_type = controller.device->GetNpadStyleIndex();
+         const auto npad_id = controller.device->GetNpadIdType();
 diff --git a/src/video_core/CMakeLists.txt b/src/video_core/CMakeLists.txt
 index be53b7139..39428f2a8 100644
 --- a/src/video_core/CMakeLists.txt

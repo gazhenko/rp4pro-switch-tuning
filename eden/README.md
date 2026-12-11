@@ -139,3 +139,7 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     4 = no clip distances, 8 = no denorm / NaN-preserve float controls, 16 = no multi-viewport / VS layer output.
     Used to test whether MK8D's PanVK-only sparkle came from Eden using features the stock driver doesn't have
     (it didn't: mask 31 changes nothing).
+35. **np35: HID boot-crash guard.** An Android motion-sensor event that arrives while a game is still booting reached
+    `NPad::ControllerUpdate` before the HID service had created its applet resource (SIGSEGV at 0x188, seen once on
+    an MK8D boot). It now returns early when the applet resource or the controller device isn't set up yet.
+    LA smoke test on np35: 56.45 fps (unchanged).
