@@ -2409,8 +2409,11 @@ shader-compile hitches (async shaders don't remove them) and they aren't query s
   PanVK's overbright reflections mean this mask comes out higher than on stock. The shader is only a screen-space
   copy (one implicit-LOD 2D sample at `in.xy · w / w`), so the error is in the texture it reads (whatever pass
   produces it, and that texture's format on PanVK) or in the mip selected for that sample.
-- Next step: find the pass that writes the texture `f6d0f03b` samples (format and producer), and compare it
-  with stock.
+- `6q` `debug.mesa.panvk.rp4.fsmark.mode=2` turns the listed shaders' implicit-LOD samples into LOD 0. Applied
+  to `f6d0f03b`: no change (`shots/mk8d-specular-lod0.png`: PanVK | LOD 0 | stock), so mip selection is ruled
+  out. The overbright mask comes from the *content* of the texture `f6d0f03b` reads.
+- Next step: find the pass that writes that texture (its format and producer) and compare it with stock.
+  That needs descriptor-level tracing (which image view is bound to `f6d0f03b`), a bigger tool.
 
 ## Tears of the Kingdom (new, 2026-12-10 night)
 Owner's 7z from `~/Downloads`: a 32 GB untrimmed XCI. Trimmed to the header's valid-data end (16.3 GiB, the removed 14.4 GB
