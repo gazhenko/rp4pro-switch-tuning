@@ -2383,6 +2383,12 @@ those stretches of track each frame needs a bit more than 16.7 ms, so vsync halv
 shader-compile hitches (async shaders don't remove them) and they aren't query stalls. Reaching 60 there needs
 ~20–30 % less per-frame work, and no single thread is saturated. MK8D stays at ~28–49.
 
+**VSync mode (2026-12-11, global `5m`, per-game `use_vsync`, race 3 × 30 s):** Mailbox 59.77 (r1, probably
+still in the start sequence) / 43.73 / 29.18; Immediate 43.18 / 28.19 / 27.43. Same as FIFO (28–49). The slow stretches
+keep a 33.32 ms median even with Immediate, so the drop from 60 to 30 is the game's own pacing (it waits for the next
+emulated vblank), not Eden's presentation. Eden's `frame_pacing_mode` is ignored on Android API ≥ 30
+(`vk_swapchain.cpp`). Not adopted.
+
 **Sparkle traced to the specular/reflection pass (2026-12-11, PanVK `6m`–`6o` shader marking):**
 - `6m`/`6n`: `debug.mesa.panvk.rp4.fsmark.n/.k` paints fragment shaders whose SPIR-V blake3 mod N == K magenta;
   with N = 1, `.fsmark.file=<path>` marks only the 8-hex-digit hashes listed in that file. Every fragment shader is
