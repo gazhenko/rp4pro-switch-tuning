@@ -45,7 +45,7 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 `debug.mesa.panvk.kbase.import.sync 0` disables the per-submit dma-buf clean (no measurable effect in BF).
 
 ## Performance patch for the Mali-G77: `0003-rp4-g77-perf-cumulative.patch`
-`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-6l` (re-exported 2026-12-11: `6k` plus five upstream Mesa compiler fixes, see "Upstream sync" below; `6k` = `6i`, Metroid Prime Remastered's per-game driver, plus the off-by-default `rtclamp` and `ftz` experiments; earlier exports were `6e`; the `rp4-g77-1` numbers below are for the earlier build). Results are in
+`git diff` of the whole tree, so it includes 0001 and 0002. Build output: `Mesa-PanVK-26.3.1-rp4-g77-6w` (re-exported 2026-12-11; `6w` = `6l` plus the off-by-default MK8D diagnostics `6m`–`6w`; `6l` = `6k` plus five upstream Mesa compiler fixes, see "Upstream sync" below; `6k` = `6i`, Metroid Prime Remastered's per-game driver, plus the off-by-default `rtclamp` and `ftz` experiments; earlier exports were `6e`; the `rp4-g77-1` numbers below are for the earlier build). Results are in
 `../RESULTS.md` ("Driver-level work on PanVK"): SM3DW 1-1 60.0 fps and Bowser's Fury 47.4 fps at 720p, vs
 55.8 / 33.3 on the stock Arm driver.
 
@@ -87,7 +87,8 @@ Runtime knobs (Android system properties, settable with `adb shell setprop`):
 | Experiment (MK8D white speckle, no fix): clamp fp32 fragment colour outputs to ±65504; mode 2 also turns NaN into 0 (tints MK8D's frame, so some outputs carry data) | `vulkan/panvk_vX_shader.c` | `debug.mesa.panvk.rp4.rtclamp` (default 0, `6j`) |
 | Experiment (MK8D speckle, no fix): run shaders that don't request FTZ in FP32 flush-to-zero (DX11) mode instead of preserve | `vulkan/panvk_vX_shader.c` (`shader_ftz_mode`) | `debug.mesa.panvk.rp4.ftz` (default 0, `6k`) |
 | Upstream backport (`6l`): G77 (v9 first gen) doesn't demote helper threads after ATEST, so pixels with zero coverage must be discarded explicitly (upstream `03bc0ff2b`, adapted to `gpu_id`) | `compiler/pan_nir_lower_fs_outputs.c` | `debug.mesa.pan.rp4.atest.discard` (default 1 = fix on) |
-| Diagnostic (`6m`–`6o`): paint hash-selected or listed fragment shaders magenta, log every FS hash, or dump listed shaders' NIR (found MK8D's specular pass) | `vulkan/panvk_vX_shader.c` (`rp4_fsmark`) | `debug.mesa.panvk.rp4.fsmark.n/.k/.file/.dump/.mode` (off by default; `6p` adds target formats + blend to dumps, `6q` mode 2 = force LOD 0) |
+| Diagnostic (`6m`–`6o`): paint hash-selected or listed fragment shaders magenta, log every FS hash, or dump listed shaders' NIR (found MK8D's specular pass) | `vulkan/panvk_vX_shader.c` (`rp4_fsmark`) | `debug.mesa.panvk.rp4.fsmark.n/.k/.file/.dump/.mode` (off by default; `6p` adds target formats + blend to dumps, `6q` mode 2 = force LOD 0; `6u` mode 3/4 + `.fsmark.lodmax` = clamp/force cube LOD) |
+| Diagnostic (`6t`–`6w`): image log also covers cube-compatible images; logs every cube image's layout, views and image/memory copies (`rp4 bccube`) | `vulkan/panvk_image.c`, `panvk_vX_image_view.c`, `panvk_vX_cmd_meta.c` | `debug.mesa.panvk.image.log=1` (off by default) |
 | Debug: `PANVK_RP4_XFBLOG` (per-2 s transform feedback draw stats), `PANVK_RP4_XFBBUF` (each new XFB buffer range and per-GS capture parameters), `PANVK_RP4_NOXFB` (skip capture; wrong output); the failed-atom chain dump also prints the first job that had not completed | `jm/panvk_vX_cmd_draw.c`, `lib/kmod/kbase_kmod.c` | `debug.mesa.panvk.rp4.{xfblog,xfbbuf,noxfb}` |
 
 The UBO push trusts that set-0 uniform buffers the app has host-mapped are written by the CPU before

@@ -2425,6 +2425,34 @@ shader-compile hitches (async shaders don't remove them) and they aren't query s
   into cube-face mips or by 2D-engine blits (Eden `BlitImage` → `vkCmdBlitImage` on PanVK).
 - Next step: find how those mips are produced (Eden `debug.eden.copylog` / blit logging around the cubemap) and
   test PanVK's cube-face/mip render and blit paths for that format.
+- **Narrowed to mip 5 of the environment cubemap (2026-12-11, PanVK `6t`–`6w`):**
+  - `6t`: the image log (`debug.mesa.panvk.image.log=1`) also lists cube-compatible images. The reflection map that
+    materials sample is a BC3 128×128 cube with 8 mips, kept LINEAR because PanVK makes every compressed image with
+    `BLOCK_TEXEL_VIEW_COMPATIBLE` linear. MK8D builds it on the GPU every frame: shader `f5cad52b` encodes an HDR
+    cube into BC3 blocks (an RGBA32UI target), and Eden copies those blocks into each mip.
+  - `6u` `debug.mesa.panvk.rp4.fsmark.mode=3/4` + `.fsmark.lodmax=N` clamps (3) or forces (4) the cube LOD in the
+    listed shaders. Applied to `dfada20d` (`shots/mk8d-cl3-4-intro5.png` etc.):
+
+    | `dfada20d` cube LOD | kart shine |
+    |---|---|
+    | game's own | overbright (as before) |
+    | clamped ≤ 2, ≤ 4 | normal |
+    | clamped ≤ 6 | overbright |
+    | forced 5 | overbright, kart blown white |
+    | forced 6, forced 7 | normal |
+
+    So the bad data is in **mip 5 (4×4 per face)**. Mips 6 and 7 are fine.
+  - `6v`/`6w` log, for every cube image, its layout, views and copies (`rp4 bccube …`). The BC3 cube's linear
+    layout is correct (mip 5–7 = one 16-byte block per face, 64-byte rows). Its source is an RGBA16F 128×128 cube
+    with 8 mips. The game renders mips 1–4 in place, but Eden keeps **mips 5–7 in separate small images** and
+    copies them out of and back into the cube every frame (`cube L5 → tmp 4×4`, `tmp → cube L5`, same for L6/L7).
+  - `PANVK_DEBUG=linear` (every image linear) and `PANVK_DEBUG=sync` (wait after every submit) both leave the
+    shine unchanged (`shots/mk8d-dbg-linear-intro5.png`, `shots/mk8d-dbg-sync-intro5.png`). So it isn't a
+    tiled-layout copy bug for small mips or a missing barrier: the 4×4 mip's *content* is too bright. Either the
+    game's draw into that separately held 4×4 image renders differently on PanVK, or Eden's sync of the split mips
+    hands back the wrong data.
+  - Parked here: a cosmetic difference in one game, and the remaining suspects are in Eden's texture cache (why
+    mips ≥ 5 get split off) and the mip-5 downsample draw. All diagnostics are off by default.
 - Unrelated, seen once during a slow dump boot: an Eden crash in the motion-sensor path
   (`EmulationActivity.onSensorChanged` → `VirtualGamepad::SetMotionState` → `NPad::ControllerUpdate`, SIGSEGV at
   0x188), a sensor event arriving before HID is ready. Worth a guard in the Eden fork.
