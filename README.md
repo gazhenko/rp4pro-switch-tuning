@@ -10,14 +10,14 @@ The rules we hold ourselves to:
 - **Measure everything.** Every number below comes from a frame-time benchmark of real gameplay, with a
   screenshot to prove it rendered correctly.
 
-*Last updated 2026-12-10, 18:30 EST. Live per-game detail is in [STATUS.md](STATUS.md) and the full experiment log is in [RESULTS.md](RESULTS.md).*
+*Last updated 2026-12-10, 21:30 EST. Live per-game detail is in [STATUS.md](STATUS.md) and the full experiment log is in [RESULTS.md](RESULTS.md).*
 
 ![Status table](shots/status-table.png)
 
 ## Where things stand
 
-**28 of 34 games** hit their target at 720p, **4** are close but not there yet, and **2** now boot after a
-Switch keys update but haven't been benchmarked yet.
+**29 of 35 games** hit their target at 720p, **5** are close but not there yet, and **1** now boots after a
+Switch keys update but hasn't been benchmarked yet.
 
 For comparison, Reddit and the community compatibility sheets mostly report this device running heavy Switch games
 at 0.5x to 0.75x resolution, often with crashes. Every heavy game we could find a report for now runs as well or
@@ -32,6 +32,7 @@ better here, at full 720p.
 | Super Mario Bros. Wonder | **59.9** | 35.8 | Driver work, then fixes in our own Eden build |
 | Super Mario Odyssey | **59.9** | 59.9 on first run | Nothing; ran at 60 out of the box (opening kingdom so far) |
 | Hades | **59.8** | 36.0 | Fixes in our own Eden build |
+| Hollow Knight: Silksong | **59.5** | 59.5 on first run | Nothing; new on the device, ran at 60 on our Eden build and current driver |
 | Pokémon Brilliant Diamond | **59.7** | 30 (game's own cap) | Lifted the cap with the speed-limit trick (below), then Eden fixes |
 | Tinykin | **59.8** | didn't boot, then 30 | Installed its update; speed-limit trick |
 | Untitled Goose Game | **59.9** | 55.6 | Arm's stock driver with our CPU-pinning shim |
@@ -58,14 +59,15 @@ better here, at full 720p.
 |---|---|---|---|
 | Zelda: Link's Awakening | **57.3** (was 43.7 with flickering lights) | 60 | The lighting flicker is fixed. It runs on our Eden build with its own driver variant (more compressed render targets, more GPU work queues). At half resolution it hits 60, so the last ~3 fps are GPU pixel work at 720p. A 5-minute soak averages 55.2 with no flashing. |
 | Metroid Prime Remastered | **60** walking, **52.5** in morph ball (was 31) | 60 | The out-of-memory restarts are fixed in our Eden build. The morph ball's glow uses a GPU feature (transform feedback) the Mali driver has to emulate; a new driver variant (`6i`) spreads that work across the whole GPU. The last ~7 fps are extra waits the driver adds around each use of it. Play it in the RP4 build. |
+| Mario Kart 8 Deluxe | **28–47** in a race | 60 | Used to need newer Switch keys; with updated keys it boots and races in the RP4 build. Our driver draws white speckle on the road and characters (Arm's driver renders it clean), and the race swings between ~28 and ~47 fps without any one thread or the GPU being maxed out. Still being investigated. |
 | Paper Mario: The Origami King | **30** in the opening, 28–29 in town, **~20–25** in the castle | 30 | It used to crash or render black. The castle is limited by GPU pixel work. |
-| Zelda: Breath of the Wild | **20** (was 15.6) | 30 | BotW is a 32-bit game, so the emulator has to translate its CPU code rather than run it directly. That translation is now the limit. |
+| Zelda: Breath of the Wild | **20** (was 15.6) | 30 | BotW is a 32-bit game, so the emulator has to translate its CPU code rather than run it directly. That translation is now the limit. We also found the game itself chooses 20 fps when it falls behind; forcing it to aim for 30 only reached 22, held back by the emulator's GPU thread, so that change wasn't kept. |
 
 ### Boot now, not benchmarked yet
 
-**Mario Kart 8 Deluxe** and **LEGO Horizon Adventures** used to need newer Switch keys (`master_key_11`) than the
-ones on the device. With updated keys both boot in the RP4 build: Mario Kart reaches its title screen at 59.9 fps and
-LEGO reaches its first menu at about 57. Neither has a gameplay benchmark yet.
+**LEGO Horizon Adventures** used to need newer Switch keys (`master_key_11`) than the ones on the device. With
+updated keys it boots in the RP4 build and reaches its first menu at about 57 fps. It doesn't have a gameplay
+benchmark yet. (Mario Kart 8 Deluxe was unblocked by the same keys update and is now benchmarked, above.)
 
 ## Demo videos
 
