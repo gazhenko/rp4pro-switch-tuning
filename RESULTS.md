@@ -2749,3 +2749,5 @@ update and BotW's update stays disabled. Re-checks on Eden RP4 np35 with the upd
   `results/wrong-game.log`.
 - Per-game ini gotcha: with `<key>\default=true` Eden ignores the stored value. So switching Paper Mario back to Dynarmic
   needs `cpu_backend\default=false` as well as `cpu_backend=0`; one "Dynarmic" run had really been NCE.
+- Paper Mario castle with the update on PanVK `5m` instead of stock pin-4: **10.94** fps at GPU 97 % (p50 83 ms).
+  PanVK is still far slower in this scene, so PM stays on stock pin-4 + Dynarmic.
