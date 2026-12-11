@@ -2340,7 +2340,16 @@ game). Eden RP4, global PanVK `5m`:
   stays, it just turns yellow; the NaN step also tints the whole frame, so some float outputs carry non-colour data.
   `rtclamp` stays off by default.
 
-Not fixed yet.
+- Serialized GPU work (`PANVK_DEBUG=sync`) and AFBC/CRC off (`noafbc,no_crc`): speckle stays, so it isn't a
+  synchronization race or framebuffer compression.
+- fp16 math: PanVK doesn't expose `shaderFloat16` (Eden logs it), so Eden already emulates half-precision guest math in fp32.
+- Denormals: `6k` `debug.mesa.panvk.rp4.ftz=1` runs every shader in FP32 flush-to-zero mode (DX11), like the stock
+  driver presumably does (PanVK's default is preserve). Speckle stays (`shots/mk8d-6k-ftz1-intro6.png`).
+
+Same-scene comparison, start line: the stock driver draws Mario's kart with dark tyres and no glitter
+(`shots/mk8d-stock-intro5.png`); PanVK draws white glitter on tyres, kart bodies, signs and road. Something per-pixel in
+the material or reflection shading differs, possibly a bright environment/reflection sample. Next step would be a
+per-pass capture to find the draw, which is a bigger job. Not fixed yet.
 
 ## Tears of the Kingdom (new, 2026-12-10 night)
 Owner's 7z from `~/Downloads`: a 32 GB untrimmed XCI. Trimmed to the header's valid-data end (16.3 GiB, the removed 14.4 GB

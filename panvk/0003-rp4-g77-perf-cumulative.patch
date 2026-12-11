@@ -6362,7 +6362,7 @@ index 9ea833a..2129fa1 100644
  }
  
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 55e2a6f..eda6fd6 100644
+index 55e2a6f..487d777 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
 @@ -14,6 +14,7 @@
@@ -6643,7 +6643,22 @@ index 55e2a6f..eda6fd6 100644
     shader->info.fau.count = shader->fau.total_count * 2;
  
  #if PAN_ARCH < 9
-@@ -5042,9 +5266,11 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -3785,6 +4009,14 @@ shader_ftz_mode(struct panvk_shader_variant *shader)
+        * should not be able to generate that.
+        */
+       assert(!shader->info.ftz_fp16 && !shader->info.ftz_fp32);
++      /* rp4pro 6k: PANVK_RP4_FTZ (debug.mesa.panvk.rp4.ftz): shaders that
++       * don't ask for FTZ run with FP32 flushed anyway (DX11 mode),
++       * like the stock Arm driver. Experiment for MK8D's white speckle. */
++      static int rp4_ftz = -1;
++      if (rp4_ftz < 0)
++         rp4_ftz = (int)debug_get_num_option("PANVK_RP4_FTZ", 0);
++      if (rp4_ftz == 1)
++         return MALI_FLUSH_TO_ZERO_MODE_DX11;
+       return MALI_FLUSH_TO_ZERO_MODE_PRESERVE_SUBNORMALS;
+    }
+ }
+@@ -5042,9 +5274,11 @@ panvk_compile_shader(struct panvk_device *dev,
           const bool merge_wg = gpu_lower && panvk_gpu_prerast_merge_wg(nir);
  #endif
  
@@ -6655,7 +6670,7 @@ index 55e2a6f..eda6fd6 100644
  
  #if PAN_ARCH >= 9
           if (result == VK_SUCCESS && merge_wg)
-@@ -5497,9 +5723,11 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -5497,9 +5731,11 @@ panvk_compile_shader(struct panvk_device *dev,
  
        variant->own_bin = true;
  
