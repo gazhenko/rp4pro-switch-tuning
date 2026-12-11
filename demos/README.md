@@ -11,7 +11,7 @@ Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash 
 | **Super Mario 3D World** | [sm3dw.mp4](sm3dw.mp4) | 8.6 MB | Official Eden + PanVK `5m` | **59.93** *(p99 16.70 ms, 1% low 59.88)* | 59.96 | World 1-1 gameplay |
 | **Bowser's Fury** | [bowsers-fury.mp4](bowsers-fury.mp4) | 8.6 MB | Official Eden + PanVK `5m` + 60 fps handheld patch | **58.06*** *(p50 16.68 ms, p90 16.69 ms)* | 59.96 | Lake Lapcat running & jumping |
 | **Super Mario Bros. Wonder** | [smb-wonder.mp4](smb-wonder.mp4) | 8.6 MB | `Eden RP4` (`noquery`+`nopost`+`noevent`) + PanVK `5m` | **59.25*** *(p50 16.68 ms, p90 16.69 ms)* | 59.92 | Flower Kingdom opening stage |
-| **Hades** | [hades.mp4](hades.mp4) | 8.6 MB | `Eden RP4` (`lazy_wfi`+`lazy_clear`) + PanVK `5m` | **59.76** *(p99 16.70 ms, 1% low 59.87)* | 59.8 | First Tartarus chamber (running & casting) |
+| **Hades** | [hades.mp4](hades.mp4) | 8.6 MB | `Eden RP4` (`lazy_wfi`+`lazy_clear`) + PanVK `5m` | **59.76** *(p99 16.70 ms, 1% low 59.87)* | 60.02 | First Tartarus chamber (running & casting) |
 | **Super Mario Odyssey** | [super-mario-odyssey.mp4](super-mario-odyssey.mp4) | 8.6 MB | Official Eden + PanVK `5m` | **59.73** *(p99 16.71 ms, 1% low 59.83)* | 59.91 | Cap Kingdom arrival (opening; heavier kingdoms TBD) |
 | **Pokémon Brilliant Diamond** | [pokemon-brilliant-diamond.mp4](pokemon-brilliant-diamond.mp4) | 8.5 MB | `Eden RP4` (`np7`) + PanVK `5m` | **56.00*** *(p50 16.68 ms, p90 16.69 ms)* | 59.68 | Twinleaf Town outdoors (200% limit, 1× speed) |
 | **Kirby and the Forgotten Land** | [kirby-forgotten-land.mp4](kirby-forgotten-land.mp4) | 8.8 MB | `Eden RP4` (`noevent` per-game ini) + PanVK `5m` | **30.00** *(30 fps game; p50 33.36 ms)* | 30.0 | Point of Arrival beach (first island) |
