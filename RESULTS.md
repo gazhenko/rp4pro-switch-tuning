@@ -2747,5 +2747,5 @@ update and BotW's update stays disabled. Re-checks on Eden RP4 np35 with the upd
 - `title.sh` now checks that the booted game's `custom/<TID>.ini` was rewritten at launch. One run had Eden reopen the
   previous game (Animal Crossing benched as "Paper Mario"). On a mismatch it stops Eden and logs to
   `results/wrong-game.log`.
-- Per-game ini gotcha: with `<key>\\default=true` Eden ignores the stored value. So switching Paper Mario back to Dynarmic
-  needs `cpu_backend\\default=false` as well as `cpu_backend=0`; one "Dynarmic" run had really been NCE.
+- Per-game ini gotcha: with `<key>\default=true` Eden ignores the stored value. So switching Paper Mario back to Dynarmic
+  needs `cpu_backend\default=false` as well as `cpu_backend=0`; one "Dynarmic" run had really been NCE.
