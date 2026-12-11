@@ -2237,6 +2237,28 @@ first, so the drops aren't shader compilation. They are GPU frames running just 
 effect draws; see the evening entry below). This matches the earlier 52.5 on the owner's save, so nothing has regressed.
 Still short of 60.
 
+### Morph ball: capture after the draw, with job dependencies instead of barriers (PanVK `6x`, 2026-12-11)
+
+This tries the first "possible next step" from the evening entry below. With `PANVK_RP4_XFBLATE=1`, a GS draw that is also
+rasterized emits its generated draw first and its three capture jobs (count, scan, emit) after it. The capture jobs no
+longer use JM barriers: the count job depends on the GS job, the scan on the count, the emit on the scan. That lets the
+draw's vertex/tiler work run alongside the capture. The next draw's producer job is still a barrier, so it waits for both
+(they share the arena). If the draw splits the batch, the capture falls back to barrier jobs.
+
+With `debug.mesa.panvk.rp4.xfblog=1`: all ~300 captures per second took the new path (no rasterizer-discard draws; GS
+max 3 vertices, ~4k input vertices per draw, max 32k). Landing pad, new slot-2 game, 20 s each:
+
+| | ball | first person |
+|---|---|---|
+| `6i` (capture before the draw, barriers) | 52.9 / 52.96 / 52.7 | 59.97 |
+| `6x` with `XFBLATE=1` | 50.68 / 52.11 / 52.06 (GPU 80–83 %) | 59.97 |
+
+No gain. Overlapping the capture with its own draw hides almost nothing. The capture chain still has to finish before the
+next draw's producer job can reuse the arena, so the serial path per GS draw is unchanged. The option stays in the tree,
+default **off**, and Metroid stays on `6i`. A real fix would need a records buffer per GS draw, so the next draw doesn't
+have to wait for the capture; that means reworking the gpu_prerast arena layout. A control run of `6x` with the option off
+was not done: the result was no better with it on, so there's no gain to confirm.
+
 ## Metroid Prime Remastered: out-of-memory system restarts, fixed in Eden RP4 np30 (2026-12-10)
 
 The owner reported that Metroid crashes after a few minutes and the handheld restarts. It is not a kernel reboot (uptime

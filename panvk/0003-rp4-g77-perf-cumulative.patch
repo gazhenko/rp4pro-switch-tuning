@@ -2923,7 +2923,7 @@ index d60f4f267..ebd4fad40 100644
     if (groupCountX == 0 || groupCountY == 0 || groupCountZ == 0)
        return;
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
-index b9d56a2cb..52b0285d7 100644
+index b9d56a2cb..1c8e642e8 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
 @@ -2276,6 +2276,18 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
@@ -3084,7 +3084,7 @@ index b9d56a2cb..52b0285d7 100644
            panvk_gpu_prerast_has_xfb(&last->gpu_prerast.xfb);
  }
  
-@@ -5475,6 +5562,8 @@ v9_prerast_poly(struct panvk_cmd_buffer *cmdbuf,
+@@ -5475,10 +5562,12 @@ v9_prerast_poly(struct panvk_cmd_buffer *cmdbuf,
  /* panlib_xfb_capture() over the records the lowered VS or GS left, CSF
   * gpu_prerast_xfb() without the conditional rendering part (v9 has no
   * VK_EXT_conditional_rendering). */
@@ -3093,6 +3093,11 @@ index b9d56a2cb..52b0285d7 100644
  static void
  v9_prerast_xfb(struct panvk_cmd_buffer *cmdbuf,
                 const struct panvk_draw_info *src, uint64_t arena,
+-               uint64_t params)
++               uint64_t params, uint16_t late_dep)
+ {
+    const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
+    const struct panvk_shader *last = gs ? gs : cmdbuf->state.gfx.vs.shader;
 @@ -5502,6 +5591,28 @@ v9_prerast_xfb(struct panvk_cmd_buffer *cmdbuf,
     x->output_count = xi->output_count;
     memcpy(x->outputs, xi->outputs, xi->output_count * sizeof(uint32_t));
@@ -3122,7 +3127,7 @@ index b9d56a2cb..52b0285d7 100644
     if (gs) {
        const struct panvk_gpu_prerast_gs_info *g = &gs->gpu_prerast.gs;
  
-@@ -5525,7 +5636,123 @@ v9_prerast_xfb(struct panvk_cmd_buffer *cmdbuf,
+@@ -5525,7 +5636,141 @@ v9_prerast_xfb(struct panvk_cmd_buffer *cmdbuf,
     }
     x->active = 1;
  
@@ -3235,6 +3240,24 @@ index b9d56a2cb..52b0285d7 100644
 +         if (mw == 5 || mw == 2)
 +            panlib_xfb_gs_scan(&ctx, panlib_1d(1), PANLIB_BARRIER_JM_BARRIER,
 +                               ptr.gpu, scr.gpu, nwg, s0);
++         if (mw == 5 && late_dep) {
++            /* rp4 6x: the capture is emitted after the generated draw,
++             * which waited for the GS job with its barrier. The three
++             * capture jobs only depend on the GS job and on each other, so
++             * the draw's vertex/tiler work overlaps them; the next draw's
++             * producer job is a barrier and waits for the capture. */
++            struct pan_jc *jc = &cmdbuf->cur_batch->vtc_jc;
++            panlib_xfb_gs_count(&ctx, panlib_1d_with_jm_deps(nwg, late_dep, 0),
++                                PANLIB_BARRIER_NONE, ptr.gpu, scr.gpu, nwg,
++                                s0);
++            uint16_t d = jc->job_index;
++            panlib_xfb_gs_scan(&ctx, panlib_1d_with_jm_deps(1, d, 0),
++                               PANLIB_BARRIER_NONE, ptr.gpu, scr.gpu, nwg, s0);
++            d = jc->job_index;
++            panlib_xfb_gs_emit(&ctx, panlib_1d_with_jm_deps(nwg, d, 0),
++                               PANLIB_BARRIER_NONE, ptr.gpu, scr.gpu, nwg, s0);
++            return;
++         }
 +         if (mw == 5)
 +            panlib_xfb_gs_emit(&ctx, panlib_1d(nwg), PANLIB_BARRIER_JM_BARRIER,
 +                               ptr.gpu, scr.gpu, nwg, s0);
@@ -3246,7 +3269,67 @@ index b9d56a2cb..52b0285d7 100644
     panlib_xfb_capture(&ctx, panlib_1d(1), PANLIB_BARRIER_JM_BARRIER, ptr.gpu);
  }
  
-@@ -7065,6 +7292,7 @@ v9_attachmentless_samples(struct panvk_cmd_buffer *cmdbuf)
+@@ -5924,8 +6169,44 @@ v9_prerast_draw_one(struct panvk_cmd_buffer *cmdbuf,
+ 
+    /* Captured once per draw: multiview and transform feedback are
+     * exclusive, a layered draw captures layer 0. */
+-   if (src->layer_id == 0 && v9_prerast_xfb_active(cmdbuf))
+-      v9_prerast_xfb(cmdbuf, src, arena, has_gs ? gs.params : vs.params);
++   /* rp4 6x (PANVK_RP4_XFBLATE=1, default off: no gain in Metroid Prime
++    * Remastered, 2026-12-11): a GS draw that is also
++    * rasterized captures after its draw, see v9_prerast_xfb(). */
++   static int xfb_late = -1;
++   if (xfb_late < 0) {
++      const char *e = os_get_option("PANVK_RP4_XFBLATE");
++      xfb_late = e && e[0] == '1';
++      mesa_logi("rp4: late GS xfb capture %d", xfb_late);
++   }
++   const bool late =
++      xfb_late && has_gs && poly == PANVK_GPU_PRERAST_POLY_NONE &&
++      !src->indirect.buffer_dev_addr &&
++      !cmdbuf->vk.dynamic_graphics_state.rs.rasterizer_discard_enable &&
++      !v9_multi_viewport(cmdbuf) && src->layer_id == 0 &&
++      v9_prerast_xfb_active(cmdbuf);
++   const uint16_t gs_idx = cmdbuf->cur_batch->vtc_jc.job_index;
++   const struct panvk_batch *gs_batch = cmdbuf->cur_batch;
++   {
++      static int lg = -1;
++      static uint64_t t0, nl, ne;
++      if (lg < 0)
++         lg = os_get_option("PANVK_RP4_XFBLOG") != NULL;
++      if (lg && v9_prerast_xfb_active(cmdbuf) && src->layer_id == 0) {
++         nl += late; ne++;
++         uint64_t now = os_time_get_nano();
++         if (!t0) t0 = now;
++         if (now - t0 > 2000000000ull) {
++            mesa_logi("rp4 xfblate: %" PRIu64 " of %" PRIu64 " captures late, discard %d gs %d",
++                      nl, ne,
++                      cmdbuf->vk.dynamic_graphics_state.rs.rasterizer_discard_enable,
++                      has_gs);
++            t0 = now; nl = ne = 0;
++         }
++      }
++   }
++
++   if (!late && src->layer_id == 0 && v9_prerast_xfb_active(cmdbuf))
++      v9_prerast_xfb(cmdbuf, src, arena, has_gs ? gs.params : vs.params, 0);
+ 
+    /* Capture-only draws (rasterizer discard) have nothing to tile. */
+    if (cmdbuf->vk.dynamic_graphics_state.rs.rasterizer_discard_enable)
+@@ -5941,6 +6222,12 @@ v9_prerast_draw_one(struct panvk_cmd_buffer *cmdbuf,
+                                        vertex_count));
+    else
+       v9_prerast_draw_generated(cmdbuf, src, arena, gen_draw, poly);
++
++   /* If the draw split the batch, the GS job is in the previous one: fall
++    * back to barrier jobs, which wait for everything before them. */
++   if (late && cmdbuf->cur_batch)
++      v9_prerast_xfb(cmdbuf, src, arena, gs.params,
++                     cmdbuf->cur_batch == gs_batch ? gs_idx : 0);
+ }
+ 
+ /* jm-v7 118: PANVK_V9_SPLIT_BASE_INST=0 = old (CPU split chunks drawn with
+@@ -7065,6 +7352,7 @@ v9_attachmentless_samples(struct panvk_cmd_buffer *cmdbuf)
  static void
  v9_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info *info)
  {
@@ -3254,7 +3337,7 @@ index b9d56a2cb..52b0285d7 100644
     /* Item 8 on v9 JM, as panvk_cmd_draw() on CSF: a pass-through GS
      * (pt_skip) is skipped and the VS draws on the hardware, unless a
      * pipeline statistics query needs the GS counters. */
-@@ -7578,6 +7806,7 @@ VKAPI_ATTR void VKAPI_CALL
+@@ -7578,6 +7866,7 @@ VKAPI_ATTR void VKAPI_CALL
  panvk_per_arch(CmdBeginRendering)(VkCommandBuffer commandBuffer,
                                    const VkRenderingInfo *pRenderingInfo)
  {
@@ -3262,7 +3345,7 @@ index b9d56a2cb..52b0285d7 100644
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
     struct panvk_cmd_graphics_state *state = &cmdbuf->state.gfx;
     bool resuming = pRenderingInfo->flags & VK_RENDERING_RESUMING_BIT;
-@@ -7598,15 +7827,24 @@ panvk_per_arch(CmdBeginRendering)(VkCommandBuffer commandBuffer,
+@@ -7598,15 +7887,24 @@ panvk_per_arch(CmdBeginRendering)(VkCommandBuffer commandBuffer,
        cmdbuf->state.gfx.render.fb.needs_load = !resuming;
     }
  
