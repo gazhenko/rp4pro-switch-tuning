@@ -2866,3 +2866,6 @@ be more gradient". Earlier work had narrowed it to the low mips of the BC3 refle
   (`shots/mk8d-np44-intro6.png`), np45 kart and road look like the stock driver (`shots/mk8d-np45-intro6.png`,
   compare `shots/mk8d-stock-intro5.png`).
   The fix applies to every game that renders to an integer target on PanVK.
+- Regression check on np45 (one run each, per-game configs): LA 59.14, BotW 1.9.0 24.11, MK8D 34.06 (race window 3,
+  noisy as always), LEGO 27.70, SMB Wonder 59.92, Hades 59.80, TotK 29.26, Kirby 29.96. Every game renders
+  correctly (end-of-bench screenshots checked).
