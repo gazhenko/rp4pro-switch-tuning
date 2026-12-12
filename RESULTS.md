@@ -4345,3 +4345,39 @@ queue call. Leave future presentation requests off for this comparison.
 The raw dumps and thread lists stay local. Run
 `python3 -I tools/edentrace/display.py rp4-trace.bin latency.txt`
 to reproduce the report from a capture.
+
+## Mario Kart fragment barrier comparison (2026-12-12)
+
+The [earlier trace](#mario-kart-from-guest-submission-to-the-display-2026-12-12)
+showed frequent breaks in rendering. The existing `rp4_lazy_fb` option
+delays ending a render pass at a fragment barrier. A draw that samples
+an active render target still closes the pass. I checked each live profile
+and the Android priority of the three game threads.
+
+All three np66 launches used Mario Kart Stadium at 50cc with 12 karts
+at 1× handheld, Smart Steering, the 16,384 iteration limit and higher
+game thread priority. Each row covers two 30-second samples after the
+countdown with acceleration held, without tracing. The control ran between
+the two trials. The device cooled before each launch.
+
+| Race | Driving windows in fps | Combined fps | One refresh | p99 ms | Max ms | Over 100 ms | Mean GPU load |
+|---|---|---:|---:|---:|---:|---:|---:|
+| [Defer A](shots/mkgp-np66-fragment-a-r1.png) · [end](shots/mkgp-np66-fragment-a-end.png) | 57.12 / 57.35 | **57.24** | 95.5% | 33.33 | 83.30 | 0 | 56.0% |
+| [Saved settings](shots/mkgp-np66-standard-a-r1.png) · [end](shots/mkgp-np66-standard-a-end.png) | 55.32 / 55.29 | **55.30** | 92.6% | 33.33 | 299.92 | 2 | 58.2% |
+| [Defer B](shots/mkgp-np66-fragment-b-r1.png) · [end](shots/mkgp-np66-fragment-b-end.png) | 56.42 / 55.19 | **55.80** | 95.5% | 33.33 | 683.11 | 3 | 58.9% |
+| Both trials | 57.12 / 57.35 / 56.42 / 55.19 | **56.52** | 95.5% | 33.33 | 683.11 | 3 | 57.4% |
+
+The screenshots show shaded road, trackside lighting, vehicles and
+the HUD. The second trial had a 683 ms pause. It also had a CPU
+thermal status 4 sample at 90.6 °C, returning to 3 five seconds later.
+The two events need not have the same cause.
+
+**Decision.** Keep the [saved profile](configs/per-game-rp4/0100152000022000.ini).
+Both trials had more single-refresh frames than the control. Their
+combined 56.52 fps lies within the range of the [three earlier priority
+races](#mario-kart-game-thread-priority-2026-12-12), which averaged
+56.80 fps with 95.3% of intervals at one refresh. With only one fresh
+control and the long pause, the change has no established advantage for
+sustained play. All profiles were restored after the tests.
+Recompute both trials with
+`python3 -I harness/frame_pacing.py 60 results/bench-mkgp-np66-fragment-[ab]-r[12]-*.json`.
