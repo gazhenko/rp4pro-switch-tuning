@@ -1,0 +1,27 @@
+{
+  "submits": 5147,
+  "present": {
+    "n": 300,
+    "mean_ms": 1.286,
+    "median_ms": 0.316,
+    "p95_ms": 5.841,
+    "max_ms": 13.462,
+    "over_3ms": 47
+  },
+  "submit_overlap": {
+    "n": 300,
+    "mean_ms": 0.988,
+    "median_ms": 0.0,
+    "p95_ms": 5.547,
+    "max_ms": 13.223,
+    "over_3ms": 42
+  },
+  "remainder": {
+    "n": 300,
+    "mean_ms": 0.297,
+    "median_ms": 0.281,
+    "p95_ms": 0.418,
+    "max_ms": 1.579,
+    "over_3ms": 0
+  }
+}

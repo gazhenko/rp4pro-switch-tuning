@@ -32,6 +32,16 @@ class SubmissionTest(unittest.TestCase):
         self.assertEqual(report['lock_wait']['mean_ms'], 8)
         self.assertEqual(report['held_before_target']['mean_ms'], 0)
         self.assertEqual(report['submit_overlap']['mean_ms'], 0)
+        self.assertEqual(report['active_submit_age_for_late_returns']['mean_ms'], 4)
+
+    def test_submit_age_requires_active_span_and_late_return(self):
+        data = (record(1, 60, us=4000) + record(2, 10, 0) + record(5, 10, 1)
+                + record(5, 9, 0) + record(6, 10, 0) + record(10, 10, 1)
+                + record(11, 9, 1) + record(12, 60, us=2000) + record(13, 10, 0)
+                + record(14, 9, 0) + record(16, 10, 1) + record(17, 9, 1))
+        report = analyze(data)
+        self.assertEqual(report['target_to_return']['over_3ms'], 1)
+        self.assertIsNone(report['active_submit_age_for_late_returns'])
 
     def test_idle_queue_and_missing_events(self):
         data = (record(1, 10, 0) + record(2, 10, 1) + record(3, 60, us=6000)

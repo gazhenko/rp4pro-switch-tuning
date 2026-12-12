@@ -57,6 +57,7 @@ def analyze(data):
     # Match only complete marker sequences. A trace can begin mid-frame.
     ready = lock_start = acquired = deadline = None
     budget, from_target, after_target, lock_wait, held_early = [], [], [], [], []
+    submit_age = []
     for t, _, event, phase, arg, _ in EVENT.iter_unpack(data):
         if event == 60 and phase == 2:
             ready, deadline = t, t + 1000 * arg
@@ -78,11 +79,19 @@ def analyze(data):
             budget.append(deadline-ready)
             from_target.append(max(0, t-deadline))
             after_target.append(intersection(submissions, ends, min(deadline, t), t))
+            # For a late return, how early would a queue reservation have to
+            # start to precede the submission already running at the deadline?
+            # Record only the observed span. Earlier locking can change it.
+            if t - deadline > 3_000_000:
+                i = bisect_right(ends, deadline)
+                if i < len(submissions) and submissions[i][0] <= deadline:
+                    submit_age.append(deadline - submissions[i][0])
             ready = None
     if budget:
         result.update(pacing_wait_available=summary(budget), lock_wait=summary(lock_wait),
                       held_before_target=summary(held_early), target_to_return=summary(from_target),
-                      overlap_after_target=summary(after_target))
+                      overlap_after_target=summary(after_target),
+                      active_submit_age_for_late_returns=summary(submit_age))
     return result
 
 

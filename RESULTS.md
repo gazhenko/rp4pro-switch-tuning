@@ -4417,3 +4417,110 @@ kart and HUD at the [start](shots/mkgp-np68-check-a-driving.png) and
 at both checkpoints. This diagnostic includes the overhead of counting
 requests and does not isolate the cost of the extra read. I left the
 check off and verified the restored profile and cleared test property.
+
+## BotW and the graphics queue before each deadline (2026-12-12)
+
+The forest scene often finishes the copy to the display image early.
+Another GPU submission can be in progress when Eden wants to present
+the image. Both operations share one lock. On np68 I tested taking that
+lock up to 2.5 ms early, after the copy fence signaled. The game stayed
+at 1× handheld with NCE, PanVK 6g AFBC h16 and its [usual settings](configs/per-game-rp4/01007EF00011E000.ini).
+
+Each launch used the same verified Great Plateau save. The scores cover
+two 20-second [walks](harness/bench_botw_plateau.sh) with no tracing.
+An interval of two display refreshes is about 33.3 ms on this device.
+The error column measures the mean absolute difference from that interval.
+
+| Launch | Walks in fps | Combined fps | Two refreshes | Error in ms | p99 ms | Max ms | ≥4 refreshes |
+|---|---|---|---|---|---|---|---|
+| [np68 control](shots/botw-np68-forest-normal-a-r1-end.png) | 29.98 / 29.96 | **29.97** | 79.58% | 3.44 | 49.99 | 66.64 | 2 / 1200 |
+| [np68, reserve 2.5 ms](shots/botw-np68-forest-early-a-r1-end.png) | 29.54 / 29.71 | **29.62** | 83.05% | 2.89 | 50.00 | 66.66 | 4 / 1186 |
+
+### Where the time went
+
+Each diagnostic trace ran for 10 seconds on a third walk. The
+reservation moves part of the wait ahead of the usual queue marker.
+To include it, I measured from the scheduled deadline to the return
+from presentation. If the frame was ready late the clock started at
+readiness. The first partial event sequence is excluded.
+
+| Diagnostic | Present call in ms | Deadline to return in ms | p95 in ms | Over 3 ms | Mean overlap with submissions after deadline |
+|---|---|---|---|---|---|
+| [Control](results/trace/botw-np68-forest-normal-a/overlap.json) | 2.298 | 2.386 | 12.248 | 70 / 299 | 2.023 ms |
+| [Reserve 2.5 ms](results/trace/botw-np68-forest-early-a/overlap.json) | 0.266 | 2.292 | 11.796 | 72 / 300 | 1.930 ms |
+
+On the control, a submission was active at the deadline on all 70
+returns delayed by more than 3 ms. In 55 cases that submission had
+already been running for over 3 ms. With the reservation, 65 of 72
+such submissions had started that early. The median age of the active
+submission at those deadlines was 6.15 ms on the control and 6.91 ms
+with the reservation. A shorter reservation would have missed most of
+these submissions too. This measures overlap and timing. It does not
+establish the cause of every late display frame.
+
+To reproduce, apply the [np67](eden/experiments/np67.patch) and
+[np68](eden/experiments/np68.patch) patches to np66. Leave the mutex
+probe off. Set `debug.eden.reserve_us` to 0 or 2500 before starting
+the game, verify the logged value, then clear it after the run.
+Use `python3 -I tools/edentrace/submission_waits.py rp4-trace.bin` on
+a local trace and `python3 -I harness/frame_pacing.py 30 results/bench-botw-np68-forest-early-a-r[12]-*.json`
+for the corresponding untraced walks.
+
+**Decision.** Leave the reservation off. It improved cadence in this
+comparison but reduced the average by 0.35 fps and doubled the count
+of frames lasting at least four refreshes. This is one launch per
+setting. The CPU briefly reported thermal status 4 at 90.75 °C just
+after the scored walks with the reservation. It returned to 0 at the
+next sample while the skin sensor remained at status 3.
+
+## BotW on the restored release (2026-12-12)
+
+I rebuilt the np66 source as np69 for installation over the experimental
+APK. The two release builds have identical native libraries, both before
+and after stripping debug symbols. The SHA-256 digest of the packaged
+`libyuzu-android.so` is
+`055eec08c1cdd31d84979c14a0c8737158b33374455bf3a7ddef3a004505b273`.
+The installed np69 APK matched the signed local copy.
+
+Each launch used the same profile, test save and two 20-second forest walks.
+The combined row pools all 2,399 displayed intervals from the two release
+launches. It excludes the experiments, diagnostics and older np60 builds.
+
+| Release | Walks in fps | Combined fps | One refresh | Two refreshes | Three refreshes | ≥4 refreshes |
+|---|---|---|---|---|---|---|
+| [np66](#botw-on-the-installed-np66-build-2026-12-12) | 29.91 / 29.93 | **29.92** | 85 | 1,021 (85.2%) | 92 | 0 |
+| np69 [first](shots/botw-np69-forest-return-a-r1-end.png) and [second](shots/botw-np69-forest-return-a-r2-end.png) | 29.98 / 30.01 | **30.00** | 55 | 1,090 (90.8%) | 56 | 0 |
+| Both releases | 80 s | **29.96** | 140 | 2,111 (88.0%) | 148 | 0 |
+
+The pooled 99th percentile was 49.99 ms, with a maximum of 50.01 ms
+and mean absolute timing error of 2.01 ms. These results show the
+variation between launches of the same native code. The np69 first
+walk had 49 three-refresh intervals and the second had seven.
+Both walks together averaged 90.3% GPU load.
+
+On a separate walk I matched [all 300 calls to the display](results/trace/botw-np69-forest-return-a/display.json)
+in a 10-second trace. The five three-refresh intervals followed
+presentation calls that started 33.36 ms apart on average. The
+calls took 9.11 ms on average, including the queue lock. For
+the 289 two-refresh intervals the equivalent figures were 33.33 ms
+and 1.10 ms. The game queued 150 frames in each half of the trace.
+That places a possible source of unevenness between starting
+presentation and delivering a frame to Android. The small sample
+does not explain every hitch.
+
+During that separate diagnostic, two CPU samples reached thermal
+status 4. Both returned to 0 at the next sample. Android reported
+overall status 0 when the game closed. The screenshots showed the
+terrain, foliage, character and HUD. I saw no guest fault or unmapped
+device read in any of the three new launches. After the tests the
+original save and profile matched their backups.
+
+**Decision.** Keep the release, with no queue reservation. The average
+comes close to 30 fps but 288 of 2,399 intervals missed the expected
+cadence. This route alone cannot establish stability elsewhere.
+
+```sh
+python3 -I harness/frame_pacing.py 30 \
+  results/bench-botw-np66-forest-final-a-r[12]-*.json \
+  results/bench-botw-np69-forest-return-a-r[12]-*.json
+```

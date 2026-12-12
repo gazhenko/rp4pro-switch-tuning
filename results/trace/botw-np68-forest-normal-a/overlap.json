@@ -1,0 +1,61 @@
+{
+  "submits": 5162,
+  "present": {
+    "n": 300,
+    "mean_ms": 2.298,
+    "median_ms": 0.297,
+    "p95_ms": 12.185,
+    "max_ms": 15.954,
+    "over_3ms": 68
+  },
+  "submit_overlap": {
+    "n": 300,
+    "mean_ms": 1.992,
+    "median_ms": 0.0,
+    "p95_ms": 11.819,
+    "max_ms": 15.597,
+    "over_3ms": 64
+  },
+  "remainder": {
+    "n": 300,
+    "mean_ms": 0.305,
+    "median_ms": 0.269,
+    "p95_ms": 0.366,
+    "max_ms": 2.54,
+    "over_3ms": 0
+  },
+  "pacing_wait_available": {
+    "n": 299,
+    "mean_ms": 22.362,
+    "median_ms": 22.997,
+    "p95_ms": 30.913,
+    "max_ms": 32.549,
+    "over_3ms": 297
+  },
+  "lock_wait": null,
+  "held_before_target": null,
+  "target_to_return": {
+    "n": 299,
+    "mean_ms": 2.386,
+    "median_ms": 0.373,
+    "p95_ms": 12.248,
+    "max_ms": 16.014,
+    "over_3ms": 70
+  },
+  "overlap_after_target": {
+    "n": 299,
+    "mean_ms": 2.023,
+    "median_ms": 0.0,
+    "p95_ms": 11.882,
+    "max_ms": 15.658,
+    "over_3ms": 64
+  },
+  "active_submit_age_for_late_returns": {
+    "n": 70,
+    "mean_ms": 6.157,
+    "median_ms": 6.154,
+    "p95_ms": 13.685,
+    "max_ms": 16.302,
+    "over_3ms": 55
+  }
+}

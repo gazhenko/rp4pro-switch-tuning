@@ -277,3 +277,8 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     begin before the usual presentation marker. The
     [prior trace](../results/trace/botw-np60-forest-pair-a/overlap.json)
     showed an average overlap of 1.87 ms with graphics submissions.
+54. **np69, release after the queue test.** Rebuilding np66 without
+    the two experimental patches produced the same native library.
+    The [release comparison](../RESULTS.md#botw-on-the-restored-release-2026-12-12)
+    pools four forest walks. The [queue test](../RESULTS.md#botw-and-the-graphics-queue-before-each-deadline-2026-12-12)
+    documents why the lock still stays free until the pacing wait ends.
