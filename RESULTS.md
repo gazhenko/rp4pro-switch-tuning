@@ -4249,3 +4249,35 @@ walk exceeded 50 ms. These short walks on different builds cannot
 isolate the effect of each setting. The np66 log contained no NCE
 guest instruction fault. I checked the restored save and profile against
 their originals after both runs.
+
+## BotW on the installed np66 build (2026-12-12)
+
+The installed Eden RP4 APK matched the local np66 release byte for
+byte. I launched Breath of the Wild 1.9.0 from a fresh app process on
+a verified copy of the same Great Plateau save. Eden reported NCE,
+PanVK 6g AFBC with 16 tiler heaps, 1× handheld and 30 fps pacing.
+Copies by draw, compute uniform streaming, grouped uploads and the
+copy fence wait were active. The [per-game profile](configs/per-game-rp4/01007EF00011E000.ini)
+matched the one used for the earlier four walks.
+
+The [first walk](shots/botw-np66-forest-final-a-r1-end.png) and
+[second walk](shots/botw-np66-forest-final-a-r2-end.png) each ran for 20 seconds.
+They measured **29.91 / 29.93 fps**. Across 1,198 frames, the
+average was **29.92 fps** with 85.2% at two refreshes, 85 early
+intervals and 92 late intervals. The 99th percentile was
+49.99 ms, the maximum was 50.01 ms and
+no interval took four refreshes or longer. Mean GPU load was
+90.3%. CPU and skin thermal status reached 3 briefly. Android
+returned to thermal status 0 after the game closed.
+
+The checkpoints showed Link, the canopy, ground cover and HUD.
+The log showed no NCE guest faults, mismatched TLS messages or
+unmapped device reads. The original save and profile
+matched their backups after the test. This run checks the release
+with the [two new NCE store handlers](#paper-mario-courtyard-and-native-stores-2026-12-12).
+It stays separate from the [four-walk 29.93 fps result](#botw-forest-uploads-and-presentation-2026-12-12).
+One clean launch cannot establish long-term stability or explain
+the earlier freeze on np60.
+
+Recompute the release result with
+`python3 -I harness/frame_pacing.py 30 results/bench-botw-np66-forest-final-a-r[12]-*.json`.

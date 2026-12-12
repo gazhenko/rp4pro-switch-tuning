@@ -12,7 +12,7 @@ We check each game against three requirements.
 - **60 fps average** for games that run at 60 on a real Switch. Games built for 30 fps need a steady 30.
 - **Check timing and visuals.** Measure frame times in gameplay and inspect screenshots for rendering errors.
 
-*Last updated 2026-12-12, 15:18 EST. The snapshot below is from 06:30 EST. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
+*Last updated 2026-12-12, 15:21 EST. The snapshot below is from 06:30 EST. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
 
 ![Benchmark snapshot from 06:30 EST on 2026-12-12](shots/status-table.png)
 
@@ -65,7 +65,7 @@ better here, at full 720p.
 | Mario Kart 8 Deluxe | **56.80** in Grand Prix, **58.62** in a staff ghost replay on previous settings | 60 | [Three races](RESULTS.md#mario-kart-game-thread-priority-2026-12-12) on Mario Kart Stadium with 12 karts averaged 57.02, 56.37 and 57.00 fps. Higher game thread priority improved the share of one-refresh frames from 93.6% to 95.3%. Five pauses exceeded 100 ms. The reflection fix remains enabled. |
 | Paper Mario: The Origami King | **29.88** on the castle approach | 30 | The [castle route](RESULTS.md#paper-mario-courtyard-and-native-stores-2026-12-12) on np66 averaged 29.88 fps. The stationary text box measured 29.98 fps separately. The native CPU interpreter now handles two store instructions that failed on this route. |
 | LEGO Horizon Adventures | **28.21** in the prologue | 30 | The [saved profile](RESULTS.md#lego-prologue-on-the-saved-driver-2026-12-12) averaged 28.21 fps in the snow on np66. The pacing trial averaged 28.36 fps. The faster compressed render targets lost highlight detail, so this game stays on PanVK 5m. |
-| Zelda: Breath of the Wild | **29.96** in the shrine on the previous profile, **29.93** in the forest | 30 | Version 1.9.0 runs with native CPU execution (NCE). [Four forest walks](RESULTS.md#botw-forest-uploads-and-presentation-2026-12-12) averaged 29.93 fps. Frames at two refreshes rose from 74.6% to 82.7%. One additional launch froze. The game outputs 1280×720 and uses smaller internal scene buffers. |
+| Zelda: Breath of the Wild | **29.96** in the shrine on the previous profile, **29.93** in the forest | 30 | Version 1.9.0 runs with native CPU execution (NCE). [Four forest walks](RESULTS.md#botw-forest-uploads-and-presentation-2026-12-12) averaged 29.93 fps. Frames at two refreshes rose from 74.6% to 82.7%. A [separate np66 check](RESULTS.md#botw-on-the-installed-np66-build-2026-12-12) averaged 29.92 fps. One earlier launch froze. The game outputs 1280×720 and uses smaller internal scene buffers. |
 
 ## Demo videos
 
