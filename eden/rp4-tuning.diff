@@ -53,19 +53,21 @@ index 04f3a6577..fdefc8632 100644
  }
  
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..3f02fffba 100644
+index e10f5105a..8c1ffac06 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -258,6 +258,8 @@ struct Values {
+@@ -258,6 +258,10 @@ struct Values {
  #endif
                                                      "cpu_backend",
                                                      Category::Cpu};
 +    // RP4. Bounded delay before queuing a guest mutex waiter, disabled by default.
 +    SwitchableSetting<u32> rp4_guest_spins{linkage, 0, "rp4_guest_spins", Category::Cpu};
++    // RP4. Give the three game cores a modest priority boost on Android.
++    SwitchableSetting<bool> rp4_guest_priority{linkage, false, "rp4_guest_priority", Category::Cpu};
      SwitchableSetting<CpuAccuracy, true> cpu_accuracy{linkage, CpuAccuracy::Auto,
                                                        "cpu_accuracy", Category::Cpu};
      SwitchableSetting<CpuClock> fast_cpu_time{linkage,
-@@ -395,6 +397,34 @@ struct Values {
+@@ -395,6 +399,34 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
@@ -232,6 +234,38 @@ index 63d5638fc..0375025f9 100644
  
      // We couldn't handle the access.
      return HandleFailedGuestFault(guest_ctx, raw_info, raw_context);
+diff --git a/src/core/cpu_manager.cpp b/src/core/cpu_manager.cpp
+index 10fdcdf8a..fcba2f3f2 100644
+--- a/src/core/cpu_manager.cpp
++++ b/src/core/cpu_manager.cpp
+@@ -4,6 +4,10 @@
+ // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+
++#if defined(__ANDROID__) && defined(__aarch64__)
++#include <sys/resource.h>
++#endif
++
+ #include "common/fiber.h"
+ #include "common/scope_exit.h"
+ #include "common/thread.h"
+@@ -194,6 +198,16 @@ void CpuManager::RunThread(std::stop_token token, std::size_t core) {
+     // This kills performance on desktop, but boosts perf for UMA devices
+     // like the S8E. Mediatek and Mali likely won't suffer.
+     Common::PinCurrentThreadToPerformanceCore(core);
++#ifdef __aarch64__
++    // Android applies nice to the calling host thread. Leave the system
++    // core, graphics workers and other titles at their existing priority.
++    if (is_multicore && core < 3 && Settings::values.rp4_guest_priority.GetValue()) {
++        const int current = getpriority(PRIO_PROCESS, 0);
++        if (current > -4 && setpriority(PRIO_PROCESS, 0, -4) != 0) {
++            LOG_WARNING(Core, "Could not raise the priority of CPUCore_{}", core);
++        }
++    }
++#endif
+ #endif
+     auto& data = core_data[core];
+     data.host_context = Common::Fiber::ThreadToFiber();
 diff --git a/src/core/file_sys/patch_manager.cpp b/src/core/file_sys/patch_manager.cpp
 index 80372ec94..283a7f59e 100644
 --- a/src/core/file_sys/patch_manager.cpp

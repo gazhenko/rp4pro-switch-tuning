@@ -11,7 +11,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-12, 13:14 EST)** 30 of 36 games meet their targets. At 1× handheld resolution, Mario Kart 8 Deluxe improved from 54.30 to 56.00 fps in Grand Prix. Three pauses lasted over 100 ms. Breath of the Wild averages 28.65 fps in the forest and 29.96 in the shrine. It presents a 1280×720 crop and uses smaller internal scene buffers.
+**Right now (2026-12-12, 13:36 EST)** 30 of 36 games meet their targets. Mario Kart 8 Deluxe averaged 56.80 of 60 fps across three Grand Prix races at 1× handheld scale. The new per-game setting increased single-refresh frames from 93.6% to 95.3%, though occasional pauses remain. Breath of the Wild averages 28.65 fps in the forest and 29.96 in the shrine. It displays a 1280×720 crop and uses smaller internal scene buffers.
 
 The other recent results are Link’s Awakening ~59.4/60, Paper Mario ~29.4/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures ~28.4/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 
@@ -19,7 +19,7 @@ The other recent results are Link’s Awakening ~59.4/60, Paper Mario ~29.4/30 a
 |---|---|---|---|---|---|
 | Super Mario 3D World | 010028600EBDA000 | ok | ✅ | 1-1 **59.96** (p99 16.70 ms), World 1 map **59.92** on `4o` | |
 | Bowser's Fury | 010028600EBDA000 | ok | ✅ | **59.96 / 59.89** on `5h` (p99 16.70 ms), 59.77 / 59.76 on `5d`, 58.89 / 59.06 / 59.03 on `4z` (was 57.3–57.8 on `4o`–`4x`) | Uses the handheld 60 fps patch, `patches/bf-handheld-60fps.pchtxt`. GPU-bound now (90 % busy). |
-| Mario Kart 8 Deluxe | 0100152000022000 | ok | 🟠 **Grand Prix 56.00 fps, ghost replay 58.62 fps** | Mario Kart Stadium, 50cc, 12 karts. Two races averaged **56.14 / 55.85 fps**, with 93.6% of frames delivered in one refresh and p99 33.33 ms. The longest pause was 333 ms. The previous setting averaged 54.30 fps. | Version 1.0.0 uses Dynarmic. Eden RP4 np55 allows up to 16,384 iterations before waiting for a guest lock in [this game](configs/per-game-rp4/0100152000022000.ini). Uniform buffer streaming and the reflection fix remain enabled. [Race results](RESULTS.md#grand-prix-with-a-longer-guest-mutex-wait-2026-12-12). |
+| Mario Kart 8 Deluxe | 0100152000022000 | ok | 🟠 **Grand Prix 56.80 fps, ghost replay 58.62 fps** | Mario Kart Stadium, 50cc, 12 karts. The priority trials averaged **57.02 / 56.37 / 57.00 fps**, with 95.3% of frames delivered in one refresh. Five pauses exceeded 100 ms. The longest lasted 417 ms. The last race used the saved switch. | Version 1.0.0 uses Dynarmic. [Eden RP4 np57](eden/README.md) raises the priority of three game threads. The [profile](configs/per-game-rp4/0100152000022000.ini) keeps the longer guest mutex wait, uniform buffer streaming and the reflection fix. [Race results](RESULTS.md#mario-kart-game-thread-priority-2026-12-12). |
 | ANIMAL WELL | 010020D01AD24000 | ok (`_10`) | ✅ | **59.96** (p99 16.69 ms, GPU 47 %) | First room, running and jumping. |
 | Celeste | 01002B30028F6000 | ok | ✅ | **59.99** (p99 16.68 ms, GPU 17 %) | Forsaken City gameplay. Runs v1.0.0.0, because Eden doesn't apply the update in `updates/`. |
 | FINAL FANTASY IV | 01004B301415A000 | ok | ✅ | opening scene **59.83** (p99 16.68 ms) | The GPU hang in the airship-to-Baron transition is fixed in `4o` (7 of 7 runs OK). |

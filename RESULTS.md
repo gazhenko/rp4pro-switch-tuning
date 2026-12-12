@@ -3710,3 +3710,64 @@ status 4 at the end of each launch, after the timed windows. The two
 samples are short, and traffic and thermals vary between races. Three
 pauses exceeded 100 ms on the second attempt. The remaining gap is
 4.00 fps, and consistent 60 fps gameplay remains unverified.
+
+## Mario Kart game thread priority (2026-12-12)
+
+In the previous trace, a runnable game thread could wait several milliseconds
+for a CPU. I tried raising the priority of Eden’s three game threads, leaving
+the fourth emulated core, Vulkan worker, GPU thread and presentation thread
+unchanged. All of them retained access to CPUs 4 through 7. I checked the
+effective Android nice values and allowed CPUs before each timed race.
+
+The [np56 experiment](eden/experiments/np56.patch) applies to the np55 source
+at `cc33073`. I set `debug.eden.game_nice=-4` on the first and third launches,
+clearing it after each test. In the middle race the property was absent and
+all game threads had nice 0. The settings for idle waits and Vulkan worker
+placement were inactive in every test. The three launches used identical
+profiles, including the 16,384 iteration limit. For np57 I removed the
+experimental controls and tested a per-game switch with no priority property.
+
+I used the same Mario Kart Stadium 50cc route and 12-kart field as before.
+Each race contributed two consecutive 30-second samples of gameplay, with
+a screenshot check between samples. All were at 1× handheld resolution.
+I included every hitch. During the priority races, Android reported CPU thermal status 4 in four
+isolated samples, one in the first race, two in the repeat and one on np57.
+The peak reading was 94.3 °C on the repeat. Each sample returned to status
+0 or 3 at the next five-second check. The device cooled between launches.
+Traffic and heat still vary.
+
+| Race or group | 30 s windows in fps | Combined fps | One refresh | p99 ms | Longest ms | Over 100 ms | Mean GPU load |
+|---|---|---|---|---|---|---|---|
+| Saved profile on np55 | 56.75 / 55.52 / 56.85 / 54.85 | **56.00** | 93.6% | 33.33 | 333.24 | 3 | 56.0% |
+| [np56-nice-a](shots/mkgp-np56-nice-a-r1.png) | 57.79 / 56.25 | **57.02** | 95.3% | 33.33 | 149.94 | 1 | 59.7% |
+| [np56-base-a](shots/mkgp-np56-base-a-r1.png) | 55.55 / 55.49 | **55.52** | 93.0% | 33.33 | 216.60 | 3 | 58.4% |
+| [np56-nice-b](shots/mkgp-np56-nice-b-r1.png) | 55.62 / 57.12 | **56.37** | 95.4% | 33.33 | 416.53 | 3 | 56.5% |
+| [np57-priority-a](shots/mkgp-np57-priority-a-r1.png) | 57.22 / 56.79 | **57.00** | 95.2% | 33.33 | 116.63 | 1 | 47.8% |
+| Both priority trials on np56 | 57.79 / 56.25 / 55.62 / 57.12 | **56.70** | 95.3% | 33.33 | 416.53 | 4 | 58.1% |
+| All races with higher priority | 57.79 / 56.25 / 55.62 / 57.12 / 57.22 / 56.79 | **56.80** | 95.3% | 33.33 | 416.53 | 5 | 54.6% |
+
+I checked the [first trial](shots/mkgp-np56-nice-a-end.png),
+[normal priority](shots/mkgp-np56-base-a-end.png),
+[repeat](shots/mkgp-np56-nice-b-end.png) and
+[per-game trial](shots/mkgp-np57-priority-a-end.png). The track lighting,
+road surface, vehicles and HUD remained visible. The screenshots sample
+individual moments. Frame timings come from Android, independent of the
+overlay. The experiment used `results/bench-mkgp-np56-{nice-a,base-a,nice-b}-r[12]-*.json`
+and `results/bench-mkgp-np57-priority-*-r[12]-*.json`. Recompute any group
+with `python3 -I harness/frame_pacing.py 60` followed by the capture paths.
+
+**Decision.** I enabled `Cpu.rp4_guest_priority=true` in the
+[Mario Kart profile](configs/per-game-rp4/0100152000022000.ini).
+The three races with higher priority averaged **56.80 fps** overall.
+Their share of single-refresh intervals was consistent at 95.2–95.4%,
+compared with 93.0% in the same-build control and 93.6% in the earlier
+np55 races. The gain is modest. Five pauses exceeded 100 ms in 180 s,
+including one lasting 417 ms. In the first window on np57, reported GPU
+load fell to 40.1% at 836 MHz. It returned to 55.4% in the second window.
+There was no change to rendering settings and I have no explanation for
+the low utilization sample. I used presentation timestamps for scoring.
+
+The np57 race alone averaged 57.00 fps. The pooled number includes the
+two trials with the equivalent temporary setting on np56. Neither reaches
+60 fps. These runs cover the first two laps on one course. They do not
+establish thermal stability over an entire cup.

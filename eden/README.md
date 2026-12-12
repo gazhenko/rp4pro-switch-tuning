@@ -216,3 +216,12 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     ends the pass. The default is off. For a trace without the matching unstripped
     library, `python3 -I tools/edentrace/renderpasses.py <trace-directory>` reports
     sizes and repeated framebuffer IDs without guessing caller names.
+47. **np56 and np57, game thread priority.** The [np56 trial](experiments/np56.patch)
+    is relative to np55 at `cc33073`. For np57 the only new control is
+    `[Cpu] rp4_guest_priority=true`. The default is false. With multicore
+    emulation on Android ARM64, the first three guest cores request nice −4
+    if their existing priority is lower. A rejected request leaves the threads
+    at their existing priority. The core used by the emulated system and the
+    rendering threads keep their normal policy. Check the actual values with
+    `adb shell 'ps -T -p $(pidof dev.eden.eden_emulator.rp4) -o COMM,NI,PSR'`.
+    See the [Grand Prix runs](../RESULTS.md#mario-kart-game-thread-priority-2026-12-12).
