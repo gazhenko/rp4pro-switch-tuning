@@ -4911,3 +4911,87 @@ Use `results/bench-mkgp-np74-idle-32-a-r[123]-*.json` for all 90 seconds.
 The [np74 source](eden/rp4-tuning.diff) uses the regular Vulkan worker
 and removes both temporary Android properties and trace events from
 np73. The idle budget defaults to zero for every game.
+
+## Where Kakariko loses frames (2026-12-12)
+
+I repeated the [main-road walk](shots/botw-np74-shops-diagnostic-trace-pre.png)
+on np74 with timing enabled. This 20-second walk averaged 25.15 fps.
+It is separate from the scored walks. Eden recorded 16 seconds of events
+and PanVK recorded about three seconds of GPU jobs during that window.
+
+**The frame rate is already low before presentation.** Over the 16 seconds,
+the game [queued 403 frames](results/trace/botw-np74-shops-diagnostic/summary.txt),
+about 25.2 per second. All 402 Vulkan presentation calls matched a
+[frame displayed by Android](results/trace/botw-np74-shops-diagnostic/display.json).
+The [mean interval between calls](results/trace/botw-np74-shops-diagnostic/presentation.txt)
+was 39.78 ms. Calling the presentation function, including waiting
+for its mutex, took 1.27 ms on average. The corresponding
+[forest timings](results/trace/botw-np69-forest-return-a/presentation.txt)
+were 33.33 and 1.29 ms. Adjusting when Android shows an already finished
+frame cannot supply the missing frames. The game may still be waiting on
+work from earlier frames.
+
+The [display log](results/trace/botw-np74-shops-diagnostic/crop.txt)
+shows a 1280×720 crop of a larger image. The game also used 1024×576 and
+512×288 scene buffers. Eden reported 1× handheld scale, 30 fps pacing
+and NCE throughout. Neither comparing the crop nor counting render passes
+establishes that every element is rendered at 720p internally.
+
+| Per guest frame | [Forest on np69](results/trace/botw-np69-forest-return-a/passes.txt) | [Village road on np74](results/trace/botw-np74-shops-diagnostic/passes.txt) |
+|---|---|---|
+| Render passes | 227.4 | 285.4 |
+| Passes ending at RecordShaderReadBarrier | 43.68 | 78.95 |
+| Next target 8×8 after that barrier | 17.25 | 34.80 |
+| Next target 16×8 after that barrier | 16.62 | 35.18 |
+| Passes ending at DispatchCompute | 6.39 | 13.02 |
+| Consecutive passes with the same framebuffer and dimensions | 23.18 | 33.98 |
+
+Two small target sizes accounted for about 36 of the 58 additional passes
+per frame. A pass of that size can be very short. This count cannot tell
+us what fraction of the GPU time the passes used. The traces cover
+different scenes and launches. The three-second driver trace also adds
+overhead. To reproduce the size breakdown, run
+`python3 -I tools/edentrace/renderpasses.py <trace-directory> <matching-library> --following`.
+The report matches the next begin and area on the same recording thread.
+An intervening begin without an area prevents attributing its predecessor
+to the next complete pass.
+
+The [GPU queue trace](results/trace/botw-np74-shops-diagnostic/queues.txt)
+estimates 1,494 ms waiting for dependencies on the fragment job slot
+over three seconds and just 3 ms waiting for new submissions. The
+[call sites](results/trace/botw-np74-shops-diagnostic/stacks.txt) include
+starting render passes, buffer copies and downloads from images.
+These waits overlap work on other job slots. They cannot be added
+together to predict a speedup. Use the measured times in the trace
+report. The per-frame columns marked 50 or 60 fps assume reference rates.
+
+### Does drawing the copies still help here?
+
+I disabled `rp4_drawcopy` on a separate copy of the same Kakariko
+checkpoint. This routes eligible image copies back to the regular
+transfer path. The first validation script expected a modified value
+marker. Eden logged the game-specific default instead. I stopped that
+launch before gameplay and checked both the recorded value and the
+selected configuration on the retry. The retry used the same driver,
+1× handheld mode, NCE and 30 fps pacing. Tracing was off.
+
+| Image copy method | Walks in fps | Pooled fps | Two refreshes | p99 ms | Mean GPU load |
+|---|---|---|---|---|---|
+| [Draws enabled](shots/botw-np74-shops-b-r1-pre.png) | 25.19 / 24.69 / 24.97 / 24.99 | **24.96** | 59.8% | 66.65 | 90.3% |
+| [Regular transfers](shots/botw-np74-shops-transfer-b-r1-pre.png) | 23.05 / 23.02 | **23.03** | 41.8% | 83.30 | 90.3% |
+
+**Keep drawing eligible copies.** The transfer trial averaged 1.93 fps
+less and missed the intended frame interval more often. It had only
+one launch, and the camera turned a little less with the same inputs.
+The result is consistent with the [previous forest comparison](#botw-image-copies-on-the-great-plateau-2026-12-12).
+It does not establish the cost of a particular copy or a single barrier.
+The next question is which of the small copies share read dependencies.
+The road and forest tests both suggest preserving the draw path when
+investigating that question.
+
+The original save and both game profiles matched the verified copies
+after the diagnostic and the transfer test. No guest fault or
+unmapped device read appeared in either log. The temporary settings
+were cleared. The separate RP4 app remains on np74 with the idle wait
+off. The last device check found both emulators closed and the screen
+asleep.

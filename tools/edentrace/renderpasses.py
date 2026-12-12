@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Render passes per guest frame and why Eden ended them, from an Eden RP4 trace.
-renderpasses.py <trace dir> [matching unstripped libyuzu-android.so]
+renderpasses.py <trace dir> [matching unstripped libyuzu-android.so] [--following]
+
+Use --following to group the next render pass by the reason the previous
+one ended. It counts changes of target as well as reuse of the same target.
 
 Omit the library to inspect old traces without resolving their caller addresses."""
 import collections, glob, os, struct, subprocess, sys
 
 d = sys.argv[1]
-so = sys.argv[2] if len(sys.argv) > 2 else None
+show_following = sys.argv[-1] == '--following'
+args = sys.argv[2:-1] if show_following else sys.argv[2:]
+so = args[0] if args else None
 recs = sorted(struct.iter_unpack('<QIHHII', open(os.path.join(d, 'rp4-trace.bin'), 'rb').read()))
 
 q = [ns for ns, tid, ev, ph, a, _ in recs if ev == 13]
@@ -53,6 +58,7 @@ if areas:
     pending, previous, last_end = {}, {}, {}
     repeats = collections.Counter()
     reopened = collections.Counter()
+    following = collections.Counter()
     for _, tid, ev, _, arg, _ in recs:
         if ev == 21:
             if tid in pending:  # An intervening begin did not record its area.
@@ -60,12 +66,18 @@ if areas:
                 last_end.pop(tid, None)
             pending[tid] = arg
         elif ev == 22:
+            # A pass ended before its area was captured. A later area
+            # cannot complete that begin or inherit its predecessor.
+            if pending.pop(tid, None) is not None:
+                previous.pop(tid, None)
             last_end[tid] = arg
         elif ev == 23 and tid in pending:
             pair = (pending.pop(tid), arg)
             reason = last_end.pop(tid, None)
+            size = (arg & 0x3fff, (arg >> 14) & 0x3fff, arg >> 28)
+            if show_following and reason is not None:
+                following[reason, size] += 1
             if previous.get(tid) == pair:
-                size = (arg & 0x3fff, (arg >> 14) & 0x3fff, arg >> 28)
                 repeats[size] += 1
                 if reason is not None:
                     reopened[size, reason] += 1
@@ -74,6 +86,10 @@ if areas:
     print('Most common pass sizes (w, h, images): per frame, of which consecutive matches')
     for k, n in sizes.most_common(8):
         print(f'  {k}: {n/frames:.2f}, {repeats[k]/frames:.2f}')
+    if following:
+        print('Next pass by previous end reason on the same thread (per frame)')
+        for (reason, size), n in following.most_common(24):
+            print(f'  {n/frames:.2f}  {names.get(reason, hex(reason))} -> {size}')
     if reopened:
         print('Pass ends followed by a matching framebuffer on the same thread (per frame)')
         for (size, reason), n in reopened.most_common(12):
