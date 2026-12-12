@@ -3061,3 +3061,15 @@ instead of invalidating and retrying). `run_pm_castle.sh` goes through that same
 Both NCE variants got through the opening into the castle, so the old loop no longer shows up on this route, with or
 without the fix. **Adopted:** PM per-game `cpu_backend=1` (NCE) + `rp4_nce_gpuwrites=true`, kept as a safety net.
 PM castle **~29.4 of 30**.
+
+### LEGO: keep STORAGE only on its storage images (np47, 2026-12-12)
+`debug.eden.storagelog=1` on the prologue walk: LEGO binds as storage images only 1280×15×5 volumes (fmt 0 / 12 / 21),
+a 16×32×16 (fmt 3), and small fmt 16 images (1×1, 32×32, 256×64, 192×104). It never binds a 720p target that way.
+`debug.eden.rt_nostorage=1` + `debug.eden.storage_keep=0:1280:15,21:1280:15,12:1280:15,3:16:32,16:0:0` (STORAGE dropped
+from every other colour target, so they get normal AFBC):
+- With PanVK `6g-afbc-sc10-h16` and `afbc.storage=0`: 28.98, but the **picture is broken** (black / washed out,
+  `shots/lego-np47-rtns-a-*.png`).
+- On `5m`: 27.73 / 28.06 (config 28.06 / 28.76). Second AFBC round 29.42, also broken.
+
+Dropping STORAGE breaks LEGO, so some target it writes as storage goes through a path `storagelog` doesn't see, or a
+format/view mismatch. Not adopted. LEGO stays ~28.
