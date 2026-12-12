@@ -2925,3 +2925,26 @@ the countdown at GPU 44 % and is left out):
 | PanVK `6z4` (per-game driver) | 41.50 / 49.73 / 45.86 | 50.68 / 43.64 / 47.71 |
 
 All within noise (~44–52). Neither is adopted.
+
+## BotW 1.9.0 runs natively (NCE); submit interval (np46) doesn't help (2026-12-12)
+**NCE.** The owner heard that BotW from 1.6 on supports NCE. Confirmed on the device: an in-process profile of the
+guest cores (`debug.mesa.panvk.prof=CPUCore`, 12 s during the walk, `results/prof-botw-190-np46.txt`) shows
+`Core::ArmNce::RunThread`, ~71 % of samples in guest code run straight from `memfd:HostMemory`, and no Dynarmic
+frames. The updates switch the program to the 39-bit address space, so Eden's NCE accepts it, and its log has no
+"Program does not utilize 39-bit address space" warning. The 2026-12-10 NCE failures (36-bit layout) were all v1.0.0,
+because the RP4 app wasn't applying updates then. Each guest core thread got ~600 samples of a possible ~3,000, so
+it is ~20 % busy. The CPU is not the limit; the host GPU is (83–85 % load, ~44 ms of GPU work per frame).
+
+**`debug.eden.flush_draws=N` (Eden RP4 np46)** submits every N draws instead of Android's 512. Each submit ends the
+render pass, and BotW's 2,900-draw G-buffer pass was split 3–5 times per frame by it. `run_botw_bench.sh`,
+alternating:
+
+| N | fps | p50 ms | GPU |
+|---|---|---|---|
+| 512 (default) | 24.07 / 24.15 | 33.33 | 85.4 % |
+| 1024 | 24.07 / 24.18 | 33.33 | 83.1–83.5 % |
+| 1536 | 23.55 | 49.97 | 79.9 % |
+| 2048 | 22.83 / 23.08 | 49.98 | 82.2–82.4 % |
+
+Fewer splits save store/reload bandwidth, but the GPU then waits longer for each batch: the same trade-off as the
+Fable agent's `lazy_flush` (19.61). Default kept; the prop stays as a diagnostic.

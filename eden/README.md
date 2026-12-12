@@ -181,3 +181,6 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     0 / 0xFFFFFFFF. That broke MK8D's reflection cube, which it encodes to BC3 through RGBA32UI targets: the
     overbright white kart shine. Diagnostics added (default off): `debug.eden.dumpcube=<n>` (dump cube and
     RGBA32UI images, `tools/cubedump.py` reads them) and `debug.eden.bclog=1` (RGBA32UI render targets and BC3 copies).
+41. **np46: `debug.eden.flush_draws=N`** (default unset = 512 on Android). `RasterizerVulkan::FlushWork` submits every
+    N draws instead of 512 (rounded up to a multiple of 4). On BotW 1.9.0, 1024 matched the default (24.07 / 24.18) and
+    1536–2048 were slower (22.8–23.6): fewer pass splits, but the GPU waits longer for each batch. Diagnostic only.

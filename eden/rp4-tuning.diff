@@ -2027,7 +2027,7 @@ index de854554c..281a2ee26 100644
      swapchain.Present(render_semaphore);
  }
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 3c3367cfd..fb960d5c9 100644
+index 3c3367cfd..12dc64b66 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 @@ -4,8 +4,15 @@
@@ -2610,6 +2610,33 @@ index 3c3367cfd..fb960d5c9 100644
      FramebufferTextureInfo info{};
      info.image = image_view->ImageHandle();
      info.image_view = image_view->Handle(Shader::TextureType::Color2D);
+@@ -929,14 +1367,22 @@ void RasterizerVulkan::LoadDiskResources(u64 title_id, std::stop_token stop_load
+ 
+ void RasterizerVulkan::FlushWork() {
+ #ifdef ANDROID
+-    static constexpr u32 DRAWS_TO_DISPATCH = 512;
++    static constexpr u32 DEFAULT_DRAWS_TO_DISPATCH = 512;
+     static constexpr u32 CHECK_MASK = 3;
+ #else
+-    static constexpr u32 DRAWS_TO_DISPATCH = 4096;
++    static constexpr u32 DEFAULT_DRAWS_TO_DISPATCH = 4096;
+     static constexpr u32 CHECK_MASK = 7;
+ #endif // ANDROID
+-
+-    static_assert(DRAWS_TO_DISPATCH % (CHECK_MASK + 1) == 0);
++    // rp4-tuning (np46): debug.eden.flush_draws=N submits every N draws instead of 512. Each submit ends the
++    // render pass, and the tiler then stores and reloads every attachment (BotW's 2,900-draw G-buffer pass was
++    // split 3-5 times per frame). Rounded up to a multiple of CHECK_MASK + 1; 0 or unset keeps the default.
++    static const u32 DRAWS_TO_DISPATCH = [] {
++        const long v = Common::Rp4Trace::PropInt("debug.eden.flush_draws", 0);
++        if (v <= 0) {
++            return DEFAULT_DRAWS_TO_DISPATCH;
++        }
++        return static_cast<u32>((v + CHECK_MASK) & ~static_cast<long>(CHECK_MASK));
++    }();
+     if ((++draw_counter & CHECK_MASK) != CHECK_MASK) {
+         return;
+     }
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.h b/src/video_core/renderer_vulkan/vk_rasterizer.h
 index 841933d31..bdd925055 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.h
