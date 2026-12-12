@@ -3008,3 +3008,14 @@ Eden RP4 np46, PM's config (stock Mali `pin-4`, `rp4_wfi_noevent`), castle court
 
 The Eden-side switches work on the stock driver too. The worst stutters also halve. Screenshots match
 (`shots/pm-np46-knobs-a-castle-*.png`). **Adopted** per-game: PM castle ~28.6 of 30 (was ~25).
+
+### Same switches on MK8D Grand Prix (2026-12-12)
+Per-game `fast_gpu_time=2`, race 3 × 30 s, alternating; the switches are `rp4_lazy_wfi`, `rp4_lazy_clear`,
+`rp4_defer_clear`, `rp4_wfi_noquery`, `rp4_wfi_noevent`:
+
+| variant | round a | round b | GPU |
+|---|---|---|---|
+| config | 44.65 / 48.55 / 44.48 | 51.97 / 46.28 / 48.78 | 56–64 % |
+| + switches | 51.32 / 50.94 / 49.95 | 52.53 / 49.12 / 51.91 | 50–55 % |
+
+Mean 47.5 → 51.0 at lower GPU load. The race renders correctly (`shots/mkgp-np46-knobs-b-end.png`). **Adopted** per-game.
