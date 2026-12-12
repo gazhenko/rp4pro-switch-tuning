@@ -3087,3 +3087,14 @@ MK8D config (`fast_gpu_time=2` + switches), race 3 × 30 s, alternating:
 
 **Adopted:** MK8D per-game `rp4_present_wait=true` (+1.4 mean; every window ≥ 50.9).
 LA (config as is), Mabe walk: FIFO 59.48 / 59.36, Mailbox 59.15 (round b produced no bench output). No gain; LA stays FIFO at **~59.4**.
+
+### MK8D Grand Prix: CPU accuracy Unsafe (np47, 2026-12-12)
+MK8D v1.0.0 is AArch32, so it runs on Dynarmic, where Unsafe turns on np17's local exclusive monitor and fast dispatch.
+Per-game `[Cpu] cpu_accuracy=2` against the config (Auto), race 3 × 30 s, alternating:
+
+| variant | round a | round b | mean |
+|---|---|---|---|
+| config (Auto) | 53.79 / 48.48 / 52.36 | 52.43 / 50.82 / 53.35 | 51.9 |
+| Unsafe | 52.75 / 52.09 / 52.77 | 53.29 / 53.12 / 51.55 | 52.6 |
+
++0.7, within run-to-run noise. The race renders correctly (`shots/mkgp-np47-uns-b-end.png`). Not adopted; MK8D keeps Auto.
