@@ -4651,3 +4651,50 @@ Adventures. The benchmark lock and temporary properties were clear.
 Both emulators were closed and the handheld was asleep. The dashboard
 uses the four measured walks on np66 and np69. Rebuilding the same
 code does not count as another gameplay sample.
+
+## CPU scheduling later in Mario Kart Stadium (2026-12-12)
+
+The previous scheduler trace mostly covered the faster part of a race.
+This time I started Android tracing about ten seconds into the driving
+window. The [Grand Prix](shots/mkgp-np72-late-a-start.png) used 50cc,
+12 karts, Smart Steering and the saved 1× handheld profile on np72.
+The game threads ran at nice −4 and all three shared CPUs 4–7 with the
+GPU and Vulkan threads. The [30 seconds](results/bench-mkgp-np72-late-a-r1-163215.json)
+between [the start](shots/mkgp-np72-late-a-driving.png) and [the end](shots/mkgp-np72-late-a-end.png)
+averaged 54.79 fps with tracing. I excluded that run from the release score.
+GPU load averaged 54.2% and the highest sampled CPU temperature was about 93 °C.
+
+In the [16-second comparison](results/trace/mkgp-np72-late-a-r1/display.json),
+both the guest and the display measured 55.76 fps in the first half and
+52.51 fps in the second. The queue calls for one-refresh intervals took
+0.242 ms on average, compared to 0.239 ms for two-refresh intervals.
+
+### Game threads waiting for a CPU
+
+The nine seconds of [scheduler data](results/trace/mkgp-np72-late-a-r1/scheduling.txt)
+covered 479 complete guest intervals. Fast intervals lasted up to 16.667 ms,
+slow intervals exceeded 20 ms. The ready columns measure mean time from a
+wakeup or preemption to the next dispatch in that group.
+
+| Thread | Ready in 146 fast frames | Ready in 123 slow frames | Complete wakeups | Woken within 50 µs of switch out | Vulkan worker share of ready time |
+|---|---|---|---|---|---|
+| CPUCore_0 | 1.01 ms | 2.03 ms | 17,217 | 12,074 | 17.1% |
+| CPUCore_1 | 1.51 ms | 4.40 ms | 19,004 | 10,756 | 14.5% |
+| CPUCore_2 | 2.05 ms | 3.76 ms | 18,247 | 9,483 | 23.6% |
+
+The final three columns come from the [dispatch report](results/trace/mkgp-np72-late-a-r1/dispatch.json).
+These use complete events across the full scheduling trace. A wakeup
+requires a preceding switch out, a wake request and a later dispatch.
+The last column counts how often the Vulkan worker was running on the
+CPU that **eventually** took the game thread, weighted by the time it
+spent there during each delay. It includes preemptions. The game thread
+might initially have been waiting for a different CPU, and the same
+time can count toward several threads. This is evidence of scheduling
+overlap. It cannot predict the gain from moving the worker.
+
+The two changes worth testing separately are giving the Vulkan worker
+different CPUs and briefly checking for a pending interrupt before an
+idle game thread goes to sleep. Fast wakeups can also come from other
+locks. To regenerate the report locally, run
+`python3 -I tools/edentrace/dispatch.py comm sched.z`. Keep the raw files
+private.

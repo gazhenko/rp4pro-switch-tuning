@@ -1,0 +1,218 @@
+{
+  "CPUCore_0": {
+    "eventual_cpu_while_ready_us": {
+      "CPUCore_1": 47608,
+      "CPUCore_2": 43153,
+      "CPUCore_3": 13914,
+      "GPU": 69043,
+      "GPUFencingThrea": 23430,
+      "HostTiming": 29471,
+      "VulkanPresent": 40770,
+      "VulkanWorker": 114058,
+      "idle": 214046,
+      "other_app_thread": 27303,
+      "system": 43060,
+      "vi": 339
+    },
+    "running_by_cpu_us": {
+      "0": 0,
+      "1": 0,
+      "2": 0,
+      "3": 0,
+      "4": 924103,
+      "5": 1485575,
+      "6": 2074896,
+      "7": 1682644
+    },
+    "stats": {
+      "dispatches": 21246,
+      "migrated": 4892,
+      "preemptions": 4029,
+      "ready_after_short_sleep_us": 272003,
+      "ready_us": 666195,
+      "wakes_within_50us": 12074
+    },
+    "wake_sources": {
+      "CPUCore_1": 7770,
+      "CPUCore_2": 6517,
+      "CPUCore_3": 904,
+      "GPU": 552,
+      "GPUFencingThrea": 17,
+      "HostTiming": 772,
+      "other_app_thread": 639,
+      "vi": 46
+    }
+  },
+  "CPUCore_1": {
+    "eventual_cpu_while_ready_us": {
+      "CPUCore_0": 76535,
+      "CPUCore_2": 168353,
+      "CPUCore_3": 17072,
+      "GPU": 138862,
+      "GPUFencingThrea": 39717,
+      "HostTiming": 49062,
+      "VulkanPresent": 67043,
+      "VulkanWorker": 174499,
+      "idle": 390531,
+      "other_app_thread": 31256,
+      "system": 52673,
+      "vi": 590
+    },
+    "running_by_cpu_us": {
+      "0": 0,
+      "1": 0,
+      "2": 0,
+      "3": 0,
+      "4": 887021,
+      "5": 1294890,
+      "6": 1482763,
+      "7": 925299
+    },
+    "stats": {
+      "dispatches": 25494,
+      "migrated": 6553,
+      "preemptions": 6490,
+      "ready_after_short_sleep_us": 510354,
+      "ready_us": 1206193,
+      "wakes_within_50us": 10756
+    },
+    "wake_sources": {
+      "CPUCore_0": 11068,
+      "CPUCore_2": 3614,
+      "CPUCore_3": 594,
+      "GPU": 155,
+      "GPUFencingThrea": 1,
+      "HostTiming": 938,
+      "other_app_thread": 2064,
+      "vi": 570
+    }
+  },
+  "CPUCore_2": {
+    "eventual_cpu_while_ready_us": {
+      "CPUCore_0": 77735,
+      "CPUCore_1": 199138,
+      "CPUCore_3": 10628,
+      "GPU": 209538,
+      "GPUFencingThrea": 30689,
+      "HostTiming": 43110,
+      "VulkanPresent": 42179,
+      "VulkanWorker": 311826,
+      "idle": 321613,
+      "other_app_thread": 27260,
+      "system": 49895,
+      "vi": 116
+    },
+    "running_by_cpu_us": {
+      "0": 0,
+      "1": 0,
+      "2": 0,
+      "3": 0,
+      "4": 1250808,
+      "5": 1196576,
+      "6": 751578,
+      "7": 610300
+    },
+    "stats": {
+      "dispatches": 22915,
+      "migrated": 6912,
+      "preemptions": 4668,
+      "ready_after_short_sleep_us": 456601,
+      "ready_us": 1323727,
+      "wakes_within_50us": 9483
+    },
+    "wake_sources": {
+      "CPUCore_0": 13077,
+      "CPUCore_1": 4551,
+      "CPUCore_3": 10,
+      "GPU": 145,
+      "GPUFencingThrea": 3,
+      "HostTiming": 184,
+      "other_app_thread": 230,
+      "vi": 47
+    }
+  },
+  "GPU": {
+    "eventual_cpu_while_ready_us": {
+      "CPUCore_0": 20978,
+      "CPUCore_1": 34186,
+      "CPUCore_2": 71607,
+      "CPUCore_3": 6586,
+      "GPUFencingThrea": 10024,
+      "HostTiming": 17308,
+      "VulkanPresent": 24158,
+      "VulkanWorker": 141812,
+      "idle": 30367,
+      "other_app_thread": 9149,
+      "system": 24441,
+      "vi": 158
+    },
+    "running_by_cpu_us": {
+      "0": 0,
+      "1": 0,
+      "2": 0,
+      "3": 0,
+      "4": 1171202,
+      "5": 954121,
+      "6": 955834,
+      "7": 754358
+    },
+    "stats": {
+      "dispatches": 5289,
+      "migrated": 765,
+      "preemptions": 2895,
+      "ready_after_short_sleep_us": 129272,
+      "ready_us": 390774,
+      "wakes_within_50us": 1568
+    },
+    "wake_sources": {
+      "CPUCore_0": 725,
+      "CPUCore_1": 393,
+      "CPUCore_2": 323,
+      "GPUFencingThrea": 176,
+      "VulkanPresent": 1,
+      "VulkanWorker": 38,
+      "other_app_thread": 738
+    }
+  },
+  "VulkanWorker": {
+    "eventual_cpu_while_ready_us": {
+      "CPUCore_0": 95063,
+      "CPUCore_1": 186281,
+      "CPUCore_2": 408774,
+      "CPUCore_3": 10393,
+      "GPU": 340867,
+      "GPUFencingThrea": 17665,
+      "HostTiming": 35676,
+      "VulkanPresent": 55911,
+      "idle": 215474,
+      "other_app_thread": 21373,
+      "system": 39179,
+      "vi": 613
+    },
+    "running_by_cpu_us": {
+      "0": 0,
+      "1": 0,
+      "2": 0,
+      "3": 0,
+      "4": 548225,
+      "5": 616603,
+      "6": 663559,
+      "7": 382379
+    },
+    "stats": {
+      "dispatches": 35901,
+      "migrated": 6058,
+      "preemptions": 3149,
+      "ready_after_short_sleep_us": 831910,
+      "ready_us": 1427269,
+      "wakes_within_50us": 29352
+    },
+    "wake_sources": {
+      "GPU": 32552,
+      "GPUFencingThrea": 161,
+      "VulkanPresent": 18,
+      "other_app_thread": 1,
+      "system": 20
+    }
+  }
+}
