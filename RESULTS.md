@@ -3046,3 +3046,18 @@ stage. The game is v1.0.0 (AArch32, JIT). Not pursued further today.
 - **LA** + `rp4_lazy_wfi`: 58.22 / 57.57 (+ `lazy_fb` 57.98 / 57.78) vs config 58.71 / 58.74, GPU 88–95 %. Worse, not adopted.
 - **PM castle** + `debug.eden.lazy_fb=1`: 28.59 / 28.54 vs 28.65 / 27.96. Noise. GPU ~58 %; PM runs on Dynarmic.
 - **BotW** + `rp4_cubo_stream` + `lazy_fb`: 29.23 / 29.55 vs config 29.39 / 29.32. Noise; BotW's config holds at ~29.35.
+
+### Paper Mario back on NCE (Eden RP4 np47, 2026-12-12)
+PM had to run on Dynarmic since 2026-12-08: on NCE it went black after the opening dialogue (a guest-fault loop).
+np47 ports the core of upstream Eden #4604 (`rp4_nce_gpuwrites`: emulate an access to a page with pending GPU writes
+instead of invalidating and retrying). `run_pm_castle.sh` goes through that same opening dialogue. Alternating:
+
+| CPU backend | round a | round b |
+|---|---|---|
+| Dynarmic (config until now) | 28.25 | 28.67 |
+| NCE + `rp4_nce_gpuwrites` | 29.29 | 29.49 |
+| NCE, plain | 29.33 | — |
+
+Both NCE variants got through the opening into the castle, so the old loop no longer shows up on this route, with or
+without the fix. **Adopted:** PM per-game `cpu_backend=1` (NCE) + `rp4_nce_gpuwrites=true`, kept as a safety net.
+PM castle **~29.4 of 30**.
