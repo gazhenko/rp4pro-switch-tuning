@@ -3663,3 +3663,50 @@ To pool the four timed walks on the final profile run
 `python3 -I harness/frame_pacing.py 30 results/bench-botw-np55-forest-{pace,pace2}-r[12]-*.json`.
 The [other timings](results/) use `botw-np55-forest-both-r[12]`,
 `botw-np55-forest-pace2-resume` and `botw-np55-shrine-saved`.
+
+## Grand Prix with a longer guest mutex wait (2026-12-12)
+
+On Eden RP4 np55 I repeated the Mario Kart Stadium 50cc race with 12 karts,
+1× handheld resolution, uniform buffer streaming and Smart Steering. Each
+row covers two 30-second windows per race, after the countdown. The figures
+pool every SurfaceFlinger interval including stalls. The only change in
+the test profile was an increase in the maximum delay before waiting for a
+guest lock. Releases can still end the delay early.
+
+| Maximum iterations | 30 s windows in fps | Combined fps | One refresh | p99 ms | Longest ms | Over 100 ms | Mean GPU load |
+|---|---|---|---|---|---|---|---|
+| [8,192, two races](#grand-prix-and-guest-mutexes-2026-12-12) | 53.19 / 53.72 / 54.39 / 55.89 | **54.30** | 90.9% | 33.33 | 549.83 | 4 | 56.6% |
+| [16,384, race A](shots/mkgp-np55-longspin-a-r1.png) | 56.75 / 55.52 | **56.14** | 93.3% | 33.33 | 66.63 | 0 | 56.3% |
+| [16,384, race B](shots/mkgp-np55-longspin-b-r1.png) | 56.85 / 54.85 | **55.85** | 94.0% | 33.33 | 333.24 | 3 | 55.8% |
+| 16,384, two races | 56.75 / 55.52 / 56.85 / 54.85 | **56.00** | 93.6% | 33.33 | 333.24 | 3 | 56.0% |
+
+I checked the [first race](shots/mkgp-np55-longspin-a-end.png) and
+[repeat](shots/mkgp-np55-longspin-b-end.png) for correct track detail, HUD,
+lighting and lap progression. In race B a USB log read stalled in the menus.
+A second read on the handheld agreed with the first. No log transfers were
+running during either timed window. The extra minute in the menus gave the
+handheld more time to warm up before the second race.
+
+**CPU trace.** I ran one separate race with the 8,192 setting and recorded
+a [16-second Eden trace](results/trace/mkgp-np55-queues-a-r1/summary.txt)
+inside the first timed window. This [race](shots/mkgp-np55-queues-a-r1.png)
+averaged 55.47 fps over both windows. It is excluded from the comparison.
+The [six-second Android scheduling trace](results/trace/mkgp-np55-queues-a-r1/scheduling.txt)
+covered 340 complete guest intervals. On the second and third guest threads,
+mean ready time rose from 1.60 and 2.41 ms in intervals up to 16.667 ms to
+4.40 and 4.86 ms in intervals over 20 ms. Waits following wakeups accounted
+for 610 of 850 ms and 856 of 1,095 ms of ready time respectively. The
+[reader](tools/edentrace/scheduling.py) reports complete waits separately
+from waits clipped to a frame. Waits can overlap between threads.
+
+Reproduce the two test races with
+`python3 -I harness/frame_pacing.py 60 results/bench-mkgp-np55-longspin-{a,b}-r[12]-*.json`.
+
+**Decision.** Both races beat the earlier two-race average, so I saved
+`Cpu.rp4_guest_spins=16384` for [Mario Kart alone](configs/per-game-rp4/0100152000022000.ini).
+Both test profiles were identical. The original 8,192 profile and the new
+one differ by that setting alone. Android briefly reported CPU thermal
+status 4 at the end of each launch, after the timed windows. The two
+samples are short, and traffic and thermals vary between races. Three
+pauses exceeded 100 ms on the second attempt. The remaining gap is
+4.00 fps, and consistent 60 fps gameplay remains unverified.

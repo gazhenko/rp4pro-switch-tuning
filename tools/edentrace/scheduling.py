@@ -26,7 +26,8 @@ SWITCH = re.compile(rb'prev_pid=(\d+) .*?prev_state=(\S+) ==> .*?next_pid=(\d+)'
 WAKING = re.compile(rb' pid=(\d+) ')
 
 
-def schedule(lines, names):
+def schedule(lines, names, dispatches=None):
+    """Optionally record (ready, start, cause) for each observed dispatch."""
     ready, active, spans = {}, {}, defaultdict(list)
     kicks = 0
     for line in lines:
@@ -34,7 +35,7 @@ def schedule(lines, names):
             raise ValueError('Incomplete scheduler trace')
         if b'sched_waking:' not in line and b'sched_switch:' not in line:
             continue
-        if not any(key in line for key in (b'CPUCore_', b'VulkanWorker', b'GPU ')):
+        if not any(key in line for key in (b'CPUCore_', b'VulkanWorker', b'WorkerDraw', b'GPU ')):
             continue
         event = EVENT.search(line)
         if not event:
@@ -44,7 +45,7 @@ def schedule(lines, names):
         if kind == b'waking':
             dst = int(WAKING.search(data)[1])
             if dst in names:
-                ready.setdefault(dst, stamp)
+                ready.setdefault(dst, (stamp, 'wake'))
                 if names.get(int(src)) == 'GPU' and names[dst] == 'VulkanWorker':
                     kicks += 1
             continue
@@ -54,12 +55,30 @@ def schedule(lines, names):
             wake, start = active.pop(prev)
             spans[names[prev]].append((wake, start, stamp))
         if prev in names and state.startswith(b'R'):
-            ready[prev] = stamp
+            ready[prev] = (stamp, 'preempt')
         if nxt in names:
-            active[nxt] = (ready.pop(nxt, stamp), stamp)
+            wake, cause = ready.pop(nxt, (stamp, None))
+            active[nxt] = (wake, stamp)
+            if dispatches is not None and cause is not None:
+                dispatches[names[nxt]].append((wake, stamp, cause))
     if not spans:
         raise ValueError('No matching Eden threads in scheduler trace')
     return spans, kicks
+
+
+def dispatch_totals(rows, first, last):
+    """Count whole delays, excluding waits cut by either end of the sample."""
+    totals = {'wake': [0, 0], 'preempt': [0, 0], 'long': [0, 0]}
+    for ready, start, cause in rows:
+        if not first <= ready <= start <= last:
+            continue
+        delay = start - ready
+        totals[cause][0] += 1
+        totals[cause][1] += delay
+        if delay >= 500:
+            totals['long'][0] += 1
+            totals['long'][1] += delay
+    return totals
 
 
 def frame_times(slices, frames):
@@ -77,12 +96,15 @@ def report(eden, ps, atrace):
     names = {}
     for row in Path(ps).read_text().splitlines():
         fields = row.split()
-        if len(fields) > 1 and fields[0].isdigit() and fields[1].strip('[]') in THREADS:
-            names[int(fields[0])] = fields[1].strip('[]')
+        if len(fields) > 1 and fields[0].isdigit():
+            name = fields[1].strip('[]')
+            if name in THREADS or name == 'WorkerDraw':
+                names[int(fields[0])] = 'VulkanWorker' if name == 'WorkerDraw' else name
     if len(names) != len(set(names.values())):
         raise ValueError('Ambiguous names in process snapshot')
     payload = Path(atrace).read_bytes().split(b'TRACE:', 1)[-1].lstrip(b'\r\n')
-    spans, kicks = schedule(io.BytesIO(zlib.decompress(payload)), names)
+    dispatches = defaultdict(list)
+    spans, kicks = schedule(io.BytesIO(zlib.decompress(payload)), names, dispatches)
     first = min(s[0][0] for s in spans.values())
     last = max(s[-1][2] for s in spans.values())
     frames = sorted(t // 1000 for t, _, event, phase, _, _ in
@@ -104,6 +126,12 @@ def report(eden, ps, atrace):
             if rows:
                 means = [statistics.mean(col) / 1000 for col in zip(*rows)]
                 print(f'{thread:15} {group:7} {len(rows):5}', *(f'{v:8.3f}' for v in means))
+    print('\nReady to run, whole waits within guest frame range. Last pair is a subset of both causes.')
+    print('Thread             wakes   wait ms  preempt   wait ms  >=0.5ms   wait ms')
+    for thread in THREADS:
+        if thread in dispatches:
+            totals = dispatch_totals(dispatches[thread], frames[0], frames[-1])
+            print(f'{thread:15}', *(f'{n:7} {us/1000:9.3f}' for n, us in totals.values()))
 
 
 if __name__ == '__main__':
