@@ -3209,3 +3209,69 @@ To repeat with the saved profile on the RP4 build, reserve the device with `harn
 and run `EDEN_PKG=dev.eden.eden_emulator.rp4 N=2 SECS=30 bash harness/run_mk8d_race.sh <new-label>`.
 The route assumes 50cc, the Mushroom Cup and Smart Steering. Check the screenshots for those
 conditions and release the device lock when done.
+
+## Mario Kart Stadium CPU scheduling in Grand Prix (2026-12-12)
+
+The saved profile still streams uniform buffers. All runs use the same Mushroom Cup race,
+50cc, 12 karts, Smart Steering and handheld 1× resolution. Each row pools two timed
+30-second driving windows. Pauses remain in the frame times. The diagnostic runs also
+recorded a 17-second Eden trace and five seconds of Android scheduling in window one.
+Tracing adds work and can affect temperature, so these runs help diagnose stalls but
+do not establish a speedup.
+
+| Run | Change from the saved profile | Window 1 | Window 2 | Combined fps | p99 ms | Longest ms |
+|---|---|---:|---:|---:|---:|---:|
+| `np47-drive-pg-e` | Saved settings, earlier confirmation | [51.19](shots/mkgp-np47-drive-pg-e-r1.png) | [51.09](shots/mkgp-np47-drive-pg-e-end.png) | 51.14 | 33.35 | 283 |
+| `np47-sched-a` | Saved settings with tracing | [50.36](shots/mkgp-np47-sched-a-r1.png) | [53.12](shots/mkgp-np47-sched-a-end.png) | 51.74 | 33.34 | 100 |
+| `np48-idle-a` | Brief wait on idle cores | [53.02](shots/mkgp-np48-idle-a-r1.png) | [53.69](shots/mkgp-np48-idle-a-end.png) | 53.36 | 33.34 | 117 |
+| `np49-idle-c` | Repeat of the idle test | [51.35](shots/mkgp-np49-idle-c-r1.png) | [52.32](shots/mkgp-np49-idle-c-end.png) | 51.84 | 33.34 | 183 |
+| `np48-lock-a` | Retry the kernel mutex | [53.12](shots/mkgp-np48-lock-a-r1.png) | [52.39](shots/mkgp-np48-lock-a-end.png) | 52.75 | 33.33 | 133 |
+| `np49-worker-a` | Larger Vulkan batches with tracing | [49.39](shots/mkgp-np49-worker-a-r1.png) | [50.47](shots/mkgp-np49-worker-a-end.png) | 49.93 | 33.34 | 900 |
+| `np50-pin-a` | Shared CPUs after driver override | [49.89](shots/mkgp-np50-pin-a-r1.png) | [50.62](shots/mkgp-np50-pin-a-end.png) | 50.26 | 33.34 | 133 |
+| `np51-split-a` | Separate CPU sets for guest threads | [40.92](shots/mkgp-np51-split-a-r1.png) | [42.92](shots/mkgp-np51-split-a-end.png) | 41.92 | 49.98 | 350 |
+
+The [baseline trace](results/trace/mkgp-np47-sched-a/summary.txt) counted 858 new frames
+and 162 repeats over 1,020 refreshes. In the [overlapping scheduling sample](results/trace/mkgp-np47-sched-a/scheduling.txt),
+the second guest core spent an average of 1.51 ms ready to run in frames up to 16.667 ms
+and 4.74 ms in frames over 20 ms. The third went from 2.07 to 4.53 ms. These durations
+can overlap. They cannot be added to predict the time a change would save.
+
+**Vulkan worker.** Dispatching batches every 32 draws instead of four reduced
+[GPU-to-worker wakeups](results/trace/mkgp-np49-worker-a/scheduling.txt) from 21,783 to
+5,673 in five seconds. The two [17-second traces](results/trace/mkgp-np49-worker-a/summary.txt)
+showed 50.48 and 50.38 guest frames per second. The longer timed run with batching had a
+900 ms stall after the trace ended. Batching stays off.
+
+**Decision.** The idle change averaged 53.36 fps once and 51.84 on the repeat.
+The repeat had three pauses over 100 ms. The mutex test reached 52.75 once. Neither
+establishes a repeatable improvement over the variation between control runs.
+Two guest threads stayed on CPUs 4 and 5 in np51. The third thread's allowed set
+expanded to include slower CPUs. That configuration averaged 41.92 fps. I kept the
+saved profile and restored the np47 code. An earlier restart was stopped in the
+menus when Android reported high temperatures. It produced no score. The later
+runs started after a cooldown, without the Android scheduler trace.
+
+**CPU placement.** PanVK assigns a common set of performance cores to emulator
+threads twice per second. In np50 all three guest threads had the same allowed CPUs
+during the race. That sample is another shared-CPU control. In np51 the three
+threads have distinct names so that PanVK keeps managing the rendering threads
+while leaving guest placement to Eden. The test requested CPUs 6 and 7 together for the third thread. Both were
+sometimes unavailable at the same time.
+
+**Reproduction.** Start from np47. Apply the [np48–50 patch](eden/experiments/np48-50.patch)
+for the first four tests or the separate [np51 patch](eden/experiments/np51.patch) for
+the last test. Set one Android debug property before opening the game and clear it
+after stopping the test build.
+
+| Property | Value | Purpose |
+|---|---:|---|
+| `debug.eden.idle_spins` | 16384 | Check briefly for an interrupt before putting an idle guest core to sleep |
+| `debug.eden.lock_spins` | 256 | Retry the kernel mutex before blocking |
+| `debug.eden.worker_draws` | 32 | Change worker dispatch frequency while preserving GPU submissions |
+| `debug.eden.pin_guest` | 7 | Try CPUs 7, 6 and 5 at startup. PanVK overrides this |
+| `debug.eden.split_guest` | 1 | Use CPU 4, CPU 5 and the pair 6–7 respectively |
+
+The [scheduler analysis](tools/edentrace/scheduling.py) reads a local Android trace, an
+Eden thread list and the Eden binary trace. It counts complete scheduling intervals and
+clips both running and waiting time to guest frame boundaries. Only the aggregate
+summaries are published.
