@@ -12,7 +12,7 @@ We check each game against three requirements.
 - **60 fps average** for games that run at 60 on a real Switch. Games built for 30 fps need a steady 30.
 - **Check timing and visuals.** Measure frame times in gameplay and inspect screenshots for rendering errors.
 
-*Last updated 2026-12-12, 15:12 EST. The snapshot below is from 06:30 EST. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
+*Last updated 2026-12-12, 15:13 EST. The snapshot below is from 06:30 EST. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
 
 ![Benchmark snapshot from 06:30 EST on 2026-12-12](shots/status-table.png)
 

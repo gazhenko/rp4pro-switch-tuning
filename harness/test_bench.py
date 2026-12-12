@@ -92,6 +92,16 @@ class FramePacingTest(unittest.TestCase):
         self.assertEqual(row['at_least_double'], 1)
         self.assertEqual(row['p99_ms'], 166.68)
 
+    def test_extra_refreshes_distinguish_short_delays_and_stalls(self):
+        row = self.summarize([16.66, 33.32, 49.98, 100.0, 116.63], 30)
+        self.assertEqual(row['one_refresh_late'], 1)
+        self.assertEqual(row['extra_refreshes'], 1 + 4 + 5)
+        self.assertEqual(row['extra_refreshes_over_100ms'], 5)
+        row = self.summarize([16.66, 33.32, 33.33, 416.53], 60)
+        self.assertEqual(row['one_refresh_late'], 2)
+        self.assertEqual(row['extra_refreshes'], 26)
+        self.assertEqual(row['extra_refreshes_over_100ms'], 24)
+
     def test_invalid_capture(self):
         for intervals in ([], [0], [-10], [float('nan')]):
             with self.assertRaises(ValueError):

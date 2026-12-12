@@ -23,6 +23,13 @@ def summarize(intervals, target, refresh_ms=16.661):
         'at_target_interval_pct': round(100 * counts.count(periods) / n, 2),
         'short': sum(c < periods for c in counts),
         'long': sum(c > periods for c in counts),
+        # A single stall may occupy many display refreshes. Count the
+        # excess separately so early frames cannot hide late ones at 30 fps.
+        'one_refresh_late': counts.count(periods + 1),
+        'extra_refreshes': sum(c - periods for c in counts if c > periods),
+        'extra_refreshes_over_100ms': sum(
+            c - periods for c, ms in zip(counts, intervals) if ms > 100 and c > periods
+        ),
         'at_least_double': sum(c >= 2 * periods for c in counts),
         'mean_abs_error_ms': round(statistics.mean(abs(t - periods * refresh_ms) for t in intervals), 3),
         'p99_ms': round(sorted(intervals)[int(n * .99)], 2),

@@ -4153,3 +4153,53 @@ was similar to the np62 control. I kept the [saved automatic pacing
 profile](configs/per-game-rp4/0100A3900C3E2000.ini). The stock driver
 rendered the castle, kart and dialogue at the checkpoints. Save and
 profile checks matched after each run.
+
+## Missed refreshes in Grand Prix and the forest (2026-12-12)
+
+The [frame pacing tool](harness/frame_pacing.py) now counts how much of
+the display time late frames occupy. It rounds each Android presentation
+interval to the nearest number of refreshes at 16.661 ms per refresh.
+For a game targeting 60 fps, a frame held for two refreshes incurs one
+extra refresh. At 30 fps the same frame arrives on time. The last column
+counts only the extra refreshes in intervals exceeding 100 ms. Early
+intervals are counted separately so they cannot conceal uneven pacing.
+A frame that is one refresh late also counts in the total late column.
+
+| Setting | FPS | Frames | Early | One refresh late | All late | Extra refreshes | Extra from pauses over 100 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Earlier Grand Prix profile | 51.14 | 3069 | 0 | 460 | 485 | 533 | 22 |
+| Saved Grand Prix profile | 56.80 | 10226 | 0 | 450 | 482 | 580 | 61 |
+| Longer wait on np64 | 56.07 | 3366 | 0 | 181 | 192 | 237 | 30 |
+| Saved BotW profile | 29.93 | 2397 | 201 | 212 | 213 | 214 | 0 |
+| BotW 24 ms timing test | 29.74 | 1191 | 19 | 33 | 37 | 41 | 0 |
+
+**Mario Kart.** Across [three races](RESULTS.md#mario-kart-game-thread-priority-2026-12-12)
+450 of 580 extra refreshes (77.6%) came from frames that lasted about
+33 ms. Five pauses longer than 100 ms cost 61 extra refreshes (10.5%).
+The other 69 came from intermediate delays. The sample durations differ.
+The earlier profile recorded 460 two-refresh frames in one minute, compared
+with 150 per minute on the saved profile. Removing only the five worst
+pauses would still leave the game well short of 60 fps. A useful follow-up
+would compare work on the CPU and GPU for consecutive 16.7 and 33.3 ms
+frames using the saved priority and spin limit. The presentation data
+alone cannot identify which thread held up a particular frame.
+
+**Breath of the Wild.** In the [four forest walks](RESULTS.md#botw-forest-uploads-and-presentation-2026-12-12)
+201 short intervals almost offset 214 extra refreshes. That explains how
+29.93 fps can coexist with only 82.7% of frames lasting two refreshes.
+The [24 ms test](RESULTS.md#botw-timing-against-fixed-display-slots-2026-12-12)
+reduced both the early and late fractions but incurred four intervals of
+at least four refreshes in 40 seconds. The saved settings had one such
+interval in 80 seconds.
+
+To reproduce the two main rows with the original captures, run the
+following commands at the repository root.
+
+```sh
+python3 -I harness/frame_pacing.py 60 \
+  results/bench-mkgp-np56-nice-[ab]-r[12]-*.json \
+  results/bench-mkgp-np57-priority-a-r[12]-*.json
+python3 -I harness/frame_pacing.py 30 \
+  results/bench-botw-np60-forest-pair-a-r[12]-*.json \
+  results/bench-botw-np60-forest-check-sleep-r[12]-*.json
+```
