@@ -3019,3 +3019,12 @@ Per-game `fast_gpu_time=2`, race 3 × 30 s, alternating; the switches are `rp4_l
 | + switches | 51.32 / 50.94 / 49.95 | 52.53 / 49.12 / 51.91 | 50–55 % |
 
 Mean 47.5 → 51.0 at lower GPU load. The race renders correctly (`shots/mkgp-np46-knobs-b-end.png`). **Adopted** per-game.
+
+MK8D with PanVK `6g-afbc-sc10-h16` on top (switches in config): config 52.70 / 48.29 / 51.17 and 52.86 / 51.31 / 51.94;
+AFBC driver 47.60 / 53.31 / 52.55 and 52.19 / 50.16 / 52.06. Same (~51.4), not adopted. GPU load is now only 46–55 %, so
+the remaining Grand Prix drops to 33 ms frames aren't host-GPU time.
+
+### Same switches on Tears of the Kingdom (2026-12-12)
+Opening cave climb (`run_totk_bench.sh`), config (`rp4_ubo_stream`, `rp4_wfi_noevent`, `rp4_cubo_stream`):
+config 28.99 / 29.44, + `rp4_lazy_wfi` `rp4_lazy_clear` `rp4_defer_clear` `rp4_wfi_noquery` **29.90 / 29.67**. Renders
+correctly (`shots/totk-np46-knobs-b-end.png`). **Adopted** per-game.
