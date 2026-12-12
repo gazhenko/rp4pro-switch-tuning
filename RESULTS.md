@@ -3393,3 +3393,81 @@ Check the two screenshots for camera direction and any menu or quest prompts.
 Release the device lock when finished. For the first route use the prefixes
 `botw-np52-plateau-pair` and `botw-np52-plateau-reverse`. For the saved driver use
 `botw-np53-h16-auto` and `botw-np53-h16-pg` in [the raw results](results/).
+
+## Grand Prix and guest mutexes (2026-12-12)
+
+The previous idle and scheduler experiments changed how the host parks a CPU thread.
+This experiment targets the game's mutex wait queue one step earlier. During a short
+contention the owner may release the lock before another thread has finished queuing.
+A brief delay gives the owner time to do so. An atomic counter indexed by the lock
+address tells Eden when to stop waiting. A collision can end the delay early.
+The existing scheduler still checks the tag, queues waiters, manages priority
+inheritance and transfers ownership. The counter never grants ownership.
+
+**Three instrumented races.** The [np54 diagnostic patch](eden/experiments/np54.patch)
+applies to the np53 build (commit `7014d4e`). Each race used 50cc, twelve karts,
+Mario Kart Stadium, 1× handheld and uniform buffer streaming. Each row has one
+24-second driving window per race section. The timing started after the countdown
+and a log check that took about six seconds. Each test ran once in each position.
+The emulator resampled `debug.eden.guest_spins` every 128 lock requests on each
+host thread. I switched at the start of each window's input lead-in and verified
+the property. In races A, B and C the limits were (0, 2048, 8192), (8192, 0, 2048)
+and (2048, 8192, 0) respectively.
+
+| Maximum loop iterations | Early fps | Middle fps | Late fps | Pooled fps | One refresh | Over 100 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Off | [46.86](shots/mkgp-np54-arb-a-r1.png) | [51.77](shots/mkgp-np54-arb-b-r2.png) | [53.19](shots/mkgp-np54-arb-c-end.png) | 50.61 | 82.5% | 2 |
+| 2,048 | [51.69](shots/mkgp-np54-arb-c-r1.png) | [54.48](shots/mkgp-np54-arb-a-r2.png) | [53.65](shots/mkgp-np54-arb-b-end.png) | 53.27 | 88.0% | 0 |
+| 8,192 | [52.36](shots/mkgp-np54-arb-b-r1.png) | [57.10](shots/mkgp-np54-arb-c-r2.png) | [56.02](shots/mkgp-np54-arb-a-end.png) | 55.16 | 91.9% | 0 |
+
+The [six-second traces](results/trace/mkgp-np54-arbitration.json) inside each window
+showed 167.77, 62.74 and 27.15 calls to join the wait queue per guest frame,
+respectively. The busiest lock accounted for 79% of requests in the first control.
+In that trace, 66.4% of requests saw a release on the same address within 10 µs.
+Several requests can share a release. These gaps do not measure individual wait durations.
+
+The [trace reader](tools/edentrace/arbitration.py) counts requests and queued waits
+inside whole intervals between guest frame submissions. Guest threads can change
+host threads during a wait. The report avoids pairing endpoints by host thread.
+Presentation rates use all Android intervals recorded in the 24-second windows.
+The [pacing calculation](harness/frame_pacing.py) counts frames delivered on the next
+display refresh. Different traffic, starting temperatures and profiling overhead
+limit precision. Android briefly reported CPU thermal status 4 during the third
+start and returned to 0 before the second temperature check. All nine timed windows
+completed. The untraced test below uses the established two-window protocol.
+
+**Confirmation without tracing.** Eden RP4 np55 has a per-game setting. The
+default is zero. The live log confirmed 1× handheld, streaming on and the
+expected CPU setting for each race. Timing used two 30-second windows per
+race after the countdown, with the accelerator held and Smart Steering on.
+The start, middle and end screenshots show the racing HUD. The menu capture
+in the first run stalled before the Grand Prix prompt. This delayed the
+start and warmed the device. The second run used a fresh launch after cooling.
+The two test races bracket the control in the table.
+
+| Build and setting | Driving windows (fps) | Pooled fps | One refresh | p99 ms | Longest ms | Over 100 ms | GPU busy |
+|---|---|---:|---:|---:|---:|---:|---:|
+| np47 previous profile | 51.19 / 51.09 | **51.14** | 84.2% | 33.35 | 283.25 | 2 | 49.0% |
+| [np55 A, 8,192](shots/mkgp-np55-lock-a-end.png) | 53.19 / 53.72 | **53.45** | 88.8% | 33.34 | 133.30 | 1 | 57.6% |
+| [np55 control, off](shots/mkgp-np55-auto-a-end.png) | 51.99 / 49.39 | **50.69** | 84.0% | 33.36 | 283.24 | 3 | 47.9% |
+| [np55 B, 8,192](shots/mkgp-np55-lock-b-end.png) | 54.39 / 55.89 | **55.14** | 93.0% | 33.33 | 549.83 | 3 | 55.7% |
+| np55 A and B together | 53.19 / 53.72 / 54.39 / 55.89 | **54.30** | 90.9% | 33.33 | 549.83 | 4 | 56.6% |
+
+The two tests together gained **3.61 fps** over the same-build
+control. Single-refresh intervals improved from 84.0% to
+90.9%. The 99th percentile still takes two refreshes. Opponents and
+items vary from race to race, and these short runs do not establish sustained
+performance over a whole cup. The gap to 60 fps is **5.70 fps**.
+
+There were four pauses over 100 ms in 120 seconds with the setting on and
+three in 60 seconds with it off. The longest was **550 ms** about 12 seconds
+into the repeat. The app log did not identify a cause. The pause counts
+towards both the rate and the pacing results. A better average still leaves
+noticeable stutter. Android reported elevated skin temperature during all
+three races. There was a cooldown between launches.
+
+I saved `rp4_guest_spins=8192` only in [Mario Kart's profile](configs/per-game-rp4/0100152000022000.ini).
+It keeps uniform buffer streaming and the integer shader output fix for reflections.
+The [raw captures](results/) use the prefixes `mkgp-np55-lock-a`, `mkgp-np55-auto-a`
+and `mkgp-np55-lock-b`. To pool the two enabled races run
+`python3 -I harness/frame_pacing.py 60 results/bench-mkgp-np55-lock-[ab]-r[12]-*.json`.

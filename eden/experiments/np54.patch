@@ -1,0 +1,91 @@
+diff --git a/src/core/hle/kernel/k_condition_variable.cpp b/src/core/hle/kernel/k_condition_variable.cpp
+index 1a7431df0..10e9f16d9 100644
+--- a/src/core/hle/kernel/k_condition_variable.cpp
++++ b/src/core/hle/kernel/k_condition_variable.cpp
+@@ -4,6 +4,9 @@
+ // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+
++#include <algorithm>
++#include <atomic>
++#include "common/rp4_trace.h"
+ #include "core/arm/exclusive_monitor.h"
+ #include "core/core.h"
+ #include "core/hle/kernel/k_condition_variable.h"
+@@ -21,6 +24,45 @@ namespace Kernel {
+
+ namespace {
+
++namespace Trace = Common::Rp4Trace;
++constexpr auto Arbitration = static_cast<Trace::Ev>(29); // span, low 32 bits of guest address
++constexpr auto Queued = static_cast<Trace::Ev>(30);      // joined the wait queue
++constexpr auto Released = static_cast<Trace::Ev>(31);    // owner released the lock
++constexpr auto HandedOff = static_cast<Trace::Ev>(32);   // ownership transferred to a waiter
++constexpr auto Noticed = static_cast<Trace::Ev>(33);     // signal observed during the delay
++
++// Optional bounded delay before joining the guest's mutex wait queue. The
++// counters are hints only. A collision can cut the delay short. All tag
++// checks, ownership transfers and priority inheritance use the original code.
++struct alignas(64) ReleaseHint {
++    std::atomic<u32> epoch{};
++};
++ReleaseHint hints[512];
++
++ReleaseHint& Hint(u32 key) {
++    return hints[((key >> 2) ^ (key >> 12)) & 511];
++}
++
++void BeforeQueue(u32 key) {
++#if defined(__ANDROID__) && defined(__aarch64__)
++    static thread_local u32 checks{};
++    static thread_local long spins{};
++    if ((checks++ & 127) == 0) {
++        spins = std::clamp(Trace::PropInt("debug.eden.guest_spins", 0), 0L, 16384L);
++    }
++    if (spins <= 0) return;
++    const auto& counter = Hint(key).epoch;
++    auto start = counter.load(std::memory_order_relaxed);
++    for (long n = 0; n < spins; ++n) {
++        if (counter.load(std::memory_order_relaxed) != start) {
++            Trace::Instant(Noticed, key);
++            break;
++        }
++        asm volatile("yield");
++    }
++#endif
++}
++
+ bool ReadFromUser(KernelCore& kernel, u32* out, KProcessAddress address) {
+     *out = GetCurrentMemory(kernel).Read32(GetInteger(address));
+     return true;
+@@ -142,8 +184,12 @@ Result KConditionVariable::SignalToAddress(KernelCore& kernel, KProcessAddress a
+             result = ResultInvalidCurrentMemory;
+         }
+
++        const u32 key = static_cast<u32>(GetInteger(addr));
++        Hint(key).epoch.fetch_add(1, std::memory_order_relaxed);
++        Trace::Instant(Released, key);
+         // If necessary, signal the next owner thread.
+         if (next_owner_thread != nullptr) {
++            Trace::Instant(HandedOff, key);
+             next_owner_thread->EndWait(result);
+         }
+
+@@ -154,6 +200,9 @@ Result KConditionVariable::SignalToAddress(KernelCore& kernel, KProcessAddress a
+ Result KConditionVariable::WaitForAddress(KernelCore& kernel, Handle handle, KProcessAddress addr,
+                                           u32 value) {
+     KThread* cur_thread = GetCurrentThreadPointer(kernel);
++    const u32 key = static_cast<u32>(GetInteger(addr));
++    Trace::Scope scope{Arbitration, key};
++    BeforeQueue(key);
+     ThreadQueueImplForKConditionVariableWaitForAddress wait_queue(kernel);
+
+     // Wait for the address.
+@@ -183,6 +232,7 @@ Result KConditionVariable::WaitForAddress(KernelCore& kernel, Handle handle, KPr
+         owner_thread->AddWaiter(cur_thread);
+
+         // Begin waiting.
++        Trace::Instant(Queued, key);
+         cur_thread->BeginWait(std::addressof(wait_queue));
+         cur_thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::ConditionVar);
+     }

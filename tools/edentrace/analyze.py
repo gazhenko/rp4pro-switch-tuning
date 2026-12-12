@@ -9,7 +9,7 @@ import collections, os, statistics, struct, sys
 EV = ['Vsync', 'HwcAcquire', 'ReqComposite', 'GpuCmd', 'PushWait', 'RvComposite', 'GetFrame', 'PresentCopy',
       'AcquireImage', 'QueuePresent', 'Submit', 'SemWait', 'Dequeue', 'Queue', 'WorkerWait', 'LayerWait', 'Finish',
       'AdaptDraw', 'AppletCapture', 'Screenshot', 'CompFlush', 'RpBegin', 'RpEnd', 'RpArea', 'ClearOp',
-      'GpuPassIdx', 'GpuPassTime']
+      'GpuPassIdx', 'GpuPassTime', 'GpuDispatch', 'GpuDispatchDim']
 d = sys.argv[1]
 raw = open(os.path.join(d, 'rp4-trace.bin'), 'rb').read()
 recs = sorted(struct.iter_unpack('<QIHHII', raw))
@@ -28,6 +28,10 @@ stacks = collections.defaultdict(list)
 spans = []  # (tid, ev, start, end, arg)
 instants = []
 for ns, tid, ev, ph, arg, _ in recs:
+    # The np54 mutex events can cross host threads. Analyze them with
+    # arbitration.py instead of matching their endpoints by TID here.
+    if ev >= len(EV):
+        continue
     if ph == 0:
         stacks[(tid, ev)].append((ns, arg))
     elif ph == 1:

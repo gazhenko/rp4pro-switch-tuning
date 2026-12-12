@@ -200,3 +200,19 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     for 30 fps games. It does not increase the rendering rate. The np52 debug switches
     were removed. Run `python3 -I eden/test_present_deadline.py` to test the deadline
     function in the patch with a C++20 compiler.
+45. **np54–55, guest mutex contention.** The [diagnostic patch](experiments/np54.patch)
+    is for np53 only. During a race it reads `debug.eden.guest_spins` every 128
+    guest mutex requests on each host thread. Trace events 29–33 record arbitration,
+    entering the wait queue, releases, direct handoffs and release hints seen during
+    the delay. Analyze a six-second trace with
+    `python3 -I tools/edentrace/arbitration.py /path/to/rp4-trace.bin`.
+    The np55 build removes this instrumentation. Its per-game `[Cpu]` setting
+    `rp4_guest_spins` defaults to zero and caps the delay at 16,384 loop iterations.
+    A release hint can shorten that delay. Eden still performs its usual locked
+    check before queueing. The change applies only to Android on ARM64.
+46. **np55, per-game fragment barriers.** `[Renderer] rp4_lazy_fb=true` selects the
+    existing `debug.eden.lazy_fb` experiment for a single title. It leaves an active
+    render pass open until a later draw reads a render target or another operation
+    ends the pass. The default is off. For a trace without the matching unstripped
+    library, `python3 -I tools/edentrace/renderpasses.py <trace-directory>` reports
+    sizes and repeated framebuffer IDs without guessing caller names.
