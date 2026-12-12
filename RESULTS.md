@@ -2997,3 +2997,14 @@ The speed-up comes from AFBC on storage-flagged render targets, and LEGO really 
 image (bloom whites everywhere, `shots/lego-np46-both-a-end.png`). np45's integer outputs don't change that. **Adopted:**
 the switches (~27.9 avg, +0.4, picture correct). LEGO stays ~28 of 30. Reaching 30 would take AFBC that stays correct
 under storage access (an AFBC↔linear resolve, or AFBC only on targets never bound as storage), which needs more work.
+
+### Same switches on Paper Mario's castle (2026-12-12)
+Eden RP4 np46, PM's config (stock Mali `pin-4`, `rp4_wfi_noevent`), castle courtyard (`run_pm_castle.sh`), alternating:
+
+| variant | round a | round b | p99 ms |
+|---|---|---|---|
+| config | 24.79 | 25.06 | 217 / 200 |
+| + `rp4_lazy_wfi` `rp4_lazy_clear` `rp4_defer_clear` `rp4_wfi_noquery` | **28.43** | **28.84** | 100 / 83 |
+
+The Eden-side switches work on the stock driver too. The worst stutters also halve. Screenshots match
+(`shots/pm-np46-knobs-a-castle-*.png`). **Adopted** per-game: PM castle ~28.6 of 30 (was ~25).
