@@ -297,3 +297,11 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     [Grand Prix trials](../RESULTS.md#mario-kart-worker-placement-and-idle-waits-2026-12-12)
     an idle wait helped more than moving the Vulkan worker. The test
     controls are Android properties and default to zero.
+58. **np74, per-game idle wait.** The installed build reads
+    `[Cpu] rp4_idle_us` only for the first three cores when multicore
+    emulation is enabled on Android ARM64. Zero disables polling. The
+    budget is capped at 50 microseconds. The interrupt check under the
+    original lock is unchanged. See the [longer Grand Prix tests](../RESULTS.md#mario-kart-per-game-idle-wait-over-90-seconds-2026-12-12)
+    for the reason the setting stays off. Run
+    `EDEN_SRC=/path/to/eden python3 -I eden/test_idle.py` against the
+    patched tree for checks of early, mid-poll and parked interrupts.

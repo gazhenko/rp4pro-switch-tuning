@@ -4835,3 +4835,79 @@ right-stick holds with manual screenshot checks in between. Compare
 the first and last images for a matching camera angle before pooling.
 For the two road runs, use
 `python3 -I harness/frame_pacing.py 30 results/bench-botw-np74-shops-?-r[12]-*.json`.
+
+## Mario Kart per-game idle wait over 90 seconds (2026-12-12)
+
+In np74 the [earlier experiment](#mario-kart-worker-placement-and-idle-waits-2026-12-12)
+became a per-game option, `[Cpu] rp4_idle_us`. When a game thread has
+no work left, Eden can briefly check for an interrupt before putting the
+host thread to sleep. It still verifies the interrupt flag under the same
+lock. When disabled, this adds no polling. The guest mutex delay, game thread
+priority and Vulkan worker placement stayed the same in both np74 tests.
+
+### Comparing equal durations
+
+These results cover the first two 30-second driving windows from each
+launch of Mario Kart Stadium at 50cc with 12 karts. The 32 µs group uses
+two launches with the Android test property on np73 and one with the
+per-game setting on np74. The [previous setting](#mario-kart-game-thread-priority-2026-12-12)
+also covers three launches. These tests were not randomized. The CPU
+figures are the mean and peak of the samples in the benchmark JSON.
+The last column counts those above 90 °C.
+
+| Setting | Samples in fps | Combined fps | One refresh | Max ms | Over 100 ms | CPU °C | Above 90 °C |
+|---|---|---|---|---|---|---|---|
+| Previous priority setting | 57.79 / 56.25 / 55.62 / 57.12 / 57.22 / 56.79 | **56.80** | 95.3% | 416.53 | 5 | 85.6 / 93.2 | 9 of 186 |
+| np73 control | 56.75 / 54.95 | **55.85** | 93.6% | 233.26 | 3 | 83.1 / 87.7 | 0 of 62 |
+| 32 µs | 58.72 / 58.59 / 58.95 / 59.42 / 58.25 / 56.99 | **58.49** | 98.0% | 216.60 | 5 | 85.4 / 92.7 | 10 of 184 |
+
+The change from 56.80 to 58.49 fps includes every hitch. With the
+32 µs setting, 215 of 10,530 frames missed one or more refreshes.
+The number of pauses longer than 100 ms stayed at five, and the
+longest fell from 417 to 217 ms.
+
+### Longer drives on np74
+
+I planned three 30-second driving windows on each launch, with
+screenshot checks in between. The 32 µs run reached the third window
+on lap two. The 18 µs run stopped early. All measurements used 1× handheld scale and the same driver.
+The benchmark sampled CPU temperatures about once a second. Separately,
+the Android thermal monitor reported CPU status 4 on three checks in
+the 32 µs drive. All three returned to status 3 by the next check
+five seconds later. The last completed window averaged 59.39 fps with no pauses
+above 100 ms. It also contained the hottest reading, 94.8 °C.
+The skin sensor peaked at 53.84 °C.
+
+| Per-game wait | Samples in fps | Combined fps | One refresh | Max ms | Over 100 ms | CPU °C | Above 90 °C |
+|---|---|---|---|---|---|---|---|
+| [32 µs](shots/mkgp-np74-idle-32-a-end.png) | 58.25 / 56.99 / 59.39 | **58.21** | 97.5% | 216.60 | 4 | 87.1 / 94.8 | 16 of 91 |
+
+The [first](shots/mkgp-np74-idle-32-a-r1.png) and [second](shots/mkgp-np74-idle-32-a-r2.png)
+samples together averaged 57.62 fps. The full 90 seconds reached 97.5%
+at one refresh. The kart, track markings, lighting, reflections and
+HUD appeared intact in the stills. I did not check an entire cup.
+
+The 18 µs trial averaged 58.62 fps across its first two samples with no
+pause above 100 ms. The third was interrupted when the CPU sensor
+reported status 4 at 90.40 and 90.27 °C on consecutive checks. The
+test harness sent the app to the background and discarded the unfinished
+sample. I excluded the run from the comparison. See the five-second
+monitor records for [32 µs](results/trace/mkgp-np74-idle-32-a/temperatures.csv)
+and [18 µs](results/trace/mkgp-np74-idle-18-a/temperatures.csv). The
+seconds column starts with the first monitor reading on each launch.
+
+**Decision.** Keep the [saved profile](configs/per-game-rp4/0100152000022000.ini)
+at the earlier priority and guest mutex settings. The 32 µs trial
+improved first-minute cadence, but the hotter final stretch and the
+stop on the shorter setting leave sustained play unverified. The older
+profile also had brief high CPU temperatures. These runs cannot assign
+the heat to a single setting. The tests made no changes to system cooling
+or thermal controls. Android reported normal CPU and skin status after
+the app closed and cooled down.
+
+To reproduce the 58.49 fps comparison, run
+`python3 -I harness/frame_pacing.py 60 results/bench-mkgp-{np73-idle-32-a,np73-idle-32-b,np74-idle-32-a}-r[12]-*.json`.
+Use `results/bench-mkgp-np74-idle-32-a-r[123]-*.json` for all 90 seconds.
+The [np74 source](eden/rp4-tuning.diff) uses the regular Vulkan worker
+and removes both temporary Android properties and trace events from
+np73. The idle budget defaults to zero for every game.

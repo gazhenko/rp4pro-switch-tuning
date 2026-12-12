@@ -53,10 +53,10 @@ index 04f3a6577..fdefc8632 100644
  }
  
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..afc5b27da 100644
+index e10f5105a..652ea795a 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -258,6 +258,10 @@ struct Values {
+@@ -258,6 +258,12 @@ struct Values {
  #endif
                                                      "cpu_backend",
                                                      Category::Cpu};
@@ -64,10 +64,12 @@ index e10f5105a..afc5b27da 100644
 +    SwitchableSetting<u32> rp4_guest_spins{linkage, 0, "rp4_guest_spins", Category::Cpu};
 +    // RP4. Give the three game cores a modest priority boost on Android.
 +    SwitchableSetting<bool> rp4_guest_priority{linkage, false, "rp4_guest_priority", Category::Cpu};
++    // RP4. Time in microseconds to poll before parking an idle game core on Android.
++    SwitchableSetting<u32> rp4_idle_us{linkage, 0, "rp4_idle_us", Category::Cpu};
      SwitchableSetting<CpuAccuracy, true> cpu_accuracy{linkage, CpuAccuracy::Auto,
                                                        "cpu_accuracy", Category::Cpu};
      SwitchableSetting<CpuClock> fast_cpu_time{linkage,
-@@ -395,6 +399,38 @@ struct Values {
+@@ -395,6 +401,38 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
@@ -537,6 +539,66 @@ index 70e578f22..4c1871164 100644
          break;
      case FileSys::ProgramAddressSpaceType::Is36Bit:
          flag |= Svc::CreateProcessFlag::AddressSpace64BitDeprecated;
+diff --git a/src/core/hle/kernel/physical_core.cpp b/src/core/hle/kernel/physical_core.cpp
+index f39412276..0d1835d56 100644
+--- a/src/core/hle/kernel/physical_core.cpp
++++ b/src/core/hle/kernel/physical_core.cpp
+@@ -4,6 +4,8 @@
+ // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+
++#include <algorithm>
++#include <chrono>
+ #include "common/scope_exit.h"
+ #include "common/settings.h"
+ #include "core/core.h"
+@@ -221,8 +223,24 @@ void PhysicalCore::LogBacktrace() {
+ }
+
+ void PhysicalCore::Idle() {
++#if defined(__ANDROID__) && defined(__aarch64__)
++    // A short idle period can cost less than parking and waking the host thread.
++    // The poll is only a hint. Recheck under m_guard even on an early interrupt.
++    if (!m_is_single_core && m_core_index < 3) {
++        const u32 us = std::min<u32>(Settings::values.rp4_idle_us.GetValue(), 50);
++        if (us != 0 && !m_is_interrupted.load(std::memory_order_relaxed)) {
++            const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds{us};
++            while (!m_is_interrupted.load(std::memory_order_relaxed) &&
++                   std::chrono::steady_clock::now() < until) {
++                for (int i = 0; i < 64 && !m_is_interrupted.load(std::memory_order_relaxed); ++i) {
++                    asm volatile("yield");
++                }
++            }
++        }
++    }
++#endif
+     std::unique_lock lk{m_guard};
+-    m_on_interrupt.wait(lk, [this] { return m_is_interrupted; });
++    m_on_interrupt.wait(lk, [this] { return m_is_interrupted.load(); });
+ }
+
+ bool PhysicalCore::IsInterrupted() const {
+diff --git a/src/core/hle/kernel/physical_core.h b/src/core/hle/kernel/physical_core.h
+index bae4fe5b8..a647669d1 100644
+--- a/src/core/hle/kernel/physical_core.h
++++ b/src/core/hle/kernel/physical_core.h
+@@ -3,6 +3,7 @@
+
+ #pragma once
+
++#include <atomic>
+ #include <condition_variable>
+ #include <cstddef>
+ #include <memory>
+@@ -70,7 +71,7 @@ private:
+     std::condition_variable m_on_interrupt;
+     Core::ArmInterface* m_arm_interface{};
+     KThread* m_current_thread{};
+-    bool m_is_interrupted{};
++    std::atomic<bool> m_is_interrupted{};
+     bool m_is_single_core{};
+ };
+
 diff --git a/src/core/hle/service/nvdrv/devices/nvdisp_disp0.cpp b/src/core/hle/service/nvdrv/devices/nvdisp_disp0.cpp
 index f26f5347e..30e3363e6 100644
 --- a/src/core/hle/service/nvdrv/devices/nvdisp_disp0.cpp
