@@ -1,0 +1,49 @@
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+--- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
++++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+@@ -38,6 +38,22 @@
+     constexpr nanoseconds period{1'000'000'000 / 30};
+     if (next == nanoseconds::zero() || now > next + period / 2 || next > now + period) {
+         next = now;
++    }
++    const auto deadline = std::max(now, next);
++    next += period;
++    return deadline;
++}
++
++constexpr auto Rp4AlignedDeadline(std::chrono::nanoseconds now, std::chrono::nanoseconds& next,
++                                  std::chrono::nanoseconds phase) {
++    using namespace std::chrono;
++    constexpr nanoseconds tick{16'661'245};
++    constexpr auto period = 2 * tick;
++    if (next == nanoseconds::zero() || now > next + tick || next > now + period) {
++        // Rejoin the grid after a stall. Allow a late copy to use the
++        // preceding slot immediately instead of adding a full extra tick.
++        const auto offset = (now - phase) % tick;
++        next = offset < tick / 2 ? now - offset : now + tick - offset;
+     }
+     const auto deadline = std::max(now, next);
+     next += period;
+@@ -240,7 +256,21 @@
+         using namespace std::chrono;
+         const auto now = steady_clock::now();
+         const auto ready = duration_cast<nanoseconds>(now.time_since_epoch());
+-        const auto deadline = Rp4PresentDeadline(ready, rp4_next_present);
++        // RP4 experiment. Use the phase of an observed physical refresh
++        // only for the completed-copy path. A negative phase is disabled.
++        constexpr nanoseconds refresh{16'661'245};
++        static thread_local long phase = -1;
++        if (!render_semaphore && phase < 0) {
++            const long sample = Common::Rp4Trace::PropInt("debug.eden.phase_ns", -1);
++            if (sample >= 0 && sample < refresh.count()) {
++                phase = sample;
++                rp4_next_present = {};
++                LOG_INFO(Render_Vulkan, "rp4 physical refresh phase {} ns", phase);
++            }
++        }
++        const auto deadline = !render_semaphore && phase >= 0
++                                  ? Rp4AlignedDeadline(ready, rp4_next_present, nanoseconds{phase})
++                                  : Rp4PresentDeadline(ready, rp4_next_present);
+         if (deadline > ready) {
+             std::this_thread::sleep_until(now + (deadline - ready));
+         }

@@ -1,0 +1,21 @@
+{
+  "label": "botw-np70-forest-physical-a-r2",
+  "refresh_ns": 16661245.1,
+  "refresh_count": 1202,
+  "drift_per_600_frames_ms": 6.506,
+  "median_request_to_display_ms": 31.265,
+  "by_refreshes": {
+    "1": {
+      "intervals": 12,
+      "median_ms": 25.324
+    },
+    "2": {
+      "intervals": 568,
+      "median_ms": 31.276
+    },
+    "3": {
+      "intervals": 18,
+      "median_ms": 30.636
+    }
+  }
+}

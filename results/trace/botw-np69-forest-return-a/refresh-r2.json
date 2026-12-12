@@ -1,0 +1,21 @@
+{
+  "label": "botw-np69-forest-return-a-r2",
+  "refresh_ns": 16661252.98,
+  "refresh_count": 1202,
+  "drift_per_600_frames_ms": 6.496,
+  "median_request_to_display_ms": 27.152,
+  "by_refreshes": {
+    "1": {
+      "intervals": 7,
+      "median_ms": 19.278
+    },
+    "2": {
+      "intervals": 587,
+      "median_ms": 27.152
+    },
+    "3": {
+      "intervals": 7,
+      "median_ms": 31.025
+    }
+  }
+}

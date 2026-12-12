@@ -4524,3 +4524,50 @@ python3 -I harness/frame_pacing.py 30 \
   results/bench-botw-np66-forest-final-a-r[12]-*.json \
   results/bench-botw-np69-forest-return-a-r[12]-*.json
 ```
+
+## BotW and the physical display refresh (2026-12-12)
+
+The panel reported a nominal 16,666,667 ns period. The [first](results/trace/botw-np69-forest-return-a/refresh-r1.json)
+and [second](results/trace/botw-np69-forest-return-a/refresh-r2.json)
+np69 walks measured 16,661,240 and 16,661,253 ns respectively.
+Over 600 frames the emulator's 33,333,333 ns interval shifts its place
+in the display cycle by about **6.5 ms**. The first walk had 49 long
+frames and the second had seven. They started at different points in
+that cycle. GPU workload and queue delays also varied.
+
+The [np70 experiment](eden/experiments/np70.patch) used a separate
+timestamp from the Retroid after loading the save. I took the latest 60
+completed display times from the game layer via SurfaceFlinger. With
+`T = 16,661,245 ns`, unwrap each time relative to the latest time,
+rounding the difference to the nearest multiple of T. Add the median
+residual and 1.8 ms to the latest time, then take the remainder modulo T.
+I supplied this value in `debug.eden.phase_ns` and verified it in the
+running emulator. Eden paced to two measured refreshes, with a reset
+after a delay exceeding one refresh. The queue stayed free during
+the wait. The setting applies only after a completed copy fence at
+the 30 fps target.
+
+| Forest walks at 1× | Walks in fps | Pooled fps | Two refreshes | Mean error in ms | ≥4 refreshes |
+|---|---|---|---|---|---|
+| [Release](#botw-on-the-restored-release-2026-12-12) | 29.91 / 29.93 / 29.98 / 30.01 | **29.96** | 88.0% | 2.01 | 0 / 2399 |
+| [Aligned A](shots/botw-np70-forest-physical-a-r2-end.png) | 29.96 / 29.86 | **29.91** | 96.2% | 0.65 | 0 / 1198 |
+| [Aligned B](shots/botw-np70-forest-physical-b-r2-end.png) | 29.71 / 29.98 | **29.85** | 95.1% | 0.86 | 2 / 1195 |
+| Both aligned launches | 80 s | **29.88** | 95.6% | 0.75 | 2 / 2393 |
+
+Both launches improved cadence. Timing from the request to display
+also changed. Its median was 23.2 and 27.2 ms on np69, and 29.8 to
+31.3 ms in the four np70 walks. This can affect responsiveness.
+It does not measure input latency. The [additional trace](results/trace/botw-np70-forest-physical-a/display.json)
+matched all 300 presentations and showed 297 of 299 intervals at two
+refreshes. This trace is excluded from the scores above.
+
+**Decision.** Keep the USB-assisted method experimental. The average fell
+and two frames took four refreshes. Both launches used verified save
+copies. The original save and profile matched their backups after each
+test. No guest faults or unmapped device reads appeared in the logs.
+
+Recompute with `python3 -I harness/frame_pacing.py 30 results/bench-botw-np70-forest-physical-[ab]-r[12]-*.json`.
+Use `python3 -I tools/edentrace/refresh.py score.json latency.txt` for
+the corresponding private SurfaceFlinger capture. It verifies the
+window against the score and estimates the physical period from
+elapsed time and the number of whole refreshes.
