@@ -5107,3 +5107,144 @@ had 219.6 and 20.09, respectively. The earlier
 [diagnostic build](#kakariko-cube-faces-2026-12-12) counted the individual
 copies. The release matches only the 8×8 mip of a 16×16, five-level,
 six-layer image. Other sizes and incomplete bindings use the original path.
+
+## Kakariko Village with improved buffer tracking (2026-12-12)
+
+**26.85 fps in Kakariko, up from 25.61.** Both launches on Eden RP4
+np78 were faster than either [np77 launch with the saved profile](#kakariko-main-road-with-direct-rendering-2026-12-12).
+The share of frames displayed for two refreshes rose from 66.0% to
+75.8%. The average frame took 37.25 ms. It needs to be 3.92 ms faster
+to sustain 30 fps. GPU load still averaged 91%.
+
+| Road facing the shops | 20 s walks in fps | Pooled fps | Two refreshes | p99 ms | Max ms | Over 100 ms | GPU load |
+|---|---|---|---|---|---|---|---|
+| np77 with direct rendering | 25.49 / 25.29 / 25.97 / 25.72 | **25.61** | 66.0% | 66.64 | 83.31 | 0 | 90.2% |
+| [np78 A](shots/botw-np78-shops-ranges-a-r1-pre.png) | 26.89 / 26.76 | **26.83** | 75.7% | 50.08 | 66.65 | 0 | 90.1% |
+| [np78 B](shots/botw-np78-shops-ranges-b-r1-pre.png) | 26.94 / 26.79 | **26.86** | 75.9% | 66.63 | 66.66 | 0 | 92.4% |
+| np78 combined | 80 s | **26.85** | 75.8% | 50.13 | 66.66 | 0 | 91.2% |
+
+Of 2,151 intervals, 16 lasted one refresh, 1,631 lasted two,
+485 lasted three and 19 lasted at least four. The mean absolute
+error fell from 6.00 to 4.18 ms. The combined 99th percentile improved,
+but the second launch still had enough four-refresh intervals to put
+its 99th percentile near 67 ms. The timed runs excluded all diagnostic
+captures and included all stalls within each window.
+
+I loaded the [same copied village autosave](#botw-in-kakariko-village-2026-12-12)
+for each launch. This is an early-story test state. Link starts near
+Impa’s gate, faces the village and walks back and forth across the
+[road](harness/bench_botw_kakariko.sh). This tests one busy view.
+It does not measure a full route through the village. The HUD, villagers,
+tree, shops and fire remained visible in [A](shots/botw-np78-shops-ranges-a-r2-end.png)
+and [B](shots/botw-np78-shops-ranges-b-r2-end.png). Sunlight, the camera
+angle and NPC positions differed slightly. The np77 runs came first.
+The comparison has two launches per build and cannot exclude changes in
+cache state or small rendering differences.
+
+BotW 1.9.0 used NCE, 1× handheld output, the same 30 fps limiter and
+the [same settings](configs/per-game-rp4/01007EF00011E000.ini) on both
+builds. Output is 1280×720. The game also uses 1024×576 and smaller
+internal targets. Case readings before launches A and B were 38.3 and
+38.4 °C. The CPU sensor reached 92.3 °C once at the end of A with
+Android thermal status 4. B reached 89.2 °C in the five-second checks.
+Neither run triggered a pause. Both completed without a crash, device
+loss or logged guest memory fault. The original save and profile
+matched their backups after each launch.
+
+### Why the new build handles uploads differently
+
+Before Vulkan moves a transfer ahead of the current draws, Eden checks
+whether they use any of the destination buffer. On np77 a transfer ending
+on a 4 KiB boundary could mark the next page, and an overlap check on one
+page could include unrelated bytes at its start. Short or unaligned
+accesses could also miss the last 64-byte block. The undefined behavior
+sanitizer reported a shift by 64 on the old code.
+
+The [new test](eden/test_usage.py) compiles the actual header with the
+sanitizer enabled. It checks adjacent pages, partial blocks, end-of-buffer
+access, reset, empty spans and invalid ranges, then makes 288,000 randomized
+comparisons with a simple block model. The patched header passed. Vulkan
+also records external, indirect and unchanged vertex bindings. Unchanged
+bindings can survive the frame boundary that clears the tracking bits.
+These edits apply to the RP4 Vulkan backend across games. They do not
+change the profiles, resolution, game clock or the driver's cache flushes.
+
+### Kakariko upload diagnostics
+
+I recorded a separate walk on each build with the same BotW profile.
+The counters cover complete two-second samples inside the walk command
+including its start and finish. The trace covers 16 seconds. The display
+measurement covers 20 seconds. These windows overlap and have different
+endpoints. Neither walk contributes to the headline score.
+
+| Measurement | [np77](results/trace/botw-np77-shops-ranges/uploads.json) | [np78](results/trace/botw-np78-shops-ranges/uploads.json) |
+|---|---|---|
+| Complete counter samples | 11 in 22.064 s | 11 in 22.055 s |
+| Ordered uploads/s | 358.19 | 128.00 |
+| Uploads eligible to run early/s | 478.43 | 774.29 |
+| Transfers interrupting a render pass/s | 199.33 | 56.09 |
+| Of those, compute storage/s | 142.40 | 21.27 |
+| Of those, vertex input/s | 56.88 | 34.73 |
+| Render passes per guest frame | [223.6](results/trace/botw-np77-shops-ranges/passes.txt) | [222.4](results/trace/botw-np78-shops-ranges/passes.txt) |
+| Passes ending at a buffer copy | 7.51 | 1.98 |
+| Passes ending at compute dispatch | 12.48 | 16.76 |
+| Average time between Vulkan presentation calls | [38.17 ms](results/trace/botw-np77-shops-ranges/presentation.txt) | [36.16 ms](results/trace/botw-np78-shops-ranges/presentation.txt) |
+| Displayed fps with tracing | 26.09 | 27.71 |
+
+Interruptions fell 72%, but most of the affected passes still had to
+end for the next compute dispatch. Total passes fell only 0.5%.
+This comparison includes both the block masks and the added usage marks.
+Lighting and the precise camera angle also varied across launches.
+
+To check the counter totals, use `debug.eden.uplog=1` and capture
+the upload lines from Android logcat with epoch timestamps. Save the
+device-clock start and end times of the walk in seconds, one per line.
+Run `python3 -I tools/edentrace/upload_window.py <upload-log> <epochs>`.
+The reader checks that the sums by binding match the reported total.
+It drops partial samples at the edges.
+
+All [419 old](results/trace/botw-np77-shops-ranges/display.json)
+and [442 new](results/trace/botw-np78-shops-ranges/display.json)
+presentation calls matched displayed frames. In both eight-second halves
+of the new recording the game queued 27.63 frames per second. Changing
+when those frames are shown cannot, on its own, supply 30 new frames
+per second.
+
+## Mario Kart Stadium with improved buffer tracking (2026-12-12)
+
+The new code also runs in Mario Kart. Two 50cc Grand Prix starts used
+the [saved profile](configs/per-game-rp4/0100152000022000.ini) with
+12 karts. I checked the Grand Prix prompt, coin and lap counters,
+the three priority settings and two 30-second driving windows per launch.
+The per-game idle wait stayed off. Each race used a disposable copy.
+The original save directories and profile matched after the race.
+
+| Race | 30 s windows in fps | Combined fps | One refresh | p99 ms | Longest ms | Over 100 ms | GPU load |
+|---|---|---|---|---|---|---|---|
+| [Earlier priority races](#mario-kart-game-thread-priority-2026-12-12) | 57.79 / 56.25 / 55.62 / 57.12 / 57.22 / 56.79 | **56.80** | 95.3% | 33.33 | 416.53 | 5 | 54.6% |
+| [np66 standard](#mario-kart-fragment-barrier-comparison-2026-12-12) | 55.32 / 55.29 | **55.30** | 92.6% | 33.33 | 299.92 | 2 | 58.2% |
+| [np78 A](shots/mkgp-np78-ranges-a-r1.png) | 54.09 / 54.89 | **54.49** | 92.2% | 33.33 | 349.90 | 5 | 55.2% |
+| [np78 B](shots/mkgp-np78-ranges-b-r1.png) | 57.45 / 55.85 | **56.65** | 95.5% | 33.33 | 616.47 | 2 | 58.1% |
+| np78 combined | 54.09 / 54.89 / 57.45 / 55.85 | **55.57** | 93.9% | 33.33 | 616.47 | 7 | 56.6% |
+
+The first race averaged 54.49 fps. The second reached 56.65 fps and
+included a 616 ms pause. The pair averaged 55.57 fps with seven
+pauses over 100 ms. That is below the earlier 56.80 fps and close
+to the more recent 55.30. These are historical comparisons. The field
+was farther ahead at the beginning of [race A](shots/mkgp-np78-ranges-a-driving.png)
+than [race B](shots/mkgp-np78-ranges-b-driving.png). The results do
+not establish that the buffer fix made Mario Kart slower or faster.
+
+In the [first race](shots/mkgp-np78-ranges-a-end.png) and the
+[second race](shots/mkgp-np78-ranges-b-end.png) the kart and road
+retained shading. The CPU readings during driving peaked at 88 °C.
+The case sensor reached 50.2 °C in the second launch. The thermal
+guard remained active and did not interrupt either race.
+
+The two launches logged 61,302 and 61,344 requests to convert
+render-target format zero. A slot with that value is unbound or masked
+out. The PanVK code that chooses integer outputs for reflections tried
+to convert all eight slots while preparing shaders. The decoder
+reported an unimplemented format and used a normalized color format,
+which selected a float output. This points to unnecessary work at
+startup. It does not establish the cause of the pauses while driving.

@@ -23,7 +23,7 @@ const key = (name) => name.replace(/^The Legend of /, '').toLowerCase()
 const samples = {
   'Super Mario 3D World': 'w11-g77-4o',
   "Bowser's Fury": 'bf-5h-1',
-  'Mario Kart 8 Deluxe': 'mkgp-np57-priority-a-r1',
+  'Mario Kart 8 Deluxe': 'mkgp-np78-ranges-a-r2',
   'ANIMAL WELL': 'animalwell-g77-3q',
   Celeste: 'celeste-g77-3q',
   'FINAL FANTASY IV': 'ff4-intro-g77-3q',
@@ -48,7 +48,7 @@ const samples = {
   'Kirby and the Forgotten Land': 'kirby45',
   'Super Mario Odyssey': 'sv-new2-smo',
   'Metroid Prime Remastered': 'mpr-6i-ball',
-  'The Legend of Zelda: Breath of the Wild': 'botw-np77-shops-direct-b-r2',
+  'The Legend of Zelda: Breath of the Wild': 'botw-np78-shops-ranges-a-r1',
   'The Legend of Zelda: Tears of the Kingdom': 'totk-np46-knobs-b',
   'Paper Mario: The Origami King': 'pm-np66-control-a-castle-r1',
   "Pokémon: Let's Go, Pikachu!": 'lgp-room',

@@ -1,0 +1,41 @@
+{
+  "samples": 11,
+  "seconds": 22.055,
+  "totals": {
+    "in_order": 2823,
+    "in_order_KiB": 22472,
+    "early": 17077,
+    "early_KiB": 141788,
+    "inline_ordered": 0,
+    "inline_ordered_KiB": 0,
+    "inline_early": 0,
+    "inline_early_KiB": 0,
+    "open": 1237,
+    "draws": 1236,
+    "dma": 0,
+    "cpu": 0,
+    "index": 2,
+    "vertex_1": 0,
+    "vertex_2": 766,
+    "indirect": 0,
+    "graphics_uniform": 0,
+    "graphics_storage": 0,
+    "graphics_texture": 0,
+    "feedback": 0,
+    "compute_uniform": 0,
+    "compute_storage": 469,
+    "compute_texture": 0,
+    "inline": 0
+  },
+  "per_second": {
+    "in_order": 128.0,
+    "in_order_KiB": 1018.91,
+    "early": 774.29,
+    "early_KiB": 6428.84,
+    "open": 56.09,
+    "draws": 56.04,
+    "index": 0.09,
+    "vertex_2": 34.73,
+    "compute_storage": 21.27
+  }
+}

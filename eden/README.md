@@ -321,3 +321,12 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     the diagnostic property and counters. Run
     `EDEN_SRC=/path/to/eden python3 -I eden/test_cube_rt.py` to check the
     matching rules, including partial and mixed-layer bindings.
+61. **np78, Vulkan buffer usage.** Before moving an upload to the early
+    command buffer, check exactly the 64-byte blocks covering a nonempty
+    range. Use the last included byte for the final mask. Invalid ranges
+    block reordering and an empty range has no effect. Record external
+    and indirect accesses, and mark persistent vertex bindings even when
+    the bind command itself is still valid. Run
+    `EDEN_SRC=/path/to/eden python3 -I eden/test_usage.py` with a C++20
+    compiler and the undefined behavior sanitizer. See the
+    [Kakariko upload diagnostics](../RESULTS.md#kakariko-upload-diagnostics).
