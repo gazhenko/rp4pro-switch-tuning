@@ -158,3 +158,19 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
       of a format-reinterpreting view.
 
     None of these fixes BotW 1.6+/1.9.0 corruption on this device (RESULTS.md, 2026-12-11).
+39. **np44 (2026-12-11): duplicate colour render targets, deferred clears, present wait.** Found by two Fable 5.2
+    research agents (notes in `results/neon-botw-notes.md`, `results/neon-la-notes.md`; patches
+    `results/neon-botw-rt-alias.patch`, `results/neon-la-defer-clear-present-wait.patch`).
+    - **Masked duplicate render target left unbound** (`src/video_core/rp4_rt_alias.h`, on by default,
+      `debug.eden.rtalias=0` turns it off). When two colour slots hold the same surface and one has colour mask 0,
+      that slot isn't attached (texture cache) and its format is NONE in the pipeline key. A tiler writes back every
+      attachment's tile buffer, so the masked copy's stale tiles overwrote the real ones: the BotW 1.6/1.9 noise,
+      and the dark v1.0.0 shrine.
+    - **Deferred clears** (per-game `rp4_defer_clear`, needs `rp4_lazy_clear`; `debug.eden.defer_clear=1`). A full
+      clear of a framebuffer that isn't the open pass is remembered and becomes the next pass's `LOAD_OP_CLEAR`,
+      or a `vkCmdClear*Image` if the image is used another way first. LA: 9 clear-only passes per frame gone.
+    - **Present wait** (per-game `rp4_present_wait`; `debug.eden.present_wait=1`). Waits for the frame's blit fence
+      on the present thread before `vkQueuePresentKHR`, outside `submit_mutex`. PanVK on kbase can't export a fence
+      for unfinished work, so `vkQueuePresentKHR` blocked until the frame was done while holding the submit mutex,
+      and the next frame couldn't be submitted: frames never overlapped on the GPU.
+    - `debug.eden.wfi_flush=N` / `rp4_wfi_flush` (experiment, no gain). `debug.eden.lazy_flush` (worse) was only in the BotW agent's side build `nb4`.

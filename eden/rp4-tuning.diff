@@ -1,33 +1,3 @@
-diff --git a/src/android/app/build.gradle.kts b/src/android/app/build.gradle.kts
-index ccc5b3cab..7b308e4b5 100644
---- a/src/android/app/build.gradle.kts
-+++ b/src/android/app/build.gradle.kts
-@@ -91,6 +91,14 @@ android {
-                         *extraCMakeArgs.toTypedArray()
-                     )
-                 )
-+                // rp4-tuning: -PRP4_CPU=cortex-a78 tunes the native code for the RP4 Pro's big cores
-+                // (Dimensity 1100: Cortex-A78 + A55, both ARMv8.2 with LSE atomics) and builds it at -O3.
-+                (project.findProperty("RP4_CPU") as String?)?.let { cpu ->
-+                    cFlags += "-mcpu=$cpu"
-+                    cppFlags += "-mcpu=$cpu"
-+                    arguments.add("-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O3 -g -DNDEBUG")
-+                    arguments.add("-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O3 -g -DNDEBUG")
-+                }
- 
-                 if (isNightly) {
-                     arguments.addAll(listOf(
-@@ -139,7 +147,9 @@ android {
-                 applicationIdSuffix = ".nightly"
-                 manifestPlaceholders += mapOf("appNameSuffix" to " Nightly")
-             } else {
--                manifestPlaceholders += mapOf("appNameSuffix" to "")
-+                // rp4-tuning: install next to the official app
-+                applicationIdSuffix = ".rp4"
-+                manifestPlaceholders += mapOf("appNameSuffix" to " RP4")
-             }
- 
-             isMinifyEnabled = true
 diff --git a/src/common/CMakeLists.txt b/src/common/CMakeLists.txt
 index fb2bdda14..469f6cfa2 100644
 --- a/src/common/CMakeLists.txt
@@ -83,15 +53,22 @@ index 04f3a6577..fdefc8632 100644
  }
  
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..4412cf757 100644
+index e10f5105a..a20864cc2 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -395,6 +395,24 @@ struct Values {
+@@ -395,6 +395,31 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
 +    // rp4-tuning: turn full clears at the start of a render pass into LOAD_OP_CLEAR (per-game; see eden/README.md).
 +    SwitchableSetting<bool> rp4_lazy_clear{linkage, false, "rp4_lazy_clear", Category::Renderer};
++    // rp4-tuning: with rp4_lazy_clear, a full clear that would need a render pass of its own waits for the
++    // next pass that binds the target (LOAD_OP_CLEAR there) instead of running as a clear-only pass.
++    SwitchableSetting<bool> rp4_defer_clear{linkage, false, "rp4_defer_clear", Category::Renderer};
++    // rp4-tuning: submit the command buffer at a guest wait-for-idle once this many draws were recorded (0 = off)
++    SwitchableSetting<u32> rp4_wfi_flush{linkage, 0, "rp4_wfi_flush", Category::Renderer};
++    // rp4-tuning: wait for a frame's GPU work before vkQueuePresentKHR, outside the submit mutex
++    SwitchableSetting<bool> rp4_present_wait{linkage, false, "rp4_present_wait", Category::Renderer};
 +    SwitchableSetting<bool> rp4_lazy_dontcare{linkage, false, "rp4_lazy_dontcare", Category::Renderer};
 +    SwitchableSetting<bool> rp4_hdr11{linkage, false, "rp4_hdr11", Category::Renderer};
 +    SwitchableSetting<bool> rp4_drawcopy{linkage, false, "rp4_drawcopy", Category::Renderer};
@@ -879,32 +856,6 @@ index fba199aef..fc07d313c 100644
      virtual EmitConfig GetEmitConfig() = 0;
      virtual void RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo& block_info) = 0;
  
-diff --git a/src/hid_core/resources/npad/npad.cpp b/src/hid_core/resources/npad/npad.cpp
-index 3a191f453..c73ad0f31 100644
---- a/src/hid_core/resources/npad/npad.cpp
-+++ b/src/hid_core/resources/npad/npad.cpp
-@@ -130,6 +130,11 @@ void NPad::ControllerUpdate(Core::HID::ControllerTriggerType type, std::size_t c
-         return;
-     }
- 
-+    // rp4-tuning: input callbacks (e.g. Android motion sensor events) can arrive while the game is
-+    // still booting, before the HID service has set up its applet resource; that was a SIGSEGV here.
-+    if (applet_resource_holder.applet_resource == nullptr) {
-+        return;
-+    }
-     for (std::size_t aruid_index = 0; aruid_index < AruidIndexMax; aruid_index++) {
-         if (controller_idx >= controller_data[aruid_index].size()) {
-             return;
-@@ -142,6 +147,9 @@ void NPad::ControllerUpdate(Core::HID::ControllerTriggerType type, std::size_t c
-         }
- 
-         auto& controller = controller_data[aruid_index][controller_idx];
-+        if (controller.device == nullptr) {
-+            continue;
-+        }
-         const auto is_connected = controller.device->IsConnected();
-         const auto npad_type = controller.device->GetNpadStyleIndex();
-         const auto npad_id = controller.device->GetNpadIdType();
 diff --git a/src/video_core/CMakeLists.txt b/src/video_core/CMakeLists.txt
 index be53b7139..39428f2a8 100644
 --- a/src/video_core/CMakeLists.txt
@@ -1449,57 +1400,88 @@ index 6bed91a53..c33889604 100644
  
  template <typename Traits>
 diff --git a/src/video_core/renderer_vulkan/blit_image.cpp b/src/video_core/renderer_vulkan/blit_image.cpp
-index 789f4da2e..f6510f078 100644
+index 789f4da2e..f331ffd58 100644
 --- a/src/video_core/renderer_vulkan/blit_image.cpp
 +++ b/src/video_core/renderer_vulkan/blit_image.cpp
-@@ -552,6 +552,7 @@ void BlitImageHelper::BlitColor(const Framebuffer* dst_framebuffer, const ImageV
+@@ -552,6 +552,8 @@ void BlitImageHelper::BlitColor(const Framebuffer* dst_framebuffer, const ImageV
  
      RecordShaderReadBarrier(scheduler, src_image_view);
      scheduler.RequestRenderpass(dst_framebuffer);
 +    scheduler.rp4_pass_has_draws = true; // rp4-tuning: helper draw into the pass (lazy clear)
++    scheduler.rp4_bounds_helper = true;
      scheduler.Record([this, dst_region, src_region, pipeline, layout, sampler,
                        src_view](vk::CommandBuffer cmdbuf) {
          const VkDescriptorSet descriptor_set = one_texture_descriptor_allocator.Commit();
-@@ -613,6 +614,7 @@ void BlitImageHelper::BlitDepthStencil(const Framebuffer* dst_framebuffer,
+@@ -613,6 +615,8 @@ void BlitImageHelper::BlitDepthStencil(const Framebuffer* dst_framebuffer,
  
      RecordShaderReadBarrier(scheduler, src_image_view);
      scheduler.RequestRenderpass(dst_framebuffer);
 +    scheduler.rp4_pass_has_draws = true; // rp4-tuning: helper draw into the pass (lazy clear)
++    scheduler.rp4_bounds_helper = true;
      scheduler.Record([dst_region, src_region, pipeline, layout, sampler, src_depth_view,
                        src_stencil_view, this](vk::CommandBuffer cmdbuf) {
          const VkDescriptorSet descriptor_set = two_textures_descriptor_allocator.Commit();
-@@ -701,6 +703,7 @@ void BlitImageHelper::ClearColor(const Framebuffer* dst_framebuffer, u8 color_ma
+@@ -701,6 +705,8 @@ void BlitImageHelper::ClearColor(const Framebuffer* dst_framebuffer, u8 color_ma
      const VkPipeline pipeline = FindOrEmplaceClearColorPipeline(key);
      const VkPipelineLayout layout = *clear_color_pipeline_layout;
      scheduler.RequestRenderpass(dst_framebuffer);
 +    scheduler.rp4_pass_has_draws = true; // rp4-tuning: helper draw into the pass (lazy clear)
++    scheduler.rp4_bounds_helper = true;
      scheduler.Record(
          [pipeline, layout, color_mask, clear_color, dst_region](vk::CommandBuffer cmdbuf) {
              cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-@@ -728,6 +731,7 @@ void BlitImageHelper::ClearDepthStencil(const Framebuffer* dst_framebuffer, bool
+@@ -728,6 +734,8 @@ void BlitImageHelper::ClearDepthStencil(const Framebuffer* dst_framebuffer, bool
      const VkPipeline pipeline = FindOrEmplaceClearStencilPipeline(key);
      const VkPipelineLayout layout = *clear_color_pipeline_layout;
      scheduler.RequestRenderpass(dst_framebuffer);
 +    scheduler.rp4_pass_has_draws = true; // rp4-tuning: helper draw into the pass (lazy clear)
++    scheduler.rp4_bounds_helper = true;
      scheduler.Record([pipeline, layout, clear_depth, dst_region](vk::CommandBuffer cmdbuf) {
          constexpr std::array blend_constants{0.0f, 0.0f, 0.0f, 0.0f};
          cmdbuf.SetBlendConstants(blend_constants.data());
-@@ -748,6 +752,7 @@ void BlitImageHelper::Convert(VkPipeline pipeline, const Framebuffer* dst_frameb
+@@ -748,6 +756,8 @@ void BlitImageHelper::Convert(VkPipeline pipeline, const Framebuffer* dst_frameb
  
      RecordShaderReadBarrier(scheduler, src_image_view);
      scheduler.RequestRenderpass(dst_framebuffer);
 +    scheduler.rp4_pass_has_draws = true; // rp4-tuning: helper draw into the pass (lazy clear)
++    scheduler.rp4_bounds_helper = true;
      scheduler.Record([pipeline, layout, sampler, src_view, extent, this](vk::CommandBuffer cmdbuf) {
          const VkOffset2D offset{
              .x = 0,
-@@ -793,6 +798,7 @@ void BlitImageHelper::ConvertDepthStencil(VkPipeline pipeline, const Framebuffer
+@@ -793,6 +803,8 @@ void BlitImageHelper::ConvertDepthStencil(VkPipeline pipeline, const Framebuffer
  
      RecordShaderReadBarrier(scheduler, src_image_view);
      scheduler.RequestRenderpass(dst_framebuffer);
 +    scheduler.rp4_pass_has_draws = true; // rp4-tuning: helper draw into the pass (lazy clear)
++    scheduler.rp4_bounds_helper = true;
      scheduler.Record([pipeline, layout, sampler, src_depth_view, src_stencil_view, extent,
                        this](vk::CommandBuffer cmdbuf) {
          const VkOffset2D offset{
+diff --git a/src/video_core/renderer_vulkan/fixed_pipeline_state.cpp b/src/video_core/renderer_vulkan/fixed_pipeline_state.cpp
+index c6aa28fa2..1059f134e 100644
+--- a/src/video_core/renderer_vulkan/fixed_pipeline_state.cpp
++++ b/src/video_core/renderer_vulkan/fixed_pipeline_state.cpp
+@@ -15,6 +15,7 @@
+ #include "video_core/engines/maxwell_3d.h"
+ #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
+ #include "video_core/renderer_vulkan/vk_state_tracker.h"
++#include "video_core/rp4_rt_alias.h"
+ 
+ namespace Vulkan {
+ namespace {
+@@ -118,8 +119,11 @@ void FixedPipelineState::Refresh(Tegra::Engines::Maxwell3D& maxwell3d, DynamicFe
+     line_stipple_factor = regs.line_stipple_params.factor;
+     line_stipple_pattern = regs.line_stipple_params.pattern;
+ 
++    // rp4-tuning: a masked-off duplicate of another colour target is left unbound (see rp4_rt_alias.h); the
++    // pipeline's render pass has to agree with the framebuffer the texture cache builds.
++    const u32 rt_drop = VideoCore::AliasedRenderTargetDropMask(regs);
+     for (size_t i = 0; i < regs.rt.size(); ++i) {
+-        color_formats[i] = static_cast<u8>(regs.rt[i].format);
++        color_formats[i] = (rt_drop >> i) & 1 ? u8{0} : static_cast<u8>(regs.rt[i].format);
+     }
+     alpha_test_ref = std::bit_cast<u32>(regs.alpha_test_ref);
+     point_size = std::bit_cast<u32>(regs.point_size);
 diff --git a/src/video_core/renderer_vulkan/maxwell_to_vk.cpp b/src/video_core/renderer_vulkan/maxwell_to_vk.cpp
 index 930f06daf..839db8aed 100644
 --- a/src/video_core/renderer_vulkan/maxwell_to_vk.cpp
@@ -1989,7 +1971,7 @@ index d0f98091c..7bbdee6d5 100644
      host_info = Shader::HostTranslateInfo{
          .support_float64 = device.IsFloat64Supported(),
 diff --git a/src/video_core/renderer_vulkan/vk_present_manager.cpp b/src/video_core/renderer_vulkan/vk_present_manager.cpp
-index de854554c..d386a9eae 100644
+index de854554c..281a2ee26 100644
 --- a/src/video_core/renderer_vulkan/vk_present_manager.cpp
 +++ b/src/video_core/renderer_vulkan/vk_present_manager.cpp
 @@ -4,6 +4,7 @@
@@ -2016,199 +1998,28 @@ index de854554c..d386a9eae 100644
      bool requires_recreation = false;
  
      while (true) {
-diff --git a/src/video_core/renderer_vulkan/vk_query_cache.cpp b/src/video_core/renderer_vulkan/vk_query_cache.cpp
-index 98062a78d..27586ff87 100644
---- a/src/video_core/renderer_vulkan/vk_query_cache.cpp
-+++ b/src/video_core/renderer_vulkan/vk_query_cache.cpp
-@@ -23,6 +23,7 @@
- #include "video_core/renderer_vulkan/vk_buffer_cache.h"
- #include "video_core/renderer_vulkan/vk_compute_pass.h"
- #include "video_core/renderer_vulkan/vk_query_cache.h"
-+#include "common/rp4_trace.h"
- #include "video_core/renderer_vulkan/vk_resource_pool.h"
- #include "video_core/renderer_vulkan/vk_scheduler.h"
- #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
-@@ -221,7 +222,14 @@ public:
+@@ -485,6 +488,16 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
          }
-         PauseCounter();
-         const auto driver_id = device.GetDriverID();
--        if (driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || driver_id == VK_DRIVER_ID_MESA_TURNIP) {
-+        // rp4-tuning: per-game rp4_skip_query_sync (or debug.eden.skip_query_sync=1) gives PanVK the
-+        // same treatment upstream gives the other mobile drivers: no GPU-side copy of occlusion results
-+        // into guest buffers. On PanVK each of those copies is a compute job that waits for the
-+        // previous render pass, and the next pass waits for it (SMB Wonder: ~80 per frame).
-+        static const bool skip_prop = Common::Rp4Trace::PropFlag("debug.eden.skip_query_sync", false);
-+        const bool rp4_skip = skip_prop || Settings::values.rp4_skip_query_sync.GetValue();
-+        if (driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || driver_id == VK_DRIVER_ID_MESA_TURNIP ||
-+            rp4_skip) {
-             pending_sync.clear();
-             sync_values_stash.clear();
-             return;
-@@ -596,6 +604,16 @@ private:
-     std::unique_ptr<QueriesPrefixScanPass> queries_prefix_scan_pass;
- };
- 
-+// rp4-tuning: debug.eden.tfb_inpass=1 (default off; within noise in MPR, 2026-12-11). A guest streaming byte count report taken while a
-+// render pass is active ends transform feedback straight into the query bank slot (End is allowed
-+// inside a render pass) instead of ending the render pass to copy the counter there. Metroid Prime
-+// Remastered writes one after every morph ball effect draw, and on tilers every render pass end
-+// stores and reloads the whole framebuffer.
-+static bool Rp4TfbInPass() {
-+    static const bool on = Common::Rp4Trace::PropFlag("debug.eden.tfb_inpass", false);
-+    return on;
-+}
-+
- // Transform feedback queries
- class TFBQueryBank : public VideoCommon::BankBase {
- public:
-@@ -609,7 +627,10 @@ public:
-             .pNext = nullptr,
-             .flags = 0,
-             .size = QUERY_SIZE * BANK_SIZE,
--            .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-+            // rp4-tuning: also a transform feedback counter buffer, see Rp4InPassCounter().
-+            .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-+                     (Rp4TfbInPass() ? VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT
-+                                     : VkBufferUsageFlags{0}),
-             .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-             .queueFamilyIndexCount = 0,
-             .pQueueFamilyIndices = nullptr,
-@@ -732,6 +753,7 @@ public:
- 
-     void SyncWrites() override {
-         CloseCounter();
-+        Rp4BankReadBarrier();
-         ankerl::unordered_dense::map<size_t, std::vector<HostSyncValues>> sync_values_stash;
-         for (auto q : pending_sync) {
-             auto* query = GetQuery(q);
-@@ -790,6 +812,16 @@ public:
-             return index;
-         }
-         
-+        if (Rp4TfbInPass() && has_flushed_end_pending && scheduler.IsRenderPassActive()) {
-+            auto [bank_slot, data_slot] = Rp4InPassCounter(slot);
-+            new_query->start_bank_id = static_cast<u32>(bank_slot);
-+            new_query->size_banks = 1;
-+            new_query->start_slot = static_cast<u32>(data_slot);
-+            new_query->size_slots = 1;
-+            pending_sync.push_back(index);
-+            pending_flush_queries.push_back(index);
-+            return index;
-+        }
-         scheduler.RequestOutsideRenderPassOperationContext();
-         CloseCounter();
-         auto [bank_slot, data_slot] = ProduceCounterBuffer(slot);
-@@ -827,6 +859,7 @@ public:
- 
-     void PushUnsyncedQueries() override {
-         CloseCounter();
-+        Rp4BankReadBarrier();
-         auto staging_ref = staging_pool.Request(
-             pending_flush_queries.size() * TFBQueryBank::QUERY_SIZE, MemoryUsage::Download, true);
-         size_t offset_base = staging_ref.offset;
-@@ -897,6 +930,7 @@ private:
-         // Refresh buffers state before beginning transform feedback so counters are up-to-date
-         UpdateBuffers();
-         if (!has_started || buffers_count == 0) {
-+            rp4_resume_override = false;
-             // No counter buffers available: begin without counters
-             scheduler.Record([](vk::CommandBuffer cmdbuf) {
-                 cmdbuf.BeginTransformFeedbackEXT(0, 0, nullptr, nullptr);
-@@ -909,6 +943,18 @@ private:
-             .srcAccessMask = VK_ACCESS_TRANSFORM_FEEDBACK_COUNTER_WRITE_BIT_EXT,
-             .dstAccessMask = VK_ACCESS_TRANSFORM_FEEDBACK_COUNTER_READ_BIT_EXT,
-         };
-+        if (rp4_resume_override) {
-+            // Resume the slot from the bank slot its last in-pass report ended into.
-+            rp4_resume_override = false;
-+            scheduler.Record([total = static_cast<u32>(buffers_count), bufs = rp4_resume_buffers,
-+                              offs = rp4_resume_offsets](vk::CommandBuffer cmdbuf) {
-+                cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT,
-+                                       VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT, 0,
-+                                       COUNTER_RESUME_BARRIER);
-+                cmdbuf.BeginTransformFeedbackEXT(0, total, bufs.data(), offs.data());
-+            });
-+            return;
-+        }
-         scheduler.Record([this, total = static_cast<u32>(buffers_count)](vk::CommandBuffer cmdbuf) {
-             cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT,
-                                    VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT, 0,
-@@ -987,6 +1033,59 @@ private:
-         });
      }
  
-+    // rp4-tuning: see Rp4TfbInPass(). Ends transform feedback with slot_index's counter written to a
-+    // fresh bank slot (the others to their usual counters), and has the next Begin resume that slot
-+    // from there. Called with transform feedback begun inside the active render pass.
-+    std::pair<size_t, size_t> Rp4InPassCounter(size_t slot_index) {
-+        if (current_bank == nullptr || current_bank->IsClosed()) {
-+            current_bank_id =
-+                bank_pool.ReserveBank([this](std::deque<TFBQueryBank>& queue, size_t index) {
-+                    queue.emplace_back(scheduler, memory_allocator, index);
-+                });
-+            current_bank = &bank_pool.GetBank(current_bank_id);
-+        }
-+        auto [dont_care, other] = current_bank->Reserve();
-+        const size_t slot = other;
-+        current_bank->AddReference();
-+
-+        has_flushed_end_pending = false;
-+        UpdateBuffers();
-+        std::array<VkBuffer, NUM_STREAMS> bufs = counter_buffers;
-+        std::array<VkDeviceSize, NUM_STREAMS> offs = offsets;
-+        if (slot_index < NUM_STREAMS) {
-+            bufs[slot_index] = current_bank->GetBuffer();
-+            offs[slot_index] = slot * TFBQueryBank::QUERY_SIZE;
-+        }
-+        const u32 total = static_cast<u32>(buffers_count);
-+        scheduler.Record([total, bufs, offs](vk::CommandBuffer cmdbuf) {
-+            cmdbuf.EndTransformFeedbackEXT(0, total, bufs.data(), offs.data());
-+        });
-+        rp4_resume_buffers = bufs;
-+        rp4_resume_offsets = offs;
-+        rp4_resume_override = true;
-+        rp4_bank_written = true;
-+        return {current_bank_id, slot};
++    // rp4-tuning: debug.eden.present_wait=1 / per-game rp4_present_wait waits for the blit, and with it for the frame's
++    // rendering, here on the present thread without the submit mutex. A driver that cannot give the compositor a
++    // fence for unfinished GPU work (PanVK on kbase job-manager GPUs) blocks in vkQueuePresentKHR until the image is
++    // done, and Swapchain::Present holds submit_mutex for that call: no submit of the next frame got through
++    // until this frame had finished on the GPU, so frames never overlapped on the GPU.
++    static const bool present_wait_prop = Common::Rp4Trace::PropFlag("debug.eden.present_wait", false);
++    if (present_wait_prop || Settings::values.rp4_present_wait.GetValue()) {
++        frame->present_done.Wait();
 +    }
 +
-+    // Counters ended into bank slots inside a render pass are read by transfer copies later.
-+    void Rp4BankReadBarrier() {
-+        if (!rp4_bank_written) {
-+            return;
-+        }
-+        rp4_bank_written = false;
-+        static constexpr VkMemoryBarrier BANK_READ_BARRIER{
-+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-+            .pNext = nullptr,
-+            .srcAccessMask = VK_ACCESS_TRANSFORM_FEEDBACK_COUNTER_WRITE_BIT_EXT,
-+            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
-+        };
-+        scheduler.RequestOutsideRenderPassOperationContext();
-+        scheduler.Record([](vk::CommandBuffer cmdbuf) {
-+            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT,
-+                                   VK_PIPELINE_STAGE_TRANSFER_BIT, 0, BANK_READ_BARRIER);
-+        });
-+    }
-+
-     std::pair<size_t, size_t> ProduceCounterBuffer(size_t slot_index) {
-         if (current_bank == nullptr || current_bank->IsClosed()) {
-             current_bank_id =
-@@ -1058,6 +1157,10 @@ private:
-     // state machine
-     bool has_started{};
-     bool has_flushed_end_pending{};
-+    bool rp4_resume_override{};
-+    bool rp4_bank_written{};
-+    std::array<VkBuffer, NUM_STREAMS> rp4_resume_buffers{};
-+    std::array<VkDeviceSize, NUM_STREAMS> rp4_resume_offsets{};
-     size_t buffers_count{};
-     std::array<VkBuffer, NUM_STREAMS> counter_buffers{};
-     std::array<VkDeviceSize, NUM_STREAMS> offsets{};
+     // Present
+     swapchain.Present(render_semaphore);
+ }
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-index 3c3367cfd..d406b19c9 100644
+index 3c3367cfd..fb960d5c9 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-@@ -4,8 +4,13 @@
+@@ -4,8 +4,15 @@
  // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
  // SPDX-License-Identifier: GPL-2.0-or-later
  
@@ -2218,11 +2029,197 @@ index 3c3367cfd..d406b19c9 100644
 +#endif
  #include <algorithm>
  #include <array>
++#include <chrono>
 +#include <cmath>
++#include <string>
  #include <memory>
  #include <mutex>
  
-@@ -252,11 +257,79 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
+@@ -194,6 +201,150 @@ bool IsPrimitiveRestartSupported(const Device& device, VkPrimitiveTopology topol
+             (topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST &&
+              device.IsPatchListPrimitiveRestartSupported()));
+ }
++/// rp4-tuning (deferred clear) statistics: [0] Clear calls kept back, [n] calls left alone for reason n
++/// (the n-th early return of Rp4TryDeferClear after the feature switch).
++u64 rp4_wfi_flushes = 0;
++std::array<u64, 16> rp4_defer_clear_reasons{};
++
++/// rp4-tuning (deferred clear): debug.eden.defer_clear=1 / per-game rp4_defer_clear. A full clear whose target
++/// is not the pass that is open right now would begin a render pass just to clear (the guest usually clears
++/// each target on its own, long before it draws to it). Such a clear is handed to the scheduler instead, which
++/// turns it into the LOAD_OP_CLEAR of the next pass that binds the target. Returns true if the whole Clear
++/// call was taken care of that way.
++bool Rp4TryDeferClear(Scheduler& scheduler, const Maxwell& regs, const Framebuffer* framebuffer,
++                      u32 layer_count, bool is_rescaling) {
++    const auto no = [](size_t reason) {
++        ++rp4_defer_clear_reasons[reason];
++        return false;
++    };
++    static const bool defer_prop = Common::Rp4Trace::PropFlag("debug.eden.defer_clear", false);
++    static const bool lazy_clear_prop = Common::Rp4Trace::PropFlag("debug.eden.lazy_clear", false);
++    static const bool skip_when_counting = Common::Rp4Trace::PropFlag("debug.eden.lazy_clear_noq", false);
++    if (!(defer_prop || Settings::values.rp4_defer_clear.GetValue()) ||
++        !(lazy_clear_prop || Settings::values.rp4_lazy_clear.GetValue())) {
++        return no(1);
++    }
++    // The texture cache reports "rescaling" for rescalable targets even at 1x; only a real scale factor matters.
++    if ((is_rescaling && Settings::values.resolution_info.active) ||
++        (skip_when_counting && regs.zpass_pixel_count_enable)) {
++        return no(2);
++    }
++    // A clear of the open pass is better served by patching that pass's begin (lazy clear).
++    if (scheduler.Rp4IsCurrentPass(framebuffer)) {
++        return no(3);
++    }
++    if (regs.clear_surface.layer != 0 || layer_count < framebuffer->Layers()) {
++        return no(4);
++    }
++    const VkExtent2D render_area = framebuffer->RenderArea();
++    if (render_area.width == 0 || render_area.height == 0) {
++        return no(5);
++    }
++    if (regs.clear_control.use_scissor) {
++        const VkRect2D scissor = GetScissorState(regs, 0);
++        if (scissor.offset.x > 0 || scissor.offset.y > 0 ||
++            s64(scissor.offset.x) + s64(scissor.extent.width) < s64(render_area.width) ||
++            s64(scissor.offset.y) + s64(scissor.extent.height) < s64(render_area.height)) {
++            return no(6);
++        }
++    }
++
++    struct Item {
++        u32 attachment;
++        VkImageAspectFlags aspects;
++        VkClearValue value;
++        VkClearValue image_value;
++    };
++    std::array<Item, 2> items;
++    u32 num_items = 0;
++
++    const bool use_color = regs.clear_surface.R || regs.clear_surface.G || regs.clear_surface.B ||
++                           regs.clear_surface.A;
++    if (use_color) {
++        const u32 rt = regs.clear_surface.RT;
++        if (!(regs.clear_surface.R && regs.clear_surface.G && regs.clear_surface.B &&
++              regs.clear_surface.A)) {
++            return no(7);
++        }
++        if (rt >= 8 ||
++            framebuffer->Key().color_formats[rt] == VideoCore::Surface::PixelFormat::Invalid ||
++            !framebuffer->HasAspectColorBit(rt)) {
++            return no(8);
++        }
++        const u32 attachment = framebuffer->AttachmentIndex(rt);
++        const u8 mode = framebuffer->Rp4ClearMode(attachment);
++        if (mode == 0) {
++            return no(9);
++        }
++        // Same value computation as RasterizerVulkan::Clear.
++        const auto format = VideoCore::Surface::PixelFormatFromRenderTargetFormat(regs.rt[rt].format);
++        const bool is_integer = IsPixelFormatInteger(format);
++        const bool is_signed = IsPixelFormatSignedInteger(format);
++        const size_t int_size = PixelComponentSizeBitsInteger(format);
++        VkClearValue value{};
++        if (!is_integer) {
++            std::memcpy(value.color.float32, regs.clear_color.data(), regs.clear_color.size() * sizeof(f32));
++        } else if (!is_signed) {
++            for (size_t i = 0; i < 4; i++) {
++                value.color.uint32[i] = u32(f32(u64(int_size) << 1U) * regs.clear_color[i]);
++            }
++        } else {
++            for (size_t i = 0; i < 4; i++) {
++                value.color.int32[i] = s32(f32(s64(int_size - 1) << 1) * (regs.clear_color[i] - 0.5f));
++            }
++        }
++        VkClearValue image_value = value;
++        if (mode == 2) {
++            // sRGB view of a UNORM image: the image clear has to store the encoded value itself.
++            if (is_integer) {
++                return no(10);
++            }
++            for (size_t i = 0; i < 3; i++) {
++                const f32 linear = std::clamp(value.color.float32[i], 0.0f, 1.0f);
++                image_value.color.float32[i] = linear <= 0.0031308f
++                                                   ? linear * 12.92f
++                                                   : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
++            }
++        }
++        items[num_items++] = Item{attachment, VK_IMAGE_ASPECT_COLOR_BIT, value, image_value};
++    }
++    if (regs.clear_surface.Z || regs.clear_surface.S) {
++        VkImageAspectFlags aspects = 0;
++        if (regs.clear_surface.Z && framebuffer->HasAspectDepthBit()) {
++            aspects |= VK_IMAGE_ASPECT_DEPTH_BIT;
++        }
++        if (regs.clear_surface.S && framebuffer->HasAspectStencilBit()) {
++            aspects |= VK_IMAGE_ASPECT_STENCIL_BIT;
++        }
++        if (aspects != 0) {
++            // A masked stencil clear is drawn, not cleared.
++            if ((aspects & VK_IMAGE_ASPECT_STENCIL_BIT) != 0 && regs.stencil_front_mask != 0xFF &&
++                regs.stencil_front_mask != 0) {
++                return no(11);
++            }
++            const u32 attachment = framebuffer->NumColorBuffers();
++            if (framebuffer->Rp4ClearMode(attachment) != 1) {
++                return no(12);
++            }
++            VkClearValue value{};
++            value.depthStencil.depth = regs.clear_depth;
++            value.depthStencil.stencil = regs.clear_stencil;
++            items[num_items++] = Item{attachment, aspects, value, value};
++        }
++    }
++    if (num_items == 0) {
++        return no(13);
++    }
++    for (u32 i = 0; i < num_items; ++i) {
++        VkImageSubresourceRange range = framebuffer->ImageRanges()[items[i].attachment];
++        range.aspectMask = items[i].aspects;
++        scheduler.Rp4DeferClear(framebuffer->Images()[items[i].attachment], range, items[i].value,
++                                items[i].image_value);
++    }
++    ++rp4_defer_clear_reasons[0];
++    return true;
++}
++
+ } // Anonymous namespace
+ 
+ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra::GPU& gpu_,
+@@ -221,6 +372,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
+       fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache, device, scheduler),
+       wfi_event(device.GetLogical().CreateEvent()) {
+     scheduler.SetQueryCache(query_cache);
++    scheduler.SetRenderPassCache(&render_pass_cache);
++    scheduler.rp4_bounds_enabled = Common::Rp4Trace::PropFlag("debug.eden.bounds_log", false);
+ }
+ 
+ RasterizerVulkan::~RasterizerVulkan() = default;
+@@ -246,17 +399,103 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
+ 
+     UpdateDynamicStates();
+ 
++    if (scheduler.rp4_bounds_enabled) {
++        // rp4 diagnostic: the pixels this draw can reach = scissor 0 within viewport 0.
++        const auto& regs = maxwell3d->regs;
++        const VkRect2D scissor = GetScissorState(regs, 0);
++        s64 x0 = scissor.offset.x, y0 = scissor.offset.y;
++        s64 x1 = x0 + s64(scissor.extent.width), y1 = y0 + s64(scissor.extent.height);
++        if (regs.viewport_scale_offset_enabled) {
++            const VkViewport vp = GetViewportState(device, regs, 0, 1.0f);
++            const f32 vx0 = (std::min)(vp.x, vp.x + vp.width), vx1 = (std::max)(vp.x, vp.x + vp.width);
++            const f32 vy0 = (std::min)(vp.y, vp.y + vp.height), vy1 = (std::max)(vp.y, vp.y + vp.height);
++            x0 = (std::max)(x0, s64(std::floor(vx0)));
++            y0 = (std::max)(y0, s64(std::floor(vy0)));
++            x1 = (std::min)(x1, s64(std::ceil(vx1)));
++            y1 = (std::min)(y1, s64(std::ceil(vy1)));
++        }
++        scheduler.Rp4NoteDrawBounds(x0, y0, x1, y1);
++    }
++
+     query_cache.NotifySegment(true);
+     HandleTransformFeedback();
+     query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, maxwell3d->regs.zpass_pixel_count_enable);
      draw_func();
  }
  
@@ -2302,7 +2299,17 @@ index 3c3367cfd..d406b19c9 100644
  
          scheduler.Record([draw_params](vk::CommandBuffer cmdbuf) {
              if (draw_params.is_indexed) {
-@@ -473,8 +546,56 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -407,6 +646,9 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+     texture_cache.UpdateRenderTargets(true);
+     const Framebuffer* const framebuffer = texture_cache.GetFramebuffer();
+     const VkExtent2D render_area = framebuffer->RenderArea();
++    if (Rp4TryDeferClear(scheduler, regs, framebuffer, layer_count, texture_cache.IsRescaling())) {
++        return;
++    }
+     scheduler.RequestRenderpass(framebuffer);
+ 
+     query_cache.NotifySegment(true);
+@@ -473,8 +715,56 @@ void RasterizerVulkan::Clear(u32 layer_count) {
      if (!clamp_rect_to_render_area(clear_rect.rect)) {
          return;
      }
@@ -2359,7 +2366,7 @@ index 3c3367cfd..d406b19c9 100644
      if (use_color && framebuffer->HasAspectColorBit(color_attachment)) {
          const auto format = VideoCore::Surface::PixelFormatFromRenderTargetFormat(regs.rt[color_attachment].format);
          bool is_integer = IsPixelFormatInteger(format);
-@@ -492,14 +613,21 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -492,14 +782,22 @@ void RasterizerVulkan::Clear(u32 layer_count) {
          }
  
          if (regs.clear_surface.R && regs.clear_surface.G && regs.clear_surface.B && regs.clear_surface.A) {
@@ -2384,24 +2391,27 @@ index 3c3367cfd..d406b19c9 100644
 +                });
 +                if (rt_bound) {
 +                    scheduler.rp4_pass_has_draws = true;
++                    scheduler.rp4_bounds_helper = true;
 +                }
 +            }
          } else {
              u8 color_mask = u8(regs.clear_surface.R | regs.clear_surface.G << 1 | regs.clear_surface.B << 2 | regs.clear_surface.A << 3);
              Region2D dst_region = {
-@@ -507,6 +635,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -507,6 +805,8 @@ void RasterizerVulkan::Clear(u32 layer_count) {
                  Offset2D{.x = clear_rect.rect.offset.x + s32(clear_rect.rect.extent.width),
                           .y = clear_rect.rect.offset.y + s32(clear_rect.rect.extent.height)}};
              blit_image.ClearColor(framebuffer, color_mask, regs.clear_color, dst_region);
 +            scheduler.rp4_pass_has_draws = true;
++            scheduler.rp4_bounds_helper = true;
          }
      }
  
-@@ -533,7 +662,21 @@ void RasterizerVulkan::Clear(u32 layer_count) {
+@@ -533,7 +833,23 @@ void RasterizerVulkan::Clear(u32 layer_count) {
          blit_image.ClearDepthStencil(framebuffer, use_depth, regs.clear_depth,
                                       u8(regs.stencil_front_mask), regs.clear_stencil,
                                       regs.stencil_front_func_mask, dst_region);
 +        scheduler.rp4_pass_has_draws = true;
++        scheduler.rp4_bounds_helper = true;
      } else {
 +        const u16 ds_bits = static_cast<u16>(((aspect_flags & VK_IMAGE_ASPECT_DEPTH_BIT) ? 0x100u : 0u) |
 +                                             ((aspect_flags & VK_IMAGE_ASPECT_STENCIL_BIT) ? 0x200u : 0u));
@@ -2416,10 +2426,11 @@ index 3c3367cfd..d406b19c9 100644
 +            return;
 +        }
 +        scheduler.rp4_pass_has_draws = true;
++        scheduler.rp4_bounds_helper = true;
          scheduler.Record([clear_depth = regs.clear_depth, clear_stencil = regs.clear_stencil,
                            clear_rect, aspect_flags](vk::CommandBuffer cmdbuf) {
              VkClearAttachment attachment;
-@@ -582,7 +725,20 @@ void RasterizerVulkan::DispatchCompute() {
+@@ -582,7 +898,20 @@ void RasterizerVulkan::DispatchCompute() {
      };
      scheduler.Record([](vk::CommandBuffer cmdbuf) { cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                 0, READ_BARRIER); });
@@ -2440,7 +2451,7 @@ index 3c3367cfd..d406b19c9 100644
  
      // Log compute dispatch
      if (Settings::values.gpu_logging_enabled.GetValue() &&
-@@ -811,17 +967,43 @@ void RasterizerVulkan::WaitForIdle() {
+@@ -811,17 +1140,56 @@ void RasterizerVulkan::WaitForIdle() {
          flags |= VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT;
      }
  
@@ -2478,6 +2489,19 @@ index 3c3367cfd..d406b19c9 100644
 +        });
 +    }
      fence_manager.SignalOrdering();
++
++    // rp4-tuning: debug.eden.wfi_flush=N / per-game rp4_wfi_flush submits the command buffer at a guest WFI (the
++    // render pass has just ended there) once N draws were recorded since the last submit. Without it a whole guest
++    // command list reaches the driver in one submit, so the GPU starts on a frame only after the CPU has recorded
++    // most of it, and on a tiler the fragment slot sits idle while the frame's first vertex/tiler jobs run.
++    static const u32 wfi_flush_prop =
++        static_cast<u32>(Common::Rp4Trace::PropInt("debug.eden.wfi_flush", 0L));
++    const u32 wfi_flush = wfi_flush_prop != 0 ? wfi_flush_prop : Settings::values.rp4_wfi_flush.GetValue();
++    if (wfi_flush != 0 && draw_counter >= wfi_flush) {
++        ++rp4_wfi_flushes;
++        draw_counter = 0;
++        scheduler.Flush();
++    }
  }
  
  void RasterizerVulkan::FragmentBarrier() {
@@ -2489,6 +2513,92 @@ index 3c3367cfd..d406b19c9 100644
      // We already put barriers when a render pass finishes
      scheduler.RequestOutsideRenderPassOperationContext();
  }
+@@ -840,6 +1208,57 @@ void RasterizerVulkan::FlushCommands() {
+ 
+ void RasterizerVulkan::TickFrame() {
+     draw_counter = 0;
++    {
++        // rp4-tuning (deferred clear): debug.eden.defer_clear_log=1 prints what happened to kept-back clears.
++        static const bool log_prop = Common::Rp4Trace::PropFlag("debug.eden.defer_clear_log", false);
++        static u32 frames = 0;
++        static Scheduler::Rp4DeferredClearStats last{};
++        if (log_prop && ++frames >= 300) {
++            const Scheduler::Rp4DeferredClearStats now = scheduler.Rp4GetDeferredClearStats();
++            static std::array<u64, 16> last_reasons{};
++            static auto last_time = std::chrono::steady_clock::now();
++            const auto time_now = std::chrono::steady_clock::now();
++            const f64 ms = std::chrono::duration<f64, std::milli>(time_now - last_time).count();
++            std::string reasons;
++            for (size_t i = 0; i < rp4_defer_clear_reasons.size(); ++i) {
++                if (const u64 n = rp4_defer_clear_reasons[i] - last_reasons[i]; n != 0) {
++                    reasons += fmt::format(" r{}={:.2f}", i, f64(n) / frames);
++                }
++            }
++            static u64 last_wfi_flushes = 0;
++            reasons += fmt::format("; wfi flushes {:.2f}", f64(rp4_wfi_flushes - last_wfi_flushes) / frames);
++            last_wfi_flushes = rp4_wfi_flushes;
++            LOG_INFO(Render_Vulkan,
++                     "rp4 defer_clear: {} ticks in {:.0f} ms ({:.2f}/s); per tick deferred {:.2f} taken {:.2f} "
++                     "merged {:.2f} flushed {:.2f} mismatch {:.2f} dropped {:.2f}; clear calls:{}",
++                     frames, ms, 1000.0 * frames / ms,
++                     f64(now.deferred - last.deferred) / frames, f64(now.consumed - last.consumed) / frames,
++                     f64(now.merged - last.merged) / frames, f64(now.flushed - last.flushed) / frames,
++                     f64(now.mismatch - last.mismatch) / frames, f64(now.dropped - last.dropped) / frames,
++                     reasons);
++            if (scheduler.rp4_bounds_enabled) {
++                std::string sizes;
++                u64 full = 0, used = 0;
++                for (auto& stat : scheduler.rp4_bounds_stats) {
++                    if (stat.passes == 0) {
++                        continue;
++                    }
++                    full += stat.full_px;
++                    used += stat.used_px;
++                    sizes += fmt::format(" {}x{}x{}: {:.2f} passes {:.0f}%", stat.width, stat.height,
++                                         stat.layers, f64(stat.passes) / frames,
++                                         100.0 * f64(stat.used_px) / f64(stat.full_px));
++                    stat = {};
++                }
++                LOG_INFO(Render_Vulkan, "rp4 bounds: per tick render area {:.2f} Mpx, reachable by draws {:.2f} Mpx;{}",
++                         f64(full) / frames / 1e6, f64(used) / frames / 1e6, sizes);
++            }
++            last = now;
++            last_reasons = rp4_defer_clear_reasons;
++            last_time = time_now;
++            frames = 0;
++        }
++    }
+     guest_descriptor_queue.TickFrame();
+     compute_pass_descriptor_queue.TickFrame();
+     fence_manager.TickFrame();
+@@ -910,8 +1329,27 @@ std::optional<FramebufferTextureInfo> RasterizerVulkan::AccelerateDisplay(
+ 
+     query_cache.NotifySegment(false);
+ 
++    // rp4-tuning (deferred clear): presentation reads the image directly.
++    if (scheduler.Rp4HasDeferredClears()) {
++        scheduler.Rp4FlushDeferredClear(image_view->ImageHandle());
++    }
++
+     const auto& resolution = Settings::values.resolution_info;
+ 
++    {
++        // rp4 diagnostic: what the guest presents (image size vs the crop it shows).
++        static u64 last_key = ~0ull;
++        const u64 key = (u64(image_view->size.width) << 48) ^ (u64(image_view->size.height) << 32) ^
++                        (u64(config.crop_rect.right - config.crop_rect.left) << 16) ^
++                        u64(config.crop_rect.bottom - config.crop_rect.top);
++        if (scheduler.rp4_bounds_enabled && key != last_key) {
++            last_key = key;
++            LOG_INFO(Render_Vulkan, "rp4 present: image {}x{}, config {}x{}, crop l{} t{} r{} b{}",
++                     image_view->size.width, image_view->size.height, config.width, config.height,
++                     config.crop_rect.left, config.crop_rect.top, config.crop_rect.right,
++                     config.crop_rect.bottom);
++        }
++    }
+     FramebufferTextureInfo info{};
+     info.image = image_view->ImageHandle();
+     info.image_view = image_view->Handle(Shader::TextureType::Color2D);
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.h b/src/video_core/renderer_vulkan/vk_rasterizer.h
 index 841933d31..bdd925055 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.h
@@ -2578,7 +2688,7 @@ index 5c7b3c2ae..128f58e5e 100644
              value ^= static_cast<size_t>(key.color_formats[i]) << (i * 6);
          }
 diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
-index fdaf9baac..39b0fb5f7 100644
+index fdaf9baac..02157b974 100644
 --- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
 +++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
 @@ -4,6 +4,7 @@
@@ -2621,9 +2731,16 @@ index fdaf9baac..39b0fb5f7 100644
  void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
      const VkRenderPass renderpass = framebuffer->RenderPass();
      const VkFramebuffer framebuffer_handle = framebuffer->Handle();
-@@ -113,9 +121,14 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+@@ -111,12 +119,24 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+     if (renderpass == state.renderpass && framebuffer_handle == state.framebuffer &&
+         render_area.width == state.render_area.width &&
          render_area.height == state.render_area.height) {
-         return;
+-        return;
++        // rp4-tuning (deferred clear): a clear of one of this pass's targets was kept back after the pass
++        // started; the pass has to be restarted so the clear lands between the old and the new draws.
++        if (rp4_deferred_clears.empty() || !Rp4TouchesDeferredClear(framebuffer)) {
++            return;
++        }
      }
 +    rp4_end_reason = 1;
      EndRenderPass();
@@ -2634,9 +2751,13 @@ index fdaf9baac..39b0fb5f7 100644
 +                              (static_cast<uint32_t>(framebuffer->NumImages()) & 0xf) << 28);
 +    rp4_pass_has_draws = false;
      state.render_area = render_area;
++    rp4_bounds = {INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN};
++    rp4_bounds_noted = false;
++    rp4_bounds_layers = framebuffer->Layers();
  
      // Log render pass begin
-@@ -127,19 +140,23 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+     if (Settings::values.gpu_logging_enabled.GetValue() &&
+@@ -127,19 +147,26 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
          GPU::Logging::GPULogger::GetInstance().LogRenderPassBegin(render_pass_info);
      }
  
@@ -2644,6 +2765,9 @@ index fdaf9baac..39b0fb5f7 100644
 +    Rp4ProfBegin();
 +    rp4_begin = std::make_shared<Rp4Begin>();
 +    rp4_begin->renderpass = renderpass;
++    if (!rp4_deferred_clears.empty()) {
++        Rp4TakeDeferredClears(framebuffer, *rp4_begin);
++    }
 +    rp4_begin_serial = dispatch_serial;
 +    Record([begin = rp4_begin, framebuffer_handle, render_area](vk::CommandBuffer cmdbuf) {
          const VkRenderPassBeginInfo renderpass_bi{
@@ -2664,10 +2788,195 @@ index fdaf9baac..39b0fb5f7 100644
          };
          cmdbuf.BeginRenderPass(renderpass_bi, VK_SUBPASS_CONTENTS_INLINE);
      });
-@@ -148,7 +165,75 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+@@ -148,7 +175,260 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
      renderpass_image_ranges = framebuffer->ImageRanges();
  }
  
++namespace {
++[[nodiscard]] bool Rp4SameSubresources(const VkImageSubresourceRange& a,
++                                       const VkImageSubresourceRange& b) noexcept {
++    return a.baseMipLevel == b.baseMipLevel && a.levelCount == b.levelCount &&
++           a.baseArrayLayer == b.baseArrayLayer && a.layerCount == b.layerCount;
++}
++} // Anonymous namespace
++
++bool Scheduler::Rp4IsCurrentPass(const Framebuffer* framebuffer) const {
++    const VkExtent2D render_area = framebuffer->RenderArea();
++    return state.renderpass != VK_NULL_HANDLE && framebuffer->RenderPass() == state.renderpass &&
++           framebuffer->Handle() == state.framebuffer &&
++           render_area.width == state.render_area.width &&
++           render_area.height == state.render_area.height;
++}
++
++void Scheduler::Rp4DeferClear(VkImage image, const VkImageSubresourceRange& range,
++                              const VkClearValue& value, const VkClearValue& image_value) {
++    for (Rp4DeferredClear& pending : rp4_deferred_clears) {
++        if (pending.image != image) {
++            continue;
++        }
++        if (Rp4SameSubresources(pending.range, range)) {
++            // The older clear was never visible to anyone: only its untouched aspects survive.
++            if (range.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) {
++                pending.value = value;
++                pending.image_value = image_value;
++            } else {
++                if (range.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) {
++                    pending.value.depthStencil.depth = value.depthStencil.depth;
++                }
++                if (range.aspectMask & VK_IMAGE_ASPECT_STENCIL_BIT) {
++                    pending.value.depthStencil.stencil = value.depthStencil.stencil;
++                }
++                pending.image_value = pending.value;
++            }
++            pending.range.aspectMask |= range.aspectMask;
++            ++rp4_dc_stats.merged;
++            return;
++        }
++        // Other subresources of the same image: write the older one out to keep one entry per image.
++        Rp4FlushDeferredClear(image);
++        break;
++    }
++    if (rp4_deferred_clears.size() >= 32) {
++        Rp4FlushDeferredClear(rp4_deferred_clears.front().image);
++    }
++    rp4_deferred_clears.push_back(Rp4DeferredClear{
++        .image = image, .range = range, .value = value, .image_value = image_value});
++    ++rp4_dc_stats.deferred;
++}
++
++void Scheduler::Rp4RecordClear(const Rp4DeferredClear& clear) {
++    // Must be called outside of a render pass.
++    Record([clear](vk::CommandBuffer cmdbuf) {
++        static constexpr VkAccessFlags ALL_ACCESS =
++            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
++            VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
++            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
++            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
++            VK_ACCESS_TRANSFER_WRITE_BIT;
++        VkImageMemoryBarrier barrier{
++            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
++            .pNext = nullptr,
++            .srcAccessMask = ALL_ACCESS,
++            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
++            .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
++            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
++            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++            .image = clear.image,
++            .subresourceRange = clear.range,
++        };
++        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
++                               0, barrier);
++        if (clear.range.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) {
++            cmdbuf.ClearColorImage(clear.image, VK_IMAGE_LAYOUT_GENERAL, clear.image_value.color,
++                                   clear.range);
++        } else {
++            cmdbuf.ClearDepthStencilImage(clear.image, VK_IMAGE_LAYOUT_GENERAL,
++                                          clear.image_value.depthStencil, clear.range);
++        }
++        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
++        barrier.dstAccessMask = ALL_ACCESS;
++        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
++                               0, barrier);
++    });
++}
++
++void Scheduler::Rp4FlushDeferredClear(VkImage image) {
++    for (size_t i = 0; i < rp4_deferred_clears.size(); ++i) {
++        if (rp4_deferred_clears[i].image != image) {
++            continue;
++        }
++        const Rp4DeferredClear clear = rp4_deferred_clears[i];
++        rp4_deferred_clears.erase(rp4_deferred_clears.begin() + static_cast<std::ptrdiff_t>(i));
++        rp4_end_reason = 2;
++        EndRenderPass();
++        Rp4RecordClear(clear);
++        ++rp4_dc_stats.flushed;
++        return;
++    }
++}
++
++void Scheduler::Rp4FlushDeferredClears() {
++    if (rp4_deferred_clears.empty()) {
++        return;
++    }
++    rp4_end_reason = 2;
++    EndRenderPass();
++    for (const Rp4DeferredClear& clear : rp4_deferred_clears) {
++        Rp4RecordClear(clear);
++        ++rp4_dc_stats.flushed;
++    }
++    rp4_deferred_clears.clear();
++}
++
++void Scheduler::Rp4DropDeferredClear(VkImage image) {
++    for (size_t i = 0; i < rp4_deferred_clears.size(); ++i) {
++        if (rp4_deferred_clears[i].image == image) {
++            rp4_deferred_clears.erase(rp4_deferred_clears.begin() + static_cast<std::ptrdiff_t>(i));
++            ++rp4_dc_stats.dropped;
++            return;
++        }
++    }
++}
++
++bool Scheduler::Rp4TouchesDeferredClear(const Framebuffer* framebuffer) const {
++    const auto& images = framebuffer->Images();
++    const u32 num_images = framebuffer->NumImages();
++    for (const Rp4DeferredClear& pending : rp4_deferred_clears) {
++        for (u32 index = 0; index < num_images; ++index) {
++            if (images[index] == pending.image) {
++                return true;
++            }
++        }
++    }
++    return false;
++}
++
++void Scheduler::Rp4TakeDeferredClears(const Framebuffer* framebuffer, Rp4Begin& begin) {
++    // Called between the end of the previous pass and the recording of this pass's begin.
++    const auto& images = framebuffer->Images();
++    const auto& ranges = framebuffer->ImageRanges();
++    const u32 num_images = framebuffer->NumImages();
++    u16 clear_mask = 0;
++    for (size_t i = 0; i < rp4_deferred_clears.size();) {
++        const Rp4DeferredClear& pending = rp4_deferred_clears[i];
++        bool bound = false;
++        bool taken = false;
++        for (u32 index = 0; index < num_images && !taken; ++index) {
++            if (images[index] != pending.image) {
++                continue;
++            }
++            bound = true;
++            const u16 bits = framebuffer->Rp4ClearBits(index, pending.range.aspectMask);
++            if (bits == 0 || !rp4_render_pass_cache ||
++                !Rp4SameSubresources(ranges[index], pending.range)) {
++                continue;
++            }
++            clear_mask |= bits;
++            begin.clears[index] = pending.value;
++            begin.clear_count = (std::max)(begin.clear_count, index + 1);
++            taken = true;
++        }
++        if (!bound) {
++            ++i;
++            continue;
++        }
++        if (taken) {
++            ++rp4_dc_stats.consumed;
++        } else {
++            Rp4RecordClear(pending);
++            ++rp4_dc_stats.mismatch;
++        }
++        rp4_deferred_clears.erase(rp4_deferred_clears.begin() + static_cast<std::ptrdiff_t>(i));
++    }
++    if (clear_mask != 0) {
++        RenderPassKey key = framebuffer->Key();
++        key.clear_mask = clear_mask;
++        begin.renderpass = rp4_render_pass_cache->Get(key);
++        begin.clear_mask = clear_mask;
++    }
++}
++
 +void Scheduler::Rp4ProfBegin() {
 +    static bool enabled = Common::Rp4Trace::PropFlag("debug.eden.gpuprof", false);
 +    rp4_prof_cur = UINT32_MAX;
@@ -2740,7 +3049,7 @@ index fdaf9baac..39b0fb5f7 100644
      EndRenderPass();
  }
  
-@@ -321,8 +406,11 @@ void Scheduler::EndPendingOperations() {
+@@ -321,8 +601,37 @@ void Scheduler::EndPendingOperations() {
  void Scheduler::EndRenderPass()
      {
          if (!state.renderpass) {
@@ -2749,10 +3058,36 @@ index fdaf9baac..39b0fb5f7 100644
          }
 +        Common::Rp4Trace::Instant(Common::Rp4Trace::Ev::RpEnd, rp4_end_reason);
 +        rp4_end_reason = 0;
++
++        if (rp4_bounds_enabled) {
++            const u64 w = state.render_area.width, h = state.render_area.height;
++            u64 used = w * h;
++            if (rp4_bounds_noted && !rp4_bounds_helper) {
++                const s64 x0 = (std::clamp)(rp4_bounds[0], s64{0}, s64(w));
++                const s64 y0 = (std::clamp)(rp4_bounds[1], s64{0}, s64(h));
++                const s64 x1 = (std::clamp)(rp4_bounds[2], s64{0}, s64(w));
++                const s64 y1 = (std::clamp)(rp4_bounds[3], s64{0}, s64(h));
++                used = x1 > x0 && y1 > y0 ? u64(x1 - x0) * u64(y1 - y0) : 0;
++            }
++            for (Rp4BoundsStat& stat : rp4_bounds_stats) {
++                if (stat.passes == 0) {
++                    stat.width = static_cast<u32>(w);
++                    stat.height = static_cast<u32>(h);
++                    stat.layers = rp4_bounds_layers;
++                } else if (stat.width != w || stat.height != h || stat.layers != rp4_bounds_layers) {
++                    continue;
++                }
++                ++stat.passes;
++                stat.full_px += w * h;
++                stat.used_px += used;
++                break;
++            }
++        }
++        rp4_bounds_helper = false;
  
          query_cache->CounterClose(VideoCommon::QueryType::StreamingByteCount);
  
-@@ -335,9 +423,17 @@ void Scheduler::EndRenderPass()
+@@ -335,9 +644,17 @@ void Scheduler::EndRenderPass()
          query_cache->CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, false);
          query_cache->NotifySegment(false);
  
@@ -2771,7 +3106,7 @@ index fdaf9baac..39b0fb5f7 100644
              std::array<VkImageMemoryBarrier, 9> barriers;
              for (size_t i = 0; i < num_images; ++i) {
                  const VkImageSubresourceRange& range = ranges[i];
-@@ -375,10 +471,26 @@ void Scheduler::EndRenderPass()
+@@ -375,10 +692,26 @@ void Scheduler::EndRenderPass()
              }
              cmdbuf.EndRenderPass();
              cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
@@ -2800,18 +3135,35 @@ index fdaf9baac..39b0fb5f7 100644
          num_renderpass_images = 0;
      }
 diff --git a/src/video_core/renderer_vulkan/vk_scheduler.h b/src/video_core/renderer_vulkan/vk_scheduler.h
-index 0709c3a37..df98c277c 100644
+index 0709c3a37..0b264643e 100644
 --- a/src/video_core/renderer_vulkan/vk_scheduler.h
 +++ b/src/video_core/renderer_vulkan/vk_scheduler.h
-@@ -11,6 +11,7 @@
+@@ -6,12 +6,16 @@
+ 
+ #pragma once
+ 
++#include <algorithm>
++#include <array>
+ #include <condition_variable>
+ #include <cstddef>
  #include <functional>
  #include <memory>
  #include <thread>
 +#include <deque>
  #include <utility>
++#include <vector>
  #include <queue>
  
-@@ -63,6 +64,58 @@ public:
+ #include "common/alignment.h"
+@@ -32,6 +36,7 @@ class CommandPool;
+ class Device;
+ class Framebuffer;
+ class GraphicsPipeline;
++class RenderPassCache;
+ class StateTracker;
+ 
+ struct QueryCacheParams;
+@@ -63,6 +68,110 @@ public:
      /// of a renderpass.
      void RequestOutsideRenderPassOperationContext();
  
@@ -2867,15 +3219,77 @@ index 0709c3a37..df98c277c 100644
 +        return rp4_begin.get();
 +    }
 +
++    /// rp4-tuning (deferred clear): a full clear of a render target that would need a render pass of its own
++    /// is kept here instead. The next pass that binds the same subresources takes it as its LOAD_OP_CLEAR;
++    /// any other use of the image writes it out first as a plain image clear (Rp4FlushDeferredClear).
++    struct Rp4DeferredClear {
++        VkImage image{};
++        VkImageSubresourceRange range{}; ///< aspectMask holds only the aspects that were cleared
++        VkClearValue value{};       ///< as a render pass clear value of the view it was issued through
++        VkClearValue image_value{}; ///< the same clear expressed in the image's own format
++    };
++    struct Rp4DeferredClearStats {
++        u64 deferred = 0; ///< clears kept back
++        u64 merged = 0;   ///< replaced by a later clear of the same subresources (never executed)
++        u64 consumed = 0; ///< became the load op of a later pass
++        u64 flushed = 0;  ///< written out because the image was used some other way
++        u64 mismatch = 0; ///< written out because a pass bound the image with other subresources or area
++        u64 dropped = 0;  ///< image destroyed first
++    };
++    [[nodiscard]] bool Rp4HasDeferredClears() const noexcept {
++        return !rp4_deferred_clears.empty();
++    }
++    /// True if a RequestRenderpass(framebuffer) would keep using the pass that is open now.
++    [[nodiscard]] bool Rp4IsCurrentPass(const Framebuffer* framebuffer) const;
++    void Rp4DeferClear(VkImage image, const VkImageSubresourceRange& range, const VkClearValue& value,
++                       const VkClearValue& image_value);
++    /// Writes the pending clear of this image (if any) into the command stream, ending the open pass.
++    void Rp4FlushDeferredClear(VkImage image);
++    void Rp4FlushDeferredClears();
++    /// The image is going away; its pending clear is forgotten.
++    void Rp4DropDeferredClear(VkImage image);
++    [[nodiscard]] const Rp4DeferredClearStats& Rp4GetDeferredClearStats() const noexcept {
++        return rp4_dc_stats;
++    }
++    void SetRenderPassCache(RenderPassCache* cache) noexcept {
++        rp4_render_pass_cache = cache;
++    }
++
++    /// rp4 diagnostic (debug.eden.bounds_log): how much of each pass's render area its draws can touch.
++    struct Rp4BoundsStat {
++        u32 width = 0, height = 0, layers = 0;
++        u64 passes = 0, full_px = 0, used_px = 0;
++    };
++    void Rp4NoteDrawBounds(s64 x0, s64 y0, s64 x1, s64 y1) noexcept {
++        rp4_bounds[0] = (std::min)(rp4_bounds[0], x0);
++        rp4_bounds[1] = (std::min)(rp4_bounds[1], y0);
++        rp4_bounds[2] = (std::max)(rp4_bounds[2], x1);
++        rp4_bounds[3] = (std::max)(rp4_bounds[3], y1);
++        rp4_bounds_noted = true;
++    }
++    std::array<Rp4BoundsStat, 24> rp4_bounds_stats{};
++    bool rp4_bounds_enabled = false;
++    bool rp4_bounds_helper = false; ///< something other than a guest draw rendered into the pass
++
      /// Returns true when a render pass is currently active in the scheduler state.
      bool IsRenderPassActive() const {
          return state.renderpass != VK_NULL_HANDLE;
-@@ -241,6 +294,30 @@ private:
+@@ -241,6 +350,40 @@ private:
          alignas(std::max_align_t) std::array<u8, 0x8000> data{};
      };
  
 +    bool pending_fragment_barrier = false;
 +    std::shared_ptr<Rp4Begin> rp4_begin;
++    // rp4-tuning (deferred clear)
++    void Rp4RecordClear(const Rp4DeferredClear& clear);
++    [[nodiscard]] bool Rp4TouchesDeferredClear(const Framebuffer* framebuffer) const;
++    void Rp4TakeDeferredClears(const Framebuffer* framebuffer, Rp4Begin& begin);
++    std::vector<Rp4DeferredClear> rp4_deferred_clears;
++    Rp4DeferredClearStats rp4_dc_stats;
++    RenderPassCache* rp4_render_pass_cache = nullptr;
++    std::array<s64, 4> rp4_bounds{};
++    bool rp4_bounds_noted = false;
++    u32 rp4_bounds_layers = 1;
 +    u64 dispatch_serial = 0;
 +    u64 rp4_begin_serial = 0;
 +public:
@@ -2930,7 +3344,7 @@ index 7e31f9cf6..16751225b 100644
      const VkPresentInfoKHR present_info{
          .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
 diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.cpp b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
-index f099db74c..459fc4b2e 100644
+index f099db74c..26abc3177 100644
 --- a/src/video_core/renderer_vulkan/vk_texture_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
 @@ -5,6 +5,8 @@
@@ -3047,7 +3461,38 @@ index f099db74c..459fc4b2e 100644
      if (Settings::values.accelerate_astc.GetValue() == Settings::AstcDecodeMode::Gpu) {
          astc_decoder_pass.emplace(device, scheduler, descriptor_pool, staging_buffer_pool,
                                    compute_pass_descriptor_queue, memory_allocator);
-@@ -1447,8 +1504,45 @@ bool TextureCacheRuntime::IsFormatScalable(PixelFormat format) {
+@@ -1010,6 +1067,8 @@ void TextureCacheRuntime::BarrierFeedbackLoop() {
+ 
+ void TextureCacheRuntime::ReinterpretImage(Image& dst, Image& src,
+                                            std::span<const VideoCommon::ImageCopy> copies) {
++    Rp4FlushDeferredClear(dst);
++    Rp4FlushDeferredClear(src);
+     boost::container::small_vector<VkBufferImageCopy, 16> vk_in_copies(copies.size());
+     boost::container::small_vector<VkBufferImageCopy, 16> vk_out_copies(copies.size());
+     const VkImageAspectFlags src_aspect_mask = src.AspectMask();
+@@ -1143,6 +1202,10 @@ void TextureCacheRuntime::BlitImage(Framebuffer* dst_framebuffer, ImageView& dst
+                                     const Region2D& dst_region, const Region2D& src_region,
+                                     Tegra::Engines::Fermi2D::Filter filter,
+                                     Tegra::Engines::Fermi2D::Operation operation) {
++    if (scheduler.Rp4HasDeferredClears()) {
++        scheduler.Rp4FlushDeferredClear(dst.ImageHandle());
++        scheduler.Rp4FlushDeferredClear(src.ImageHandle());
++    }
+     const VkImageAspectFlags aspect_mask = ImageAspectMask(src.format);
+     const bool is_dst_msaa = dst.Samples() != VK_SAMPLE_COUNT_1_BIT;
+     const bool is_src_msaa = src.Samples() != VK_SAMPLE_COUNT_1_BIT;
+@@ -1280,6 +1343,10 @@ void TextureCacheRuntime::BlitImage(Framebuffer* dst_framebuffer, ImageView& dst
+ }
+ 
+ void TextureCacheRuntime::ConvertImage(Framebuffer* dst, ImageView& dst_view, ImageView& src_view) {
++    if (scheduler.Rp4HasDeferredClears()) {
++        scheduler.Rp4FlushDeferredClear(dst_view.ImageHandle());
++        scheduler.Rp4FlushDeferredClear(src_view.ImageHandle());
++    }
+     if (!dst->RenderPass()) {
+         return;
+     }
+@@ -1447,8 +1514,47 @@ bool TextureCacheRuntime::IsFormatScalable(PixelFormat format) {
      }
  }
  
@@ -3089,11 +3534,91 @@ index f099db74c..459fc4b2e 100644
 +
  void TextureCacheRuntime::CopyImage(Image& dst, Image& src,
                                      std::span<const VideoCommon::ImageCopy> copies) {
++    Rp4FlushDeferredClear(dst);
++    Rp4FlushDeferredClear(src);
 +    Rp4CopyLog(__builtin_return_address(0), dst.info, src.info);
      // As per the size-compatible formats section of vulkan, copy manually via ReinterpretImage
      // these images that aren't size-compatible
      if (BytesPerBlock(src.info.format) != BytesPerBlock(dst.info.format)) {
-@@ -2143,6 +2237,24 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
+@@ -1561,6 +1667,8 @@ void TextureCacheRuntime::CopyImage(Image& dst, Image& src,
+ 
+ void TextureCacheRuntime::CopyImageMSAA(Image& dst, Image& src,
+                                         std::span<const VideoCommon::ImageCopy> copies) {
++    Rp4FlushDeferredClear(dst);
++    Rp4FlushDeferredClear(src);
+     const bool msaa_to_non_msaa = src.info.num_samples > 1 && dst.info.num_samples == 1;
+     if (msaa_copy_pass) {
+         return msaa_copy_pass->CopyImage(dst, src, copies, msaa_to_non_msaa);
+@@ -1632,7 +1740,35 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
+ 
+ Image::Image(const VideoCommon::NullImageParams& params) : VideoCommon::ImageBase{params} {}
+ 
+-Image::~Image() = default;
++Image::~Image() {
++    // rp4-tuning (deferred clear): a kept-back clear must not outlive the VkImage it names.
++    if (scheduler && scheduler->Rp4HasDeferredClears()) {
++        if (original_image) {
++            scheduler->Rp4DropDeferredClear(*original_image);
++        }
++        if (scaled_image) {
++            scheduler->Rp4DropDeferredClear(*scaled_image);
++        }
++    }
++}
++
++void Image::Rp4FlushDeferredClear() {
++    if (!scheduler || !scheduler->Rp4HasDeferredClears()) {
++        return;
++    }
++    if (original_image) {
++        scheduler->Rp4FlushDeferredClear(*original_image);
++    }
++    if (scaled_image) {
++        scheduler->Rp4FlushDeferredClear(*scaled_image);
++    }
++}
++
++void TextureCacheRuntime::Rp4FlushDeferredClear(Image& image) {
++    if (scheduler.Rp4HasDeferredClears()) {
++        image.Rp4FlushDeferredClear();
++    }
++}
+ 
+ void Image::AllocateComputeUnswizzleBuffer(u32 max_slices) {
+     if (has_compute_unswizzle_buffer)
+@@ -1676,6 +1812,7 @@ void Image::AllocateComputeUnswizzleBuffer(u32 max_slices) {
+ 
+ void Image::UploadMemory(VkBuffer buffer, VkDeviceSize offset,
+                          std::span<const VideoCommon::BufferImageCopy> copies) {
++    Rp4FlushDeferredClear();
+     // TODO: Move this to another API
+     const bool is_rescaled = True(flags & ImageFlagBits::Rescaled);
+     if (is_rescaled) {
+@@ -1787,6 +1924,7 @@ void Image::DownloadMemory(VkBuffer buffer, size_t offset,
+ 
+ void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> offsets_span,
+                             std::span<const VideoCommon::BufferImageCopy> copies) {
++    Rp4FlushDeferredClear();
+     const bool is_rescaled = True(flags & ImageFlagBits::Rescaled);
+     if (is_rescaled) {
+         ScaleDown();
+@@ -1991,6 +2129,7 @@ bool Image::ScaleUp(bool ignore) {
+     if (!resolution.active) {
+         return false;
+     }
++    Rp4FlushDeferredClear();
+     if (True(flags & ImageFlagBits::Rescaled)) {
+         return false;
+     }
+@@ -2028,6 +2167,7 @@ bool Image::ScaleDown(bool ignore) {
+     if (!resolution.active) {
+         return false;
+     }
++    Rp4FlushDeferredClear();
+     if (False(flags & ImageFlagBits::Rescaled)) {
+         return false;
+     }
+@@ -2143,6 +2283,45 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
          }
      }
      const auto format_info = MaxwellToVK::SurfaceFormat(*device, FormatType::Optimal, true, format);
@@ -3115,10 +3640,31 @@ index f099db74c..459fc4b2e 100644
 +            }
 +        }
 +    }
++    // rp4-tuning (deferred clear): a kept-back clear may be written with vkCmdClear*Image on the image, so
++    // it has to mean the same thing there as through this view.
++    if ((info.type == VideoCommon::ImageViewType::e2D ||
++         info.type == VideoCommon::ImageViewType::e2DArray ||
++         info.type == VideoCommon::ImageViewType::Rect) &&
++        (image.info.type == ImageType::e2D || image.info.type == ImageType::Linear) &&
++        image.info.num_samples == 1 && range.extent.levels == 1 &&
++        False(flags & VideoCommon::ImageViewFlagBits::Slice) && info.IsRenderTarget()) {
++        const VkFormat image_format =
++            MaxwellToVK::SurfaceFormat(*device, FormatType::Optimal, false, image.info.format).format;
++        if (image_format == format_info.format) {
++            rp4_clear_mode = 1;
++        } else if ((image_format == VK_FORMAT_A8B8G8R8_UNORM_PACK32 &&
++                    format_info.format == VK_FORMAT_A8B8G8R8_SRGB_PACK32) ||
++                   (image_format == VK_FORMAT_B8G8R8A8_UNORM &&
++                    format_info.format == VK_FORMAT_B8G8R8A8_SRGB) ||
++                   (image_format == VK_FORMAT_R8G8B8A8_UNORM &&
++                    format_info.format == VK_FORMAT_R8G8B8A8_SRGB)) {
++            rp4_clear_mode = 2;
++        }
++    }
      const VkImageUsageFlags requested_view_usage = ImageUsageFlags(format_info, format);
      const VkImageUsageFlags image_usage = image.UsageFlags();
      const VkImageUsageFlags clamped_view_usage = requested_view_usage & image_usage;
-@@ -2274,6 +2386,21 @@ VkImageView ImageView::ColorView() {
+@@ -2274,6 +2453,21 @@ VkImageView ImageView::ColorView() {
  
  VkImageView ImageView::StorageView(Shader::TextureType texture_type,
                                     Shader::ImageFormat image_format) {
@@ -3140,7 +3686,34 @@ index f099db74c..459fc4b2e 100644
      if (image_handle) {
          if (image_format == Shader::ImageFormat::Typeless) {
              return Handle(texture_type);
-@@ -2456,6 +2583,8 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
+@@ -2409,6 +2603,7 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
+     boost::container::small_vector<VkImageView, NUM_RT + 1> attachments;
+     RenderPassKey renderpass_key{};
+     s32 num_layers = 1;
++    std::array<VkExtent2D, 9> rp4_view_extents{};
+ 
+     is_rescaled = is_rescaled_;
+     const auto& resolution = runtime.resolution;
+@@ -2430,6 +2625,9 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
+         num_layers = (std::max)(num_layers, color_buffer->range.extent.layers);
+         images[num_images] = color_buffer->ImageHandle();
+         image_ranges[num_images] = MakeSubresourceRange(color_buffer);
++        rp4_view_extents[num_images] = VkExtent2D{color_buffer->size.width, color_buffer->size.height};
++        rp4_clear_mode[num_images] = color_buffer->Rp4ClearMode();
++        rp4_rt_of_attachment[num_images] = static_cast<u8>(index);
+         rt_map[index] = num_images;
+         samples = color_buffer->Samples();
+         ++num_images;
+@@ -2446,6 +2644,8 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
+         images[num_images] = depth_buffer->ImageHandle();
+         const VkImageSubresourceRange subresource_range = MakeSubresourceRange(depth_buffer);
+         image_ranges[num_images] = subresource_range;
++        rp4_view_extents[num_images] = VkExtent2D{depth_buffer->size.width, depth_buffer->size.height};
++        rp4_clear_mode[num_images] = depth_buffer->Rp4ClearMode();
+         samples = depth_buffer->Samples();
+         ++num_images;
+         has_depth = (subresource_range.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
+@@ -2456,8 +2656,20 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
      renderpass_key.samples = samples;
  
      renderpass = runtime.render_pass_cache.Get(renderpass_key);
@@ -3148,9 +3721,29 @@ index f099db74c..459fc4b2e 100644
 +    num_layers_ = static_cast<u32>((std::max)(num_layers, 1));
      render_area.width = (std::min)(render_area.width, width);
      render_area.height = (std::min)(render_area.height, height);
++    // rp4-tuning (deferred clear): a load-op clear only reaches the render area, so it can stand in for a
++    // whole-image clear only where the two are the same.
++    for (u32 index = 0; index < num_images; ++index) {
++        // (is_rescaled is also set at 1x, where it changes nothing)
++        if ((is_rescaled && resolution.active) ||
++            rp4_view_extents[index].width != render_area.width ||
++            rp4_view_extents[index].height != render_area.height) {
++            rp4_clear_mode[index] = 0;
++        }
++    }
  
+     num_color_buffers = static_cast<u32>(num_colors);
+     framebuffer = runtime.device.GetLogical().CreateFramebuffer({
+@@ -2477,6 +2689,7 @@ void TextureCacheRuntime::AccelerateImageUpload(
+     Image& image, const StagingBufferRef& map,
+     std::span<const VideoCommon::SwizzleParameters> swizzles,
+     u32 z_start, u32 z_count) {
++    Rp4FlushDeferredClear(image);
+ 
+     if (IsPixelFormatASTC(image.info.format)) {
+         return astc_decoder_pass->Assemble(image, map, swizzles);
 diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.h b/src/video_core/renderer_vulkan/vk_texture_cache.h
-index 4bb9687ab..b921e7a1e 100644
+index 4bb9687ab..714cb4a33 100644
 --- a/src/video_core/renderer_vulkan/vk_texture_cache.h
 +++ b/src/video_core/renderer_vulkan/vk_texture_cache.h
 @@ -6,12 +6,15 @@
@@ -3169,9 +3762,14 @@ index 4bb9687ab..b921e7a1e 100644
  #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
  #include "video_core/texture_cache/image_view_base.h"
  #include "video_core/vulkan_common/vulkan_memory_allocator.h"
-@@ -99,8 +102,11 @@ public:
+@@ -98,9 +101,16 @@ public:
+ 
      void TransitionImageLayout(Image& image);
  
++    /// rp4-tuning (deferred clear): the image is about to be read or written outside of a render pass
++    /// attachment; a clear that was kept back for it is written out first.
++    void Rp4FlushDeferredClear(Image& image);
++
      bool HasBrokenTextureViewFormats() const noexcept {
 -        // No known Vulkan driver has broken image views
 -        return false;
@@ -3183,7 +3781,7 @@ index 4bb9687ab..b921e7a1e 100644
      }
  
      bool HasNativeBgr() const noexcept {
-@@ -209,6 +215,17 @@ public:
+@@ -209,6 +219,36 @@ public:
          return is_rescaled;
      }
  
@@ -3197,24 +3795,75 @@ index 4bb9687ab..b921e7a1e 100644
 +    [[nodiscard]] u32 AttachmentIndex(size_t rt) const noexcept {
 +        return static_cast<u32>(rt_map[rt]);
 +    }
++    /// rp4-tuning (deferred clear): 0 if a full clear of attachment `index` cannot be kept back / taken as
++    /// this framebuffer's load op (view reinterprets the image, or the render area does not cover it);
++    /// 1 if view and image share one format; 2 if the view is the sRGB twin of a UNORM image.
++    [[nodiscard]] u8 Rp4ClearMode(u32 index) const noexcept {
++        return index < num_images ? rp4_clear_mode[index] : u8{0};
++    }
++    /// RenderPassKey::clear_mask bits that clear `aspects` of attachment `index`, 0 if not possible.
++    [[nodiscard]] u16 Rp4ClearBits(u32 index, VkImageAspectFlags aspects) const noexcept {
++        if (Rp4ClearMode(index) == 0) {
++            return 0;
++        }
++        if (index < num_color_buffers) {
++            return (aspects & VK_IMAGE_ASPECT_COLOR_BIT) != 0
++                       ? static_cast<u16>(1u << rp4_rt_of_attachment[index])
++                       : u16{0};
++        }
++        return static_cast<u16>(((aspects & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 ? 0x100u : 0u) |
++                                ((aspects & VK_IMAGE_ASPECT_STENCIL_BIT) != 0 ? 0x200u : 0u));
++    }
 +
  private:
      vk::Framebuffer framebuffer;
      VkRenderPass renderpass{};
-@@ -219,6 +236,8 @@ private:
+@@ -219,6 +259,10 @@ private:
      std::array<VkImage, 9> images{};
      std::array<VkImageSubresourceRange, 9> image_ranges{};
      std::array<size_t, NUM_RT> rt_map{};
 +    RenderPassKey rp_key{};
++    std::array<u8, 9> rp4_clear_mode{};
++    std::array<u8, 9> rp4_rt_of_attachment{};
 +    u32 num_layers_ = 1;
      bool has_depth{};
      bool has_stencil{};
      bool is_rescaled{};
+@@ -267,6 +311,9 @@ public:
+         return (this->*current_image).UsageFlags();
+     }
+ 
++    /// rp4-tuning (deferred clear): write out a clear that was kept back for this image.
++    void Rp4FlushDeferredClear();
++
+     /// Returns true when the image is already initialized and mark it as initialized
+     [[nodiscard]] bool ExchangeInitialization() noexcept {
+         return std::exchange(initialized, true);
+@@ -367,6 +414,11 @@ public:
+         return buffer_size;
+     }
+ 
++    /// rp4-tuning (deferred clear): see Framebuffer::Rp4ClearMode.
++    [[nodiscard]] u8 Rp4ClearMode() const noexcept {
++        return rp4_clear_mode;
++    }
++
+ private:
+     struct StorageViews {
+         std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES> signeds;
+@@ -388,6 +440,7 @@ private:
+     VkImageView render_target = VK_NULL_HANDLE;
+     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+     u32 buffer_size = 0;
++    u8 rp4_clear_mode = 0;
+ };
+ 
+ class ImageAlloc : public VideoCommon::ImageAllocBase {};
 diff --git a/src/video_core/texture_cache/texture_cache.h b/src/video_core/texture_cache/texture_cache.h
-index 5a1c68083..d403bc479 100644
+index 5a1c68083..c918f405b 100644
 --- a/src/video_core/texture_cache/texture_cache.h
 +++ b/src/video_core/texture_cache/texture_cache.h
-@@ -14,6 +14,8 @@
+@@ -14,11 +14,14 @@
  
  #include "common/alignment.h"
  #include "common/settings.h"
@@ -3223,7 +3872,13 @@ index 5a1c68083..d403bc479 100644
  #include "video_core/control/channel_state.h"
  #include "video_core/dirty_flags.h"
  #include "video_core/engines/kepler_compute.h"
-@@ -227,6 +229,25 @@ void TextureCache<P>::FillComputeImageViews(std::span<ImageViewInOut> views) {
+ #include "video_core/guest_memory.h"
+ #include "video_core/host1x/gpu_device_memory_manager.h"
++#include "video_core/rp4_rt_alias.h"
+ #include "video_core/texture_cache/image_view_base.h"
+ #include "video_core/texture_cache/samples_helper.h"
+ #include "video_core/texture_cache/texture_cache_base.h"
+@@ -227,6 +230,25 @@ void TextureCache<P>::FillComputeImageViews(std::span<ImageViewInOut> views) {
                           views);
  }
  
@@ -3249,7 +3904,49 @@ index 5a1c68083..d403bc479 100644
  template <class P>
  void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views) {
      if (!Settings::values.barrier_feedback_loops.GetValue()) {
-@@ -1185,6 +1206,23 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging)
+@@ -482,13 +504,25 @@ template <class P>
+ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
+     using namespace VideoCommon::Dirty;
+     auto& flags = maxwell3d->dirty.flags;
++    // rp4-tuning: masked-off duplicate colour targets are left unbound (see rp4_rt_alias.h). Which slot of a
++    // pair that is depends on the colour masks, so look the targets up again when the answer changes.
++    const u32 rt_drop = VideoCore::AliasedRenderTargetDropMask(
++        maxwell3d->regs, is_clear ? static_cast<s32>(maxwell3d->regs.clear_surface.RT.Value()) : -1,
++        rp4_rt_drop_mask);
++    if (rt_drop != rp4_rt_drop_mask) {
++        rp4_rt_drop_mask = rt_drop;
++        flags[Dirty::RenderTargets] = true;
++        flags[Dirty::RenderTargetControl] = true;
++    }
+     if (!flags[Dirty::RenderTargets]) {
++        rp4_preparing_render_targets = true;
+         for (size_t index = 0; index < NUM_RT; ++index) {
+             ImageViewId& color_buffer_id = render_targets.color_buffer_ids[index];
+             PrepareImageView(color_buffer_id, true, is_clear && IsFullClear(color_buffer_id));
+         }
+         const ImageViewId depth_buffer_id = render_targets.depth_buffer_id;
+         PrepareImageView(depth_buffer_id, true, is_clear && IsFullClear(depth_buffer_id));
++        rp4_preparing_render_targets = false;
+         return;
+     }
+ 
+@@ -500,6 +534,7 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
+         is_rescaling = rescaled;
+     }
+ 
++    rp4_preparing_render_targets = true;
+     for (size_t index = 0; index < NUM_RT; ++index) {
+         ImageViewId& color_buffer_id = render_targets.color_buffer_ids[index];
+         PrepareImageView(color_buffer_id, true, is_clear && IsFullClear(color_buffer_id));
+@@ -507,6 +542,7 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
+     const ImageViewId depth_buffer_id = render_targets.depth_buffer_id;
+ 
+     PrepareImageView(depth_buffer_id, true, is_clear && IsFullClear(depth_buffer_id));
++    rp4_preparing_render_targets = false;
+ 
+     rt_active_mask = 0;
+     rt_image_id = {};
+@@ -1185,6 +1221,23 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging)
  
      Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead> swizzle_data(
          *gpu_memory, gpu_addr, image.guest_size_bytes, &swizzle_data_buffer);
@@ -3273,7 +3970,29 @@ index 5a1c68083..d403bc479 100644
      if (True(image.flags & ImageFlagBits::Converted)) {
          unswizzle_data_buffer.resize_destructive(image.unswizzled_size_bytes);
          auto copies = FixSmallVectorADL(UnswizzleImage(*gpu_memory, gpu_addr, image.info, swizzle_data, unswizzle_data_buffer));
-@@ -2661,6 +2699,48 @@ void TextureCache<P>::CopyImage(ImageId dst_id, ImageId src_id, std::vector<Imag
+@@ -2010,7 +2063,7 @@ void TextureCache<P>::TrimInactiveSamplers(size_t budget) {
+ template <class P>
+ ImageViewId TextureCache<P>::FindColorBuffer(size_t index) {
+     const auto& regs = maxwell3d->regs;
+-    if (index >= regs.rt_control.count) {
++    if (index >= regs.rt_control.count || ((rp4_rt_drop_mask >> index) & 1) != 0) {
+         return ImageViewId{};
+     }
+     const auto& rt = regs.rt[index];
+@@ -2611,6 +2664,12 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
+ template <class P>
+ void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool invalidate) {
+     Image& image = slot_images[image_id];
++    // rp4-tuning (deferred clear): any use other than as a bound render target needs the real contents.
++    if constexpr (requires { runtime.Rp4FlushDeferredClear(image); }) {
++        if (!rp4_preparing_render_targets) {
++            runtime.Rp4FlushDeferredClear(image);
++        }
++    }
+     if (invalidate) {
+         image.flags &= ~(ImageFlagBits::CpuModified | ImageFlagBits::GpuModified);
+         if (False(image.flags & ImageFlagBits::Tracked)) {
+@@ -2661,6 +2720,48 @@ void TextureCache<P>::CopyImage(ImageId dst_id, ImageId src_id, std::vector<Imag
              }
          }
      }
@@ -3323,7 +4042,7 @@ index 5a1c68083..d403bc479 100644
      const auto src_format_type = GetFormatType(src.info.format);
      if (src_format_type == dst_format_type) {
 diff --git a/src/video_core/texture_cache/texture_cache_base.h b/src/video_core/texture_cache/texture_cache_base.h
-index 47f52c5c9..51490bb95 100644
+index 47f52c5c9..1d6da06ab 100644
 --- a/src/video_core/texture_cache/texture_cache_base.h
 +++ b/src/video_core/texture_cache/texture_cache_base.h
 @@ -177,6 +177,9 @@ public:
@@ -3336,6 +4055,24 @@ index 47f52c5c9..51490bb95 100644
      /// Get the sampler from the graphics descriptor table in the specified index
      Sampler* GetGraphicsSampler(u32 index);
  
+@@ -463,6 +466,7 @@ private:
+     u64 last_feedback_loop_serial = 0;
+     u64 last_feedback_texture_serial = 0;
+     bool last_feedback_loop_result = false;
++    u32 rp4_rt_drop_mask = 0; ///< rp4-tuning: colour render target slots left unbound (rp4_rt_alias.h)
+     FramebufferId last_framebuffer_id{};
+     u64 last_framebuffer_serial = 0;
+ 
+@@ -473,6 +477,9 @@ private:
+     DAddr virtual_invalid_space{};
+ 
+     bool has_deleted_images = false;
++    /// rp4-tuning (deferred clear): set while UpdateRenderTargets prepares the bound targets; a kept-back
++    /// clear of those is left for the render pass begin to pick up instead of being written out.
++    bool rp4_preparing_render_targets = false;
+     bool is_rescaling = false;
+     u64 total_used_memory = 0;
+     u64 minimum_memory;
 diff --git a/src/video_core/texture_cache/util.cpp b/src/video_core/texture_cache/util.cpp
 index e55d0752e..0f25b0901 100644
 --- a/src/video_core/texture_cache/util.cpp
@@ -3473,10 +4210,18 @@ index 9c7cd8a61..d5479b817 100644
          return MemoryCommit(allocator, a, info);
      }
 diff --git a/src/video_core/vulkan_common/vulkan_wrapper.cpp b/src/video_core/vulkan_common/vulkan_wrapper.cpp
-index 871ce5267..306f350aa 100644
+index 871ce5267..559bc1d2c 100644
 --- a/src/video_core/vulkan_common/vulkan_wrapper.cpp
 +++ b/src/video_core/vulkan_common/vulkan_wrapper.cpp
-@@ -124,6 +124,7 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
+@@ -102,6 +102,7 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
+     X(vkCmdBlitImage);
+     X(vkCmdClearAttachments);
+     X(vkCmdClearColorImage);
++    X(vkCmdClearDepthStencilImage);
+     X(vkCmdCopyBuffer);
+     X(vkCmdCopyBufferToImage);
+     X(vkCmdCopyImage);
+@@ -124,6 +125,7 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
      X(vkCmdFillBuffer);
      X(vkCmdPipelineBarrier);
      X(vkCmdResetQueryPool);
@@ -3485,10 +4230,18 @@ index 871ce5267..306f350aa 100644
      X(vkCmdPushDescriptorSetWithTemplateKHR);
      X(vkCmdSetBlendConstants);
 diff --git a/src/video_core/vulkan_common/vulkan_wrapper.h b/src/video_core/vulkan_common/vulkan_wrapper.h
-index 4a3baad2c..613297463 100644
+index 4a3baad2c..a552eafd2 100644
 --- a/src/video_core/vulkan_common/vulkan_wrapper.h
 +++ b/src/video_core/vulkan_common/vulkan_wrapper.h
-@@ -226,6 +226,7 @@ struct DeviceDispatch : InstanceDispatch {
+@@ -204,6 +204,7 @@ struct DeviceDispatch : InstanceDispatch {
+     PFN_vkCmdBlitImage vkCmdBlitImage{};
+     PFN_vkCmdClearAttachments vkCmdClearAttachments{};
+     PFN_vkCmdClearColorImage vkCmdClearColorImage{};
++    PFN_vkCmdClearDepthStencilImage vkCmdClearDepthStencilImage{};
+     PFN_vkCmdCopyBuffer vkCmdCopyBuffer{};
+     PFN_vkCmdCopyBufferToImage vkCmdCopyBufferToImage{};
+     PFN_vkCmdCopyImage vkCmdCopyImage{};
+@@ -226,6 +227,7 @@ struct DeviceDispatch : InstanceDispatch {
      PFN_vkCmdFillBuffer vkCmdFillBuffer{};
      PFN_vkCmdPipelineBarrier vkCmdPipelineBarrier{};
      PFN_vkCmdResetQueryPool vkCmdResetQueryPool{};
@@ -3496,7 +4249,7 @@ index 4a3baad2c..613297463 100644
      PFN_vkCmdPushConstants vkCmdPushConstants{};
      PFN_vkCmdPushDescriptorSetWithTemplateKHR vkCmdPushDescriptorSetWithTemplateKHR{};
      PFN_vkCmdResolveImage vkCmdResolveImage{};
-@@ -1173,6 +1174,10 @@ public:
+@@ -1173,6 +1175,10 @@ public:
          dld->vkCmdResetQueryPool(handle, query_pool, first_query, query_count);
      }
  
@@ -3507,3 +4260,17 @@ index 4a3baad2c..613297463 100644
      void BindDescriptorSets(VkPipelineBindPoint bind_point, VkPipelineLayout layout, u32 first,
                              Span<VkDescriptorSet> sets, Span<u32> dynamic_offsets) const noexcept {
          dld->vkCmdBindDescriptorSets(handle, bind_point, layout, first, sets.size(), sets.data(),
+@@ -1255,6 +1261,13 @@ public:
+         dld->vkCmdClearColorImage(handle, image, layout, &color, ranges.size(), ranges.data());
+     }
+ 
++    void ClearDepthStencilImage(VkImage image, VkImageLayout layout,
++                                VkClearDepthStencilValue value,
++                                Span<VkImageSubresourceRange> ranges) {
++        dld->vkCmdClearDepthStencilImage(handle, image, layout, &value, ranges.size(),
++                                         ranges.data());
++    }
++
+     void BlitImage(VkImage src_image, VkImageLayout src_layout, VkImage dst_image,
+                    VkImageLayout dst_layout, Span<VkImageBlit> regions,
+                    VkFilter filter) const noexcept {

@@ -2751,3 +2751,81 @@ update and BotW's update stays disabled. Re-checks on Eden RP4 np35 with the upd
   needs `cpu_backend\default=false` as well as `cpu_backend=0`; one "Dynarmic" run had really been NCE.
 - Paper Mario castle with the update on PanVK `5m` instead of stock pin-4: **10.94** fps at GPU 97 % (p50 83 ms).
   PanVK is still far slower in this scene, so PM stays on stock pin-4 + Dynarmic.
+
+## BotW update corruption solved; LA ~58–59 with deferred clears + present wait (2026-12-11, night)
+
+Owner: "crank neon on links awakening and BotW to unstick yourself", with Fable as a second model. Neon's quota
+was used up (resets ~2026-12-14), so two **Fable 5.2 (xhigh)** research agents took LA and BotW, sharing the
+device through `harness/devlock.sh`. Both ran out of Fable quota mid-evening. Their full working notes, with traces,
+counters and every run, are in `results/neon-botw-notes.md` and `results/neon-la-notes.md` (the `neon-` label is
+from the brief). I merged both changes into **Eden RP4 np44** (`eden/README.md` item 39) and re-measured.
+
+### BotW: one surface bound to two colour render targets (found by the BotW agent)
+BotW's G-buffer pass binds the same image to colour slots 1+2 (albedo, RGBA8_SRGB) and 3+4 (normals/material,
+RGBA8), with the second slot of each pair masked off (colour masks `F F 0 F 0 F`). On the Switch's
+immediate-mode GPU the masked slot is a no-op. Eden made a Vulkan framebuffer with the same view in two
+attachments. A tiler keeps a tile buffer per attachment and writes each back, so the masked slot's stale tiles
+race with the real ones. Each 16×16 tile comes out new, stale, or torn (AFBC header from one write, payload from
+the other). That one bug explains all the earlier symptoms: coloured blocks on PanVK, fine grain with `noafbc` or the
+stock Mali driver, and run-to-run variation. **v1.0.0 had it too**: there the stale copy won almost everywhere, which
+is the dark, hazy shrine with Link as a silhouette in every earlier BotW screenshot. The format-reinterpreting views
+blamed earlier are valid Vulkan and not the cause. Evidence: per-render-target bind log, and GPU image dumps of
+the two G-buffer images (checkerboard of valid/black/noise tiles; complete with the fix).
+
+Fix (`eden/rp4_rt_alias.h`, on by default, `debug.eden.rtalias=0` = off): when two colour slots hold the same
+surface and one is masked off, that slot isn't attached and its pipeline format is NONE. Upstream Eden has the
+same bug (official app + stock driver shows the grain).
+
+| BotW, Shrine of Resurrection walk | fps | p50 ms | GPU | picture |
+|---|---|---|---|---|
+| agent build `nb3`, 1.9.0, fix on (×2 boots) | 23.10 / 22.92 | 50.0 | 78–80 % | correct |
+| agent build `nb3`, v1.0.0, fix on | 20.09 | 50.0 | 78 % | correct (no more dark silhouette) |
+| agent build `nb3`, 1.9.0, same APK, `rtalias=0` | 22.64 | 50.0 | 81 % | coloured blocks |
+| **np44, 1.9.0** (×2) | 22.97 / 22.95 | 50.0 | 77–78 % | correct (`shots/b44-190-1-end.png`) |
+| **np44, 1.9.0 + present wait** (×2) | **24.00 / 23.76** | 33.3 / 50.0 | 82 % | correct (`shots/b44-190-pw-2-end.png`) |
+
+**Update 1.9.0 is now enabled** (Eden add-ons; `harness/botw_update.py on|off|show`). BotW's per-game config gets
+`rp4_present_wait`. Still short of 30: with the fix, Eden's GPU thread needs ~29.5 ms per frame and then waits
+~15 ms for the host GPU (~44 ms per frame of GPU work: 163 render passes per frame, the G-buffer pass split 6–8 times by
+fragment barriers and Eden's every-512-draws flush, 12.4 ms of it). The game also drops to 1024×576 dynamic
+resolution in about half the frames. Holding the 512-draw flush back to the next barrier (`lazy_flush`) was worse
+(19.6): the GPU starves.
+
+### Link's Awakening: deferred clears and present wait (found by the LA agent)
+- **Clear-only passes.** The game clears every target at the top of the frame, before binding colour and depth
+  together, so 9 of ~49 passes per frame only clear one attachment, and the pass that draws later reloads it.
+  `rp4_defer_clear` remembers a full clear and makes it the next pass's `LOAD_OP_CLEAR` (or an image clear if
+  the target is used another way first): 13 clears/frame → 8.5 taken as load-op clears, 1.5 written out, 0 mismatches.
+  Fragment jobs 147 → 112 per frame, tiles 118 k → 97 k, fragment slot 14.1 → 13.3 ms per frame (Mali counters).
+- **Frames never overlapped on the GPU.** `Swapchain::Present` holds `scheduler.submit_mutex` around
+  `vkQueuePresentKHR`. PanVK on a kbase job-manager GPU can't export a fence for unfinished work, so present blocks
+  until the frame has finished on the GPU, and no submit of the next frame gets through meanwhile (trace: every
+  frame's `vkQueueSubmit` starts 3–9 µs after `QueuePresent` returns, which took 17.6–18.5 ms). The fragment slot
+  idled ~1.2 ms at every frame start. `rp4_present_wait` waits for the frame's fence on the present thread
+  *outside* the mutex first, so the following present returns at once. This should apply to every game on PanVK.
+
+np44, Mabe Village walk, alternating (one session):
+
+| run | 1 | 2 |
+|---|---|---|
+| neither | 56.47 | 54.34 |
+| `defer_clear` | 57.91 | 57.36 |
+| `present_wait` | 58.51 | 58.17 |
+| both | 58.20 | **59.44** (p99 16.9 ms) |
+
+Adopted for LA: per-game `rp4_defer_clear` + `rp4_present_wait`. From the per-game config (no props): **58.20 / 59.15**.
+BotW from its per-game config (1.9.0, present wait): 24.30, rendering correct. Recorded LA run with both:
+57.78 fps while recording (vs 53–55 recorded before), **0 flashes in 1442 frames, 0 artifact frames**
+(`tools/flashcount.py`, `tools/magenta.py`).
+
+Also checked and dropped (LA agent): earlier submits at guest wait-for-idle (`rp4_wfi_flush`, −1 to −2 fps,
+the submits queued behind the same mutex); layered framebuffers and oversized render areas (not the case).
+
+**New LA artifact found:** the Autosave slot's thumbnail on the file-select screen is colour noise with a black
+lower half, on np35 as well. The game stores the 192×108 thumbnail in the save (`screenshot3.bin`, written
+2026-12-10), so it was captured wrong when that autosave was made (a GPU→CPU readback of the frame). Not yet
+investigated; save backed up to `~/Developer/rp4-save-backups/la-2026-12-11`.
+
+**Harness:** `harness/pgcfg.py <TID> key=value` sets per-game keys (with `default=false`).
+`harness/title.sh`'s wrong-game check is now opt-in (`WRONG_GAME_CHECK=1`). Eden doesn't rewrite the per-game ini on
+every start, so a config edited minutes earlier made it stop the right game (4 aborted runs tonight).

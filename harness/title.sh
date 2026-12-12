@@ -12,7 +12,9 @@ sleep $W
 # 2026-12-11: Eden once reopened the previous game instead of this one (Animal Crossing benched as Paper Mario).
 # Check the booted title ID in Eden's log; on a mismatch stop Eden so the bench can't record the wrong game.
 TID=$(printf '%s' "$F" | grep -oiE '0100[0-9a-f]{12}' | head -1 | tr a-f A-F)
-if [ -n "$TID" ]; then
+# Off by default (WRONG_GAME_CHECK=1 turns it on): Eden does not rewrite the per-game ini on every start, so a
+# config edited minutes earlier (harness/pgcfg.py) made this stop the right game (2026-12-11).
+if [ -n "$TID" ] && [ "${WRONG_GAME_CHECK:-0}" = 1 ]; then
   # Eden rewrites custom/<TID>.ini when that game starts (its log is buffered, so it can't be checked yet).
   # Games without a per-game config can't be checked this way (no file is written for them).
   AGE=$(adb shell "f=/sdcard/Android/data/${EDEN_PKG:-dev.eden.eden_emulator}/files/config/custom/$TID.ini; [ -f \$f ] && echo \$(( \$(date +%s) - \$(stat -c %Y \$f) )) || echo 0" | tr -d '\r')

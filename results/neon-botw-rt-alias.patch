@@ -1,0 +1,147 @@
+rp4-tuning (neon-botw, 2026-12-11): leave a masked-off duplicate colour render target unbound.
+
+Zelda: Breath of the Wild binds one surface to two colour render target slots in its G-buffer pass (slots 1+2
+and 3+4) and writes through only one of each pair; the other slot's colour mask is 0. A tile-based GPU (Mali)
+keeps a tile buffer per attachment and writes every one back, so the masked slot's stale copy races with the
+real one: albedo and material G-buffers come out as 16 px tiles of valid / cleared / torn content (update
+1.6.0 / 1.9.0: coloured-block noise; v1.0.0: almost all tiles lost, the "dark and hazy" shrine).
+Fix: the masked duplicate slot is not bound (texture cache) and its format is NONE in the pipeline's render
+pass key. debug.eden.rtalias=0 turns the fix off.
+Apply in the Eden tree with: git apply results/neon-botw-rt-alias.patch
+
+--- /dev/null
++++ b/src/video_core/rp4_rt_alias.h
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// rp4-tuning: duplicate colour render targets.
++
++#pragma once
++
++#include "common/common_types.h"
++#include "common/rp4_trace.h"
++#include "video_core/engines/maxwell_3d.h"
++
++namespace VideoCore {
++
++/// Some games bind one surface to two colour render target slots and write through only one of them, with the
++/// other slot's colour mask at 0 (Zelda: Breath of the Wild's G-buffer pass: slots 1+2 and 3+4). On an
++/// immediate-mode GPU the masked slot is a no-op. A tile-based GPU keeps a tile buffer per attachment, loads
++/// each from the image and writes each back at the end of the tile, so the masked slot's stale copy races
++/// with the written one and overwrites or tears it (Mali: 16 px tiles of lost or garbage content).
++///
++/// Returns the colour render target slots to leave unbound: of two slots with the same surface, the one whose
++/// colour mask is 0 (the later one when both are 0). Slots that are both written stay as they are.
++/// \p clear_rt >= 0 describes a clear of that slot, which writes only that slot; a pair the clear doesn't
++/// touch then keeps the choice made in \p previous, so a clear between draws doesn't change the framebuffer.
++/// debug.eden.rtalias=0 turns this off (A/B testing).
++inline u32 AliasedRenderTargetDropMask(const Tegra::Engines::Maxwell3D::Regs& regs, s32 clear_rt = -1,
++                                       u32 previous = 0) {
++    const u32 count = regs.rt_control.count;
++    if (count < 2) {
++        return 0;
++    }
++    static const bool enabled = Common::Rp4Trace::PropInt("debug.eden.rtalias", 1) != 0;
++    if (!enabled) {
++        return 0;
++    }
++    const auto written = [&](u32 slot) {
++        if (clear_rt >= 0) {
++            return static_cast<u32>(clear_rt) == slot;
++        }
++        return (regs.color_mask[regs.color_mask_common ? 0 : slot].raw & 0x1111) != 0;
++    };
++    u32 drop = 0;
++    for (u32 j = 1; j < count && j < Tegra::Engines::Maxwell3D::Regs::NumRenderTargets; ++j) {
++        const auto& b = regs.rt[j];
++        if ((b.address_low | b.address_high) == 0 || b.format == Tegra::RenderTargetFormat::NONE) {
++            continue;
++        }
++        for (u32 i = 0; i < j; ++i) {
++            const auto& a = regs.rt[i];
++            if ((drop >> i) & 1 || a.address_low != b.address_low || a.address_high != b.address_high ||
++                a.format != b.format || a.width != b.width || a.height != b.height ||
++                a.base_layer != b.base_layer || a.depth.Value() != b.depth.Value()) {
++                continue;
++            }
++            const bool keep_previous = clear_rt >= 0 && ((previous >> i) & 1) != 0;
++            if (!written(i) && (written(j) || keep_previous)) {
++                drop |= 1u << i;
++            } else if (!written(j)) {
++                drop |= 1u << j;
++                break;
++            }
++        }
++    }
++    return drop;
++}
++
++} // namespace VideoCore
+--- a/src/video_core/renderer_vulkan/fixed_pipeline_state.cpp
++++ b/src/video_core/renderer_vulkan/fixed_pipeline_state.cpp
+@@ -15,6 +15,7 @@
+ #include "video_core/engines/maxwell_3d.h"
+ #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
+ #include "video_core/renderer_vulkan/vk_state_tracker.h"
++#include "video_core/rp4_rt_alias.h"
+ 
+ namespace Vulkan {
+ namespace {
+@@ -118,8 +119,11 @@
+     line_stipple_factor = regs.line_stipple_params.factor;
+     line_stipple_pattern = regs.line_stipple_params.pattern;
+ 
++    // rp4-tuning: a masked-off duplicate of another colour target is left unbound (see rp4_rt_alias.h); the
++    // pipeline's render pass has to agree with the framebuffer the texture cache builds.
++    const u32 rt_drop = VideoCore::AliasedRenderTargetDropMask(regs);
+     for (size_t i = 0; i < regs.rt.size(); ++i) {
+-        color_formats[i] = static_cast<u8>(regs.rt[i].format);
++        color_formats[i] = (rt_drop >> i) & 1 ? u8{0} : static_cast<u8>(regs.rt[i].format);
+     }
+     alpha_test_ref = std::bit_cast<u32>(regs.alpha_test_ref);
+     point_size = std::bit_cast<u32>(regs.point_size);
+--- a/src/video_core/texture_cache/texture_cache.h
++++ b/src/video_core/texture_cache/texture_cache.h
+@@ -24,6 +24,7 @@
+ #include "video_core/engines/kepler_compute.h"
+ #include "video_core/guest_memory.h"
+ #include "video_core/host1x/gpu_device_memory_manager.h"
++#include "video_core/rp4_rt_alias.h"
+ #include "video_core/texture_cache/image_view_base.h"
+ #include "video_core/texture_cache/samples_helper.h"
+ #include "video_core/texture_cache/texture_cache_base.h"
+@@ -600,6 +601,16 @@
+ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
+     using namespace VideoCommon::Dirty;
+     auto& flags = maxwell3d->dirty.flags;
++    // rp4-tuning: masked-off duplicate colour targets are left unbound (see rp4_rt_alias.h). Which slot of a
++    // pair that is depends on the colour masks, so look the targets up again when the answer changes.
++    const u32 rt_drop = VideoCore::AliasedRenderTargetDropMask(
++        maxwell3d->regs, is_clear ? static_cast<s32>(maxwell3d->regs.clear_surface.RT.Value()) : -1,
++        rp4_rt_drop_mask);
++    if (rt_drop != rp4_rt_drop_mask) {
++        rp4_rt_drop_mask = rt_drop;
++        flags[Dirty::RenderTargets] = true;
++        flags[Dirty::RenderTargetControl] = true;
++    }
+     if (!flags[Dirty::RenderTargets]) {
+         for (size_t index = 0; index < NUM_RT; ++index) {
+             ImageViewId& color_buffer_id = render_targets.color_buffer_ids[index];
+@@ -2233,7 +2244,7 @@
+ template <class P>
+ ImageViewId TextureCache<P>::FindColorBuffer(size_t index) {
+     const auto& regs = maxwell3d->regs;
+-    if (index >= regs.rt_control.count) {
++    if (index >= regs.rt_control.count || ((rp4_rt_drop_mask >> index) & 1) != 0) {
+         return ImageViewId{};
+     }
+     const auto& rt = regs.rt[index];
+--- a/src/video_core/texture_cache/texture_cache_base.h
++++ b/src/video_core/texture_cache/texture_cache_base.h
+@@ -466,6 +466,7 @@
+     u64 last_feedback_loop_serial = 0;
+     u64 last_feedback_texture_serial = 0;
+     bool last_feedback_loop_result = false;
++    u32 rp4_rt_drop_mask = 0; ///< rp4-tuning: colour render target slots left unbound (rp4_rt_alias.h)
+     FramebufferId last_framebuffer_id{};
+     u64 last_framebuffer_serial = 0;
+ 
