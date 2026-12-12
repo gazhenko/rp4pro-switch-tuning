@@ -2886,3 +2886,11 @@ preview in the save dialog was right in every case; only the stored copy was bro
 in File 2/3 were deleted again, and the Autosave's stored thumbnail was replaced with the good np45 one from the
 same spot (`shots/la-thumb7-menu.png`). Its save data is untouched. Backups: `~/Developer/rp4-save-backups/la-2026-12-11`
 (original) and `la-2026-12-11-tests`.
+
+### MK8D: looking for a repeatable bench (open)
+The Grand Prix bench (`run_mk8d_race.sh`) swings 27–52 fps between runs of the same setup (race position, AI
+karts, items), too much to judge ±10 % changes. A Time Trial bench (`harness/run_mk8d_tt.sh`, solo, no AI) is
+drafted but not reliable yet. The game remembers the last menu choices, so the fixed button sequence ended up in a
+Grand Prix on the second run. Its one clean run was 59.26 / 59.84, but Mario had driven into a wall (light
+scene), so it isn't representative. "View Ghost" (a staff-ghost replay would be deterministic) is the next
+thing to try, with screenshot checks at each menu step.
