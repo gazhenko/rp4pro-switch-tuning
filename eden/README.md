@@ -249,3 +249,7 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     applies to np62. The 24 ms request improved average timing error but
     produced more long frames. See the [two delays](../RESULTS.md#botw-timing-against-fixed-display-slots-2026-12-12).
     The saved build remains np62.
+51. **np64, longer guest wait.** Apply [np63](experiments/np63.patch)
+    and [np64](experiments/np64.patch) to np62 to reconstruct the
+    [32,768 iteration test](../RESULTS.md#mario-kart-at-32768-iterations-2026-12-12).
+    The saved build retains the 16,384 limit.

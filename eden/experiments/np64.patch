@@ -1,0 +1,12 @@
+diff --git a/src/core/hle/kernel/k_condition_variable.cpp b/src/core/hle/kernel/k_condition_variable.cpp
+--- a/src/core/hle/kernel/k_condition_variable.cpp
++++ b/src/core/hle/kernel/k_condition_variable.cpp
+@@ -40,7 +40,7 @@
+ }
+
+ void WaitForReleaseHint(KProcessAddress addr) {
+-    const u32 spins = std::min<u32>(Settings::values.rp4_guest_spins.GetValue(), 16384);
++    const u32 spins = std::min<u32>(Settings::values.rp4_guest_spins.GetValue(), 32768);
+     if (spins == 0) {
+         return;
+     }

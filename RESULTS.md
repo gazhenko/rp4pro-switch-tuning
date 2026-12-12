@@ -3975,3 +3975,36 @@ in 40 seconds. The saved profile had one such frame in 80 seconds.
 The 12 ms trial was slower with nine such frames. Neither trial improved
 the average or established steady 30 fps. The comparison covers just one
 launch per delay and does not measure input latency.
+
+## Mario Kart at 32768 iterations (2026-12-12)
+
+The [np64 experiment](eden/experiments/np64.patch) doubled the upper
+bound on waiting for a guest mutex release hint. The test APK included
+the [np63 experiment](eden/experiments/np63.patch) with timed presentation
+disabled. Both patches apply to np62. Only `Cpu.rp4_guest_spins` changed
+in the Mario Kart profile. The startup log reported 32,768 iterations,
+uniform streaming and 1× handheld. The first three emulated cores ran
+at nice −4 and the system core, GPU thread and Vulkan worker at nice 0.
+The profiles and checks from the [priority test](#mario-kart-game-thread-priority-2026-12-12)
+otherwise apply.
+
+| Profile | Grand Prix races | Pooled fps | One refresh | P99 ms | Max ms | Pauses over 100 ms |
+|---|---|---|---|---|---|---|
+| 16,384 and higher priority | 3 | **56.80** | 95.3% | 33.33 | 416.53 | 5 |
+| 32,768 and higher priority | 1 | **56.07** | 94.3% | 33.33 | 516.51 | 1 |
+
+The [first lap](shots/mkgp-np64-wait-a-driving.png) began with twelve
+karts in 50cc Grand Prix at Mario Kart Stadium. The two 30-second driving
+windows averaged [55.85](shots/mkgp-np64-wait-a-r1.png) and
+[56.29](shots/mkgp-np64-wait-a-end.png) fps, including the long pause.
+The HUD reached lap two and the road and kart remained shaded. The CPU
+reported thermal status 4 on three checks, peaking at 93.4 °C at the end.
+The first two readings fell on the next sample. Android returned to
+thermal status 0 after the run. Recompute with
+`python3 -I harness/frame_pacing.py 60 results/bench-mkgp-np64-wait-a-r[12]-*.json`.
+
+**Decision.** One race does not establish a slowdown. It gave no reason to
+increase the bound. I restored the [16,384 profile](configs/per-game-rp4/0100152000022000.ini)
+and rebuilt the saved np62 source with a newer APK version code. The native
+library matched the tested np62 binary byte for byte. I checked the installed
+APK hash and the Mario Kart and BotW profiles on the handheld.
