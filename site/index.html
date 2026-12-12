@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Switch on RP4 Pro</title>
+<meta name="description" content="Nintendo Switch games at 720p and full speed on a Retroid Pocket 4 Pro, with a tuned open-source GPU driver and a modified Eden emulator. Every number is a measured benchmark.">
+<meta name="theme-color" content="#dce4e7">
+<meta property="og:title" content="Switch on RP4 Pro">
+<meta property="og:description" content="Switch games at 720p and full speed on a $200 handheld. Every number is a measured benchmark.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://rp4p.gazhenko.dev/">
+<meta property="og:image" content="https://rp4p.gazhenko.dev/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&display=swap">
+<link rel="stylesheet" href="css/site.css">
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" crossorigin>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<a class="skip" href="#games">Skip to the list of games</a>
+
+<header class="bar">
+  <a class="wordmark" href="#top" aria-label="Switch on RP4 Pro, back to top">rp4p</a>
+  <nav aria-label="Sections">
+    <a href="#week">The week</a>
+    <a href="#games">Games</a>
+    <a href="#how">How</a>
+    <a href="#clips">Clips</a>
+    <a href="#latest">Latest</a>
+    <a href="https://github.com/gazhenko/rp4pro-switch-tuning">GitHub</a>
+  </nav>
+</header>
+
+<div class="stage" aria-hidden="true">
+  <canvas id="world"></canvas>
+  <div id="labels" class="labels"></div>
+</div>
+
+<main>
+  <section id="top" class="hero">
+    <div class="hero-copy" data-avoid>
+      <h1>Full-speed Switch games on a $200 handheld</h1>
+      <p class="lede" data-fill="lede">We tuned an open-source GPU driver and the Eden emulator on a Retroid Pocket 4 Pro until heavy Switch games ran at their real frame rates, at 720p. Every number on this page is a measured benchmark of real gameplay.</p>
+    </div>
+    <figure class="key glass" data-avoid>
+      <figcaption>How to read the map</figcaption>
+      <p>The sea is the frame deadline: 16.7 ms for a 60 fps game, 33.3 ms for a 30 fps game. Each island is one game’s late frames. The more of the island is dry, the more frames missed the deadline; each terrace is one more screen refresh missed.</p>
+      <svg class="key-strata" viewBox="0 0 240 64" role="img" aria-label="Terraces: on time under water, then one, two and three refreshes late">
+        <path class="k-sea" d="M0 50 H240 V64 H0 Z"/>
+        <path class="k-t1" d="M44 50 L60 36 H180 L196 50 Z"/>
+        <path class="k-t2" d="M78 36 L92 22 H148 L162 36 Z"/>
+        <path class="k-t3" d="M104 22 L114 9 H126 L136 22 Z"/>
+        <text x="4" y="46">on time</text>
+        <text x="196" y="33" text-anchor="start">+1</text>
+        <text x="166" y="19">+2</text>
+        <text x="140" y="7">+3</text>
+      </svg>
+      <p class="key-note">The map opens on each game’s first benchmark. Scroll to replay the week.</p>
+    </figure>
+  </section>
+
+  <section id="week" class="week" aria-labelledby="week-title">
+    <div class="logbook glass" data-avoid>
+      <h2 id="week-title" class="visually-hidden">The week, run by run</h2>
+      <p class="clock"><time data-fill="clock">Fri 5 Dec 13:07</time></p>
+      <p class="clock-sub" data-fill="clock-sub"></p>
+      <ol class="events" data-fill="events" aria-live="polite"></ol>
+      <ul class="commits" data-fill="commits"></ul>
+    </div>
+    <div class="ruler" data-fill="ruler" data-avoid aria-hidden="true"></div>
+  </section>
+
+  <section id="above" class="above" aria-labelledby="above-title">
+    <header class="above-head glass" data-avoid>
+      <h2 id="above-title">Still above water</h2>
+      <p data-fill="above-intro">These games are close, but some of their frames still miss the deadline.</p>
+    </header>
+    <div class="stops" data-fill="stops"></div>
+  </section>
+
+  <section id="games" class="games" aria-labelledby="games-title">
+    <div class="games-panel" data-avoid>
+      <h2 id="games-title" data-fill="games-title">All games</h2>
+      <p class="games-intro">Each profile is a cross-section of the game’s island: grey for its first benchmark, solid for today. Select a game for its frame times and every run we did.</p>
+      <table class="index">
+        <thead>
+          <tr><th scope="col"><span class="visually-hidden">Island profile</span></th><th scope="col">Game</th><th scope="col" class="num">Target</th><th scope="col">First benchmark</th><th scope="col" class="num">Now</th></tr>
+        </thead>
+        <tbody data-fill="index"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="paper">
+    <section id="how" class="how" aria-labelledby="how-title">
+      <h2 id="how-title">How we got here</h2>
+      <ol class="steps" data-fill="how"></ol>
+      <div class="aside" data-fill="how-after"></div>
+      <h3>How we measure</h3>
+      <ol class="measure" data-fill="measure"></ol>
+      <div class="aside" data-fill="measure-after"></div>
+    </section>
+
+    <section id="clips" class="clips" aria-labelledby="clips-title">
+      <h2 id="clips-title">Gameplay clips</h2>
+      <p>Recorded on the device at 720p, with Eden’s frame counter in the corner. Recording costs the heavier games 1 to 4 fps, so the clips can read a little lower than the benchmarks.</p>
+      <div class="clip-grid" data-fill="clips"></div>
+    </section>
+
+    <section id="latest" class="latest" aria-labelledby="latest-title">
+      <h2 id="latest-title">Latest</h2>
+      <div class="now" data-fill="now"></div>
+      <div class="days" data-fill="days"></div>
+    </section>
+
+    <footer class="foot">
+      <div class="rules">
+        <h2>The rules</h2>
+        <ul data-fill="rules"></ul>
+      </div>
+      <div class="colophon">
+        <p data-fill="built">This page rebuilds itself from the repository every day and after every push.</p>
+        <p>Source, raw frame times and every experiment: <a href="https://github.com/gazhenko/rp4pro-switch-tuning">github.com/gazhenko/rp4pro-switch-tuning</a>. No game files, keys, firmware or saves are stored there.</p>
+        <p class="fineprint">Nintendo Switch is a trademark of Nintendo. This is an independent hobby project, not affiliated with Nintendo, Retroid, Arm or the Eden team.</p>
+      </div>
+    </footer>
+  </div>
+</main>
+
+<dialog id="sheet" class="sheet" aria-labelledby="sheet-title">
+  <form method="dialog" class="sheet-close"><button aria-label="Close">Close</button></form>
+  <div class="sheet-body" data-fill="sheet"></div>
+</dialog>
+
+<div class="tip" id="tip" role="status" hidden></div>
+</body>
+</html>

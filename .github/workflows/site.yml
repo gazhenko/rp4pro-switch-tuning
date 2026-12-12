@@ -1,0 +1,61 @@
+# Builds rp4p.gazhenko.dev from this repository and deploys it to GitHub Pages.
+# Runs after every push that touches the status docs, results, demos or the site,
+# and once a day so the page's "latest" view and build stamp stay current.
+name: Site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - STATUS.md
+      - results/*.json
+      - demos/**
+      - site/**
+      - .github/workflows/site.yml
+  schedule:
+    - cron: "17 11 * * *" # 06:17 EST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      # Full history for run dates, but no screenshots or raw traces: blobless clone,
+      # sparse checkout of just what the site reads.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /README.md
+            /STATUS.md
+            /results/*.json
+            /demos/
+            /site/
+      - name: Build
+        run: python3 site/build.py --out _site
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
