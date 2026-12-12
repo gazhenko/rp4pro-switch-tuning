@@ -4792,3 +4792,46 @@ Neither launch logged a guest fault or an unmapped device read.
 
 Run `python3 -I harness/frame_pacing.py 30 results/bench-botw-np74-village-{first,warm-a}-r[12]-*.json`
 to reproduce the pooled score.
+
+## BotW facing down the Kakariko road (2026-12-12)
+
+I reloaded the [Kakariko Village autosave](shots/botw-np74-shops-a-choose.png)
+that the game had made [in front of Impa’s house](#botw-in-kakariko-village-2026-12-12).
+From the same patch of road, I turned around to put the tree, villagers,
+fire and shops in view. The [first camera turn](shots/botw-np74-shops-a-turn3.png)
+and the [repeat](shots/botw-np74-shops-b-turn3.png) ended slightly
+apart. The villager positions, light and weather also vary. Each score
+includes two 20-second walks after the turn. The camera movement itself
+is outside the timing window.
+
+| Route | 20 s samples in fps | Pooled fps | Two refreshes | p99 ms | Longest ms | Over 100 ms | Mean GPU load |
+|---|---|---|---|---|---|---|---|
+| [Facing the gate](shots/botw-np74-village-warm-a-r1-pre.png) | 26.26 / 26.51 / 26.36 / 26.44 | **26.40** | 70.6% | 66.65 | 183.28 | 2 | 88.8% |
+| [Facing the road, A](shots/botw-np74-shops-a-r1-pre.png) | 25.19 / 24.69 | **24.94** | 59.7% | 66.65 | 83.31 | 0 | 89.8% |
+| [Facing the road, B](shots/botw-np74-shops-b-r1-pre.png) | 24.97 / 24.99 | **24.98** | 59.8% | 66.65 | 99.98 | 0 | 90.8% |
+| Road, combined | 80 seconds | **24.96** | 59.8% | 66.65 | 99.98 | 0 | 90.3% |
+
+The road is the new stress test for this game. Of the 1,998 intervals,
+20 lasted one refresh, 1,194 lasted two, 744 lasted three and 40 lasted
+at least four. A steady 30 fps requires almost every interval to last
+two refreshes. Eliminating the rare long pauses alone would leave
+most of the missed refreshes in place. The road averaged 1.44 fps less
+than the gate and 5.00 fps less than the Great Plateau forest.
+
+Both launches used the [saved profile](configs/per-game-rp4/01007EF00011E000.ini)
+on np74, with no temporary graphics overrides. NPCs, the fire, trees,
+buildings, shadows and HUD were visible in the captures. Neither launch
+logged a guest fault or unmapped device read. After each test, the
+original save and profile matched the backups. The two views share
+the same early story state. This is a repeatable stress test for the
+device. It does not represent a full story playthrough.
+
+To repeat, load the village road checkpoint on a test copy, face the gate
+and run `bash harness/bench_botw_kakariko.sh <new-label> road` with the
+device reserved. Use `gate` to keep the starting view. The
+[script](harness/bench_botw_kakariko.sh) reproduces the controller sequence
+from the second run. The first turn sequence used the same three
+right-stick holds with manual screenshot checks in between. Compare
+the first and last images for a matching camera angle before pooling.
+For the two road runs, use
+`python3 -I harness/frame_pacing.py 30 results/bench-botw-np74-shops-?-r[12]-*.json`.
