@@ -1922,7 +1922,7 @@ index b535097b3..25c1b2fd7 100644
          return SubmitQueueTimeline(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore,
                                     host_tick);
 diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
-index d0f98091c..7bbdee6d5 100644
+index d0f98091c..12d17f814 100644
 --- a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 @@ -5,6 +5,7 @@
@@ -1933,7 +1933,7 @@ index d0f98091c..7bbdee6d5 100644
  #include <cstddef>
  #include <fstream>
  #include <iostream>
-@@ -272,6 +273,10 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
+@@ -272,8 +273,20 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
                  dst_a == F::Source1Color_GL || dst_a == F::OneMinusSource1Color_GL ||
                  dst_a == F::Source1Alpha_GL || dst_a == F::OneMinusSource1Alpha_GL;
          }
@@ -1942,9 +1942,20 @@ index d0f98091c..7bbdee6d5 100644
 +            info.dual_source_blend = false;
 +        }
  
-         if (device.IsMoltenVK()) {
+-        if (device.IsMoltenVK()) {
++        // rp4-tuning: integer render targets get integer fragment outputs on PanVK too (upstream: MoltenVK only).
++        // With a float output, a UINT/SINT attachment's value is undefined in Vulkan; the stock Mali driver keeps
++        // the raw bits, but PanVK converts float -> int numerically (saturating to 0 / 0xFFFFFFFF). MK8D encodes
++        // its BC3 reflection cube through an RGBA32UI target, so every block came out 0/FFFFFFFF: white
++        // overbright shine. debug.eden.int_outputs=0 restores upstream behaviour, =1 forces it on any driver.
++        static const long rp4_int_outputs = Common::Rp4Trace::PropInt("debug.eden.int_outputs", -1);
++        const bool rp4_typed_outputs = rp4_int_outputs == 1 ||
++            (rp4_int_outputs != 0 && device.GetDriverID() == VK_DRIVER_ID_MESA_PANVK);
++        if (device.IsMoltenVK() || rp4_typed_outputs) {
              for (size_t i = 0; i < 8; ++i) {
-@@ -441,6 +446,25 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
+                 const auto format = static_cast<Tegra::RenderTargetFormat>(key.state.color_formats[i]);
+                 const auto pixel_format = VideoCore::Surface::PixelFormatFromRenderTargetFormat(format);
+@@ -441,6 +454,25 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
          .min_ssbo_alignment = device.GetStorageBufferAlignment(),
          .max_user_clip_distances = device.GetMaxUserClipDistances(),
      };
@@ -3860,15 +3871,18 @@ index 4bb9687ab..714cb4a33 100644
  
  class ImageAlloc : public VideoCommon::ImageAllocBase {};
 diff --git a/src/video_core/texture_cache/texture_cache.h b/src/video_core/texture_cache/texture_cache.h
-index 5a1c68083..c918f405b 100644
+index 5a1c68083..8372ac890 100644
 --- a/src/video_core/texture_cache/texture_cache.h
 +++ b/src/video_core/texture_cache/texture_cache.h
-@@ -14,11 +14,14 @@
+@@ -14,11 +14,17 @@
  
  #include "common/alignment.h"
  #include "common/settings.h"
 +#include <atomic>
 +#include "common/rp4_trace.h"
++#include "common/fs/path_util.h"
++#include <filesystem>
++#include <cstdio>
  #include "video_core/control/channel_state.h"
  #include "video_core/dirty_flags.h"
  #include "video_core/engines/kepler_compute.h"
@@ -3878,7 +3892,59 @@ index 5a1c68083..c918f405b 100644
  #include "video_core/texture_cache/image_view_base.h"
  #include "video_core/texture_cache/samples_helper.h"
  #include "video_core/texture_cache/texture_cache_base.h"
-@@ -227,6 +230,25 @@ void TextureCache<P>::FillComputeImageViews(std::span<ImageViewInOut> views) {
+@@ -184,6 +190,51 @@ void TextureCache<P>::TickFrame() {
+     runtime.TickFrame();
+     ++frame_tick;
+ 
++    if ((frame_tick & 31) == 0) {
++        // rp4-tuning diag: debug.eden.dumpcube=<n> (n changes = new dump) writes every recently GPU-modified cube
++        // image (layers multiple of 6) and every tiny image (width <= 4) to <eden dir>/rp4-dump/ as raw host data,
++        // all levels and layers (Eden's unswizzled layout). For MK8D's reflection cube mips.
++        static long rp4_last_dumpcube = 0;
++        const long v = Common::Rp4Trace::PropInt("debug.eden.dumpcube", 0);
++        if (v != rp4_last_dumpcube) {
++            rp4_last_dumpcube = v;
++            if (v > 0) {
++                const auto dir = Common::FS::GetEdenPathString(Common::FS::EdenPath::EdenDir) + "/rp4-dump";
++                std::error_code ec;
++                std::filesystem::create_directories(dir, ec);
++                std::vector<ImageId> ids;
++                for (auto it = slot_images.begin(); it != slot_images.end(); ++it) {
++                    const auto [id, img] = *it;
++                    const bool cube = img->info.resources.layers >= 6 && img->info.resources.layers % 6 == 0;
++                    const bool u128 = img->info.format == PixelFormat::R32G32B32A32_UINT && img->info.size.width <= 32;
++                    if ((False(img->flags & ImageFlagBits::GpuModified) && !u128) || img->info.num_samples > 1 ||
++                        img->info.type == ImageType::Buffer || img->info.type == ImageType::Linear ||
++                        !(cube || u128 || img->info.size.width <= 4)) {
++                        continue;
++                    }
++                    ids.push_back(id);
++                }
++                for (const ImageId id : ids) {
++                    auto& image = slot_images[id];
++                    auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
++                    const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
++                    image.DownloadMemory(map, copies);
++                    runtime.Finish();
++                    const auto name = fmt::format("{}/d{}-img{}-gpu{:x}-f{}-{}x{}-L{}-A{}.bin", dir, v, id.index,
++                                                  image.gpu_addr, static_cast<u32>(image.info.format),
++                                                  image.info.size.width, image.info.size.height,
++                                                  image.info.resources.levels, image.info.resources.layers);
++                    if (FILE* f = std::fopen(name.c_str(), "wb")) {
++                        const size_t n = std::min<size_t>(image.unswizzled_size_bytes, map.mapped_span.size());
++                        std::fwrite(map.mapped_span.data(), 1, n, f);
++                        std::fclose(f);
++                    }
++                }
++                LOG_INFO(HW_GPU, "rp4 dumpcube: {} images", ids.size());
++            }
++        }
++    }
++
+     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
+         for (auto& buffer : async_buffers_death_ring) {
+             runtime.FreeDeferredStagingBuffer(buffer);
+@@ -227,6 +278,25 @@ void TextureCache<P>::FillComputeImageViews(std::span<ImageViewInOut> views) {
                           views);
  }
  
@@ -3904,7 +3970,7 @@ index 5a1c68083..c918f405b 100644
  template <class P>
  void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views) {
      if (!Settings::values.barrier_feedback_loops.GetValue()) {
-@@ -482,13 +504,25 @@ template <class P>
+@@ -482,13 +552,25 @@ template <class P>
  void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
      using namespace VideoCommon::Dirty;
      auto& flags = maxwell3d->dirty.flags;
@@ -3930,7 +3996,7 @@ index 5a1c68083..c918f405b 100644
          return;
      }
  
-@@ -500,6 +534,7 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
+@@ -500,6 +582,7 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
          is_rescaling = rescaled;
      }
  
@@ -3938,7 +4004,7 @@ index 5a1c68083..c918f405b 100644
      for (size_t index = 0; index < NUM_RT; ++index) {
          ImageViewId& color_buffer_id = render_targets.color_buffer_ids[index];
          PrepareImageView(color_buffer_id, true, is_clear && IsFullClear(color_buffer_id));
-@@ -507,6 +542,7 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
+@@ -507,6 +590,7 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
      const ImageViewId depth_buffer_id = render_targets.depth_buffer_id;
  
      PrepareImageView(depth_buffer_id, true, is_clear && IsFullClear(depth_buffer_id));
@@ -3946,7 +4012,7 @@ index 5a1c68083..c918f405b 100644
  
      rt_active_mask = 0;
      rt_image_id = {};
-@@ -1185,6 +1221,23 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging)
+@@ -1185,6 +1269,23 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging)
  
      Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead> swizzle_data(
          *gpu_memory, gpu_addr, image.guest_size_bytes, &swizzle_data_buffer);
@@ -3970,7 +4036,7 @@ index 5a1c68083..c918f405b 100644
      if (True(image.flags & ImageFlagBits::Converted)) {
          unswizzle_data_buffer.resize_destructive(image.unswizzled_size_bytes);
          auto copies = FixSmallVectorADL(UnswizzleImage(*gpu_memory, gpu_addr, image.info, swizzle_data, unswizzle_data_buffer));
-@@ -2010,7 +2063,7 @@ void TextureCache<P>::TrimInactiveSamplers(size_t budget) {
+@@ -2010,7 +2111,7 @@ void TextureCache<P>::TrimInactiveSamplers(size_t budget) {
  template <class P>
  ImageViewId TextureCache<P>::FindColorBuffer(size_t index) {
      const auto& regs = maxwell3d->regs;
@@ -3979,7 +4045,31 @@ index 5a1c68083..c918f405b 100644
          return ImageViewId{};
      }
      const auto& rt = regs.rt[index];
-@@ -2611,6 +2664,12 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
+@@ -2022,7 +2123,22 @@ ImageViewId TextureCache<P>::FindColorBuffer(size_t index) {
+         return ImageViewId{};
+     }
+     const ImageInfo info(regs.rt[index], regs.anti_alias_samples_mode);
+-    return FindRenderTargetView(info, gpu_addr);
++    const ImageViewId rp4_view = FindRenderTargetView(info, gpu_addr);
++    // rp4-tuning diag: debug.eden.bclog=1 logs (first 400) render targets in R32G32B32A32_UINT and the image they
++    // landed in (MK8D renders BC3 blocks of its reflection cube that way).
++    static const bool rp4_bclog = Common::Rp4Trace::PropFlag("debug.eden.bclog", false);
++    static int rp4_bclog_left = 400;
++    if (rp4_bclog && rp4_bclog_left > 0 && info.format == PixelFormat::R32G32B32A32_UINT && rp4_view) {
++        --rp4_bclog_left;
++        const ImageViewBase& v = slot_image_views[rp4_view];
++        const ImageBase& im = slot_images[v.image_id];
++        LOG_INFO(HW_GPU, "rp4 bclog: rt{} gpu {:x} {}x{} -> view fmt {} {}x{} lvl {} layer {}+{} of image {} gpu {:x} fmt {} {}x{} L{} A{}",
++                 index, gpu_addr, info.size.width, info.size.height, static_cast<u32>(v.format), v.size.width,
++                 v.size.height, v.range.base.level, v.range.base.layer, v.range.extent.layers, v.image_id.index,
++                 im.gpu_addr, static_cast<u32>(im.info.format), im.info.size.width, im.info.size.height,
++                 im.info.resources.levels, im.info.resources.layers);
++    }
++    return rp4_view;
+ }
+ 
+ template <class P>
+@@ -2611,6 +2727,12 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
  template <class P>
  void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool invalidate) {
      Image& image = slot_images[image_id];
@@ -3992,7 +4082,40 @@ index 5a1c68083..c918f405b 100644
      if (invalidate) {
          image.flags &= ~(ImageFlagBits::CpuModified | ImageFlagBits::GpuModified);
          if (False(image.flags & ImageFlagBits::Tracked)) {
-@@ -2661,6 +2720,48 @@ void TextureCache<P>::CopyImage(ImageId dst_id, ImageId src_id, std::vector<Imag
+@@ -2645,6 +2767,32 @@ template <class P>
+ void TextureCache<P>::CopyImage(ImageId dst_id, ImageId src_id, std::vector<ImageCopy> copies) {
+     Image& dst = slot_images[dst_id];
+     Image& src = slot_images[src_id];
++    {
++        static const bool rp4_bclog = Common::Rp4Trace::PropFlag("debug.eden.bclog", false);
++        static int rp4_bclog_left = 400;
++        const auto bcish = [](PixelFormat f) {
++            return f == PixelFormat::R32G32B32A32_UINT || f == PixelFormat::BC3_UNORM || f == PixelFormat::BC3_SRGB;
++        };
++        if (rp4_bclog && rp4_bclog_left > 0 && (bcish(dst.info.format) || bcish(src.info.format))) {
++            --rp4_bclog_left;
++            std::string cs;
++            for (const auto& c : copies) {
++                cs += fmt::format(" [src L{} A{}+{} off {},{} -> dst L{} A{}+{} off {},{} ext {}x{}x{}]",
++                                  c.src_subresource.base_level, c.src_subresource.base_layer,
++                                  c.src_subresource.num_layers, c.src_offset.x, c.src_offset.y,
++                                  c.dst_subresource.base_level, c.dst_subresource.base_layer,
++                                  c.dst_subresource.num_layers, c.dst_offset.x, c.dst_offset.y, c.extent.width,
++                                  c.extent.height, c.extent.depth);
++            }
++            LOG_INFO(HW_GPU, "rp4 bclog: copy img {} fmt {} {}x{} L{} A{} -> img {} fmt {} {}x{} L{} A{} types {} {} reinterp {}{}",
++                     src_id.index, static_cast<u32>(src.info.format), src.info.size.width, src.info.size.height,
++                     src.info.resources.levels, src.info.resources.layers, dst_id.index,
++                     static_cast<u32>(dst.info.format), dst.info.size.width, dst.info.size.height,
++                     dst.info.resources.levels, dst.info.resources.layers,
++                     static_cast<u32>(GetFormatType(src.info.format)), static_cast<u32>(GetFormatType(dst.info.format)),
++                     runtime.ShouldReinterpret(dst, src) ? 1 : 0, cs);
++        }
++    }
+     const bool is_rescaled = True(src.flags & ImageFlagBits::Rescaled);
+     if (is_rescaled) {
+         ASSERT(True(dst.flags & ImageFlagBits::Rescaled));
+@@ -2661,6 +2809,48 @@ void TextureCache<P>::CopyImage(ImageId dst_id, ImageId src_id, std::vector<Imag
              }
          }
      }

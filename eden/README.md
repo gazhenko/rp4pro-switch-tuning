@@ -174,3 +174,10 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
       for unfinished work, so `vkQueuePresentKHR` blocked until the frame was done while holding the submit mutex,
       and the next frame couldn't be submitted: frames never overlapped on the GPU.
     - `debug.eden.wfi_flush=N` / `rp4_wfi_flush` (experiment, no gain). `debug.eden.lazy_flush` (worse) was only in the BotW agent's side build `nb4`.
+40. **np45 (2026-12-11 night): typed integer fragment outputs on PanVK** (`vk_pipeline_cache.cpp`, on by default on
+    PanVK; `debug.eden.int_outputs=0` = upstream behaviour, `=1` = on for any driver). Upstream Eden declares integer
+    fragment outputs only on MoltenVK; elsewhere every output is a float. For a UINT/SINT attachment that value is
+    undefined in Vulkan. The stock Mali driver keeps the raw bits; PanVK converts numerically, saturating to
+    0 / 0xFFFFFFFF. That broke MK8D's reflection cube, which it encodes to BC3 through RGBA32UI targets: the
+    overbright white kart shine. Diagnostics added (default off): `debug.eden.dumpcube=<n>` (dump cube and
+    RGBA32UI images, `tools/cubedump.py` reads them) and `debug.eden.bclog=1` (RGBA32UI render targets and BC3 copies).
