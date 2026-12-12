@@ -4745,3 +4745,50 @@ Set just one of `debug.eden.worker_mask=15` or `debug.eden.idle_us=32`
 before launch. Clear both after testing. With a worker mask the thread
 name changes so PanVK leaves its placement alone. Reproduce the pooled
 measurement with `python3 -I harness/frame_pacing.py 60 results/bench-mkgp-np73-idle-32-?-r[12]-*.json`.
+
+## BotW in Kakariko Village (2026-12-12)
+
+The road facing Impa’s house averaged **26.40 fps** at 1× handheld resolution.
+That is 3.56 fps below the [Great Plateau forest](#botw-on-the-restored-release-2026-12-12).
+Both runs started from the same place in the rain. The second launch
+had no visible shader counter in the [first screenshot](shots/botw-np74-village-warm-a-loaded.png).
+The [first visit](shots/botw-np74-village-first-loaded.png) showed 54 shaders
+building at that point. Timing began about 16 seconds later. These measurements
+exclude the loading screen and the initial burst of shader compilation.
+
+| Kakariko walk | Two 20 s samples in fps | Pooled fps | Two refreshes | p99 ms | Max ms | Over 100 ms | Mean GPU load |
+|---|---|---|---|---|---|---|---|
+| [First visit](shots/botw-np74-village-first-r1-pre.png) | 26.26 / 26.51 | **26.39** | 69.9% | 66.65 | 116.61 | 1 | 88.9% |
+| [Fresh launch](shots/botw-np74-village-warm-a-r2-end.png) | 26.36 / 26.44 | **26.40** | 71.2% | 66.65 | 183.28 | 1 | 88.8% |
+| Combined | 80 seconds | **26.40** | 70.6% | 66.65 | 183.28 | 2 | 88.8% |
+
+Of 2,114 intervals, 64 lasted one refresh, 1,492 lasted two, 494 lasted
+three and 64 lasted at least four. The GPU clock samples stayed at
+836 MHz. The repeat confirms the slowdown persists after the first visit.
+The clock and load alone cannot tell us how much of each frame is spent
+waiting on graphics work. I’ve made this road the reference for BotW.
+The forest remains a separate comparison.
+
+### How to repeat the village walk
+
+The available saves were still on the Great Plateau. I used a disposable
+copy of the forest test data. In its two recent outdoor autosaves I changed
+only the saved position and the [paraglider flag](https://zeldamods.org/wiki/The_Great_Plateau_barrier).
+The starting point was just above a path in the
+[map data for G-5](https://github.com/MrCheeze/botw-tools/blob/master/mubin/G-5_Static.xml)
+at X 1818.58, Y 219.00, Z 985.00. The game made its own autosave labeled
+Kakariko at Y 218.40. Story and NPC state may differ from an ordinary
+visit later in the game. I kept both test checkpoints private. The original
+save and game profile matched their backups after each session.
+
+On a save already in the village, start on the road in front of the
+[gate](shots/botw-np74-village-warm-a-r1-pre.png), keep the steps centered
+and use the same [left-stick sequence](harness/bench_botw_plateau.sh)
+as the forest test twice. Check both screenshots for the HUD and any dialogue.
+The NPCs, weather and shadows change while Link moves. I verified Eden RP4
+np74, NCE, 1× handheld, PanVK 6g AFBC h16, 30 fps pacing, eight-page
+uploads and the copy fence. Mario Kart’s idle wait stayed at zero.
+Neither launch logged a guest fault or an unmapped device read.
+
+Run `python3 -I harness/frame_pacing.py 30 results/bench-botw-np74-village-{first,warm-a}-r[12]-*.json`
+to reproduce the pooled score.
