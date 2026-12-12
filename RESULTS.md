@@ -3073,3 +3073,17 @@ from every other colour target, so they get normal AFBC):
 
 Dropping STORAGE breaks LEGO, so some target it writes as storage goes through a path `storagelog` doesn't see, or a
 format/view mismatch. Not adopted. LEGO stays ~28.
+
+### Presentation mode on MK8D Grand Prix and LA (np47, 2026-12-12)
+Both games now aim for 60. Under FIFO a frame that misses vblank by a little costs a whole extra 16.7 ms, so
+presentation was re-tested (the 12-11 MK8D test predates `fast_gpu_time`, when the game chose 30 itself).
+MK8D config (`fast_gpu_time=2` + switches), race 3 × 30 s, alternating:
+
+| variant | round a | round b | mean |
+|---|---|---|---|
+| FIFO (config) | 45.63 / 52.93 / 50.72 | 51.91 / 49.82 / 52.17 | 50.5 |
+| Mailbox (`use_vsync=1`) | 53.28 / 49.37 / 52.24 | 52.50 / 50.17 / 50.42 | 51.3 |
+| `rp4_present_wait` | 52.30 / 50.94 / 51.90 | 52.50 / 51.60 / 52.47 | **52.0** |
+
+**Adopted:** MK8D per-game `rp4_present_wait=true` (+1.4 mean; every window ≥ 50.9).
+LA (config as is), Mabe walk: FIFO 59.48 / 59.36, Mailbox 59.15 (round b produced no bench output). No gain; LA stays FIFO at **~59.4**.
