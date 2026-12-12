@@ -1,0 +1,25 @@
+{
+  "label": "botw-np71-forest-margin-a-r1",
+  "refresh_ns": 16661245.68,
+  "refresh_count": 1202,
+  "drift_per_600_frames_ms": 6.505,
+  "median_request_to_display_ms": 31.444,
+  "by_refreshes": {
+    "1": {
+      "intervals": 22,
+      "median_ms": 20.645
+    },
+    "2": {
+      "intervals": 547,
+      "median_ms": 31.779
+    },
+    "3": {
+      "intervals": 27,
+      "median_ms": 30.321
+    },
+    "5": {
+      "intervals": 1,
+      "median_ms": 17.995
+    }
+  }
+}

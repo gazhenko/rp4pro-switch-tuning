@@ -4469,8 +4469,10 @@ for the corresponding untraced walks.
 **Decision.** Leave the reservation off. It improved cadence in this
 comparison but reduced the average by 0.35 fps and doubled the count
 of frames lasting at least four refreshes. This is one launch per
-setting. The CPU briefly reported thermal status 4 at 90.75 °C just
-after the scored walks with the reservation. It returned to 0 at the
+setting. On the control, two CPU samples reached thermal status 4
+at 92.86 °C and both fell below 4 at the following sample. With the
+reservation, the CPU briefly reported status 4 at 90.75 °C just
+after the scored walks. It returned to 0 at the
 next sample while the skin sensor remained at status 3.
 
 ## BotW on the restored release (2026-12-12)
@@ -4571,3 +4573,81 @@ Use `python3 -I tools/edentrace/refresh.py score.json latency.txt` for
 the corresponding private SurfaceFlinger capture. It verifies the
 window against the score and estimates the physical period from
 elapsed time and the number of whole refreshes.
+
+## BotW with timing from Vulkan (2026-12-12)
+
+The [previous trial](#botw-and-the-physical-display-refresh-2026-12-12)
+supplied the first display timestamp over USB. In np71 Eden reads
+[previous presentation times](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPastPresentationTimingGOOGLE.html)
+on the Retroid. It collects a short history without requesting a
+future presentation time. Two recent timestamps must be an integral
+number of panel refreshes apart to within 0.25 ms. Once calibrated,
+the emulator stops asking for timestamps. It samples again after a
+long pause. It falls back to normal pacing if the extension is missing
+or if no usable timestamps arrive within 96 frames.
+
+The offset is the time from a physical refresh to the planned start of
+the queue call. An earlier call gives more room for competing GPU work
+to finish. The scheduler keeps the same timing across a delay of up to
+one 30 fps frame. The np70 trial reset after a delay of one 60 Hz
+refresh. Both use a measured refresh period of 16,661,245 ns.
+
+Each row below covers two 20-second walks from the same verified save.
+All used 1× handheld resolution, NCE, the fence wait and PanVK 6g AFBC h16.
+The device cooled before each launch. The final column gives the median
+time in each walk between the SurfaceFlinger request timestamp and
+display. This measures only part of the delay after controller input.
+
+| Offset | Walks in fps | Pooled fps | Two refreshes | Mean error in ms | Max ms | ≥4 refreshes | Request to display in ms |
+|---|---|---|---|---|---|---|---|
+| [np69 release](shots/botw-np69-forest-return-a-r2-end.png) | 29.98 / 30.01 | **30.00** | 90.8% | 1.55 | 50.01 | 0 | 23.18 / 27.15 |
+| [1.8 ms](shots/botw-np71-forest-feedback-a-r2-end.png) | 29.91 / 29.88 | **29.90** | 92.7% | 1.27 | 83.30 | 2 | 30.17 / 30.40 |
+| [3.4 ms](shots/botw-np71-forest-offset-a-r2-end.png) | 29.86 / 29.89 | **29.87** | 92.5% | 1.30 | 66.65 | 3 | 29.70 / 29.67 |
+| [1.05 ms](shots/botw-np71-forest-margin-a-r2-end.png) | 29.81 / 29.93 | **29.87** | 92.1% | 1.36 | 83.31 | 2 | 31.44 / 31.93 |
+| [Alignment off on np71](shots/botw-np71-forest-native-a-r1-end.png) | 30.01 / 29.96 | **29.98** | 86.8% | 2.23 | 66.65 | 2 | 22.82 / 19.45 |
+
+Eden reported a calibration after eight frames in each launch with
+a nonzero offset. The control log showed zero and no calibration. The median difference from the phase measured in
+SurfaceFlinger over each scored walk was within 0.03 ms. The 1.8 ms
+[extra diagnostic](results/trace/botw-np71-forest-feedback-a/display.json)
+matched all 299 presentation calls to the display. It is excluded
+from the scores.
+
+The three offsets gave a combined **29.88 fps** across six walks.
+Of 3,590 intervals, 92.4% lasted two refreshes and seven lasted four or
+more. Mean absolute error was 1.31 ms. The [two release launches](#botw-on-the-restored-release-2026-12-12)
+averaged 29.96 fps with 88.0% at two refreshes, 2.01 ms mean error
+and no four-refresh frames. Only one launch per offset was tested.
+The difference between the 1.8 ms result and the earlier USB-assisted
+trials could reflect ordinary variation or how the two builds handle
+late frames. The sample does not isolate these causes.
+
+To repeat, use the [np71 test patch](eden/experiments/np71.patch)
+on the np69 source and set `Renderer.rp4_phase_us` to 1800, 3400 or
+1050 for this game. Zero leaves timing unchanged. The setting also
+requires the copy fence wait, no render semaphore and 30 fps pacing.
+Use `python3 -I harness/frame_pacing.py 30 results/bench-botw-np71-forest-{feedback,offset,margin}-a-r[12]-*.json` for the six walks.
+
+**Decision.** Keep regular pacing. The same APK with the setting disabled
+had a higher average and shorter median waits in both walks. The
+improvement in cadence with alignment came with lower throughput and
+a longer interval from request to display. The control also had two
+four-refresh intervals. The test does not establish a difference in the
+frequency of long stalls. The screenshots showed foliage, terrain and
+HUD, with lighting changes between walks. No guest fault or unmapped
+device read appeared in any of the four launches. The original save
+and profile matched their backups after each launch.
+
+## Release after the timing tests (2026-12-12)
+
+Eden RP4 np72 is installed. Its packaged native library has the same
+[SHA-256 digest as np66 and np69](#botw-on-the-restored-release-2026-12-12).
+It uses the same emulator source patch. The four experimental patches
+reproduce the tested edits when applied to copies of the release files.
+The installed APK matched the local signed np72 file. The five checked
+game profiles matched the repository. Save hashes matched the backups
+for Breath of the Wild, Link’s Awakening, Paper Mario and LEGO Horizon
+Adventures. The benchmark lock and temporary properties were clear.
+Both emulators were closed and the handheld was asleep. The dashboard
+uses the four measured walks on np66 and np69. Rebuilding the same
+code does not count as another gameplay sample.

@@ -1,0 +1,25 @@
+{
+  "label": "botw-np71-forest-offset-a-r2",
+  "refresh_ns": 16661243.24,
+  "refresh_count": 1203,
+  "drift_per_600_frames_ms": 6.508,
+  "median_request_to_display_ms": 29.666,
+  "by_refreshes": {
+    "1": {
+      "intervals": 26,
+      "median_ms": 22.623
+    },
+    "2": {
+      "intervals": 543,
+      "median_ms": 29.678
+    },
+    "3": {
+      "intervals": 29,
+      "median_ms": 28.194
+    },
+    "4": {
+      "intervals": 1,
+      "median_ms": 30.718
+    }
+  }
+}

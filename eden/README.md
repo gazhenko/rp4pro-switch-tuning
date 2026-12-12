@@ -282,3 +282,13 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     The [release comparison](../RESULTS.md#botw-on-the-restored-release-2026-12-12)
     pools four forest walks. The [queue test](../RESULTS.md#botw-and-the-graphics-queue-before-each-deadline-2026-12-12)
     documents why the lock still stays free until the pacing wait ends.
+55. **np70 and np71, panel timing.** The [np70 experiment](experiments/np70.patch)
+    accepts the phase of a measured refresh over USB. The [np71 experiment](experiments/np71.patch)
+    initializes from Vulkan timing feedback. Apply either patch individually
+    on np69. Run `python3 -I eden/experiments/test_refresh_feedback.py`
+    for simulated clock, pause and unavailable timestamp cases. See
+    [the measured refresh](../RESULTS.md#botw-and-the-physical-display-refresh-2026-12-12)
+    and [the three timing offsets](../RESULTS.md#botw-with-timing-from-vulkan-2026-12-12).
+56. **np72, restored release.** The [installed build](../RESULTS.md#release-after-the-timing-tests-2026-12-12)
+    uses the np66 source with no timing experiment. Its native library
+    matches the one in np66 and np69 byte for byte.

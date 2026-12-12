@@ -1,0 +1,242 @@
+diff --git a/src/common/settings.h b/src/common/settings.h
+--- a/src/common/settings.h
++++ b/src/common/settings.h
+@@ -409,12 +409,14 @@
+     // rp4-tuning: wait for a frame's GPU work before vkQueuePresentKHR, outside the submit mutex
+     SwitchableSetting<bool> rp4_present_wait{linkage, false, "rp4_present_wait", Category::Renderer};
+     // RP4. Present using a completed copy fence. Requires rp4_present_wait.
+     SwitchableSetting<bool> rp4_fence_only{linkage, false, "rp4_fence_only", Category::Renderer};
+     // RP4. Maximum adjacent CPU-dirty pages to upload with a single page.
+     SwitchableSetting<u32> rp4_upload_pages{linkage, 0, "rp4_upload_pages", Category::Renderer};
++    // RP4. Offset from the display refresh in microseconds. Zero disables alignment.
++    SwitchableSetting<u32> rp4_phase_us{linkage, 0, "rp4_phase_us", Category::Renderer};
+     SwitchableSetting<bool> rp4_lazy_dontcare{linkage, false, "rp4_lazy_dontcare", Category::Renderer};
+     SwitchableSetting<bool> rp4_hdr11{linkage, false, "rp4_hdr11", Category::Renderer};
+     SwitchableSetting<bool> rp4_drawcopy{linkage, false, "rp4_drawcopy", Category::Renderer};
+     // Per-game deferral of fragment barriers and waits for idle. See eden/README.md.
+     SwitchableSetting<bool> rp4_lazy_fb{linkage, false, "rp4_lazy_fb", Category::Renderer};
+     SwitchableSetting<bool> rp4_lazy_wfi{linkage, false, "rp4_lazy_wfi", Category::Renderer};
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+--- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
++++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+@@ -35,12 +35,32 @@
+ // one late refresh, and rebase on larger stalls, pauses or excess queueing.
+ constexpr auto Rp4PresentDeadline(std::chrono::nanoseconds now, std::chrono::nanoseconds& next) {
+     using namespace std::chrono;
+     constexpr nanoseconds period{1'000'000'000 / 30};
+     if (next == nanoseconds::zero() || now > next + period / 2 || next > now + period) {
+         next = now;
++    }
++    const auto deadline = std::max(now, next);
++    next += period;
++    return deadline;
++}
++
++// Measured on the RP4 Pro panel. Its nominal 60 Hz period differs from
++// the physical period by about 5.4 microseconds per refresh.
++constexpr std::chrono::nanoseconds Rp4Refresh{16'661'245};
++
++constexpr auto Rp4AlignedDeadline(std::chrono::nanoseconds now, std::chrono::nanoseconds& next,
++                                  std::chrono::nanoseconds phase) {
++    using namespace std::chrono;
++    constexpr auto tick = Rp4Refresh;
++    constexpr auto period = 2 * tick;
++    if (next == nanoseconds::zero() || now > next + period || next > now + period) {
++        // Rejoin the grid after a stall. Allow a late copy to use the
++        // preceding slot immediately instead of adding a full extra tick.
++        const auto offset = (now - phase) % tick;
++        next = offset < tick / 2 ? now - offset : now + tick - offset;
+     }
+     const auto deadline = std::max(now, next);
+     next += period;
+     return deadline;
+ }
+ #endif
+@@ -151,12 +171,21 @@
+     VkSurfaceKHR_T* surface_,
+     u32 width_,
+     u32 height_)
+ {
+ #ifdef __ANDROID__
+     rp4_next_present = {};
++    rp4_phase = std::chrono::nanoseconds{-1};
++    rp4_present_id = 0;
++    rp4_samples = 0;
++    rp4_past = nullptr;
++    if (device.IsDisplayTimingEnabled()) {
++        rp4_past = reinterpret_cast<PFN_vkGetPastPresentationTimingGOOGLE>(
++            device.GetDispatchLoader().vkGetDeviceProcAddr(*device.GetLogical(),
++                                                           "vkGetPastPresentationTimingGOOGLE"));
++    }
+ #endif
+     is_outdated = false;
+     is_suboptimal = false;
+     width = width_;
+     height = height_;
+     surface = surface_;
+@@ -230,32 +259,94 @@
+
+     resource_ticks[image_index] = scheduler.CurrentTick();
+
+     return is_suboptimal || is_outdated;
+ }
+
++#ifdef __ANDROID__
++void Swapchain::SampleRefresh(std::chrono::nanoseconds now, u32 offset_us) {
++    using namespace std::chrono;
++    // Read the presentation history in batches outside the submit lock.
++    // Stop collecting after calibration. Resume after backgrounding or
++    // a long pause, when this display may be on a different phase.
++    if (rp4_next_present.count() && now > rp4_next_present + milliseconds{500}) {
++        rp4_phase = nanoseconds{-1};
++        rp4_samples = 0;
++    }
++    if (rp4_phase.count() >= 0 || rp4_samples == 0 || rp4_samples % 8 != 0) {
++        return;
++    }
++    std::array<VkPastPresentationTimingGOOGLE, 32> past{};
++    u32 count = static_cast<u32>(past.size());
++    const auto result = rp4_past(*device.GetLogical(), *swapchain, &count, past.data());
++    if (result == VK_SUCCESS || result == VK_INCOMPLETE) {
++        nanoseconds previous{};
++        for (u32 i = 0; i < count; ++i) {
++            const auto stamp = nanoseconds{past[i].actualPresentTime};
++            if (stamp <= now - seconds{1} || stamp > now || stamp <= previous) {
++                continue;
++            }
++            const auto gap = stamp - previous;
++            previous = stamp;
++            const auto ticks = (gap + Rp4Refresh / 2) / Rp4Refresh;
++            if (ticks > 0 && ticks <= 12 && abs(gap - ticks * Rp4Refresh) < microseconds{250}) {
++                rp4_phase = (stamp + microseconds{offset_us}) % Rp4Refresh;
++                rp4_next_present = {};
++                LOG_INFO(Render_Vulkan, "rp4 display phase {} ns, offset {} us, samples {}",
++                         rp4_phase.count(), offset_us, rp4_samples);
++                return;
++            }
++        }
++    }
++    if (rp4_samples >= 96 || (result != VK_SUCCESS && result != VK_INCOMPLETE)) {
++        LOG_WARNING(Render_Vulkan, "rp4 display timestamps unavailable, retaining regular pacing");
++        rp4_past = nullptr;
++    }
++}
++#endif
++
+ void Swapchain::Present(VkSemaphore render_semaphore) {
+-#ifdef __ANDROID__
++    const void* timing_info = nullptr;
++#ifdef __ANDROID__
++    VkPresentTimeGOOGLE time{};
++    VkPresentTimesInfoGOOGLE times{};
+     if (android_get_device_api_level() >= 30 &&
+         Settings::values.frame_pacing_mode.GetValue() == Settings::FramePacingMode::Target_30) {
+         using namespace std::chrono;
++        const auto offset = std::min<u32>(Settings::values.rp4_phase_us.GetValue(), 12000);
++        const bool align = !render_semaphore && offset != 0 && rp4_past;
++        if (align) {
++            SampleRefresh(duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()), offset);
++            if (rp4_past && rp4_phase.count() < 0) {
++                // Zero desired time collects feedback without asking
++                // the compositor to delay a ready frame.
++                time.presentID = ++rp4_present_id;
++                times.sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE;
++                times.swapchainCount = 1;
++                times.pTimes = &time;
++                timing_info = &times;
++                ++rp4_samples;
++            }
++        }
+         const auto now = steady_clock::now();
+         const auto ready = duration_cast<nanoseconds>(now.time_since_epoch());
+-        const auto deadline = Rp4PresentDeadline(ready, rp4_next_present);
++        const auto deadline = align && rp4_phase.count() >= 0
++                                  ? Rp4AlignedDeadline(ready, rp4_next_present, rp4_phase)
++                                  : Rp4PresentDeadline(ready, rp4_next_present);
+         if (deadline > ready) {
+             std::this_thread::sleep_until(now + (deadline - ready));
+         }
+     } else {
+         rp4_next_present = {};
+     }
+ #endif
+     Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::QueuePresent};
+     const auto present_queue{device.GetPresentQueue()};
+     const VkPresentInfoKHR present_info{
+         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+-        .pNext = nullptr,
++        .pNext = timing_info,
+         .waitSemaphoreCount = render_semaphore ? 1U : 0U,
+         .pWaitSemaphores = &render_semaphore,
+         .swapchainCount = 1,
+         .pSwapchains = swapchain.address(),
+         .pImageIndices = &image_index,
+         .pResults = nullptr,
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.h b/src/video_core/renderer_vulkan/vk_swapchain.h
+--- a/src/video_core/renderer_vulkan/vk_swapchain.h
++++ b/src/video_core/renderer_vulkan/vk_swapchain.h
+@@ -136,12 +136,17 @@
+     u32 height;
+
+     u32 image_index{};
+     u32 frame_index{};
+ #ifdef __ANDROID__
+     std::chrono::nanoseconds rp4_next_present{};
++    PFN_vkGetPastPresentationTimingGOOGLE rp4_past{};
++    std::chrono::nanoseconds rp4_phase{-1};
++    u32 rp4_present_id{};
++    u32 rp4_samples{};
++    void SampleRefresh(std::chrono::nanoseconds now, u32 offset_us);
+ #endif
+
+     VkFormat image_view_format{};
+     VkExtent2D extent{};
+     VkPresentModeKHR present_mode{};
+     VkSurfaceFormatKHR surface_format{};
+diff --git a/src/video_core/vulkan_common/vulkan_device.cpp b/src/video_core/vulkan_common/vulkan_device.cpp
+--- a/src/video_core/vulkan_common/vulkan_device.cpp
++++ b/src/video_core/vulkan_common/vulkan_device.cpp
+@@ -924,12 +924,21 @@
+     if (instance_version < VK_API_VERSION_1_3) {
+         FOR_EACH_VK_FEATURE_1_3(FEATURE_EXTENSION);
+     }
+
+     FOR_EACH_VK_FEATURE_EXT(FEATURE_EXTENSION);
+     FOR_EACH_VK_EXTENSION(EXTENSION);
++#ifdef __ANDROID__
++    if (requires_swapchain && android_get_device_api_level() >= 30 &&
++        Settings::values.rp4_phase_us.GetValue() != 0 &&
++        Settings::values.frame_pacing_mode.GetValue() == Settings::FramePacingMode::Target_30 &&
++        Settings::values.rp4_fence_only.GetValue() && Settings::values.rp4_present_wait.GetValue() &&
++        supported_extensions.contains(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME)) {
++        loaded_extensions.insert(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
++    }
++#endif
+
+     if (supported_extensions.contains(VK_KHR_ROBUSTNESS_2_EXTENSION_NAME)) {
+         loaded_extensions.erase(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+         loaded_extensions.insert(VK_KHR_ROBUSTNESS_2_EXTENSION_NAME);
+         extensions.robustness_2 = true;
+     } else if (supported_extensions.contains(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME)) {
+diff --git a/src/video_core/vulkan_common/vulkan_device.h b/src/video_core/vulkan_common/vulkan_device.h
+--- a/src/video_core/vulkan_common/vulkan_device.h
++++ b/src/video_core/vulkan_common/vulkan_device.h
+@@ -766,12 +766,18 @@
+
+     /// Returns the vendor name reported from Vulkan.
+     std::string_view GetVendorName() const {
+         return properties.driver.driverName;
+     }
+
++#ifdef __ANDROID__
++    bool IsDisplayTimingEnabled() const {
++        return loaded_extensions.contains(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
++    }
++#endif
++
+     /// Returns the list of available extensions.
+     const std::set<std::string, std::less<>>& GetAvailableExtensions() const {
+         return supported_extensions;
+     }
+
+     u64 GetDeviceLocalMemory() const {

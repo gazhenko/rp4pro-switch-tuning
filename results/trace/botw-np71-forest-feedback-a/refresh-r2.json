@@ -1,0 +1,25 @@
+{
+  "label": "botw-np71-forest-feedback-a-r2",
+  "refresh_ns": 16661243.9,
+  "refresh_count": 1201,
+  "drift_per_600_frames_ms": 6.507,
+  "median_request_to_display_ms": 30.396,
+  "by_refreshes": {
+    "1": {
+      "intervals": 28,
+      "median_ms": 19.064
+    },
+    "2": {
+      "intervals": 538,
+      "median_ms": 30.621
+    },
+    "3": {
+      "intervals": 31,
+      "median_ms": 29.837
+    },
+    "4": {
+      "intervals": 1,
+      "median_ms": 31.318
+    }
+  }
+}
