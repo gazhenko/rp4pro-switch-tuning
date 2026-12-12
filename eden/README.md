@@ -292,3 +292,8 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
 56. **np72, restored release.** The [installed build](../RESULTS.md#release-after-the-timing-tests-2026-12-12)
     uses the np66 source with no timing experiment. Its native library
     matches the one in np66 and np69 byte for byte.
+57. **np73, game thread idle waits and worker placement.** Apply the
+    [diagnostic patch](experiments/np73.patch) on np72. In the
+    [Grand Prix trials](../RESULTS.md#mario-kart-worker-placement-and-idle-waits-2026-12-12)
+    an idle wait helped more than moving the Vulkan worker. The test
+    controls are Android properties and default to zero.

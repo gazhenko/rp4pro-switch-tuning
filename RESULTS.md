@@ -4698,3 +4698,50 @@ idle game thread goes to sleep. Fast wakeups can also come from other
 locks. To regenerate the report locally, run
 `python3 -I tools/edentrace/dispatch.py comm sched.z`. Keep the raw files
 private.
+
+## Mario Kart worker placement and idle waits (2026-12-12)
+
+The [later part of the lap](#cpu-scheduling-later-in-mario-kart-stadium-2026-12-12)
+had thousands of short sleeps on the game threads. I tested two ways
+to reduce the time they spent waiting to run. I moved the Vulkan worker
+off the four performance cores in one race. In a separate test I gave
+each of the three game threads a short time to check for an interrupt
+before sleeping. The original interrupt check under the lock still
+runs. The saved guest mutex limit of 16,384 iterations and game thread
+priority of −4 stayed in effect throughout.
+
+Each row covers two 30-second driving samples from one fresh launch
+in Mario Kart Stadium, 50cc, with 12 karts at 1× handheld resolution.
+The countdown ended before timing started. Screenshots separate
+the samples. I checked allowed CPUs and priority before the first
+sample and after the second, and checked the idle time in Eden’s log.
+Every long interval counts toward the average.
+
+| Trial | 30 s windows in fps | Combined fps | One refresh | p99 ms | Longest ms | Over 100 ms | Mean GPU load |
+|---|---|---|---|---|---|---|---|
+| [Worker on CPUs 0–3](shots/mkgp-np73-efficiency-a-end.png) | 54.82 / 53.95 | **54.39** | 89.7% | 33.33 | 49.98 | 0 | 55.7% |
+| [Control on CPUs 4–7](shots/mkgp-np73-regular-a-end.png) | 56.75 / 54.95 | **55.85** | 93.6% | 33.33 | 233.26 | 3 | 55.7% |
+| [32 µs, first race](shots/mkgp-np73-idle-32-a-end.png) | 58.72 / 58.59 | **58.65** | 98.3% | 33.32 | 149.95 | 1 | 59.5% |
+| [32 µs, repeat](shots/mkgp-np73-idle-32-b-end.png) | 58.95 / 59.42 | **59.19** | 98.7% | 33.32 | 49.99 | 0 | 59.6% |
+
+Both 32 µs races together averaged **58.92 fps**. 6,968 of 7,072
+frames lasted one refresh (98.53%). Of the 104 frames that took longer,
+91 lasted two refreshes. The only pause above 100 ms lasted 150 ms.
+The previous [three races with priority alone](#mario-kart-game-thread-priority-2026-12-12)
+averaged 56.80 fps with 95.3% at one refresh. The control on this build
+ran below that average. Race traffic varies between launches.
+
+Both tests with the short wait retained the Vulkan worker on CPUs 4–7.
+The HUD, track, kart and lighting were visible at the start and after
+both samples. Android reported CPU status 4 once at 91.4 °C on the
+repeat and status 3 at the next five-second check. The peak skin sensor
+reading was 52.5 °C. Both tests started with CPU and skin status 0.
+I am keeping the usual worker placement and testing the short wait
+as an option for Mario Kart only. This result covers the first minute
+of driving in each race. It cannot establish performance through a cup.
+
+The [np73 patch](eden/experiments/np73.patch) applies to the np72 source.
+Set just one of `debug.eden.worker_mask=15` or `debug.eden.idle_us=32`
+before launch. Clear both after testing. With a worker mask the thread
+name changes so PanVK leaves its placement alone. Reproduce the pooled
+measurement with `python3 -I harness/frame_pacing.py 60 results/bench-mkgp-np73-idle-32-?-r[12]-*.json`.

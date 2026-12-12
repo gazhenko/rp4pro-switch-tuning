@@ -1,0 +1,111 @@
+diff --git a/src/core/hle/kernel/physical_core.cpp b/src/core/hle/kernel/physical_core.cpp
+--- a/src/core/hle/kernel/physical_core.cpp
++++ b/src/core/hle/kernel/physical_core.cpp
+@@ -4,6 +4,10 @@
+ // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+
++#include <algorithm>
++#include <chrono>
++#include "common/logging.h"
++#include "common/rp4_trace.h"
+ #include "common/scope_exit.h"
+ #include "common/settings.h"
+ #include "core/core.h"
+@@ -221,8 +225,34 @@
+ }
+
+ void PhysicalCore::Idle() {
++#if defined(__ANDROID__) && defined(__aarch64__)
++    constexpr auto idle = static_cast<Common::Rp4Trace::Ev>(63);
++    const auto cpu = static_cast<u32>(m_core_index);
++    Common::Rp4Trace::Scope scope{idle, cpu};
++    static const auto delay = [] {
++        const long us = std::clamp(Common::Rp4Trace::PropInt("debug.eden.idle_us", 0L), 0L, 60L);
++        LOG_INFO(Core, "rp4 idle budget {} us", us);
++        return std::chrono::microseconds{us};
++    }();
++    if (cpu < 3 && delay.count() != 0) {
++        // The host thread has no runnable guest. Give an imminent
++        // interrupt a chance to arrive before parking it in the kernel.
++        const auto until = std::chrono::steady_clock::now() + delay;
++        while (!m_is_interrupted.load(std::memory_order_relaxed) &&
++               std::chrono::steady_clock::now() < until) {
++            for (int i = 0; i < 64 && !m_is_interrupted.load(std::memory_order_relaxed); ++i) {
++                asm volatile("yield");
++            }
++        }
++    }
++#endif
+     std::unique_lock lk{m_guard};
+-    m_on_interrupt.wait(lk, [this] { return m_is_interrupted; });
++#if defined(__ANDROID__) && defined(__aarch64__)
++    if (!m_is_interrupted.load()) {
++        Common::Rp4Trace::Instant(idle, cpu);
++    }
++#endif
++    m_on_interrupt.wait(lk, [this] { return m_is_interrupted.load(); });
+ }
+
+ bool PhysicalCore::IsInterrupted() const {
+diff --git a/src/core/hle/kernel/physical_core.h b/src/core/hle/kernel/physical_core.h
+--- a/src/core/hle/kernel/physical_core.h
++++ b/src/core/hle/kernel/physical_core.h
+@@ -3,6 +3,7 @@
+
+ #pragma once
+
++#include <atomic>
+ #include <condition_variable>
+ #include <cstddef>
+ #include <memory>
+@@ -70,7 +71,7 @@
+     std::condition_variable m_on_interrupt;
+     Core::ArmInterface* m_arm_interface{};
+     KThread* m_current_thread{};
+-    bool m_is_interrupted{};
++    std::atomic<bool> m_is_interrupted{};
+     bool m_is_single_core{};
+ };
+
+diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+--- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -4,6 +4,9 @@
+ // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+
++#if defined(__ANDROID__) && defined(__aarch64__)
++#include <sched.h>
++#endif
+ #include "common/rp4_trace.h"
+ #include <memory>
+ #include <mutex>
+@@ -468,7 +471,26 @@
+ }
+
+ void Scheduler::WorkerThread(std::stop_token stop_token) {
+-    Common::SetCurrentThreadName("VulkanWorker");
++#if defined(__ANDROID__) && defined(__aarch64__)
++    // PanVK periodically puts VulkanWorker back on the fast cluster by name.
++    const long mask = Common::Rp4Trace::PropInt("debug.eden.worker_mask", 0);
++    if (mask > 0 && mask <= 255) {
++        cpu_set_t allowed;
++        CPU_ZERO(&allowed);
++        for (int i = 0; i < 8; ++i) {
++            if ((mask >> i) & 1) {
++                CPU_SET(i, &allowed);
++            }
++        }
++        Common::SetCurrentThreadName("WorkerDraw");
++        if (sched_setaffinity(0, sizeof(allowed), &allowed) != 0) {
++            Common::SetCurrentThreadName("VulkanWorker");
++        }
++    } else
++#endif
++    {
++        Common::SetCurrentThreadName("VulkanWorker");
++    }
+
+     const auto TryPopQueue{[this](auto& work) -> bool {
+         if (work_queue.empty()) {
