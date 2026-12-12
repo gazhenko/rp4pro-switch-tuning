@@ -237,3 +237,11 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     after the wait succeeds. The BotW profile combines both with the existing
     `rp4_cubo_stream=true` for compute uniforms. See the
     [forest walks](../RESULTS.md#botw-forest-uploads-and-presentation-2026-12-12).
+49. **np61 and np62, display timing experiment and NCE fix.** The
+    [np61 patch](experiments/np61.patch) applies to np60 at `f38c9ea`.
+    The np62 build leaves that experiment out and corrects a separate
+    problem in `ArmNce::UnlockThread`. An interrupt before the guest
+    starts can leave the thread parameters empty or stale. The unlock
+    must preserve the scheduler's TLS registers. The
+    [test](test_nce_tls.py) needs `EDEN_SRC` pointing to the patched
+    checkout. See the [device check](../RESULTS.md#botw-display-timing-and-nce-thread-state-2026-12-12).

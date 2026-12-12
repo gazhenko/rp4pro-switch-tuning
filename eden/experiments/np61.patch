@@ -1,0 +1,75 @@
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+--- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
++++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+@@ -6,6 +6,7 @@
+
+ #include "common/rp4_trace.h"
+ #include <algorithm>
++#include <atomic>
+ #include <array>
+ #include <limits>
+ #include <vector>
+@@ -234,15 +235,33 @@
+ }
+
+ void Swapchain::Present(VkSemaphore render_semaphore) {
++    const void* timing_info = nullptr;
+ #ifdef __ANDROID__
++    VkPresentTimeGOOGLE time{};
++    VkPresentTimesInfoGOOGLE times{};
+     if (android_get_device_api_level() >= 30 &&
+         Settings::values.frame_pacing_mode.GetValue() == Settings::FramePacingMode::Target_30) {
+         using namespace std::chrono;
+         const auto now = steady_clock::now();
+         const auto ready = duration_cast<nanoseconds>(now.time_since_epoch());
+         const auto deadline = Rp4PresentDeadline(ready, rp4_next_present);
+-        if (deadline > ready) {
+-            std::this_thread::sleep_until(now + (deadline - ready));
++        static const long slack =
++            std::clamp(Common::Rp4Trace::PropInt("debug.eden.present_us", 0), 0L, 33000L);
++        auto send = deadline;
++        if (slack > 0 && device.GetAvailableExtensions().contains(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME)) {
++            // Queue slightly early if the GPU is ready. Android can then use
++            // the desired presentation time to absorb delays in the WSI path.
++            static std::atomic<u32> serial{};
++            time.presentID = serial.fetch_add(1, std::memory_order_relaxed);
++            time.desiredPresentTime = static_cast<u64>((deadline + microseconds{slack}).count());
++            times.sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE;
++            times.swapchainCount = 1;
++            times.pTimes = &time;
++            timing_info = &times;
++            send -= milliseconds{8};
++        }
++        if (send > ready) {
++            std::this_thread::sleep_until(now + (send - ready));
+         }
+     } else {
+         rp4_next_present = {};
+@@ -252,7 +271,7 @@
+     const auto present_queue{device.GetPresentQueue()};
+     const VkPresentInfoKHR present_info{
+         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+-        .pNext = nullptr,
++        .pNext = timing_info,
+         .waitSemaphoreCount = render_semaphore ? 1U : 0U,
+         .pWaitSemaphores = &render_semaphore,
+         .swapchainCount = 1,
+diff --git a/src/video_core/vulkan_common/vulkan_device.cpp b/src/video_core/vulkan_common/vulkan_device.cpp
+--- a/src/video_core/vulkan_common/vulkan_device.cpp
++++ b/src/video_core/vulkan_common/vulkan_device.cpp
+@@ -927,6 +927,15 @@
+
+     FOR_EACH_VK_FEATURE_EXT(FEATURE_EXTENSION);
+     FOR_EACH_VK_EXTENSION(EXTENSION);
++#ifdef __ANDROID__
++    if (requires_swapchain) {
++        const bool timing = supported_extensions.contains(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
++        LOG_INFO(Render_Vulkan, "RP4 display timing supported: {}", timing);
++        if (timing) {
++            loaded_extensions.insert(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
++        }
++    }
++#endif
+
+     if (supported_extensions.contains(VK_KHR_ROBUSTNESS_2_EXTENSION_NAME)) {
+         loaded_extensions.erase(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);

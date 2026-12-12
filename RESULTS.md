@@ -3884,3 +3884,59 @@ instruction fetch followed. This launch yielded no gameplay intervals
 and counts as a stability failure. The next start with identical settings
 completed both walks and the sleep test. The cause of the failed launch
 needs a separate check. BotW remains below the steady 30 fps target.
+
+## BotW display timing and NCE thread state (2026-12-12)
+
+### Asking Android for a presentation time
+
+With the same forest save on np60, [np61](eden/experiments/np61.patch)
+requested a [Vulkan presentation time](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentTimeGOOGLE.html)
+24 ms beyond the host deadline. When a frame was ready early, Eden could
+send it up to 8 ms sooner. The driver reported support. Two
+[walks](shots/botw-np61-forest-time-a-r2-end.png) measured **29.83 / 29.68**
+fps. The combined 29.76 fps was a little slower than 29.93, although
+the share of frames presented at two refreshes rose from 82.7% to
+90.8% and mean absolute timing error fell from 2.89 to 1.57 ms.
+The [extra trace](results/trace/botw-np61-forest-time-a/presentation.txt)
+still showed irregular intervals between presentation calls. A frame that
+finished late could move the requested display time. I left this
+experimental setting off. The patch applies to np60 at `f38c9ea` and
+uses `debug.eden.present_us=24000`. The request can add display latency.
+There was no controller-to-display latency measurement.
+
+### Interrupted guest threads
+
+The failed np60 launch first tried to store a value at a thread-local
+offset of 0x1f8 with a zero base. The next access used 0x1f0. This is
+consistent with missing thread-local storage (TLS). Reading Eden's NCE
+code revealed a way to lose the pointer.
+
+1. The scheduler loads the guest registers and the read-only TLS address.
+2. A pending interrupt can make `RunThread` return before copying those
+   registers into the parameters used by native guest code. A debugger
+   step can also skip entry.
+3. `UnlockThread` used to copy both TLS registers from the parameters
+   anyway. On a new thread the old values can both be zero.
+
+On np62, unlocking only clears the native context pointer and releases
+the lock. A real guest exit already saves the writable register in
+`RunThread`. The read-only register belongs to the scheduler.
+
+The [regression test](eden/test_nce_tls.py) compiles the actual two
+methods with simulated guest execution. Before the change it reproduced
+a zero read-only TLS address after a pending interrupt. The new code
+preserves both registers on early return and a skipped step, and retains
+the guest write on both normal entry paths. These cases cover empty and
+stale parameters. Run `EDEN_SRC=/path/to/patched/eden python3 -I eden/test_nce_tls.py`.
+This proves the bug in isolation. The failed launch did not record the
+interrupt state, so the link to that freeze remains a hypothesis.
+
+**Device check.** The np62 build used the saved np60 settings with
+no presentation time request. Two walks on one fresh launch measured
+[30.01](shots/botw-np62-forest-tls-a-r1-end.png) and
+[29.86](shots/botw-np62-forest-tls-a-r2-end.png) fps. Combined, 1,199
+frames averaged 29.93 fps with 84.0% at two refreshes, 49.99 ms p99
+and 50.01 ms maximum. The log recorded no guest fault and no early
+interrupt with mismatched TLS registers. The original save matched
+the backup after the run. I kept the thread fix. It applies to NCE games
+and does not affect the Dynarmic backend used by Mario Kart.

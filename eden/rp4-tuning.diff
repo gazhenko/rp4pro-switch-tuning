@@ -155,7 +155,7 @@ index 63cc33d9c..1f6acb350 100644
      // Debug mode
      case Settings::CpuAccuracy::Debugging:
 diff --git a/src/core/arm/nce/arm_nce.cpp b/src/core/arm/nce/arm_nce.cpp
-index 63d5638fc..0375025f9 100644
+index 63d5638fc..cfe14eb01 100644
 --- a/src/core/arm/nce/arm_nce.cpp
 +++ b/src/core/arm/nce/arm_nce.cpp
 @@ -4,15 +4,20 @@
@@ -238,6 +238,31 @@ index 63d5638fc..0375025f9 100644
  
      // We couldn't handle the access.
      return HandleFailedGuestFault(guest_ctx, raw_info, raw_context);
+@@ -189,8 +234,9 @@ void ArmNce::LockThread(Kernel::KThread* thread) {
+
+ void ArmNce::UnlockThread(Kernel::KThread* thread) {
+     auto* thread_params = &thread->GetNativeExecutionParameters();
+-    m_guest_ctx.tpidr_el0 = thread_params->tpidr_el0;
+-    m_guest_ctx.tpidrro_el0 = thread_params->tpidrro_el0;
++    // RunThread already saves writable TLS on a real exit. An interrupt
++    // before guest entry (or a debugger step) leaves thread_params stale.
++    // Keep the context loaded by the scheduler, including read-only TLS.
+     thread_params->native_context = nullptr;
+     UnlockThreadParameters(thread_params);
+ }
+@@ -200,6 +246,12 @@ HaltReason ArmNce::RunThread(Kernel::KThread* thread) {
+     // If we are, we can just return immediately.
+     HaltReason hr = static_cast<HaltReason>(m_guest_ctx.esr_el1.exchange(0));
+     if (True(hr)) {
++        const auto& params = thread->GetNativeExecutionParameters();
++        if (params.tpidrro_el0 != m_guest_ctx.tpidrro_el0 ||
++            params.tpidr_el0 != m_guest_ctx.tpidr_el0) {
++            LOG_INFO(Core_ARM, "RP4 preserved TLS across pre-entry interrupt (empty RO: {})",
++                     params.tpidrro_el0 == 0);
++        }
+         return hr;
+     }
+
 diff --git a/src/core/cpu_manager.cpp b/src/core/cpu_manager.cpp
 index 10fdcdf8a..fcba2f3f2 100644
 --- a/src/core/cpu_manager.cpp
