@@ -2829,3 +2829,19 @@ investigated; save backed up to `~/Developer/rp4-save-backups/la-2026-12-11`.
 **Harness:** `harness/pgcfg.py <TID> key=value` sets per-game keys (with `default=false`).
 `harness/title.sh`'s wrong-game check is now opt-in (`WRONG_GAME_CHECK=1`). Eden doesn't rewrite the per-game ini on
 every start, so a config edited minutes earlier made it stop the right game (4 aborted runs tonight).
+
+### Present wait on the other games (np44, `debug.eden.present_wait=1` vs off, one session)
+Frame intervals counted in vsyncs (1 = 16.7 ms) from the bench JSONs:
+
+| game | off | present wait | pacing |
+|---|---|---|---|
+| LA (above) | 56.47 (1 % low 30.0) | 59.44 (1 % low **59.16**) | smoother: 1843 × 1 vsync, 18 × 2 |
+| BotW 1.9.0 | 22.97 / 22.95 | 24.00 / 23.76 / 24.30 | slightly wider (a few 1- and 5-vsync frames) |
+| LEGO prologue | 27.46 / 26.99 | 29.48 / 28.84 | **worse**: off = 2–3 vsyncs; with it 1 vsync ×388, 4–8 vsyncs ×126 (1 % low 20 → 9–10). Stutters, not adopted |
+| MK8D race, 3 windows | 27.30 / 26.61 / 45.66 | 30.45 / 28.47 / 38.67 | mixed, MK8D runs are noisy; needs more runs |
+| Paper Mario castle (stock driver) | 24.87 | 25.41 | ~same (the stock driver exports real fences) |
+| Hades | 59.77 | 59.83 | at vsync either way |
+| SMB Wonder | 59.92 | 59.92 | at vsync either way |
+
+Present wait stays per-game: LA and BotW only. In LEGO, frames that overlap on the GPU then reach the display
+back to back, and the game's 2-vsync pacing breaks.
