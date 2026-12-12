@@ -3041,3 +3041,8 @@ correctly (`shots/totk-np46-knobs-b-end.png`). **Adopted** per-game.
 
 No thread is saturated, and the GPU is ~50 % busy, so the 33 ms frames come from the chain between them, not from one
 stage. The game is v1.0.0 (AArch32, JIT). Not pursued further today.
+
+### Follow-ups on the adopted configs (2026-12-12, np46)
+- **LA** + `rp4_lazy_wfi`: 58.22 / 57.57 (+ `lazy_fb` 57.98 / 57.78) vs config 58.71 / 58.74, GPU 88–95 %. Worse, not adopted.
+- **PM castle** + `debug.eden.lazy_fb=1`: 28.59 / 28.54 vs 28.65 / 27.96. Noise. GPU ~58 %; PM runs on Dynarmic.
+- **BotW** + `rp4_cubo_stream` + `lazy_fb`: 29.23 / 29.55 vs config 29.39 / 29.32. Noise; BotW's config holds at ~29.35.

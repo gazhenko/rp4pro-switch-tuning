@@ -184,3 +184,8 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
 41. **np46: `debug.eden.flush_draws=N`** (default unset = 512 on Android). `RasterizerVulkan::FlushWork` submits every
     N draws instead of 512 (rounded up to a multiple of 4). On BotW 1.9.0, 1024 matched the default (24.07 / 24.18) and
     1536–2048 were slower (22.8–23.6): fewer pass splits, but the GPU waits longer for each batch. Diagnostic only.
+42. **np47: `rp4_nce_gpuwrites`** (per-game; `debug.eden.nce_gpuwrites=1` forces it; default off). The core of upstream
+    Eden #4604: when an NCE guest access faults on a page the GPU still has newer writes for (`GPU::MustFlushRegion`),
+    `Memory::InvalidateNCE` leaves the mapping alone, and `ArmNce` emulates the one instruction
+    (`HandleGuestAlignmentFault`'s interpreter) instead of invalidating and retrying. It targets Paper Mario's NCE fault
+    loop. Upstream's partial-page buffer-cache changes are not ported.

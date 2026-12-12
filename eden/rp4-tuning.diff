@@ -53,10 +53,10 @@ index 04f3a6577..fdefc8632 100644
  }
  
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..a20864cc2 100644
+index e10f5105a..c6fa99066 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -395,6 +395,31 @@ struct Values {
+@@ -395,6 +395,33 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
@@ -74,6 +74,8 @@ index e10f5105a..a20864cc2 100644
 +    SwitchableSetting<bool> rp4_drawcopy{linkage, false, "rp4_drawcopy", Category::Renderer};
 +    // rp4-tuning: keep the render pass open across a guest wait-for-idle (per-game; see eden/README.md).
 +    SwitchableSetting<bool> rp4_lazy_wfi{linkage, false, "rp4_lazy_wfi", Category::Renderer};
++    // rp4-tuning (np47): NCE emulates guest accesses to pages with pending GPU writes (see arm_nce.cpp).
++    SwitchableSetting<bool> rp4_nce_gpuwrites{linkage, false, "rp4_nce_gpuwrites", Category::Renderer};
 +    SwitchableSetting<bool> rp4_wfi_noquery{linkage, false, "rp4_wfi_noquery", Category::Renderer};
 +    SwitchableSetting<bool> rp4_skip_query_sync{linkage, false, "rp4_skip_query_sync", Category::Renderer};
 +    SwitchableSetting<bool> rp4_query_nopost{linkage, false, "rp4_query_nopost", Category::Renderer};
@@ -137,10 +139,10 @@ index 63cc33d9c..1f6acb350 100644
      // Debug mode
      case Settings::CpuAccuracy::Debugging:
 diff --git a/src/core/arm/nce/arm_nce.cpp b/src/core/arm/nce/arm_nce.cpp
-index 63d5638fc..99330ce5e 100644
+index 63d5638fc..0375025f9 100644
 --- a/src/core/arm/nce/arm_nce.cpp
 +++ b/src/core/arm/nce/arm_nce.cpp
-@@ -4,9 +4,12 @@
+@@ -4,15 +4,20 @@
  // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
  // SPDX-License-Identifier: GPL-2.0-or-later
  
@@ -153,7 +155,15 @@ index 63d5638fc..99330ce5e 100644
  #include "common/signal_chain.h"
  #include "core/arm/nce/arm_nce.h"
  #include "core/arm/nce/interpreter_visitor.h"
-@@ -118,6 +121,38 @@ bool ArmNce::HandleFailedGuestFault(GuestContext* guest_ctx, void* raw_info, voi
+ #include "core/arm/nce/patcher.h"
+ #include "core/core.h"
+ #include "core/memory.h"
++#include "common/rp4_trace.h"
++#include "common/settings.h"
+ 
+ #include "core/hle/kernel/k_process.h"
+ 
+@@ -118,6 +123,38 @@ bool ArmNce::HandleFailedGuestFault(GuestContext* guest_ctx, void* raw_info, voi
      // We can't handle the access, so determine why we crashed.
      const bool is_prefetch_abort = host_ctx.pc == reinterpret_cast<u64>(info->si_addr);
  
@@ -192,6 +202,26 @@ index 63d5638fc..99330ce5e 100644
      // For data aborts, skip the instruction and return to guest code.
      // This will allow games to continue in many scenarios where they would otherwise crash.
      if (!is_prefetch_abort) {
+@@ -165,10 +202,18 @@ bool ArmNce::HandleGuestAccessFault(GuestContext* guest_ctx, void* raw_info, voi
+     const Common::ProcessAddress addr =
+         (reinterpret_cast<u64>(info->si_addr) & ~Memory::YUZU_PAGEMASK);
+     auto& memory = guest_ctx->parent->m_running_thread->GetOwnerProcess()->GetMemory();
+-    if (memory.InvalidateNCE(addr, Memory::YUZU_PAGESIZE)) {
++    // rp4-tuning (np47, after upstream #4604): debug.eden.nce_gpuwrites=1 / per-game rp4_nce_gpuwrites emulates
++    // an access to a page the GPU still has newer writes for, instead of invalidating it and retrying.
++    static const bool gpuwrites_prop = Common::Rp4Trace::PropFlag("debug.eden.nce_gpuwrites", false);
++    const bool gpuwrites = gpuwrites_prop || Settings::values.rp4_nce_gpuwrites.GetValue();
++    bool interpret = false;
++    if (memory.InvalidateNCE(addr, Memory::YUZU_PAGESIZE, gpuwrites ? &interpret : nullptr)) {
+         // We handled the access successfully and are returning to guest code.
+         return true;
+     }
++    if (interpret) {
++        return HandleGuestAlignmentFault(guest_ctx, raw_info, raw_context);
++    }
+ 
+     // We couldn't handle the access.
+     return HandleFailedGuestFault(guest_ctx, raw_info, raw_context);
 diff --git a/src/core/file_sys/patch_manager.cpp b/src/core/file_sys/patch_manager.cpp
 index 80372ec94..283a7f59e 100644
 --- a/src/core/file_sys/patch_manager.cpp
@@ -463,6 +493,77 @@ index afa5cdbc3..45e808435 100644
 +    }
      const bool is_application = metadata.GetPoolPartition() == FileSys::PoolPartition::Application;
      Settings::SetNceEnabled(is_39bit);
+ 
+diff --git a/src/core/memory.cpp b/src/core/memory.cpp
+index 38e77e863..d4abc3c5b 100644
+--- a/src/core/memory.cpp
++++ b/src/core/memory.cpp
+@@ -758,6 +758,29 @@ struct Memory::Impl {
+             p, scratch_buffers[core], [&](DAddr address) { gpu.InvalidateRegion(address, size); });
+     }
+ 
++    // rp4-tuning (np47, after upstream #4604): does the GPU still hold newer writes to this memory?
++    bool HasPendingGPUWrites(u8* p, size_t size) {
++        constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES - 1;
++        const size_t core = (std::min)(system.GetCurrentHostThreadID(), sys_core);
++        if (!gpu_device_memory) [[unlikely]] {
++            gpu_device_memory = &system.Host1x().MemoryManager();
++        }
++        if (core == sys_core) [[unlikely]] {
++            sys_core_guard.lock();
++        }
++        SCOPE_EXIT {
++            if (core == sys_core) [[unlikely]] {
++                sys_core_guard.unlock();
++            }
++        };
++        bool pending = false;
++        auto& gpu = system.GPU();
++        gpu_device_memory->ApplyOpOnPointer(p, scratch_buffers[core], [&](DAddr address) {
++            pending |= gpu.MustFlushRegion(address, size);
++        });
++        return pending;
++    }
++
+     Core::System& system;
+     Tegra::MaxwellDeviceMemoryManager* gpu_device_memory{};
+     Common::PageTable* current_page_table = nullptr;
+@@ -958,7 +981,7 @@ void Memory::MarkRegionDebug(Common::ProcessAddress vaddr, u64 size, bool debug)
+     impl->MarkRegionDebug(GetInteger(vaddr), size, debug);
+ }
+ 
+-bool Memory::InvalidateNCE(Common::ProcessAddress vaddr, size_t size) {
++bool Memory::InvalidateNCE(Common::ProcessAddress vaddr, size_t size, bool* interpret) {
+     [[maybe_unused]] bool mapped = true;
+     [[maybe_unused]] bool rasterizer = false;
+ 
+@@ -971,6 +994,12 @@ bool Memory::InvalidateNCE(Common::ProcessAddress vaddr, size_t size) {
+         },
+         [&] { rasterizer = true; });
+     if (rasterizer) {
++        // rp4-tuning (np47): with pending GPU writes, invalidating only re-protects the page and the guest faults
++        // again (Paper Mario's NCE fault loop). Leave the mapping and let the caller emulate the access instead.
++        if (interpret && ptr && impl->HasPendingGPUWrites(ptr, size)) {
++            *interpret = true;
++            return false;
++        }
+         impl->InvalidateGPUMemory(ptr, size);
+     }
+ 
+diff --git a/src/core/memory.h b/src/core/memory.h
+index 7167efbb8..badfd346e 100644
+--- a/src/core/memory.h
++++ b/src/core/memory.h
+@@ -493,7 +493,9 @@ public:
+ 
+     void SetGPUDirtyManagers(std::span<Core::GPUDirtyMemoryManager> managers);
+ 
+-    bool InvalidateNCE(Common::ProcessAddress vaddr, size_t size);
++    /// rp4-tuning (np47): if interpret is non-null and the page still has GPU writes pending,
++    /// *interpret is set and the mapping is left alone (the caller emulates the instruction).
++    bool InvalidateNCE(Common::ProcessAddress vaddr, size_t size, bool* interpret = nullptr);
+ 
+     bool InvalidateSeparateHeap(void* fault_address);
  
 diff --git a/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
 index da51220e9..efe72e726 100644
@@ -1311,6 +1412,46 @@ index 089d118a0..bddc5206e 100644
 +        Rp4DmaCount(4, uint64_t(regs.line_length_in) * regs.line_count);
          return;
      }
+ 
+diff --git a/src/video_core/gpu.cpp b/src/video_core/gpu.cpp
+index 5f4054212..7cc00b223 100644
+--- a/src/video_core/gpu.cpp
++++ b/src/video_core/gpu.cpp
+@@ -283,6 +283,10 @@ struct GPU::Impl {
+         return rasterizer->OnCPUWrite(addr, size);
+     }
+ 
++    bool MustFlushRegion(DAddr addr, u64 size) {
++        return rasterizer->MustFlushRegion(addr, size);
++    }
++
+     /// Notify rasterizer that any caches of the specified region should be flushed and invalidated
+     void FlushAndInvalidateRegion(DAddr addr, u64 size) {
+         gpu_thread.FlushAndInvalidateRegion(addr, size);
+@@ -551,6 +555,10 @@ bool GPU::OnCPUWrite(DAddr addr, u64 size) {
+     return impl->OnCPUWrite(addr, size);
+ }
+ 
++bool GPU::MustFlushRegion(DAddr addr, u64 size) {
++    return impl->MustFlushRegion(addr, size);
++}
++
+ void GPU::FlushAndInvalidateRegion(DAddr addr, u64 size) {
+     impl->FlushAndInvalidateRegion(addr, size);
+ }
+diff --git a/src/video_core/gpu.h b/src/video_core/gpu.h
+index 538c4da85..e5f0e0f68 100644
+--- a/src/video_core/gpu.h
++++ b/src/video_core/gpu.h
+@@ -250,6 +250,9 @@ public:
+     /// sensible, false otherwise, addr and size must be a valid combination
+     bool OnCPUWrite(DAddr addr, u64 size);
+ 
++    /// rp4-tuning (np47): true if the GPU still holds newer writes to this region than guest memory.
++    bool MustFlushRegion(DAddr addr, u64 size);
++
+     /// Notify rasterizer that any caches of the specified region should be flushed and invalidated
+     void FlushAndInvalidateRegion(DAddr addr, u64 size);
  
 diff --git a/src/video_core/gpu_thread.cpp b/src/video_core/gpu_thread.cpp
 index d7c8ac391..9e3dde8e1 100644
