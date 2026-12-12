@@ -3028,3 +3028,16 @@ the remaining Grand Prix drops to 33 ms frames aren't host-GPU time.
 Opening cave climb (`run_totk_bench.sh`), config (`rp4_ubo_stream`, `rp4_wfi_noevent`, `rp4_cubo_stream`):
 config 28.99 / 29.44, + `rp4_lazy_wfi` `rp4_lazy_clear` `rp4_defer_clear` `rp4_wfi_noquery` **29.90 / 29.67**. Renders
 correctly (`shots/totk-np46-knobs-b-end.png`). **Adopted** per-game.
+
+**MK8D Grand Prix CPU profile** (np46, switches on, `debug.mesa.panvk.prof=CPUCore,GPU,VulkanWorker`, 20 s mid-race,
+250 Hz, so 5,000 samples = one core fully busy; `results/prof-mk8d-gp-np46-symbolized.txt`):
+
+| thread | samples | busy | where |
+|---|---|---|---|
+| CPUCore_0 | 3,135 | ~63 % | 73 % JIT code (v1.0.0 is AArch32 → Dynarmic), 2.6 % A32 decoder |
+| CPUCore_1 / 2 | 2,456 / 1,898 | ~49 / 38 % | same mix |
+| GPU (Eden command processor) | 2,176 | ~44 % | draws via the macro HLE (`GraphicsPipeline::Configure` 40 % inclusive), libc 21 % |
+| VulkanWorker | 1,192 | ~24 % | PanVK 67 % |
+
+No thread is saturated, and the GPU is ~50 % busy, so the 33 ms frames come from the chain between them, not from one
+stage. The game is v1.0.0 (AArch32, JIT). Not pursued further today.

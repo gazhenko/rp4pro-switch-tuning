@@ -1,0 +1,274 @@
+
+=== CPUCore_0: 3135 samples
+  by library (self): anon 73%, libyuzu-android 16%, libc.so 11%
+  self:
+    72.7%  anon
+    11.1%  libc.so
+     2.6%  libyuzu-android!Dynarmic::Decoder::detail::detail<Dynarmic::Decoder::Matcher<Dynarmic::A32::TranslatorVisi
+     2.0%  libyuzu-android!??
+     0.7%  libyuzu-android!__emutls_get_address
+     0.5%  libyuzu-android!Core::Memory::Memory::Read32
+     0.4%  libyuzu-android!auto Kernel::KPriorityQueue<Kernel::KThread, 4ul, 63, 0>::KPriorityQueueImpl::GetFront
+     0.4%  libyuzu-android!thread-local initialization routine for Kernel::KernelCore::Impl::tls_data
+     0.3%  libyuzu-android!__aarch64_cas4_acq_rel
+     0.3%  libyuzu-android!Common::PageTable::PageInfo::ExtractPointer
+     0.2%  libyuzu-android!Kernel::KernelCore::Impl::GetCurrentEmuThread
+     0.2%  libyuzu-android!std::__ndk1::optional<bool> Dynarmic::A32::DecodeVFP<Dynarmic::A32::TranslatorVisitor, boo
+  inclusive:
+    93.2%  libyuzu-android!Core::CpuManager::MultiCoreRunGuestThread
+    86.7%  libyuzu-android!Common::Fiber::Fiber
+    84.9%  libyuzu-android!Core::CpuManager::GuestThreadFunction
+    84.7%  libyuzu-android!make_fcontext
+    80.5%  libyuzu-android!Core::ArmDynarmic32::RunThread
+    80.4%  anon
+    80.3%  libyuzu-android!Kernel::PhysicalCore::RunThread
+    69.2%  ?
+    11.1%  libc.so
+     8.5%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::Unlock
+     6.3%  libyuzu-android!Kernel::Svc::SvcWrap_ArbitrateUnlock64From32
+     5.7%  libyuzu-android!Kernel::KConditionVariable::SignalToAddress
+  libc self-time by first non-libc caller:
+     4.7%  libyuzu-android!std::__ndk1::__libcpp_condvar_signal[abi:ne190000]
+     2.0%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+     1.5%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     0.9%  libyuzu-android!std::__ndk1::__libcpp_mutex_lock[abi:ne190000]
+     0.7%  libyuzu-android!Common::HostMemory::Impl::Protect
+     0.5%  libyuzu-android!operator_new_impl
+     0.5%  libyuzu-android!__emutls_get_address
+     0.2%  libyuzu-android!void std::__ndk1::__libcpp_operator_delete[abi:ne190000]<void*>
+     0.1%  libyuzu-android!std::__ndk1::__libcpp_recursive_mutex_unlock[abi:ne190000]
+     0.1%  libyuzu-android!std::__ndk1::__shared_weak_count::__release_shared[abi:ne190000]
+     0.0%  libyuzu-android!void std::__ndk1::__libcpp_operator_delete[abi:ne190000]<void*, unsigned long>
+
+=== CPUCore_1: 2456 samples
+  by library (self): anon 67%, libyuzu-android 21%, libc.so 13%
+  self:
+    66.6%  anon
+    12.7%  libc.so
+     3.1%  libyuzu-android!Dynarmic::Decoder::detail::detail<Dynarmic::Decoder::Matcher<Dynarmic::A32::TranslatorVisi
+     2.7%  libyuzu-android!??
+     0.8%  libyuzu-android!std::__ndk1::__wrap_iter<std::__ndk1::pair<Dynarmic::IR::LocationDescriptor, std::byte*>*>
+     0.7%  libyuzu-android!__emutls_get_address
+     0.7%  libyuzu-android!Core::Memory::Memory::Read32
+     0.6%  libyuzu-android!auto Kernel::KPriorityQueue<Kernel::KThread, 4ul, 63, 0>::KPriorityQueueImpl::GetFront
+     0.4%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::IsLockedByCurrentThread
+     0.4%  libyuzu-android!std::__ndk1::optional<bool> Dynarmic::A32::DecodeASIMD<Dynarmic::A32::TranslatorVisitor, b
+     0.3%  libyuzu-android!__aarch64_swp1_acq
+     0.2%  libyuzu-android!thread-local initialization routine for Kernel::KernelCore::Impl::tls_data
+  inclusive:
+    91.3%  libyuzu-android!Core::CpuManager::MultiCoreRunGuestThread
+    85.7%  libyuzu-android!Common::Fiber::Fiber
+    83.4%  libyuzu-android!Core::CpuManager::GuestThreadFunction
+    82.6%  libyuzu-android!make_fcontext
+    76.8%  libyuzu-android!Core::ArmDynarmic32::RunThread
+    76.4%  libyuzu-android!Kernel::PhysicalCore::RunThread
+    76.2%  anon
+    60.9%  ?
+    12.7%  libc.so
+    10.2%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::Unlock
+     7.2%  libyuzu-android!Dynarmic::Backend::Arm64::AddressSpace::GetOrEmit
+     6.7%  libyuzu-android!Kernel::Svc::SvcWrap_ArbitrateUnlock64From32
+  libc self-time by first non-libc caller:
+     5.0%  libyuzu-android!std::__ndk1::__libcpp_condvar_signal[abi:ne190000]
+     2.6%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+     2.1%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     1.5%  libyuzu-android!std::__ndk1::__libcpp_mutex_lock[abi:ne190000]
+     0.7%  libyuzu-android!__emutls_get_address
+     0.5%  libyuzu-android!operator_new_impl
+     0.2%  libyuzu-android!void std::__ndk1::__libcpp_operator_delete[abi:ne190000]<void*>
+     0.1%  libyuzu-android!Common::HostMemory::Impl::Protect
+     0.0%  libyuzu-android!std::__ndk1::__shared_weak_count::__release_shared[abi:ne190000]
+
+=== GPU: 2176 samples
+  by library (self): libyuzu-android 79%, libc.so 21%, libvulkan_panfrost.so 0%
+  self:
+    21.0%  libc.so
+     5.8%  libyuzu-android!Tegra::DmaPusher::ProcessCommands
+     3.9%  libyuzu-android!??
+     3.2%  libyuzu-android!Tegra::DmaPusher::CallMethod
+     2.5%  libyuzu-android!std::__ndk1::__bit_reference<std::__ndk1::__bitset<4ul, 256ul>, true>::operator=[abi:ne190
+     1.6%  libyuzu-android!VideoCommon::TextureCache<Vulkan::TextureCacheParams>::RefreshContents
+     1.4%  libyuzu-android!void VideoCommon::WordManager<Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>, 16ul,
+     1.3%  libyuzu-android!VideoCommon::TextureCache<Vulkan::TextureCacheParams>::PrepareImageView
+     1.3%  libyuzu-android!VideoCommon::BufferCache<Vulkan::BufferCacheParams>::UpdateVertexBuffer
+     1.2%  libyuzu-android!Tegra::MemoryManager::GpuToCpuAddress
+     1.1%  libyuzu-android!VideoCommon::UsageTracker::TrackPage
+     1.1%  libyuzu-android!VideoCommon::WordManager<Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>, 16ul, 4194
+  inclusive:
+    59.2%  libyuzu-android!Tegra::MacroEngine::Execute
+    53.1%  libyuzu-android!Tegra::HLE_DrawIndexedIndirect::Fallback
+    52.6%  libyuzu-android!Tegra::Engines::Maxwell3D::CallMacroMethod
+    50.5%  libyuzu-android!Tegra::DmaPusher::Step
+    46.1%  libc.so
+    40.1%  libyuzu-android!Vulkan::GraphicsPipeline::Configure
+    39.8%  libyuzu-android!Tegra::DmaPusher::CallMultiMethod
+    37.2%  libyuzu-android!Tegra::DmaPusher::DispatchCalls
+    31.8%  libyuzu-android!Tegra::Control::Scheduler::Push
+    31.8%  libyuzu-android!bool Vulkan::GraphicsPipeline::ConfigureImpl<Vulkan::
+    31.7%  libyuzu-android!Tegra::DmaPusher::ProcessCommands
+    28.6%  libyuzu-android!VideoCommon::GPUThread::ThreadManager::StartThread
+  libc self-time by first non-libc caller:
+     5.1%  libyuzu-android!std::__ndk1::__libcpp_condvar_broadcast[abi:ne190000]
+     3.6%  libyuzu-android!VideoCommon::BufferCache<Vulkan::BufferCacheParams>::BindHostGraphicsUniformBuffer
+     2.0%  libyuzu-android!memcpy
+     1.7%  libyuzu-android!std::__ndk1::__libcpp_mutex_lock[abi:ne190000]
+     1.1%  libyuzu-android!Common::HostMemory::Impl::Protect
+     1.1%  libyuzu-android!operator_new_impl
+     1.0%  libyuzu-android!Vulkan::GraphicsPipelineCacheKey::operator==
+     0.9%  libyuzu-android!std::__ndk1::__libcpp_recursive_mutex_unlock[abi:ne190000]
+     0.9%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     0.7%  libyuzu-android!memmove
+     0.6%  libyuzu-android!void std::__ndk1::__libcpp_operator_delete[abi:ne190000]<void*>
+     0.6%  libyuzu-android!std::__ndk1::__libcpp_recursive_mutex_lock[abi:ne190000]
+
+=== CPUCore_2: 1898 samples
+  by library (self): anon 67%, libyuzu-android 20%, libc.so 12%
+  self:
+    67.5%  anon
+    12.3%  libc.so
+     4.0%  libyuzu-android!Dynarmic::Decoder::detail::detail<Dynarmic::Decoder::Matcher<Dynarmic::A32::TranslatorVisi
+     2.3%  libyuzu-android!??
+     0.9%  libyuzu-android!__emutls_get_address
+     0.6%  libyuzu-android!std::__ndk1::__wrap_iter<std::__ndk1::pair<Dynarmic::IR::LocationDescriptor, std::byte*>*>
+     0.6%  libyuzu-android!auto Kernel::KPriorityQueue<Kernel::KThread, 4ul, 63, 0>::KPriorityQueueImpl::GetFront
+     0.3%  libyuzu-android!void* Dynarmic::Backend::Arm64::EmitExclusiveReadCallTrampoline<&Dynarmic::A32::UserCallba
+     0.3%  libyuzu-android!std::__ndk1::optional<bool> Dynarmic::A32::DecodeASIMD<Dynarmic::A32::TranslatorVisitor, b
+     0.3%  libyuzu-android!thread-local initialization routine for Kernel::KernelCore::Impl::tls_data
+     0.3%  libyuzu-android!Core::Memory::Memory::Read32
+     0.3%  libyuzu-android!__aarch64_cas4_acq_rel
+  inclusive:
+    91.1%  libyuzu-android!Core::CpuManager::MultiCoreRunGuestThread
+    85.1%  libyuzu-android!Common::Fiber::Fiber
+    82.5%  libyuzu-android!make_fcontext
+    81.2%  libyuzu-android!Core::CpuManager::GuestThreadFunction
+    77.4%  libyuzu-android!Core::ArmDynarmic32::RunThread
+    77.3%  libyuzu-android!Kernel::PhysicalCore::RunThread
+    77.1%  anon
+    63.4%  ?
+    12.3%  libc.so
+     9.2%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::Unlock
+     8.6%  libyuzu-android!Dynarmic::Backend::Arm64::AddressSpace::GetOrEmit
+     8.0%  libyuzu-android!Dynarmic::Backend::Arm64::AddressSpace::GetOrEmitFast
+  libc self-time by first non-libc caller:
+     4.8%  libyuzu-android!std::__ndk1::__libcpp_condvar_signal[abi:ne190000]
+     3.4%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+     1.4%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     1.4%  libyuzu-android!std::__ndk1::__libcpp_mutex_lock[abi:ne190000]
+     0.6%  libyuzu-android!__emutls_get_address
+     0.3%  libyuzu-android!operator_new_impl
+     0.2%  libyuzu-android!Common::HostMemory::Impl::Protect
+     0.1%  libyuzu-android!void std::__ndk1::__libcpp_operator_delete[abi:ne190000]<void*>
+     0.1%  libyuzu-android!void std::__ndk1::__uninitialized_allocator_relocate[abi:ne190000]<std::__ndk1::allocator<
+     0.1%  libyuzu-android!ankerl::unordered_dense::v4_8_1::detail::table<Dynarmic::IR::Inst const*, void, ankerl::un
+     0.1%  libyuzu-android!std::__ndk1::__shared_weak_count::__release_shared[abi:ne190000]
+
+=== VulkanWorker: 1192 samples
+  by library (self): libvulkan_panfrost.so 67%, libc.so 25%, libyuzu-android 6%, linker64 1%, libvulkan.so 0%, [vdso] 0%, libm.so 0%
+  self:
+    67.3%  libvulkan_panfrost.so
+    25.3%  libc.so
+     1.1%  libyuzu-android!Vulkan::Scheduler::CommandChunk::ExecuteAll
+     0.9%  linker64
+     0.5%  libyuzu-android!??
+     0.4%  libyuzu-android!Vulkan::Scheduler::TypedCommand<void Vulkan::Scheduler::Record<Vulkan::GraphicsPipeline::C
+     0.4%  libyuzu-android!Vulkan::Scheduler::CommandChunk::HasSubmit
+     0.3%  libyuzu-android!Vulkan::vk::CommandBuffer::BindPipeline
+     0.3%  libyuzu-android!Vulkan::Scheduler::TypedCommand<void Vulkan::Scheduler::Record<Vulkan::BufferCacheRuntime:
+     0.3%  libyuzu-android!Vulkan::Scheduler::RequestRenderpass
+     0.3%  libyuzu-android!__aarch64_cas4_acq
+     0.3%  libyuzu-android!Vulkan::BufferCacheRuntime::BindVertexBuffers
+  inclusive:
+    88.0%  libc.so
+    86.7%  libvulkan_panfrost.so
+    85.0%  libyuzu-android!Vulkan::Scheduler::Scheduler
+    76.8%  libyuzu-android!Vulkan::Scheduler::CommandChunk::ExecuteAll
+    38.0%  libyuzu-android!Vulkan::vk::CommandBuffer::DrawIndexed
+     9.1%  libyuzu-android!Vulkan::vk::CommandBuffer::BindPipeline
+     8.0%  libyuzu-android!Vulkan::vk::CommandBuffer::PushDescriptorSetWithTemplateKHR
+     5.7%  libyuzu-android!bool std::__ndk1::condition_variable_any::wait[abi:ne190000]<std::__ndk1::unique_lock<std:
+     5.4%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+     4.3%  libvulkan.so
+     3.7%  libyuzu-android!Vulkan::vk::CommandBuffer::BeginRenderPass
+     3.7%  ?
+  libc self-time by first non-libc caller:
+    18.3%  libvulkan_panfrost.so
+     5.4%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+     0.6%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     0.6%  libyuzu-android!std::__ndk1::__libcpp_mutex_lock[abi:ne190000]
+     0.1%  libyuzu-android!void std::__ndk1::__uninitialized_allocator_relocate[abi:ne190000]<std::__ndk1::allocator<
+     0.1%  libyuzu-android!operator_new_impl
+     0.1%  libyuzu-android!Vulkan::Scheduler::CommandChunk::ExecuteAll
+     0.1%  ?
+     0.1%  libyuzu-android!void std::__ndk1::__libcpp_operator_delete[abi:ne190000]<void*>
+
+=== GPUFencingThrea: 144 samples
+  by library (self): libc.so 80%, libvulkan_panfrost.so 12%, libyuzu-android 8%
+  self:
+    79.9%  libc.so
+    12.5%  libvulkan_panfrost.so
+     2.1%  libyuzu-android!boost::enable_if<boost::icl::is_discrete_interval<boost::icl::discrete_interval<unsigned l
+     0.7%  libyuzu-android!VideoCommon::BufferCache<Vulkan::BufferCacheParams>::PopAsyncBuffers
+     0.7%  libyuzu-android!void std::__ndk1::__tree_remove[abi:ne190000]<std::__ndk1::__tree_node_base<void*>*>
+     0.7%  libyuzu-android!void Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>::WalkBlock<Core::DeviceMemoryMa
+     0.7%  libyuzu-android!boost::details::pool::guard<std::__ndk1::mutex>::guard
+     0.7%  libyuzu-android!std::__ndk1::__tree<boost::icl::discrete_interval<unsigned long, std::__ndk1::less>, boost
+     0.7%  libyuzu-android!std::__ndk1::__function::__value_func<void 
+     0.7%  libyuzu-android!std::__ndk1::__deque_iterator<std::__ndk1::function<void 
+     0.7%  libyuzu-android!void std::__ndk1::call_once[abi:ne190000]<Common::Rp4Trace::Emit
+  inclusive:
+    93.1%  libc.so
+    85.4%  libvulkan_panfrost.so
+    51.4%  libyuzu-android!Vulkan::vk::Semaphore::Wait
+    21.5%  libyuzu-android!VideoCommon::FenceManager<Vulkan::FenceManagerParams>::FenceManager
+    16.7%  libyuzu-android!VideoCommon::FenceManager<Vulkan::FenceManagerParams>::ReleaseThreadFunc
+     6.9%  libyuzu-android!VideoCommon::FenceManager<Vulkan::FenceManagerParams>::PopAsyncFlushes
+     4.2%  libyuzu-android!void Common::OverlapRangeSet<unsigned long>::Subtract<VideoCommon::BufferCache<Vulkan::Buf
+     3.5%  libyuzu-android!Vulkan::vk::Semaphore::GetCounter
+     2.8%  libyuzu-android!VideoCommon::QueryCacheBase<Vulkan::QueryCacheParams>::PopAsyncFlushes
+     2.8%  libyuzu-android!Vulkan::vk::Device::GetQueryResults
+     2.8%  libyuzu-android!void std::__ndk1::condition_variable::wait<VideoCommon::FenceManager<Vulkan::FenceManagerP
+     2.8%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+  libc self-time by first non-libc caller:
+    72.9%  libvulkan_panfrost.so
+     2.8%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+     1.4%  libyuzu-android!memcpy
+     1.4%  libyuzu-android!std::__ndk1::__libcpp_recursive_mutex_lock[abi:ne190000]
+     0.7%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     0.7%  libyuzu-android!void std::__ndk1::__libcpp_operator_delete[abi:ne190000]<void*>
+
+=== CPUCore_3: 65 samples
+  by library (self): libyuzu-android 69%, libc.so 31%
+  self:
+    30.8%  libc.so
+    10.8%  libyuzu-android!??
+     6.2%  libyuzu-android!std::__ndk1::array<Service::MultiWaitHolder*, 64ul>::operator[][abi:ne190000]
+     4.6%  libyuzu-android!thread-local initialization routine for Kernel::KernelCore::Impl::tls_data
+     3.1%  libyuzu-android!__aarch64_ldadd8_relax
+     3.1%  libyuzu-android!__aarch64_ldadd8_acq_rel
+     3.1%  libyuzu-android!Service::Mutex::unlock
+     1.5%  libyuzu-android!Service::HID::IsVibrationHandleValid
+     1.5%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::Unlock
+     1.5%  libyuzu-android!void Service::CmifReplyWrapImpl<false, Service::HID::IHidServer, Service::ClientProcessId,
+     1.5%  libyuzu-android!std::__ndk1::__shared_count::__release_shared[abi:ne190000]
+     1.5%  libyuzu-android!Service::HID::ResourceManager::SendVibrationValue
+  inclusive:
+    69.2%  libyuzu-android!Service::ServerManager::WaitAndProcessImpl
+    64.6%  libyuzu-android!Service::HID::LoopProcess
+    61.5%  libyuzu-android!Common::Fiber::Fiber
+    50.8%  libyuzu-android!make_fcontext
+    49.2%  libyuzu-android!std::__ndk1::__function::__value_func<void 
+    33.8%  libyuzu-android!Service::ServerManager::OnSessionEvent
+    30.8%  libc.so
+    21.5%  libyuzu-android!Service::ServerManager::WaitSignaled
+    20.0%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::Unlock
+    20.0%  libyuzu-android!Service::MultiWait::TimedWaitImpl
+    15.4%  libyuzu-android!Kernel::KServerSession::SendReplyHLE
+    15.4%  libyuzu-android!Core::CpuManager::IdleThreadFunction
+  libc self-time by first non-libc caller:
+    10.8%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+     6.2%  libyuzu-android!__emutls_get_address
+     4.6%  libyuzu-android!std::__ndk1::__libcpp_condvar_signal[abi:ne190000]
+     4.6%  libyuzu-android!std::__ndk1::__libcpp_mutex_lock[abi:ne190000]
+     1.5%  libyuzu-android!operator_new_impl
+     1.5%  libyuzu-android!bool Core::Memory::Memory::Impl::WalkBlock<Core::Memory::Memory::Impl::WriteBlockImpl
+     1.5%  libyuzu-android!std::__ndk1::__libcpp_condvar_timedwait[abi:ne190000]
