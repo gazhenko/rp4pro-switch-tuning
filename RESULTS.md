@@ -3940,3 +3940,38 @@ and 50.01 ms maximum. The log recorded no guest fault and no early
 interrupt with mismatched TLS registers. The original save matched
 the backup after the run. I kept the thread fix. It applies to NCE games
 and does not affect the Dynarmic backend used by Mario Kart.
+
+## BotW timing against fixed display slots (2026-12-12)
+
+Each test used two 20-second walks per launch in the Great Plateau
+forest, the same verified save and a 1280×720 display crop. The np63
+test asked Android to display each frame on a fixed 30 fps schedule.
+If a frame finished up to half a period late, it could use the remaining
+time in its slot. A longer stall reset the schedule. For a frame ready
+early, the emulator could submit up to 8 ms before the host deadline.
+The request shifts the intended display time by the amount listed below.
+It can add input latency. These measurements cover presentation times only.
+
+| Settings | Walks in fps | Pooled fps | Two refreshes | Mean error in ms | P99 ms | Max ms | ≥4 refreshes |
+|---|---|---|---|---|---|---|---|
+| [Previous graphics profile](shots/botw-np55-forest-pace2-r2-end.png) | 28.44 / 28.49 / 29.06 / 28.64 | **28.65** | 74.6% | 4.66 | 66.65 | 83.31 | 53 / 2294 |
+| [Saved uploads and presentation](shots/botw-np60-forest-check-sleep-r2-end.png) | 29.76 / 29.98 / 29.96 / 30.01 | **29.93** | 82.7% | 2.89 | 49.99 | 66.64 | 1 / 2397 |
+| [After NCE fix](shots/botw-np62-forest-tls-a-r2-end.png) | 30.01 / 29.86 | **29.93** | 84.0% | 2.67 | 49.99 | 50.01 | 0 / 1199 |
+| [Moving target, 24 ms](shots/botw-np61-forest-time-a-r2-end.png) | 29.83 / 29.68 | **29.76** | 90.8% | 1.57 | 49.99 | 66.66 | 2 / 1191 |
+| [Fixed slots, 24 ms](shots/botw-np63-forest-slot-a-r2-end.png) | 29.66 / 29.81 | **29.74** | 95.3% | 0.85 | 49.99 | 66.65 | 4 / 1191 |
+| [Fixed slots, 12 ms](shots/botw-np63-forest-slot12-a-r2-end.png) | 29.63 / 29.36 | **29.50** | 77.4% | 3.91 | 50.00 | 83.31 | 9 / 1182 |
+
+The [np63 patch](eden/experiments/np63.patch) applies to np62 at
+`24f753f`. Use the saved BotW profile plus `Renderer.rp4_present_us=24000`
+or `12000`. Both launches confirmed support for display timing and the
+requested value in Eden's startup log. The test used no temporary Android
+timing property. Both finished without a guest fault. The original save
+and settings matched the backups on exit. To inspect the 24 ms trial,
+run `python3 -I harness/frame_pacing.py 30 results/bench-botw-np63-forest-slot-a-r[12]-*.json`.
+
+**Decision.** Leave display timing off. With 24 ms, mean absolute error
+fell from 2.89 to 0.85 ms, but four frames took four refreshes or longer
+in 40 seconds. The saved profile had one such frame in 80 seconds.
+The 12 ms trial was slower with nine such frames. Neither trial improved
+the average or established steady 30 fps. The comparison covers just one
+launch per delay and does not measure input latency.

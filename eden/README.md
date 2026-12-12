@@ -245,3 +245,7 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     must preserve the scheduler's TLS registers. The
     [test](test_nce_tls.py) needs `EDEN_SRC` pointing to the patched
     checkout. See the [device check](../RESULTS.md#botw-display-timing-and-nce-thread-state-2026-12-12).
+50. **np63, display timing test.** The [test patch](experiments/np63.patch)
+    applies to np62. The 24 ms request improved average timing error but
+    produced more long frames. See the [two delays](../RESULTS.md#botw-timing-against-fixed-display-slots-2026-12-12).
+    The saved build remains np62.

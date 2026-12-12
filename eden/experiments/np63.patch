@@ -1,0 +1,126 @@
+diff --git a/src/common/settings.h b/src/common/settings.h
+--- a/src/common/settings.h
++++ b/src/common/settings.h
+@@ -412,6 +412,8 @@
+     SwitchableSetting<bool> rp4_fence_only{linkage, false, "rp4_fence_only", Category::Renderer};
+     // RP4. Maximum adjacent CPU-dirty pages to upload with a single page.
+     SwitchableSetting<u32> rp4_upload_pages{linkage, 0, "rp4_upload_pages", Category::Renderer};
++    // Android 30 fps only. Zero uses the regular host deadline.
++    SwitchableSetting<u32> rp4_present_us{linkage, 0, "rp4_present_us", Category::Renderer};
+     SwitchableSetting<bool> rp4_lazy_dontcare{linkage, false, "rp4_lazy_dontcare", Category::Renderer};
+     SwitchableSetting<bool> rp4_hdr11{linkage, false, "rp4_hdr11", Category::Renderer};
+     SwitchableSetting<bool> rp4_drawcopy{linkage, false, "rp4_drawcopy", Category::Renderer};
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+--- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
++++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+@@ -7,6 +7,7 @@
+ #include "common/rp4_trace.h"
+ #include <algorithm>
+ #include <array>
++#include <atomic>
+ #include <limits>
+ #include <vector>
+
+@@ -33,13 +34,16 @@
+ // Android 30+ bypasses the scheduler's frame pacing in AcquireNextImage.
+ // Wait for an early frame outside the submit mutex. Preserve the phase over
+ // one late refresh, and rebase on larger stalls, pauses or excess queueing.
+-constexpr auto Rp4PresentDeadline(std::chrono::nanoseconds now, std::chrono::nanoseconds& next) {
++constexpr auto Rp4PresentDeadline(std::chrono::nanoseconds now, std::chrono::nanoseconds& next,
++                                  bool display_timing = false) {
+     using namespace std::chrono;
+     constexpr nanoseconds period{1'000'000'000 / 30};
+     if (next == nanoseconds::zero() || now > next + period / 2 || next > now + period) {
+         next = now;
+     }
+-    const auto deadline = std::max(now, next);
++    // The compositor can absorb a slightly late frame. Keep its original
++    // target slot so that a small miss does not move the display time.
++    const auto deadline = display_timing ? next : std::max(now, next);
+     next += period;
+     return deadline;
+ }
+@@ -234,15 +238,34 @@
+ }
+
+ void Swapchain::Present(VkSemaphore render_semaphore) {
++    const void* timing_info = nullptr;
+ #ifdef __ANDROID__
++    VkPresentTimeGOOGLE time{};
++    VkPresentTimesInfoGOOGLE times{};
+     if (android_get_device_api_level() >= 30 &&
+         Settings::values.frame_pacing_mode.GetValue() == Settings::FramePacingMode::Target_30) {
+         using namespace std::chrono;
+         const auto now = steady_clock::now();
+         const auto ready = duration_cast<nanoseconds>(now.time_since_epoch());
+-        const auto deadline = Rp4PresentDeadline(ready, rp4_next_present);
+-        if (deadline > ready) {
+-            std::this_thread::sleep_until(now + (deadline - ready));
++        const u32 slack = std::min<u32>(Settings::values.rp4_present_us.GetValue(), 33000);
++        const bool timed = slack != 0 && device.IsDisplayTimingEnabled();
++        const auto deadline = Rp4PresentDeadline(ready, rp4_next_present, timed);
++        auto send = deadline;
++        if (timed) {
++            // Queue slightly early if the GPU is ready. Android can then use
++            // the desired presentation time to absorb delays in the WSI path.
++            static std::atomic<u32> serial{};
++            time.presentID = serial.fetch_add(1, std::memory_order_relaxed);
++            time.desiredPresentTime =
++                static_cast<u64>(std::max(ready, deadline + microseconds{slack}).count());
++            times.sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE;
++            times.swapchainCount = 1;
++            times.pTimes = &time;
++            timing_info = &times;
++            send -= milliseconds{8};
++        }
++        if (send > ready) {
++            std::this_thread::sleep_until(now + (send - ready));
+         }
+     } else {
+         rp4_next_present = {};
+@@ -252,7 +275,7 @@
+     const auto present_queue{device.GetPresentQueue()};
+     const VkPresentInfoKHR present_info{
+         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+-        .pNext = nullptr,
++        .pNext = timing_info,
+         .waitSemaphoreCount = render_semaphore ? 1U : 0U,
+         .pWaitSemaphores = &render_semaphore,
+         .swapchainCount = 1,
+diff --git a/src/video_core/vulkan_common/vulkan_device.cpp b/src/video_core/vulkan_common/vulkan_device.cpp
+--- a/src/video_core/vulkan_common/vulkan_device.cpp
++++ b/src/video_core/vulkan_common/vulkan_device.cpp
+@@ -927,6 +927,17 @@
+
+     FOR_EACH_VK_FEATURE_EXT(FEATURE_EXTENSION);
+     FOR_EACH_VK_EXTENSION(EXTENSION);
++#ifdef __ANDROID__
++    if (requires_swapchain && Settings::values.rp4_present_us.GetValue() != 0 &&
++        Settings::values.frame_pacing_mode.GetValue() == Settings::FramePacingMode::Target_30 &&
++        android_get_device_api_level() >= 30) {
++        const bool timing = supported_extensions.contains(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
++        LOG_INFO(Render_Vulkan, "RP4 display timing supported: {}", timing);
++        if (timing) {
++            loaded_extensions.insert(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
++        }
++    }
++#endif
+
+     if (supported_extensions.contains(VK_KHR_ROBUSTNESS_2_EXTENSION_NAME)) {
+         loaded_extensions.erase(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+diff --git a/src/video_core/vulkan_common/vulkan_device.h b/src/video_core/vulkan_common/vulkan_device.h
+--- a/src/video_core/vulkan_common/vulkan_device.h
++++ b/src/video_core/vulkan_common/vulkan_device.h
+@@ -769,6 +769,12 @@
+         return properties.driver.driverName;
+     }
+
++#ifdef __ANDROID__
++    bool IsDisplayTimingEnabled() const {
++        return loaded_extensions.contains(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
++    }
++#endif
++
+     /// Returns the list of available extensions.
+     const std::set<std::string, std::less<>>& GetAvailableExtensions() const {
+         return supported_extensions;
