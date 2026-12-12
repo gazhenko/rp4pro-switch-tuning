@@ -15,23 +15,23 @@ QUEUE_PRESENT = 9
 EVENT = struct.Struct('<QIHHII')
 
 
-def spans(data):
+def spans(data, event=QUEUE_PRESENT):
     """Match complete QueuePresent spans. Ignore a partial first or last frame."""
     start = None
     thread = None
     for ns, tid, kind, phase, _, _ in EVENT.iter_unpack(data):
-        if kind != QUEUE_PRESENT:
+        if kind != event:
             continue
         if thread is not None and tid != thread:
-            raise ValueError('Multiple presentation threads in sample')
+            raise ValueError('Multiple threads for the same queue event')
         thread = tid
         if phase == 0:
             if start is not None:
-                raise ValueError('Missing end of presentation span')
+                raise ValueError('Missing end of queue span')
             start = ns
         elif phase == 1 and start is not None:
             if ns < start:
-                raise ValueError('Negative presentation duration')
+                raise ValueError('Negative queue event duration')
             yield start, ns
             start = None
 

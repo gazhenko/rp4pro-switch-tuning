@@ -4381,3 +4381,39 @@ control and the long pause, the change has no established advantage for
 sustained play. All profiles were restored after the tests.
 Recompute both trials with
 `python3 -I harness/frame_pacing.py 60 results/bench-mkgp-np66-fragment-[ab]-r[12]-*.json`.
+
+## Mario Kart when the lock has already changed (2026-12-12)
+
+The saved profile waits briefly for a guest mutex release before
+letting the kernel put a thread to sleep. If the owner already
+released the lock, the thread can spend time waiting for the
+*next* release. The [np67 experiment](eden/experiments/np67.patch)
+takes a hint from the guest tag after sampling the release counter.
+On a mismatch it skips the delay. The existing check under the scheduler
+lock still determines ownership and whether the caller has to wait.
+
+I used np68 with `debug.eden.mutex_probe=1`, the original Mario Kart
+profile and no other temporary switches. The [np68 addition](eden/experiments/np68.patch)
+only changes pacing for games with an explicit 30 fps target. The race
+ran with automatic pacing. The counters logged one line per 8,192
+requests on each of the first three CPU threads. I compared Android
+monotonic log timestamps with the actual SurfaceFlinger timing windows.
+I kept a batch only if its line and the preceding line from the same
+thread were both inside that window. These are samples, and individual
+lock requests have no timestamps. See [the counts](results/trace/mkgp-np68-check-a/delay.json).
+
+| Mario Kart Stadium at 1× | FPS | Requests | Tag changed | Release hint during delay | Full delay |
+|---|---:|---:|---:|---:|---:|
+| [First 30 s](shots/mkgp-np68-check-a-r1.png) | 57.55 | 131,072 | 9,898 | 71,147 | 50,027 |
+| [Second 30 s](shots/mkgp-np68-check-a-end.png) | 53.75 | 139,264 | 11,000 | 77,064 | 51,200 |
+
+The early check skipped 7.73% of sampled waits, and 37.44% used the full
+delay. A full delay does not prove a thread slept. The release counter
+can also change for a different lock that shares its slot.
+
+**Decision.** Keep the original wait. The race averaged **55.65 fps**,
+with 92.9% at one refresh and two pauses over 100 ms. I saw the road,
+kart and HUD at the [start](shots/mkgp-np68-check-a-driving.png) and
+at both checkpoints. This diagnostic includes the overhead of counting
+requests and does not isolate the cost of the extra read. I left the
+check off and verified the restored profile and cleared test property.

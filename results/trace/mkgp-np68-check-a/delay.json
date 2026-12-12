@@ -1,0 +1,20 @@
+[
+  {
+    "label": "mkgp-np68-check-a-r1",
+    "batches": 16,
+    "requests": 131072,
+    "changed": 9898,
+    "released": 71147,
+    "expired": 50027,
+    "iterations": 1041836034
+  },
+  {
+    "label": "mkgp-np68-check-a-r2",
+    "batches": 17,
+    "requests": 139264,
+    "changed": 11000,
+    "released": 77064,
+    "expired": 51200,
+    "iterations": 1079312683
+  }
+]

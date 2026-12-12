@@ -261,3 +261,19 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     hardware on Arm64 and a scalar reference elsewhere. Run
     `python3 -I eden/test_nce_stores.py` at the repository root.
     See the [Paper Mario results](../RESULTS.md#paper-mario-courtyard-and-native-stores-2026-12-12).
+53. **np67 and np68, CPU waits and the presentation queue.** Both
+    [np67](experiments/np67.patch) and [np68](experiments/np68.patch)
+    apply to the np66 emulator source in tuning commit `97b1c93`.
+    The np68 test APK contains both. With a nonzero guest spin limit,
+    `debug.eden.mutex_probe=1` checks for a changed tag and reports
+    batches of waits. Mode 2 checks without logging. See the
+    [race measurements](../RESULTS.md#mario-kart-when-the-lock-has-already-changed-2026-12-12).
+    For Android 30 fps pacing after a completed copy fence,
+    `debug.eden.reserve_us` can take the submission lock up to
+    3,500 µs early. Both tests default off. Set the relevant property
+    before launch and clear it afterward. Use
+    `python3 -I tools/edentrace/submission_waits.py rp4-trace.bin`
+    on a local capture. The reader accounts for queue waits that
+    begin before the usual presentation marker. The
+    [prior trace](../results/trace/botw-np60-forest-pair-a/overlap.json)
+    showed an average overlap of 1.87 ms with graphics submissions.

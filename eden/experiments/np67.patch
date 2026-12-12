@@ -1,0 +1,77 @@
+diff --git a/src/core/hle/kernel/k_condition_variable.cpp b/src/core/hle/kernel/k_condition_variable.cpp
+--- a/src/core/hle/kernel/k_condition_variable.cpp
++++ b/src/core/hle/kernel/k_condition_variable.cpp
+@@ -6,6 +6,7 @@
+
+ #include <algorithm>
+ #include <atomic>
++#include "common/rp4_trace.h"
+ #include "common/settings.h"
+ #include "core/arm/exclusive_monitor.h"
+ #include "core/core.h"
+@@ -39,18 +40,51 @@
+     return release_hints[((key >> 2) ^ (key >> 12)) & 511];
+ }
+
+-void WaitForReleaseHint(KProcessAddress addr) {
++struct WaitStats {
++    u32 calls{};
++    u32 changed{};
++    u32 released{};
++    u32 expired{};
++    u32 iterations{};
++};
++
++void WaitForReleaseHint(KernelCore& kernel, KProcessAddress addr, Handle handle) {
+     const u32 spins = std::min<u32>(Settings::values.rp4_guest_spins.GetValue(), 16384);
+     if (spins == 0) {
+         return;
+     }
+     const auto& counter = HintFor(addr).epoch;
++    // Mode 0 keeps the old delay, mode 1 adds the early tag check and
++    // counters, mode 2 enables the check without instrumentation.
++    static const long mode = Common::Rp4Trace::PropInt("debug.eden.mutex_probe", 0);
+     const u32 start = counter.load(std::memory_order_relaxed);
+-    for (u32 n = 0; n < spins; ++n) {
+-        if (counter.load(std::memory_order_relaxed) != start) {
+-            break;
+-        }
+-        asm volatile("yield");
++    // An owner can have released the mutex before this thread entered
++    // the kernel. A stale hint can only shorten the delay. The original
++    // scheduler-locked read still decides whether the guest must wait.
++    const bool changed = mode != 0 && GetCurrentMemory(kernel).Read32(GetInteger(addr)) !=
++                                          (handle | Svc::HandleWaitMask);
++    u32 n = 0;
++    if (!changed) {
++        for (; n < spins; ++n) {
++            if (counter.load(std::memory_order_relaxed) != start) {
++                break;
++            }
++            asm volatile("yield");
++        }
++    }
++    if (mode == 1) {
++        static thread_local WaitStats stats;
++        stats.calls++;
++        stats.changed += changed;
++        stats.released += !changed && n < spins;
++        stats.expired += n == spins;
++        stats.iterations += n;
++        if (stats.calls == 8192) {
++            LOG_INFO(Kernel, "rp4 delay core={} changed={} released={} expired={} iterations={}",
++                     kernel.CurrentPhysicalCoreIndex(), stats.changed, stats.released,
++                     stats.expired, stats.iterations);
++            stats = {};
++        }
+     }
+ }
+ #endif
+@@ -194,6 +228,6 @@
+                                           u32 value) {
+     KThread* cur_thread = GetCurrentThreadPointer(kernel);
+ #if defined(__ANDROID__) && defined(__aarch64__)
+-    WaitForReleaseHint(addr);
++    WaitForReleaseHint(kernel, addr, handle);
+ #endif
+     ThreadQueueImplForKConditionVariableWaitForAddress wait_queue(kernel);

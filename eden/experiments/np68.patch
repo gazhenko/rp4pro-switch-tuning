@@ -1,0 +1,63 @@
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+--- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
++++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+@@ -8,6 +8,7 @@
+ #include <algorithm>
+ #include <array>
+ #include <limits>
++#include <mutex>
+ #include <vector>
+
+ #ifdef __ANDROID__
+@@ -234,6 +235,7 @@
+ }
+
+ void Swapchain::Present(VkSemaphore render_semaphore) {
++    std::unique_lock submit{scheduler.submit_mutex, std::defer_lock};
+ #ifdef __ANDROID__
+     if (android_get_device_api_level() >= 30 &&
+         Settings::values.frame_pacing_mode.GetValue() == Settings::FramePacingMode::Target_30) {
+@@ -241,8 +243,31 @@
+         const auto now = steady_clock::now();
+         const auto ready = duration_cast<nanoseconds>(now.time_since_epoch());
+         const auto deadline = Rp4PresentDeadline(ready, rp4_next_present);
++        // Experimental. Only the fence-only path reaches this point
++        // with no semaphore. Its copy has already completed on the GPU.
++        static const auto reserve = [] {
++            const long us = std::clamp(Common::Rp4Trace::PropInt("debug.eden.reserve_us", 0L),
++                                       0L, 3500L);
++            LOG_INFO(Render_Vulkan, "rp4 presentation reservation {} us", us);
++            return microseconds{us};
++        }();
++        if (!render_semaphore) {
++            Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(60),
++                                     static_cast<u32>(duration_cast<microseconds>(deadline - ready).count()));
++        }
+         if (deadline > ready) {
+-            std::this_thread::sleep_until(now + (deadline - ready));
++            const auto target = now + (deadline - ready);
++            if (!render_semaphore && reserve.count() != 0) {
++                // Leave the queue open until the last part of the pacing
++                // wait. No guest work or GPU completion is awaited here.
++                if (target - reserve > now) {
++                    std::this_thread::sleep_until(target - reserve);
++                }
++                Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(61));
++                submit.lock();
++                Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(62));
++            }
++            std::this_thread::sleep_until(target);
+         }
+     } else {
+         rp4_next_present = {};
+@@ -260,7 +285,9 @@
+         .pImageIndices = &image_index,
+         .pResults = nullptr,
+     };
+-    std::scoped_lock lock{scheduler.submit_mutex};
++    if (!submit.owns_lock()) {
++        submit.lock();
++    }
+     switch (const VkResult result = present_queue.Present(present_info)) {
+     case VK_SUCCESS:
+         break;
