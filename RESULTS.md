@@ -2869,3 +2869,10 @@ be more gradient". Earlier work had narrowed it to the low mips of the BC3 refle
 - Regression check on np45 (one run each, per-game configs): LA 59.14, BotW 1.9.0 24.11, MK8D 34.06 (race window 3,
   noisy as always), LEGO 27.70, SMB Wonder 59.92, Hades 59.80, TotK 29.26, Kirby 29.96. Every game renders
   correctly (end-of-bench screenshots checked).
+
+### LA Autosave thumbnail (open)
+The noisy Autosave thumbnail on LA's file-select screen is stored in the save (`screenshot3.bin`, 82,944 bytes = 192×108
+RGBA8). Its bytes are mostly 0 and 255, with alpha 62/63. That fits the same float→integer saturation as MK8D, if the
+game packs its thumbnail through an integer target. To check, LA has to write a new autosave on np45 (entering a
+building). Steering Link to the shop door by screenshots didn't work tonight (he got boxed in by the hedge and
+bushes); retry later.
