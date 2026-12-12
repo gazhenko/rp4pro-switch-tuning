@@ -4203,3 +4203,49 @@ python3 -I harness/frame_pacing.py 30 \
   results/bench-botw-np60-forest-pair-a-r[12]-*.json \
   results/bench-botw-np60-forest-check-sleep-r[12]-*.json
 ```
+
+## LEGO prologue on the saved driver (2026-12-12)
+
+The [prologue route](harness/run_lego_bench.sh) starts at Continue.
+I checked the menu image, held A six times at the previous intervals
+and repeated the same sequence of forward, right and back movements
+three times. Each new walk ran for 20 seconds on a separate copy of
+the same save. The two older walks ran for about 24 seconds each.
+The exact path through the snow varies with the timing.
+
+Both new launches used NCE, PanVK 5m and 1× handheld rendering.
+The np62 experiment set 30 fps pacing, eight-page upload groups and
+a wait for the copy fence before presentation. The np66 replay used
+[the original profile](configs/per-game-rp4/010073C01AF34000.ini)
+with automatic pacing. Both used the existing graphics and compute
+uniform streaming. The table includes all presentation intervals.
+
+| Settings | Walks in fps | Pooled fps | Two refreshes | p99 ms | Maximum ms | ≥4 refreshes | Mean GPU load |
+|---|---|---|---|---|---|---|---|
+| Earlier settings on np47 | 28.06 / 28.76 | **28.42** | 86.9% | 49.99 | 50.01 | 0 / 1364 | 83.3% |
+| [Pacing trial on np62](shots/lego-np62-pace-a-end.png) | 28.36 | **28.36** | 91.4% | 66.65 | 99.97 | 19 / 568 | 83.0% |
+| [Saved settings on np66](shots/lego-np66-control-a-end.png) | 28.21 | **28.21** | 85.8% | 49.99 | 50.00 | 0 / 565 | 82.9% |
+
+The [trial](shots/lego-np62-pace-a-pre.png) and
+[control](shots/lego-np66-control-a-pre.png) both showed the snowy clearing
+with light and dark detail. The older compressed render target
+experiment lost highlight detail, so I left it disabled. The np62
+trial logged one CPU thermal status 4 reading of 90.7 °C as the game
+exited. Android returned to normal after the run.
+
+The np66 log recorded 3,015 unmapped device read messages between
+125.55 and 226.23 seconds into the process. Every message described
+the same 64 KiB request crossing an unmapped region 7,424 bytes
+from its start. The device memory manager zero-fills the unmapped
+parts. The np62 trial logged none. Both runs used uniform streaming.
+The logs do not identify the caller, and the checkpoints alone cannot
+rule out a visual problem. This remains open. The np66 CPU and skin
+thermal status readings reached 3, and returned to normal afterward.
+
+**Decision.** Keep the saved settings. The trial had 19 frames lasting
+at least four refreshes and averaged 28.36 fps. The saved settings
+measured **28.21 fps** on np66. No interval on the np66
+walk exceeded 50 ms. These short walks on different builds cannot
+isolate the effect of each setting. The np66 log contained no NCE
+guest instruction fault. I checked the restored save and profile against
+their originals after both runs.

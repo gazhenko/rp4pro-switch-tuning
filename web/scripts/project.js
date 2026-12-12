@@ -54,7 +54,7 @@ const samples = {
   "Pokémon: Let's Go, Pikachu!": 'lgp-room',
   'Octopath Traveler': 'sv-1-octo',
   'Animal Crossing: New Horizons': 'acnh-island',
-  'LEGO Horizon Adventures': 'lego-np47-cfg-a',
+  'LEGO Horizon Adventures': 'lego-np66-control-a',
 }
 
 function sampleRun(name, files) {

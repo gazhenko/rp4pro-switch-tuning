@@ -12,7 +12,7 @@ We check each game against three requirements.
 - **60 fps average** for games that run at 60 on a real Switch. Games built for 30 fps need a steady 30.
 - **Check timing and visuals.** Measure frame times in gameplay and inspect screenshots for rendering errors.
 
-*Last updated 2026-12-12, 15:13 EST. The snapshot below is from 06:30 EST. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
+*Last updated 2026-12-12, 15:18 EST. The snapshot below is from 06:30 EST. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
 
 ![Benchmark snapshot from 06:30 EST on 2026-12-12](shots/status-table.png)
 
@@ -64,7 +64,7 @@ better here, at full 720p.
 | Metroid Prime Remastered | **60** walking, **~53** in morph ball (was 31) | 60 | The out-of-memory restarts are fixed in our Eden build. The morph ball's glow uses a GPU feature (transform feedback) the Mali driver has to emulate; a new driver variant (`6i`) spreads that work across the whole GPU. The last ~7 fps are extra waits the driver adds around each use of it. A re-check on a fresh save gave the same 52.7–53. Further driver and Eden switches aimed at those waits stayed within run-to-run noise, so none were kept. Play it in the RP4 build. |
 | Mario Kart 8 Deluxe | **56.80** in Grand Prix, **58.62** in a staff ghost replay on previous settings | 60 | [Three races](RESULTS.md#mario-kart-game-thread-priority-2026-12-12) on Mario Kart Stadium with 12 karts averaged 57.02, 56.37 and 57.00 fps. Higher game thread priority improved the share of one-refresh frames from 93.6% to 95.3%. Five pauses exceeded 100 ms. The reflection fix remains enabled. |
 | Paper Mario: The Origami King | **29.88** on the castle approach | 30 | The [castle route](RESULTS.md#paper-mario-courtyard-and-native-stores-2026-12-12) on np66 averaged 29.88 fps. The stationary text box measured 29.98 fps separately. The native CPU interpreter now handles two store instructions that failed on this route. |
-| LEGO Horizon Adventures | **~28.4** | 30 | Used to need newer Switch keys; with updated keys it boots and plays in the RP4 build. Our Eden fixes take it from 25.4 to 27.4 over a 60-second run, and the render-pass switches add about 0.4 more (~27.9). The latest two walks measured 28.06 and 28.76 fps. A GPU trace shows the GPU's pixel unit waiting on the emulator's query and copy work about 40% of the time, but the Eden switches that remove those waits stay within run-to-run noise. The compressed-render-target driver that helps BotW reaches 29–29.6 here but blows out the picture, because LEGO also uses one of those render targets as a storage image. Getting to 30 needs compression that stays correct in that case. |
+| LEGO Horizon Adventures | **28.21** in the prologue | 30 | The [saved profile](RESULTS.md#lego-prologue-on-the-saved-driver-2026-12-12) averaged 28.21 fps in the snow on np66. The pacing trial averaged 28.36 fps. The faster compressed render targets lost highlight detail, so this game stays on PanVK 5m. |
 | Zelda: Breath of the Wild | **29.96** in the shrine on the previous profile, **29.93** in the forest | 30 | Version 1.9.0 runs with native CPU execution (NCE). [Four forest walks](RESULTS.md#botw-forest-uploads-and-presentation-2026-12-12) averaged 29.93 fps. Frames at two refreshes rose from 74.6% to 82.7%. One additional launch froze. The game outputs 1280×720 and uses smaller internal scene buffers. |
 
 ## Demo videos
