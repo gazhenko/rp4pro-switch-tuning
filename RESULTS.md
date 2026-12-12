@@ -2887,10 +2887,30 @@ in File 2/3 were deleted again, and the Autosave's stored thumbnail was replaced
 same spot (`shots/la-thumb7-menu.png`). Its save data is untouched. Backups: `~/Developer/rp4-save-backups/la-2026-12-11`
 (original) and `la-2026-12-11-tests`.
 
-### MK8D: looking for a repeatable bench (open)
-The Grand Prix bench (`run_mk8d_race.sh`) swings 27–52 fps between runs of the same setup (race position, AI
-karts, items), too much to judge ±10 % changes. A Time Trial bench (`harness/run_mk8d_tt.sh`, solo, no AI) is
-drafted but not reliable yet. The game remembers the last menu choices, so the fixed button sequence ended up in a
-Grand Prix on the second run. Its one clean run was 59.26 / 59.84, but Mario had driven into a wall (light
-scene), so it isn't representative. "View Ghost" (a staff-ghost replay would be deterministic) is the next
-thing to try, with screenshot checks at each menu step.
+### MK8D: repeatable bench, and `fast_gpu_time` High → 60 fps (2026-12-12)
+**Bench.** `harness/run_mk8d_ghost.sh`: Time Trials → Mario Kart Stadium → View Ghost (staff ghost "Nin*Chris"), a
+replay with no AI and no input, benched 3 × 30 s from ~14 s in. Menu rows are found by colour
+(`harness/menu_row.py`; MK8D remembers menu positions and the cursor wraps). The first repeat runs failed because boot
+time varies (Eden first builds ~2,700 cached shaders, longer if the screen sleeps), so the script now presses L+R until
+the main menu shows twice in a row. `menu_row.py` needs a score > 70 that beats the next row by 40, because the title
+screen's fireworks scored 60–71 on one row. The Grand Prix bench (`run_mk8d_race.sh`) swings 27–52 between runs, too
+much to judge ±10 % changes.
+
+**`[Renderer] fast_gpu_time`** (Normal 0 / Medium 1 / High 2; Eden divides the GPU tick counter the game reads by
+256 × value). MK8D picks 60 or 30 fps from the GPU time it measures. Ghost replay, alternating runs, global setting:
+
+| fast_gpu_time | runs (fps per 30 s window) | GPU load |
+|---|---|---|
+| 0 (global default here) | 41.18 / 39.09 / 29.72; 32.67 / 37.86 / 30.48; 46.33 / 36.08 / 29.93; 40.14 / 29.46 / 29.60 | 57–68 % |
+| 2 | 59.33 / 59.41 / 59.09; 58.96 / 59.26 / 59.16; 58.31 / 59.86 / 58.62 | 64–69 % |
+| 2, per-game ini (global 0) | 59.86 / 59.48 / 59.02 | 65–69 % |
+
+The host GPU load is the same, so the 30 fps stretches were the game's choice, not a host limit. Grand Prix (Mushroom
+Cup race 1, 12 karts) with the per-game setting: **51.98 / 47.03 / 48.78 and 51.47 / 46.95 / 50.12** (1 % low 30,
+GPU 58–63 %), against 27–52 before. Frame times are 16.66 ms with stretches at 33.3 ms, so the race still drops
+frames on busy stretches. Medium (÷256) and High (÷512) both make the measured GPU time near zero, so going further
+won't help. Intro and race screenshots render correctly (`shots/mk8d-pg2-intro*.png`).
+
+**Adopted:** `configs/per-game-rp4/0100152000022000.ini` sets `fast_gpu_time=2` (MK8D only; it lowered Kirby and
+Paper Mario on 2026-12-08, so the global value stays 0). The Medium run (`g1`) and one High run failed in the menus
+before the bench fix, so Medium is untested here.

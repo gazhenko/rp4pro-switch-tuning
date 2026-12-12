@@ -16,7 +16,8 @@ def adb(*a):
 tid = sys.argv[1].upper()
 remote = f"/sdcard/Android/data/{PKG}/files/config/custom/{tid}.ini"
 adb("shell", "am force-stop dev.eden.eden_emulator; am force-stop dev.eden.eden_emulator.rp4")
-lines = adb("shell", f"cat {remote}").splitlines()
+# A game without a per-game ini yet gets a new one holding only the keys set here.
+lines = adb("shell", f"cat {remote} 2>/dev/null || true").splitlines()
 args = sys.argv[2:]
 if args and args[0] == "--pull":
     open(f"{REPO}/configs/per-game-rp4/{tid}.ini", "w").write("\n".join(lines) + "\n")
