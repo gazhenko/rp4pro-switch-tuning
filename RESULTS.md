@@ -4281,3 +4281,67 @@ the earlier freeze on np60.
 
 Recompute the release result with
 `python3 -I harness/frame_pacing.py 30 results/bench-botw-np66-forest-final-a-r[12]-*.json`.
+
+## Mario Kart from guest submission to the display (2026-12-12)
+
+I replayed Mario Kart Stadium at 50cc with 12 karts using the saved
+1× handheld profile on np66. The first three game threads had Android
+nice −4. The mutex delay limit was 16,384 iterations. Android measured
+[55.75 fps](results/bench-mkgp-np66-busy-a-r1-152635.json) in the
+30 seconds between [the start](shots/mkgp-np66-busy-a-driving.png)
+and [the end](shots/mkgp-np66-busy-a-end.png). I excluded this run from
+the score because tracing changes the workload. The highest CPU reading
+in the timing samples was 94.0 °C.
+
+### When the slowdown occurred
+
+I compared guest QueueBuffer timestamps to Android display timestamps
+on the same device clock. Counts can differ at the edges because a buffer
+submitted in one time window may appear in the next.
+
+| Part of the 16 s trace | Guest submissions | Guest fps | Displayed frames | Display fps |
+|---|---:|---:|---:|---:|
+| First half | 465 | 58.13 | 464 | 58.00 |
+| Second half | 403 | 50.38 | 405 | 50.63 |
+
+The slower half already had fewer frames at the guest boundary.
+Heat and race conditions varied together. The data do not separate
+their contributions. In the [six seconds of scheduling data](results/trace/mkgp-np66-busy-a-r1/scheduling.txt),
+Eden's second game thread averaged 1.35 ms ready to run in intervals up
+to 16.667 ms, versus 3.93 ms in intervals longer than 20 ms. These waits
+can overlap work elsewhere. The scheduling capture covered just 359
+intervals and mostly preceded the slowdown.
+
+### Which part of presentation took time
+
+The [display comparison](results/trace/mkgp-np66-busy-a-r1/display.json)
+matched 866 of 868 complete presentation calls. Two requests shared a
+display timestamp, so both were excluded from the matching step. Android
+counts the timestamp once in the full rate. The comparison required
+adjacent calls and adjacent unambiguous display times. Every timing in
+this table is a mean in milliseconds.
+
+| Display refreshes | Intervals | Display interval | Between call starts | Inside call |
+|---|---:|---:|---:|---:|
+| One | 783 | 16.661 | 17.408 | 0.239 |
+| Two | 71 | 33.323 | 25.315 | 0.234 |
+| Three or more | 10 | 49.986 | 48.873 | 0.269 |
+
+The delayed frames had a much longer gap before the queue call.
+The [call duration](results/trace/mkgp-np66-busy-a-r1/presentation.txt)
+barely changed. The [pipeline trace](results/trace/mkgp-np66-busy-a-r1/summary.txt)
+includes guest submission and the graphics worker. The [render pass
+breakdown](results/trace/mkgp-np66-busy-a-r1/passes.txt) attributed
+44 of 64 pass endings per guest frame to the Maxwell method dispatcher.
+The dispatcher handles several operations. This observation motivates
+a controlled test of the fragment barrier option.
+
+For a new capture, set `RP4_SF_CAPTURE` to a fresh local file for
+[bench.py](harness/bench.py) and take a shorter Eden trace fully within
+the timing window. The [reader](tools/edentrace/display.py) checks
+coverage and order, and rejects ambiguous joins. Its matching rule
+requires the first SurfaceFlinger timestamp to fall inside the host
+queue call. Leave future presentation requests off for this comparison.
+The raw dumps and thread lists stay local. Run
+`python3 -I tools/edentrace/display.py rp4-trace.bin latency.txt`
+to reproduce the report from a capture.

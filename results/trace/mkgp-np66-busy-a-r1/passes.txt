@@ -1,0 +1,47 @@
+55396 render passes over 867 guest frames: 63.9 per frame; 114 distinct framebuffers
+
+Render pass ends by reason (per frame):
+   44.01  CallMethod @ maxwell_3d.cpp:411:5
+    7.44  framebuffer switch
+    6.56  CopyBuffer @ vk_buffer_cache.cpp:460:15
+    2.00  CopyImage @ vk_texture_cache.cpp:1584:15
+    1.27  DispatchCompute @ vk_rasterizer.cpp:892:15
+    0.99  PreCopyBarrier @ vk_buffer_cache.cpp:487:15
+    0.93  other (submit / flush / end of frame)
+    0.51  UploadMemory @ vk_texture_cache.cpp:1893:16
+    0.15  RenderAppletCaptureLayer @ renderer_vulkan.cpp:354:15
+    0.02  ClearBuffer @ vk_buffer_cache.cpp:525:15
+    0.01  flush deferred clear
+    0.00  operator() @ vk_query_cache.cpp:252:23
+    0.00  Barriers @ vk_query_cache.cpp:1690:21
+
+Attachment area at pass begin (does not imply a load): 45.8 M per frame (full-screen 1280x720 = 0.92 M); passes >= 1280x720: 26.9 per frame
+Consecutive passes with matching framebuffer ID and area per frame: 12.42
+Most common pass sizes (w, h, images): per frame, of which consecutive matches
+  (1280, 720, 2): 15.58, 10.06
+  (32, 32, 6): 7.63, 0.00
+  (16, 16, 6): 7.63, 0.00
+  (1280, 720, 1): 5.09, 0.09
+  (40, 22, 1): 5.00, 1.00
+  (160, 90, 1): 4.00, 0.00
+  (80, 45, 1): 4.00, 0.00
+  (20, 11, 1): 4.00, 1.00
+Pass ends followed by a matching framebuffer on the same thread (per frame)
+  (1280, 720, 2): 6.56  CopyBuffer @ vk_buffer_cache.cpp:460:15
+  (1280, 720, 2): 1.27  DispatchCompute @ vk_rasterizer.cpp:892:15
+  (1280, 720, 2): 1.05  CallMethod @ maxwell_3d.cpp:411:5
+  (20, 11, 1): 1.00  CopyImage @ vk_texture_cache.cpp:1584:15
+  (40, 22, 1): 1.00  CopyImage @ vk_texture_cache.cpp:1584:15
+  (1280, 720, 2): 0.74  other (submit / flush / end of frame)
+  (1280, 720, 2): 0.36  UploadMemory @ vk_texture_cache.cpp:1893:16
+  (1280, 720, 3): 0.14  UploadMemory @ vk_texture_cache.cpp:1893:16
+  (1280, 720, 3): 0.09  other (submit / flush / end of frame)
+  (1280, 720, 2): 0.08  RenderAppletCaptureLayer @ renderer_vulkan.cpp:354:15
+  (1280, 720, 1): 0.07  other (submit / flush / end of frame)
+  (1280, 720, 3): 0.03  RenderAppletCaptureLayer @ renderer_vulkan.cpp:354:15
+
+Clears per frame: 8.3; first op in pass AND full area: 3.3
+   3.31  first+full+rgba
+   2.00  first+depth
+   2.00  first+rgba
+   1.00  depth

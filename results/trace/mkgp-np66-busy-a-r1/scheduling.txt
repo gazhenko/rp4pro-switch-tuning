@@ -1,0 +1,26 @@
+6.000 s, 359 guest intervals, 19741 GPU to VulkanWorker wakeups
+Mean times in ms by guest interval (fast <=16.667, slow >20)
+Thread          group       n    frame  running    ready
+CPUCore_0       fast      186   14.948   11.612    0.928
+CPUCore_0       middle    140   17.678   12.175    1.581
+CPUCore_0       slow       33   22.169   13.320    1.623
+CPUCore_1       fast      186   14.948    8.750    1.349
+CPUCore_1       middle    140   17.678    9.226    2.154
+CPUCore_1       slow       33   22.169   10.928    3.934
+CPUCore_2       fast      186   14.948    6.723    1.879
+CPUCore_2       middle    140   17.678    7.328    2.709
+CPUCore_2       slow       33   22.169    9.321    2.974
+GPU             fast      186   14.948    6.112    0.705
+GPU             middle    140   17.678    6.638    0.554
+GPU             slow       33   22.169    7.953    0.653
+VulkanWorker    fast      186   14.948    3.648    3.135
+VulkanWorker    middle    140   17.678    3.950    2.547
+VulkanWorker    slow       33   22.169    4.537    3.220
+
+Ready to run, whole waits within guest frame range. Last pair is a subset of both causes.
+Thread             wakes   wait ms  preempt   wait ms  >=0.5ms   wait ms
+CPUCore_0         14014   331.334    2109   116.189     102   145.483
+CPUCore_1         15904   506.662    3636   175.550     167   250.043
+CPUCore_2         15014   699.114    2965   127.774     304   379.772
+GPU                1037    81.720    1817   148.529      99   121.866
+VulkanWorker      19951   893.254    2040   152.657     349   589.396

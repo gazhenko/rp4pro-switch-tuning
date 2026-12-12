@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 
 class BenchTest(unittest.TestCase):
-    def capture(self, new, seconds=3, empty_first=False):
+    def capture(self, new, seconds=3, empty_first=False, raw_path=""):
         clock = 0.0
         epoch = 10_000_000_000
         old = list(range(-2520, 1, 20))   # old scene at 50 fps
@@ -39,7 +39,7 @@ class BenchTest(unittest.TestCase):
 
         path = Path(__file__).with_name('bench.py')
         with tempfile.TemporaryDirectory() as d, \
-                patch.dict('os.environ', EDEN_PKG='dev.eden.eden_emulator'), \
+                patch.dict('os.environ', EDEN_PKG='dev.eden.eden_emulator', RP4_SF_CAPTURE=raw_path), \
                 patch.object(sys, 'argv', [str(path), 'test', str(seconds), d]), \
                 patch('subprocess.run', shell), patch('time.sleep', sleep), \
                 patch('time.monotonic', lambda: clock), patch('time.time', lambda: clock), \
@@ -56,6 +56,18 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(sample['gpu_mhz_avg'], 836)
         self.assertEqual(sample['gpu_load_pct_avg'], 51)
         self.assertEqual(sample['cpu_temp_c'][0], 78.4)
+
+    def test_optional_display_capture_preserves_output_and_existing_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'timing.txt'
+            frames = range(40, 5000, 40)
+            self.assertEqual(self.capture(frames, raw_path=str(path)), self.capture(frames))
+            text = path.read_text()
+            self.assertGreater(text.count('16666667\n'), 1)
+            self.assertNotIn('SurfaceView', text)
+            with self.assertRaises(FileExistsError):
+                self.capture(frames, raw_path=str(path))
+            self.assertEqual(text, path.read_text())
 
     def test_missing_initial_dump_cannot_reintroduce_history(self):
         with self.assertRaises(SystemExit):

@@ -6,6 +6,8 @@ Polls SurfaceFlinger's per-layer present timestamps (--latency keeps the last
 fps / frame-time percentiles plus CPU temperature over the run.
 
 usage: bench.py <label> <seconds> [outdir]
+Optional RP4_SF_CAPTURE names a new, private file for overlapping raw
+timing dumps. Use tools/edentrace/display.py with a concurrent Eden trace.
 """
 import json
 import os
@@ -16,6 +18,8 @@ import time
 label, secs = sys.argv[1], float(sys.argv[2])
 outdir = sys.argv[3] if len(sys.argv) > 3 else os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/results"
 os.makedirs(outdir, exist_ok=True)
+sf_path = os.environ.get('RP4_SF_CAPTURE')
+sf_dumps = []
 
 
 def sh(cmd):
@@ -31,6 +35,8 @@ def layer():
 
 def presents(name):
     out = sh(f"dumpsys SurfaceFlinger --latency '{name}'")
+    if sf_path:
+        sf_dumps.append(out)
     times = set()
     for line in out.splitlines()[1:]:
         p = line.split()
@@ -83,6 +89,9 @@ def sample(name, seconds):
 if secs <= 0:
     raise SystemExit("duration must be positive")
 f, temps, gpu, clk = sample(layer(), secs)
+if sf_path:
+    with open(sf_path, 'x') as raw:
+        raw.write('\n'.join(sf_dumps))
 # Count every interval, including genuine stalls. Missing samples fail above.
 dts = [(b - a) / 1e6 for a, b in zip(f, f[1:])]
 span = sum(dts) / 1000
