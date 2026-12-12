@@ -2845,3 +2845,24 @@ Frame intervals counted in vsyncs (1 = 16.7 ms) from the bench JSONs:
 
 Present wait stays per-game: LA and BotW only. In LEGO, frames that overlap on the GPU then reach the display
 back to back, and the game's 2-vsync pacing breaks.
+
+## MK8D overbright white shine: fixed (Eden RP4 np45, 2026-12-11 night)
+Owner: the white values look blown out, too many pure whites, "really bright in certain areas when it probably should
+be more gradient". Earlier work had narrowed it to the low mips of the BC3 reflection cube (see the MK8D section).
+
+- Hint from BotW (stale tiles written back): np44 with the render-target alias fix still shows the shine
+  (`shots/mk8d-np44-intro6.png`).
+- `debug.eden.dumpcube` dumped the cube mid-race. The BC3 128×128 cube array (8 cubes, 8 mips) holds blocks whose
+  32-bit words are almost all `00000000` or `FFFFFFFF` (decoded: white RGB, alpha 0 or 1). `debug.eden.bclog` showed how
+  the game builds it: one RGBA32UI render target per mip (32×32, 16×16, 8×8, 4×4, 4×2, 4×1 ×3 texels = BC3 blocks,
+  padded to the 64-byte GOB width) that its encoder shader writes raw BC3 blocks into, then a copy into the cube.
+  The RGBA32UI targets themselves were 95–99 % `0`/`FFFFFFFF` words at every size, so the encoder's output was
+  already lost when written.
+- Cause: Eden's SPIR-V declares every fragment output as `float` except on MoltenVK (`vk_pipeline_cache.cpp`,
+  `color_output_types`). The encoder's integer bits are bit-cast to float and written to a UINT attachment, which
+  Vulkan leaves undefined. The stock Mali driver keeps the bits. PanVK's blend unit converts float → uint
+  numerically, so a bit pattern that reads as a large float saturates to `FFFFFFFF`, and a small or negative one to 0.
+- Fix (np45): typed integer outputs on PanVK as well. Race intro, same frame: np44 kart glows white
+  (`shots/mk8d-np44-intro6.png`), np45 kart and road look like the stock driver (`shots/mk8d-np45-intro6.png`,
+  compare `shots/mk8d-stock-intro5.png`).
+  The fix applies to every game that renders to an integer target on PanVK.
