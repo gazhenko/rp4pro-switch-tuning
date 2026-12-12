@@ -2948,3 +2948,35 @@ alternating:
 
 Fewer splits save store/reload bandwidth, but the GPU then waits longer for each batch: the same trade-off as the
 Fable agent's `lazy_flush` (19.61). Default kept; the prop stays as a diagnostic.
+
+## BotW 1.9.0: render-pass knobs from LA/SMBW, 24 → ~28.3 (2026-12-12)
+BotW became host-GPU-bound with the np44 fix and NCE. Its frame trace showed 163 render passes per frame and ~100 M
+attachment pixels loaded at pass starts. None of the render-pass switches built for LA/SMBW had been tried on BotW
+while it was CPU-bound. Eden RP4 np46, PanVK `5m`, per-game config (`rp4_ubo_stream`, `rp4_present_wait`), switches set
+as props, `run_botw_bench.sh`, two alternating rounds:
+
+| added on top of the row above | round c | round d | p99 ms |
+|---|---|---|---|
+| base | 24.23 | 24.05 | 67 / 83 |
+| `lazy_fb` + `lazy_wfi` (keep the pass open across fragment barriers / WFI) | 25.25 | 24.82 | 67 / 83 |
+| `lazy_clear` + `defer_clear` | 26.34 | 25.90 | 67 |
+| `lazy_dontcare` | 25.81 | 25.57 | 67 |
+| `wfi_noevent` + `wfi_noquery` | **28.50** | **28.10** | 67 |
+
+An earlier pair: `lazy_fb` alone 24.17 / 24.00 (no change), `lazy_fb` + `lazy_wfi` 25.09 / 24.92 vs 24.03 / 24.30.
+Screenshots (`shots/botw-np46-WCDN-c-*.png` vs `base-c`) are the same. `lazy_dontcare` looks slightly negative here.
+
+**On the per-game config** (the knobs above as `rp4_lazy_wfi`, `rp4_lazy_clear`, `rp4_defer_clear`, `rp4_wfi_noevent`,
+`rp4_wfi_noquery`; `lazy_fb` and `lazy_dontcare` left out), alternating:
+
+| variant | round a | round b |
+|---|---|---|
+| config | 28.49 | 28.25 |
+| + `debug.eden.lazy_fb=1` | 28.68 | 28.45 |
+| + `debug.eden.lazy_dontcare=1` | 28.06 | 28.22 |
+| + PanVK `6g-afbc-sc10-h16` (LA's driver: AFBC on storage-flagged targets, fewer cache flushes) | **29.54** | **29.09** |
+| + `rp4_cubo_stream` | 28.52 | 28.75 |
+
+**Adopted:** BotW's per-game config now has those five switches and driver `6g-afbc-sc10-h16`: **~29.3 of 30**
+(24.0–24.3 this morning). p99 67 ms; the AFBC screenshots are clean (`shots/botw-np46-afbc-a-end.png`, counter 30.0).
+Only the Shrine of Resurrection walk is benched; the outdoor Great Plateau is next.
