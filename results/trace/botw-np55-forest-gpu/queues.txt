@@ -1,0 +1,26 @@
+atoms 38666 over 3000 ms; per kind: {'cmp': 4559, 'vtc': 16315, 'frag': 16307, 'dep': 1485}
+frag  n= 16307 (90.6/frame@60)  window 2982 ms: ready->complete 1378 ms, waiting for CPU submit 19 ms, waiting for deps 1585 ms; per-atom ready->complete us p10 0 p50 1 p90 241
+vtc   n= 16315 (90.6/frame@60)  window 2983 ms: ready->complete 1661 ms, waiting for CPU submit 25 ms, waiting for deps 1297 ms; per-atom ready->complete us p10 0 p50 0 p90 196
+cmp   n=  4559 (25.3/frame@60)  window 2997 ms: ready->complete 552 ms, waiting for CPU submit 61 ms, waiting for deps 2384 ms; per-atom ready->complete us p10 0 p50 34 p90 355
+fragment-slot dep waits by critical chain (ms):
+    261.3  vtc<-cmp<-frag<-vtc<-cmp<-frag
+    219.3  vtc<-cmp<-frag<-frag<-frag<-frag
+    177.8  vtc<-vtc<-vtc<-vtc<-vtc<-vtc
+    112.0  vtc<-vtc<-vtc<-vtc<-vtc<-cmp
+     89.1  vtc<-cmp<-frag<-frag<-vtc<-cmp
+     74.8  vtc<-cmp<-frag<-vtc<-vtc<-vtc
+     58.8  vtc<-vtc<-cmp<-frag<-vtc<-cmp
+     57.8  vtc<-vtc<-cmp<-frag<-frag<-frag
+     48.5  vtc<-cmp<-frag<-frag<-frag<-vtc
+     46.3  vtc<-vtc<-vtc<-cmp<-frag<-vtc
+     45.6  vtc<-vtc<-vtc<-vtc<-cmp<-frag
+     40.3  vtc<-vtc<-vtc<-cmp<-frag<-frag
+gap occurrences (first 3 links): count/frame@50, mean us, p50, p90
+  vtc<-cmp<-frag           19.6     273     130     821
+  vtc<-vtc<-vtc             4.8     613     372    1438
+  vtc<-vtc<-cmp             2.0     589     438    1410
+  vtc<-cmp<-cmp             3.0     271     186     498
+  vtc<-cpu                  0.1    1205     835    3089
+  vtc<-vtc<-dep             0.0    1164    1466    2200
+  vtc<-dep<-cmp             0.1     510     318     879
+  vtc<-cmp<-cpu             0.0    1397    1280    1632

@@ -1,0 +1,3 @@
+Eden RP4 np55. Distinct display configurations in order of appearance.
+image 1920x1080, config 1920x1080, crop l0 t0 r0 b0
+image 1920x1080, config 1920x1080, crop l0 t0 r1280 b720

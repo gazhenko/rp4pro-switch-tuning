@@ -51,6 +51,13 @@ class RenderpassTests(unittest.TestCase):
         self.assertNotIn('framebuffer switch', detail)
         self.assertNotIn('0x', detail)
 
+    def test_deferred_clear_is_a_reason_instead_of_a_return_address(self):
+        data = record(2, 13) + begin(3, 10) + record(5, 22, 2) + begin(7, 10) + record(9, 13)
+        result = report(data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count('flush deferred clear'), 2)
+        self.assertNotIn('0x2', result.stdout)
+
     def test_requires_a_frame_interval(self):
         result = report(record(2, 13) + begin(3, 10))
         self.assertNotEqual(result.returncode, 0)

@@ -3471,3 +3471,88 @@ It keeps uniform buffer streaming and the integer shader output fix for reflecti
 The [raw captures](results/) use the prefixes `mkgp-np55-lock-a`, `mkgp-np55-auto-a`
 and `mkgp-np55-lock-b`. To pool the two enabled races run
 `python3 -I harness/frame_pacing.py 60 results/bench-mkgp-np55-lock-[ab]-r[12]-*.json`.
+
+## Great Plateau forest and fragment barriers (2026-12-12)
+
+Breath of the Wild 1.9.0 booted in Eden RP4 np55 with native CPU execution
+(NCE), handheld mode, 1× scale, automatic pacing and PanVK `6g-afbc-h16`.
+Mario Kart's mutex setting remained at its default of zero. The only change
+under test was `rp4_lazy_fb`. It lets Eden keep drawing into the same render
+pass after a guest fragment barrier until a later draw reads a render target
+or another operation ends the pass.
+
+I launched the game four times, using the same outdoor autosave on a fresh
+copy each time. Each launch had two [20-second walks](harness/bench_botw_plateau.sh)
+without tracing. The start order was off, on, on, off, with a cooldown
+between tests. The screenshots show the same trees, foreground rock and HUD
+in all four tests. I restored the original save and compared every file with
+the pre-test SHA-256 manifest after each launch.
+
+| Launch | Walks (fps) | Pooled fps | Two refreshes | p99 ms | Longest ms | Over 100 ms | GPU busy |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 1. Off [start](shots/botw-np55-forest-base-r1-pre.png) · [end](shots/botw-np55-forest-base-r2-end.png) | 27.04 / 26.76 | **26.90** | 58.6% | 83.30 | 99.98 | 0 | 88.7% |
+| 2. On [start](shots/botw-np55-forest-fb-r1-pre.png) · [end](shots/botw-np55-forest-fb-r2-end.png) | 27.61 / 27.29 | **27.45** | 60.8% | 83.30 | 116.63 | 1 | 88.6% |
+| 3. On [start](shots/botw-np55-forest-fb2-r1-pre.png) · [end](shots/botw-np55-forest-fb2-r2-end.png) | 26.89 / 26.91 | **26.90** | 59.2% | 83.31 | 99.97 | 0 | 88.7% |
+| 4. Off [start](shots/botw-np55-forest-base2-r1-pre.png) · [end](shots/botw-np55-forest-base2-r2-end.png) | 26.69 / 26.91 | **26.80** | 61.0% | 83.31 | 99.98 | 0 | 89.2% |
+| Off together | 27.04 / 26.76 / 26.69 / 26.91 | **26.85** | 59.8% | 83.30 | 99.98 | 0 | 88.9% |
+| On together | 27.61 / 27.29 / 26.89 / 26.91 | **27.17** | 60.0% | 83.31 | 116.63 | 1 | 88.6% |
+
+The first pair favored deferral by 0.55 fps. The second pair measured
+26.90 fps on and 26.80 off. Across all
+four launches, the difference was +0.32 fps. The enabled
+result varied by 0.55 fps between launches. I left the
+[saved profile](configs/per-game-rp4/01007EF00011E000.ini) unchanged.
+Only 59.8% of its frame intervals matched the
+33.3 ms target. The gap to steady 30 fps is visible in the long frames.
+
+**Where the renderer waits.** On each of the first two launches I recorded
+a separate ten-second trace during a third walk. These traces are excluded
+from the scores. The [control](results/trace/botw-np55-forest-base/passes.txt) and
+[test](results/trace/botw-np55-forest-fb/passes.txt) counted 170.7 and 166.9 render
+passes per guest frame. Consecutive passes with matching framebuffer ID
+and dimensions fell from 29.55 to 26.37. In the 1024×576 scene buffer
+with five attachments, consecutive matches increased from 7.36 to
+8.74 per frame. These counts indicate repeated use of a framebuffer.
+They do not measure bandwidth. The game uses internal buffers smaller than
+1280×720 even at native handheld scale.
+
+The [control timing](results/trace/botw-np55-forest-base/summary.txt) shows 4,725 Vulkan
+submissions over 271 presentations. The [test timing](results/trace/botw-np55-forest-fb/summary.txt)
+shows 4,771 over 273. The Vulkan worker spent 562 and 542 ms per second
+inside submission calls. This includes time waiting on the driver and can
+overlap rendering on the GPU.
+
+The [trace reader](tools/edentrace/renderpasses.py) now resolves ARM64
+return addresses at the preceding call instruction, handles deferred clears
+explicitly and tracks consecutive framebuffer IDs separately per thread.
+It counts only complete guest intervals. Use the matching unstripped library
+when resolving symbols. The table uses [Android presentation intervals](results/)
+from `botw-np55-forest-{base,fb,fb2,base2}-r[12]`.
+
+### Display crop and Mali job dependencies
+
+I ran a separate diagnostic on the saved profile, excluded from the scores.
+The [display log](results/trace/botw-np55-forest-gpu/display.txt)
+shows a 1920×1080 backing image and a 1280×720 crop after initialization.
+Eden logs a change whenever the image or crop size changes. The crop stayed
+at 1280×720 through the [forest walk](shots/botw-np55-forest-gpu-logged-end.png).
+Internal scene buffers can still be 1024×576.
+
+PanVK recorded 38,666 completed jobs in three seconds. In the
+[fragment slot](results/trace/botw-np55-forest-gpu/queues.txt) the
+reader attributed 1,378 ms to work from readiness through completion,
+1,585 ms to dependencies (53%) and 19 ms to gaps before submission.
+The [call stacks](results/trace/botw-np55-forest-gpu/stacks.txt)
+linked 317 ms of those dependency gaps to image copies, 307 ms to ordinary
+buffer copies and 178 ms to buffer uploads on the separate upload command
+buffer. The analysis follows the dependency that finished last. This estimates
+where the pixel work waited. It cannot predict the speedup from changing a copy.
+
+For reproduction, activate PanVK's [atom tracer](panvk/README.md) with a
+three-second window starting 56 seconds after the driver loads. Save the
+output to a fresh path within the Eden RP4 files directory. Run
+[analyze.py](tools/atrace/analyze.py) and [stacks.py](tools/atrace/stacks.py)
+with the corresponding np55 library. Use the reported slot times in ms.
+The tool's @60 and @50 columns are reference rates. The archive contains
+only the summaries. I cleared the diagnostic properties and verified
+the restored save and game profile.

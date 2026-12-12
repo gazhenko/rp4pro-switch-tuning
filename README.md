@@ -12,7 +12,7 @@ We check each game against three requirements.
 - **60 fps average** for games that run at 60 on a real Switch. Games built for 30 fps need a steady 30.
 - **Check timing and visuals.** Measure frame times in gameplay and inspect screenshots for rendering errors.
 
-*Last updated 2026-12-12, 12:16 EST. The snapshot below is from 06:30 EST. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
+*Last updated 2026-12-12, 12:33 EST. The snapshot below is from 06:30 EST. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
 
 ![Benchmark snapshot from 06:30 EST on 2026-12-12](shots/status-table.png)
 
@@ -65,7 +65,7 @@ better here, at full 720p.
 | Mario Kart 8 Deluxe | **54.30** in Grand Prix, **58.62** in a staff ghost replay on previous settings | 60 | [Two races](RESULTS.md#grand-prix-and-guest-mutexes-2026-12-12) on Mario Kart Stadium with 12 karts averaged 54.30 fps. A short wait before putting a game thread to sleep improved the rate from 50.69 fps on the same build. Uniform buffer streaming and the fix for blown-out reflections remain enabled. |
 | Paper Mario: The Origami King | **30** in the opening, 28–29 in town, **~29.4** in the castle (was ~20–23) | 30 | The update and render-pass settings brought the castle to 28.6 fps. Eden RP4 np47 runs the game natively on the stock Arm driver, reaching 29.29 and 29.49 fps through the castle scene. |
 | LEGO Horizon Adventures | **~28.4** | 30 | Used to need newer Switch keys; with updated keys it boots and plays in the RP4 build. Our Eden fixes take it from 25.4 to 27.4 over a 60-second run, and the render-pass switches add about 0.4 more (~27.9). The latest two walks measured 28.06 and 28.76 fps. A GPU trace shows the GPU's pixel unit waiting on the emulator's query and copy work about 40% of the time, but the Eden switches that remove those waits stay within run-to-run noise. The compressed-render-target driver that helps BotW reaches 29–29.6 here but blows out the picture, because LEGO also uses one of those render targets as a storage image. Getting to 30 needs compression that stays correct in that case. |
-| Zelda: Breath of the Wild | **28.94** in the shrine, **24.75** on the first outdoor walk, **27.00** in the forest | 30 | Update 1.9.0 runs with native CPU execution (NCE). Eden RP4 fixes the noise from duplicate render targets in the shrine. The first outdoor walk still showed shader compilation. On a repeatable Great Plateau route, the previous driver averaged 27.52 fps but showed streaks after sleep. The saved driver restores GPU cache flushes and resumed cleanly in testing. |
+| Zelda: Breath of the Wild | **28.94** in the shrine, **24.75** on the first outdoor walk, **26.85** in the forest | 30 | Update 1.9.0 uses native CPU execution (NCE). The per-game driver keeps normal GPU cache flushes for clean resumes. [Four forest walks](RESULTS.md#great-plateau-forest-and-fragment-barriers-2026-12-12) averaged 26.85 fps with the saved profile. Deferring fragment barriers measured 27.17 fps and remains off. |
 
 ## Demo videos
 

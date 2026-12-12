@@ -1,0 +1,43 @@
+45569 render passes over 273 guest frames: 166.9 per frame; 256 distinct framebuffers
+
+Render pass ends by reason (per frame):
+   98.32  framebuffer switch
+   29.60  CopyImage @ vk_texture_cache.cpp:1584:15
+   12.81  CopyBuffer @ vk_buffer_cache.cpp:460:15
+   11.91  ConfigureImpl<Vulkan::(anonymous namespace)::SimpleVertexFragmentSpec> @ vk_graphics_pipeline.cpp:520:19
+    6.07  other (submit / flush / end of frame)
+    2.64  DownloadMemory @ vk_texture_cache.cpp:2039:20
+    2.55  PreCopyBarrier @ vk_buffer_cache.cpp:487:15
+    1.52  DispatchCompute @ vk_rasterizer.cpp:892:15
+    1.24  UploadMemory @ vk_texture_cache.cpp:1893:16
+    0.25  RenderAppletCaptureLayer @ renderer_vulkan.cpp:354:15
+    0.00  ClearBuffer @ vk_buffer_cache.cpp:525:15
+
+Attachment area at pass begin (does not imply a load): 72.7 M per frame (full-screen 1280x720 = 0.92 M); passes >= 1280x720: 7.3 per frame
+Consecutive passes with matching framebuffer ID and area per frame: 26.37
+Most common pass sizes (w, h, images): per frame, of which consecutive matches
+  (512, 288, 2): 17.52, 9.52
+  (1024, 576, 5): 9.74, 8.74
+  (8, 8, 1): 9.53, 0.00
+  (128, 72, 1): 9.14, 0.14
+  (1024, 576, 2): 8.58, 1.58
+  (64, 36, 1): 7.00, 0.00
+  (16, 16, 6): 6.00, 0.00
+  (8, 8, 6): 6.00, 0.00
+Pass ends followed by a matching framebuffer on the same thread (per frame)
+  (512, 288, 2): 6.94  CopyBuffer @ vk_buffer_cache.cpp:460:15
+  (1024, 576, 5): 3.96  other (submit / flush / end of frame)
+  (1024, 576, 5): 2.23  CopyBuffer @ vk_buffer_cache.cpp:460:15
+  (512, 288, 2): 2.00  CopyImage @ vk_texture_cache.cpp:1584:15
+  (24, 24, 1): 2.00  CopyImage @ vk_texture_cache.cpp:1584:15
+  (1024, 576, 2): 1.56  CopyBuffer @ vk_buffer_cache.cpp:460:15
+  (1024, 576, 5): 1.00  ConfigureImpl<Vulkan::(anonymous namespace)::SimpleVertexFragmentSpec> @ vk_graphics_pipeline.cpp:520:19
+  (1024, 576, 6): 1.00  ConfigureImpl<Vulkan::(anonymous namespace)::SimpleVertexFragmentSpec> @ vk_graphics_pipeline.cpp:520:19
+  (1280, 720, 1): 1.00  CopyImage @ vk_texture_cache.cpp:1584:15
+  (720, 720, 1): 0.98  other (submit / flush / end of frame)
+  (1024, 576, 5): 0.84  DispatchCompute @ vk_rasterizer.cpp:892:15
+  (64, 36, 2): 0.71  other (submit / flush / end of frame)
+
+Clears per frame: 9.0; first op in pass AND full area: 9.0
+   6.00  first+full+rgba
+   3.00  first+full+depth

@@ -21,15 +21,18 @@ print(f'{len(begins)} render passes over {frames} guest frames: {len(begins)/fra
       f'{len(fbs)} distinct framebuffers')
 
 reasons = collections.Counter(a for ns, a in ends)
-names = {0: 'other (submit / flush / end of frame)', 1: 'framebuffer switch'}
-addrs = [r for r in reasons if r > 1]
+names = {0: 'other (submit / flush / end of frame)', 1: 'framebuffer switch',
+         2: 'flush deferred clear'}
+addrs = [r for r in reasons if r not in names]
 if addrs and so:
     tc = glob.glob(os.path.expanduser('~/Library/Android/sdk/ndk/*/toolchains/llvm/prebuilt/*/bin'))[0]
-    nm = subprocess.run([f'{tc}/llvm-nm', '-C', so], capture_output=True, text=True).stdout
+    nm = subprocess.run([f'{tc}/llvm-nm', '-C', so], capture_output=True, text=True, check=True).stdout
     emit = next(int(l.split()[0], 16) for l in nm.splitlines() if l.endswith('Common::Rp4Trace::Emit(Common::Rp4Trace::Ev, unsigned short, unsigned int)'))
-    pcs = [hex(emit + (r if r < 2**31 else r - 2**32)) for r in addrs]
+    # The trace holds __builtin_return_address(0). On the RP4 (AArch64)
+    # the call instruction is four bytes before this return address.
+    pcs = [hex(emit + (r if r < 2**31 else r - 2**32) - 4) for r in addrs]
     out = subprocess.run([f'{tc}/llvm-symbolizer', '-C', '-e', so, '--functions=short'] + pcs,
-                         capture_output=True, text=True).stdout.strip().split('\n\n')
+                         capture_output=True, text=True, check=True).stdout.strip().split('\n\n')
     for r, o in zip(addrs, out):
         lines = o.strip().splitlines()
         names[r] = f'{lines[0]} @ {os.path.basename(lines[1]) if len(lines) > 1 else "?"}'
