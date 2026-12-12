@@ -22,7 +22,7 @@ Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash 
 ## Passing Titles Queued for Demo Capture (23 remaining)
 
 High-priority showcase titles (tuned / fixed / beaten vs Reddit):
-- [ ] **The Legend of Zelda: Tears of the Kingdom** (`29.7 fps` 30 cap, `Eden RP4` per-game `ubo_stream`+`noevent`+`cubo_stream`, opening cave) → `demos/totk.mp4`
+- [ ] **The Legend of Zelda: Tears of the Kingdom** (`29.8 fps` 30 cap, `Eden RP4 np46` per-game `ubo_stream`+`noevent`+`cubo_stream` + render-pass switches, opening cave) → `demos/totk.mp4`
 - [ ] **Hollow Knight: Silksong** (`59.5 fps`, `Eden RP4` + PanVK `5m`, Moss Grotto) → `demos/silksong.mp4`
 - [ ] **Animal Crossing: New Horizons** (`29.96 fps` island cap, PanVK `5m`) → `demos/acnh.mp4`
 - [ ] **Tinykin** (`59.80 fps`, stock + `stockpin`, 200% limit) → `demos/tinykin.mp4`
