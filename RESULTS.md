@@ -2870,9 +2870,19 @@ be more gradient". Earlier work had narrowed it to the low mips of the BC3 refle
   noisy as always), LEGO 27.70, SMB Wonder 59.92, Hades 59.80, TotK 29.26, Kirby 29.96. Every game renders
   correctly (end-of-bench screenshots checked).
 
-### LA Autosave thumbnail (open)
-The noisy Autosave thumbnail on LA's file-select screen is stored in the save (`screenshot3.bin`, 82,944 bytes = 192×108
-RGBA8). Its bytes are mostly 0 and 255, with alpha 62/63. That fits the same float→integer saturation as MK8D, if the
-game packs its thumbnail through an integer target. To check, LA has to write a new autosave on np45 (entering a
-building). Steering Link to the shop door by screenshots didn't work tonight (he got boxed in by the hedge and
-bushes); retry later.
+### LA Autosave thumbnail: fixed by np45's integer outputs
+LA's file-select screen showed the Autosave slot's thumbnail as colour noise with a black lower half. The game
+stores the 192×108 thumbnail in the save (`screenshot<slot>.bin`). Saving through the in-game System → Save menu
+into the empty File 2 / File 3 slots, same spot in Mabe Village:
+
+| build | stored thumbnail |
+|---|---|
+| np35 (before tonight) | noise, black lower half (`shots/la-thumb5-menu.png`) |
+| np45 | correct village picture (`shots/la-thumb4-menu.png`) |
+| np45 with `debug.eden.int_outputs=0` | noise again (`shots/la-thumb6-menu.png`) |
+
+So it was the same bug as MK8D's shine: the game packs the thumbnail through an integer render target. The live
+preview in the save dialog was right in every case; only the stored copy was broken. Clean-up: the test saves
+in File 2/3 were deleted again, and the Autosave's stored thumbnail was replaced with the good np45 one from the
+same spot (`shots/la-thumb7-menu.png`). Its save data is untouched. Backups: `~/Developer/rp4-save-backups/la-2026-12-11`
+(original) and `la-2026-12-11-tests`.
