@@ -253,3 +253,11 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     and [np64](experiments/np64.patch) to np62 to reconstruct the
     [32,768 iteration test](../RESULTS.md#mario-kart-at-32768-iterations-2026-12-12).
     The saved build retains the 16,384 limit.
+52. **np65 and np66, native execution stores.** When the NCE interpreter
+    handles writes to a tracked page, np65 can now store interleaved
+    vectors with ST4 and np66 also implements single-lane ST1. Both
+    handlers cover forms without writeback and use tracked guest memory.
+    The [comparison test](test_nce_stores.py) checks them against Arm
+    hardware on Arm64 and a scalar reference elsewhere. Run
+    `python3 -I eden/test_nce_stores.py` at the repository root.
+    See the [Paper Mario results](../RESULTS.md#paper-mario-courtyard-and-native-stores-2026-12-12).

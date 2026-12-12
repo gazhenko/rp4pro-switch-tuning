@@ -263,6 +263,84 @@ index 63d5638fc..cfe14eb01 100644
          return hr;
      }
 
+diff --git a/src/core/arm/nce/interpreter_visitor.cpp b/src/core/arm/nce/interpreter_visitor.cpp
+index 2ccc17632..ffcd99ca5 100644
+--- a/src/core/arm/nce/interpreter_visitor.cpp
++++ b/src/core/arm/nce/interpreter_visitor.cpp
+@@ -5,6 +5,8 @@
+ // SPDX-FileCopyrightText: Copyright 2023 merryhime <https://mary.rs>
+ // SPDX-License-Identifier: GPL-2.0-or-later
+
++#include <array>
++#include <cstring>
+ #include <numeric>
+ #include "core/arm/nce/interpreter_visitor.h"
+
+@@ -150,6 +152,47 @@ u128 InterpreterVisitor::GetVec(Vec v) {
+     return m_fpsimd_regs[static_cast<u32>(v)];
+ }
+
++bool InterpreterVisitor::STx_mult_1(bool Q, Imm<4> opcode, Imm<2> size, Reg Rn, Vec Vt) {
++    // ST4 without writeback. Other structure stores have different layouts.
++    if (opcode != 0 || (!Q && size == 0b11)) {
++        return false;
++    }
++
++    const u64 address = Rn == Reg::SP ? GetSp() : GetReg(Rn);
++    const size_t width = Q ? 16 : 8;
++    const size_t lane = size_t{1} << size.ZeroExtend<size_t>();
++    std::array<u8, 64> data{};
++    for (size_t reg = 0; reg < 4; ++reg) {
++        const auto src = GetVec(static_cast<Vec>((static_cast<size_t>(Vt) + reg) % 32));
++        const auto* bytes = reinterpret_cast<const u8*>(src.data());
++        for (size_t offset = 0; offset < width; offset += lane) {
++            std::memcpy(data.data() + 4 * offset + reg * lane, bytes + offset, lane);
++        }
++    }
++    // Use the standard guest write path for page splits and GPU tracking.
++    return m_memory.WriteBlock(address, data.data(), 4 * width);
++}
++
++bool InterpreterVisitor::ST1_sngl_1(bool Q, Imm<2> upper_opcode, bool S, Imm<2> size, Reg Rn,
++                                    Vec Vt) {
++    // Q selects the high half, S selects a word and size selects the byte.
++    // Doubleword stores use size=1 as a width selector instead.
++    const size_t scale = upper_opcode.ZeroExtend<size_t>();
++    const size_t part = size.ZeroExtend<size_t>();
++    if (scale == 3 || (scale == 1 && (part & 1)) ||
++        (scale == 2 && (part > 1 || (part == 1 && S)))) {
++        return false;
++    }
++
++    const bool doubleword = scale == 2 && part == 1;
++    const size_t width = doubleword ? 8 : size_t{1} << scale;
++    const size_t offset = 8 * Q + (doubleword ? 0 : 4 * S + part);
++    const auto src = GetVec(Vt);
++    const auto* bytes = reinterpret_cast<const u8*>(src.data());
++    const u64 address = Rn == Reg::SP ? GetSp() : GetReg(Rn);
++    return m_memory.WriteBlock(address, bytes + offset, width);
++}
++
+ u64 InterpreterVisitor::GetReg(Reg r) {
+     return m_regs[static_cast<u32>(r)];
+ }
+diff --git a/src/core/arm/nce/interpreter_visitor.h b/src/core/arm/nce/interpreter_visitor.h
+index 131b69cd7..9decdee96 100644
+--- a/src/core/arm/nce/interpreter_visitor.h
++++ b/src/core/arm/nce/interpreter_visitor.h
+@@ -47,6 +47,12 @@ public:
+
+     u64 ExtendReg(size_t bitsize, Reg reg, Imm<3> option, u8 shift);
+
++    // Advanced SIMD store multiple structures, no writeback.
++    bool STx_mult_1(bool Q, Imm<4> opcode, Imm<2> size, Reg Rn, Vec Vt) override;
++
++    // Advanced SIMD store one lane, no writeback.
++    bool ST1_sngl_1(bool Q, Imm<2> upper_opcode, bool S, Imm<2> size, Reg Rn, Vec Vt) override;
++
+     // Loads and stores - Load/Store Exclusive
+     bool Ordered(size_t size, bool L, bool o0, Reg Rn, Reg Rt);
+     bool STLLR(Imm<2> size, Reg Rn, Reg Rt) override;
 diff --git a/src/core/cpu_manager.cpp b/src/core/cpu_manager.cpp
 index 10fdcdf8a..fcba2f3f2 100644
 --- a/src/core/cpu_manager.cpp

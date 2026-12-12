@@ -4038,3 +4038,118 @@ and substitute `village` for `control` for the test.
 The character, greenery, water and HUD looked consistent at the
 checkpoints. I did not run a new video flicker test. Neither launch
 logged a guest fault. Save and profile hashes matched after both launches.
+
+## Paper Mario courtyard and native stores (2026-12-12)
+
+Two older Paper Mario captures labeled as opening benchmarks recorded
+the Eden user picker. The images for `pm-np47-ncefix-a` and
+`pm-np47-ncefix-b` show the picker at the start of each 60 fps capture.
+The new graphics trial measured the same screen at 29.98 with a frame
+limit. All picker readings are excluded. Neither the full-screen menu
+nor a held dialogue box can establish gameplay speed.
+
+The [picker check](harness/pm_picker.py) recognizes the light single-user
+layout on this device. It uses the backdrop, tile edge, label contrast and
+a divider. It does not read the profile name. The [opening script](harness/run_pm_bench.sh)
+exits with status 3 before starting a timer if it sees this layout. The
+play and castle scripts can then continue with their existing button inputs.
+An incomplete capture stops the measurement. I checked the detector on the
+device capture, the two earlier picker images and the town and courtyard
+screenshots. See the [route tests](harness/test_pm_picker.py). Other layouts,
+dark themes and loading screens still require checking the images.
+
+### NCE store correction
+
+On both np62 launches, all 16 fault log entries identified instruction
+`0x4c000900`. The log is limited to the first 16 entries per process.
+The Android NDK disassembler decoded an Arm ST4 storing four vectors
+of four 32-bit elements. The existing per-game `rp4_nce_gpuwrites` path
+can hand an access to the interpreter when a page has GPU writes pending.
+The interpreter lacked a handler for this store. Eden's data-abort
+fallback advanced the program counter without performing the write.
+
+The np65 [source](eden/rp4-tuning.diff) implements the no-writeback
+multiple-structure ST4 form in the NCE interpreter. It interleaves
+the four source vectors by lane and calls Eden's normal tracked memory
+write. Other structure opcodes and the reserved 64-bit single-lane
+form stay unhandled. The correction leaves game files
+and the rendering scale unchanged.
+
+The [test](eden/test_nce_stores.py) compiled the patched visitor and
+compared its output with native ST4 instructions on an Arm64 Mac.
+All 2,240 comparisons passed across the seven legal arrangements,
+32 starting vector registers, two address sources and five offsets.
+The checks include register wraparound, untouched surrounding bytes,
+an offset crossing a 4 KiB boundary in a simulated buffer, invalid
+encodings and a failed write. Page mapping and GPU synchronization
+remain the responsibility of the existing memory subsystem.
+
+On np65 no ST4 fault appeared at startup. About 243 seconds into the
+same route, 16 further failed accesses appeared in the log. The
+disassembler identified eight stores of lane 2 from vector 0 and
+eight from vector 5. Both were 32-bit ST1 instructions without
+writeback, using X8 as the destination address register.
+
+The np66 build also handles single-lane ST1 without writeback. It decodes
+the element width and byte offset, writes just that element and preserves
+the registers. There are 30 legal combinations of element width and lane.
+The same test compared all 30 with native Arm lane stores across 32
+registers, two address sources and five destination offsets. All 9,600
+cases matched. The visitor rejected all 34 reserved encodings and an
+out-of-bounds write to the test buffer. To run both tests, use
+`python3 -I eden/test_nce_stores.py`. The tests use a scalar reference
+on machines without Arm64.
+
+### Timing the approach separately from dialogue
+
+I used the input sequence from [the castle route](harness/run_pm_castle.sh)
+on a separate copy of the same empty save for every launch. After the
+20-second wait at the picker, I used 12 presses of A with a four-second
+gap after each press. I then sent ten groups of three presses with
+two-second gaps and two extra seconds after each group. The first
+20-second window includes the scene transition, camera movement and
+arrival at the text box. The fade and camera timing vary slightly between
+launches. The second window holds the same text box for another 20 seconds.
+Only the first window counts toward the castle result.
+
+All launches used stock Mali 32.1.0 with `pin-4`, NCE, `rp4_nce_gpuwrites`
+and 1× handheld rendering. The np62 graphics trial used 30 fps pacing,
+graphics and compute uniform streaming and eight-page upload groups.
+The saved settings use automatic pacing with those three options off.
+The last column counts frames that took at least four display refreshes.
+
+| Run | FPS | Two refreshes | p99 ms | Maximum ms | ≥4 refreshes |
+|---|---:|---:|---:|---:|---:|
+| [Graphics trial, approach](shots/pm-np62-stream-a-castle-r1-end.png) | 29.24 | 95.0% | 66.65 | 283.23 | 8 / 585 |
+| [Graphics trial, dialogue](shots/pm-np62-stream-a-castle-r2-end.png) | 29.98 | 94.2% | 49.99 | 50.00 | 0 / 600 |
+| [Saved settings, approach](shots/pm-np62-control-a-castle-r1-end.png) | 29.26 | 82.6% | 83.30 | 249.91 | 13 / 586 |
+| [Saved settings, dialogue](shots/pm-np62-control-a-castle-r2-end.png) | 30.01 | 94.0% | 49.98 | 66.66 | 2 / 601 |
+| [ST4 on np65, approach](shots/pm-np65-control-a-castle-r1-end.png) | 29.19 | 86.1% | 83.30 | 266.57 | 8 / 584 |
+| [ST4 on np65, dialogue](shots/pm-np65-control-a-castle-r2-end.png) | 30.01 | 96.3% | 49.97 | 50.00 | 0 / 601 |
+| [ST4 and ST1 on np66, approach](shots/pm-np66-control-a-castle-r1-end.png) | 29.88 | 87.0% | 66.65 | 166.61 | 8 / 598 |
+| [ST4 and ST1 on np66, dialogue](shots/pm-np66-control-a-castle-r2-end.png) | 29.98 | 89.5% | 49.99 | 50.00 | 0 / 600 |
+
+The full np66 log showed no failed NCE guest instruction through the
+[castle arrival](shots/pm-np66-control-a-castle-r1-end.png) and
+[held dialogue](shots/pm-np66-control-a-castle-r2-end.png).
+These observations cover one route. The 16-entry limit prevents
+estimating how many stores failed on the earlier builds. The caller
+logs failed accesses and omits successful fallbacks.
+
+Eden also logged a separate unmapped device memory read of 12,288
+bytes at the transition. It logged this error once on each of the
+three launches with saved settings and 2,090 times in the np62
+graphics trial. The device memory manager fills the unmapped
+portions with zeros. This error predates both store handlers.
+Its effect on rendering and timing is unknown.
+
+**Decision.** Keep the two store handlers for correctness. On np66
+the approach averaged **29.88 fps**, with 87.0% of frames at two
+refreshes and a longest interval of 167 ms. Dialogue measured 29.98 fps.
+One replay with a variable transition time cannot establish a speed gain.
+The graphics trial improved the share of two-refresh frames but had a
+283 ms pause and limited the picker to 30 fps. Its average on the approach
+was similar to the np62 control. I kept the [saved automatic pacing
+profile](configs/per-game-rp4/0100A3900C3E2000.ini). The stock driver
+rendered the castle, kart and dialogue at the checkpoints. Save and
+profile checks matched after each run.

@@ -50,7 +50,7 @@ const samples = {
   'Metroid Prime Remastered': 'mpr-6i-ball',
   'The Legend of Zelda: Breath of the Wild': 'botw-np60-forest-pair-a-r1',
   'The Legend of Zelda: Tears of the Kingdom': 'totk-np46-knobs-b',
-  'Paper Mario: The Origami King': 'pm-np47-ncefix-a-castle',
+  'Paper Mario: The Origami King': 'pm-np66-control-a-castle-r1',
   "Pokémon: Let's Go, Pikachu!": 'lgp-room',
   'Octopath Traveler': 'sv-1-octo',
   'Animal Crossing: New Horizons': 'acnh-island',
