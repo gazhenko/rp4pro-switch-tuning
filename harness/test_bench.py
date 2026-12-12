@@ -1,0 +1,126 @@
+"""Offline tests for the SurfaceFlinger timer and Mario Kart scene checks."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import runpy
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
+
+
+class BenchTest(unittest.TestCase):
+    def capture(self, new, seconds=3, empty_first=False):
+        clock = 0.0
+        epoch = 10_000_000_000
+        old = list(range(-2520, 1, 20))   # old scene at 50 fps
+
+        def sleep(delay):
+            nonlocal clock
+            clock += delay
+
+        def shell(args, **kwargs):
+            cmd = args[-1]
+            if '--list' in cmd:
+                out = 'SurfaceView[dev.eden.eden_emulator/test](BLAST)#1\n'
+            elif '--latency' in cmd and empty_first and clock == 0:
+                out = ''
+            elif '--latency' in cmd:
+                times = (old + [t for t in new if t <= round(clock * 1000)])[-127:]
+                out = '16666667\n' + ''.join(f'0 {epoch + t * 1_000_000} 0\n' for t in times)
+                out += '0 9223372036854775807 0\n0 0 0\n'
+            else:
+                out = '51\n836000\n78400\n'
+            return SimpleNamespace(stdout=out, returncode=0)
+
+        path = Path(__file__).with_name('bench.py')
+        with tempfile.TemporaryDirectory() as d, \
+                patch.dict('os.environ', EDEN_PKG='dev.eden.eden_emulator'), \
+                patch.object(sys, 'argv', [str(path), 'test', str(seconds), d]), \
+                patch('subprocess.run', shell), patch('time.sleep', sleep), \
+                patch('time.monotonic', lambda: clock), patch('time.time', lambda: clock), \
+                contextlib.redirect_stdout(io.StringIO()):
+            runpy.run_path(str(path), run_name='__main__')
+            return json.loads(next(Path(d).glob('*.json')).read_text())
+
+    def test_excludes_history_and_stops_at_requested_duration(self):
+        sample = self.capture(range(40, 5000, 40))
+        self.assertEqual(sample['fps_avg'], 25)
+        self.assertEqual(sample['seconds'], 3)
+        self.assertEqual(sample['frames'], 75)
+        self.assertGreater(sample['t0_ns'], 10_000_000_000)
+        self.assertEqual(sample['gpu_mhz_avg'], 836)
+        self.assertEqual(sample['gpu_load_pct_avg'], 51)
+        self.assertEqual(sample['cpu_temp_c'][0], 78.4)
+
+    def test_missing_initial_dump_cannot_reintroduce_history(self):
+        with self.assertRaises(SystemExit):
+            self.capture(range(40, 5000, 40), empty_first=True)
+
+    def test_real_stall_counts_in_average(self):
+        sample = self.capture([t for t in range(40, 5000, 40) if not 800 < t < 2000])
+        self.assertEqual(sample['ft_ms_max'], 1200)
+        self.assertEqual(sample['seconds'], 3)
+        self.assertEqual(sample['frames'], 46)
+
+    def test_rejects_truncated_capture(self):
+        with self.assertRaises(SystemExit):
+            self.capture(range(40, 2000, 40))
+
+    def test_rejects_buffer_overrun(self):
+        with self.assertRaises(SystemExit):
+            self.capture(range(1, 5000))
+
+
+class MenuTest(unittest.TestCase):
+    def test_waits_for_highlight_and_verifies_cursor_after_moving(self):
+        script = Path(__file__).with_name('mk8d_menu.sh').resolve()
+        # Feed delayed highlights to the real selection loop. No input is
+        # allowed while the row is unknown, and one down press should suffice.
+        commands = """
+            source "$1"
+            menu_row() { read -r row && echo "$row"; }
+            sleep() { :; }
+            bash() { echo "$2"; }
+            select_row 2
+        """
+        result = subprocess.run(
+            ["bash", "-c", commands, "test", str(script)], check=True,
+            input="-1\n" * 6 + "1\n2\n", text=True, capture_output=True,
+        )
+        self.assertEqual(result.stdout.splitlines(), ["down"])
+
+
+class KartHudTest(unittest.TestCase):
+    visible = staticmethod(runpy.run_path(str(Path(__file__).with_name('mk8d_hud.py')))['visible'])
+
+    def setUp(self):
+        self.raw = bytearray(struct.pack('<IIII', 800, 449, 1, 1)) + bytearray(800 * 449 * 4)
+
+    def fill(self, x0, y0, x1, y1, rgb):
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                i = 16 + (y * 800 + x) * 4
+                self.raw[i:i+3] = bytes(rgb)
+
+    def test_coin_alone_is_not_a_race(self):
+        self.fill(33, 406, 53, 426, (240, 199, 20))
+        self.assertFalse(self.visible(self.raw, 'race'))
+        for x, y in [(104, 407), (113, 415)]:
+            self.fill(x, y, x + 9, y + 8, (230, 230, 230))
+        self.assertTrue(self.visible(self.raw, 'race'))
+        self.assertFalse(self.visible(self.raw, 'prompt'))
+        self.assertFalse(self.visible(self.raw[:-1], 'race'))
+
+    def test_prompt_is_not_a_race(self):
+        self.fill(235, 195, 560, 260, (252, 201, 0))
+        self.assertTrue(self.visible(self.raw, 'prompt'))
+        self.assertFalse(self.visible(self.raw, 'race'))
+
+
+if __name__ == "__main__":
+    unittest.main()

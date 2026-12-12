@@ -3098,3 +3098,114 @@ Per-game `[Cpu] cpu_accuracy=2` against the config (Auto), race 3 × 30 s, alter
 | Unsafe | 52.75 / 52.09 / 52.77 | 53.29 / 53.12 / 51.55 | 52.6 |
 
 +0.7, within run-to-run noise. The race renders correctly (`shots/mkgp-np47-uns-b-end.png`). Not adopted; MK8D keeps Auto.
+
+<a id="mk8d-driving-windows"></a>
+
+### Mario Kart Grand Prix at 720p, CPU settings and a timing correction (np47, 2026-12-12)
+
+I recovered the last two alternating runs on Mario Kart Stadium. The test enabled
+`use_optimized_vertex_buffers` and `skip_cpu_inner_invalidation` together. The saved configuration has both off.
+
+| Settings | Race A, windows 1 / 2 / 3 | Race B, windows 1 / 2 / 3 |
+|---|---|---|
+| Saved (`cfg3`) | 52.74 / 49.52 / 52.22 | 52.16 / 48.83 / 53.57 |
+| Both on (`ovb`) | 52.08 / 49.31 / 51.17 | 52.42 / 50.98 / 54.27* |
+
+All four start screenshots show the confirmation prompt. In a repeat with the same script,
+[the countdown](shots/mkgp-np47-probe1-hud4.png) was still running 31 seconds after that prompt.
+This puts menus, loading and the flyover in window 1. The last starred window only contains 21.8 seconds.
+Excluding window 1 and dropping the short window and its matching control leaves three paired driving
+windows (A2, A3, B2). Their means are **50.19 fps saved and 50.49 fps with both on**. The individual
+differences were −0.21, −1.05 and +2.15 fps. All four races rendered correctly. Keep both off.
+This test does not isolate either setting's individual effect.
+
+The old timer included up to 127 frames of SurfaceFlinger history before the start and dropped any
+interval of at least a second from the total. That could hide a stall or a lost sample. Earlier scores
+remain in this log with their original measurement method. From the `mkgp-np47-road-` runs onward,
+the race script selects Grand Prix by menu highlight, checks for the confirmation screen, waits for
+the coin and lap counters, and allows five seconds for the start lights. The timer uses new present
+timestamps for the full window, counts long stalls and rejects incomplete or non-overlapping samples.
+Run `python3 -I harness/test_bench.py` to test the timer offline.
+
+**Where the race loses frames.** In a repeat using the saved settings, the corrected timer measured
+51.29 fps for [30 seconds of driving](results/bench-mkgp-np47-probe1-check-092437.json).
+The [14-second Eden trace](results/trace/mkgp-np47-probe1/summary.txt) within that window saw 752
+guest buffer submissions, 750 new buffers and 90 repeats in 840 refreshes. Android presented 748
+frames over that same interval. The median gap between guest submissions was 17.86 ms, already
+above the 16.67 ms budget. The game kept requesting one refresh per frame. It was often late
+delivering the next buffer. The trace does not identify a single cause of the delay.
+
+[Clock samples](results/trace/mkgp-np47-probe1/clocks.txt) contain device uptime in seconds, CPU
+policies 4 and 7 in kHz, CPU temperature in millidegrees Celsius, GPU kHz and GPU load in percent.
+During the trace (46254.459–46268.458 s), policy 4 varied from 1.74 to 2.60 GHz, policy 7 held
+2.60 GHz and the GPU held 836 MHz. There was no sustained clock drop during that interval.
+
+**Checks after the countdown.** Mario Kart Stadium, Mushroom Cup, 50cc, 12 karts, Eden RP4 np47,
+PanVK 5m, 1× handheld. Each row has two 30-second windows in one race. The average is total
+presented intervals divided by their combined duration. The gap between windows for input and
+screenshots is excluded. A pause counts as one interval over 100 ms. The raw JSON filenames
+start with `results/bench-mkgp-np47-` followed by the run label below.
+
+| Run | Change from saved settings | Window 1 / 2 fps | Average fps | Pauses | Longest frame |
+|---|---|---|---|---|---|
+| road-base-a | None | 48.96 / 52.73 | 50.84 | 0 | 83 ms |
+| road-f192-a | Earlier draw submission | 48.89 / 46.09 | 47.49 | 9 | 683 ms |
+| drive-f192-b | Earlier draw submission | 48.02 / 49.29 | 48.66 | 3 | 300 ms |
+| drive-base-b | None | 47.42 / 45.96 | 46.69 | 15 | 1,216 ms |
+| drive-ubo-b | Stream uniform buffers | 52.49 / 50.83 | 51.66 | 0 | 99.97 ms |
+| drive-ubo-c | Stream uniform buffers | 51.32 / 49.86 | 50.59 | 0 | 83 ms |
+| drive-base-d | None | 48.82 / 49.86 | 49.34 | 5 | 250 ms |
+
+The scripted swerves in the `road` pair put the camera against a barrier in the control race.
+The `drive` races held the accelerator and left steering to Smart Steering. The saved configuration
+and both changes reached the [same turn](shots/mkgp-np47-drive-base-b-r1.png) with the track
+and reflections intact. Items, traffic and the number of new shaders vary by race.
+
+- **Earlier draw submission** set `debug.eden.flush_draws=192` (default threshold 512). The direction
+  of the difference flipped between pairs. The steering issue limits comparison across pairs.
+  Keep the default.
+- **Uniform buffers** used `debug.eden.ubo_skip=65536`, equivalent to enabling `rp4_ubo_stream`.
+  The order was saved, streaming, streaming, saved. The first saved race spent 5.02 seconds in
+  15 long frames, including [a 1.22-second pause](results/bench-mkgp-np47-drive-base-b-r2-094016.json).
+  The other intervals in that race alone averaged 50.67 fps. All reported race averages include
+  the pauses.
+
+Over two minutes of measured driving per configuration, streaming averaged **51.12 fps**, with
+zero frames over 100 ms. The previous settings averaged **48.01 fps**, with 20 such frames.
+The 99th percentile frame time was 33.34 ms with streaming and 49.98 ms on the previous settings.
+Even with a lower threshold of 80 ms, the count fell from 24 to 4 frames in the same two minutes.
+The difference in average rate shrank from 4.97 to 1.25 fps in reverse order. Both streaming runs had the kart
+[in first place](shots/mkgp-np47-drive-ubo-c-r1.png) at the banked turn. It was
+[fourth](shots/mkgp-np47-drive-base-d-r1.png) there in the last control race. Different traffic,
+items and cache state could account for part of the difference.
+
+**Shader cache check.** I sampled device clocks, Linux pressure counters and the size of Eden’s
+`vulkan.bin` about every 270 ms during [streaming run 1](results/trace/mkgp-np47-drive-ubo-b/),
+[streaming run 2](results/trace/mkgp-np47-drive-ubo-c/) and the
+[last control](results/trace/mkgp-np47-drive-base-d/). The cache grew by 164,280 and 16,188 bytes
+during the streaming runs. It stayed the same size across the five pauses in the last control.
+Eden queues writes on another thread, so file growth cannot identify which frames compiled shaders.
+The first control's 1.22-second pause predates this logging. Its cause is still unknown.
+
+The `pgcfg.py` per-game configuration writer now sets mode 0664 after each push, as the global
+writer already did. That lets Eden save changes to a file created by the Android shell.
+
+**Replay control.** On the original settings with the corrected timer, the Mario Kart Stadium
+[staff ghost](shots/mkgp-np47-ghost-base-c-r1.png) averaged **58.62 fps** (58.19 / 59.05 fps,
+`ghost-base-c`). Its longest frame was 99.97 ms. It started on [green](shots/mkgp-np47-ghost-base-c-start.png)
+and reached [lap two](shots/mkgp-np47-ghost-base-c-r2.png) without computer-controlled opponents.
+Grand Prix remains the 60 fps test. Two earlier launches stopped in the menus and produced no scores.
+
+**Per-game confirmation and decision.** With both debug overrides cleared, `drive-pg-e` used only
+the [Mario Kart profile](configs/per-game-rp4/0100152000022000.ini) with `rp4_ubo_stream=true`.
+It measured **51.19 / 51.09 fps** in 30-second windows, **51.14 fps** combined. The 99th percentile
+frame time was 33.35 ms. Two frames exceeded 100 ms (117 and 283 ms), so long stalls can still occur.
+The kart was second at the [banked turn](shots/mkgp-np47-drive-pg-e-r1.png) and the
+[finish straight](shots/mkgp-np47-drive-pg-e-end.png). Both screenshots show the track and
+reflections rendering correctly. I kept streaming for Mario Kart alone because both paired tests
+and this confirmation beat the two controls. The gap to 60 fps remains open.
+
+To repeat with the saved profile on the RP4 build, reserve the device with `harness/devlock.sh`
+and run `EDEN_PKG=dev.eden.eden_emulator.rp4 N=2 SECS=30 bash harness/run_mk8d_race.sh <new-label>`.
+The route assumes 50cc, the Mushroom Cup and Smart Steering. Check the screenshots for those
+conditions and release the device lock when done.

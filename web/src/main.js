@@ -156,7 +156,7 @@ function benchmarks() {
     <details class="methods">
       <summary>How are games tested?</summary>
       <p>We run Eden at 1× handheld resolution on a Retroid Pocket 4 Pro with a Dimensity 1100, Mali-G77 and 8 GB of RAM. Most runs use our PanVK driver. Some games run faster on Arm’s stock driver.</p>
-      <p>After shaders compile, we replay the same scene and measure frames presented by Android’s compositor for about 30 seconds. We repeat the run and check the picture for rendering errors. An at-target result applies to the scenes we tested. Games with a built-in 30 FPS limit can pass at 30.</p>
+      <p>We measure the frames Android presents during about 30 seconds of gameplay, repeat the scene and check for rendering errors. The current timer excludes frames from before the test and counts long pauses. Older results use the previous timer. A game passes when the tested scene runs at its Switch frame rate, including 30 FPS for games capped at 30.</p>
       <div class="links">${source('harness/bench.py', 'Benchmark script')}${source('eden/README.md', 'Eden changes')}${source('panvk/README.md', 'PanVK driver')}</div>
     </details>`
   const input = $('.search input')

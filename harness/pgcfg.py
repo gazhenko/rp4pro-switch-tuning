@@ -38,5 +38,7 @@ for a in args:
 with tempfile.NamedTemporaryFile("w", delete=False) as f:
     f.write("\n".join(lines) + "\n")
 adb("push", f.name, remote)
+# The app writes through ext_data_rw when a game starts or exits.
+adb("shell", f"chmod 664 {remote}")
 os.unlink(f.name)
 print(tid, "global" if to_global else "set", args)

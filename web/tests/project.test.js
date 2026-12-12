@@ -44,3 +44,11 @@ test('scene-specific rates and new titles survive a refresh', () => {
   assert.equal(multi.target, 30)
   assert.throws(() => gamesFrom('', summary), /STATUS/)
 })
+
+test('approximate Grand Prix rates take precedence over the replay and the older summary', () => {
+  const status = '| Mario Kart 8 Deluxe | 0100152000022000 | ok | 🟠 **ghost replay 58.3–59.9, Grand Prix ~51** | Race 1 | |'
+  const readme = '| Mario Kart 8 Deluxe | **~60** in a replay, **47–49** in a race | 60 | Tuning |'
+  const [race] = gamesFrom(status, readme)
+  assert.equal(race.fps, '~51')
+  assert.match(race.note, /ghost replay reaches 58.3–59.9/)
+})

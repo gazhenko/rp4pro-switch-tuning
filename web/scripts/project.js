@@ -23,7 +23,7 @@ const key = (name) => name.replace(/^The Legend of /, '').toLowerCase()
 const samples = {
   'Super Mario 3D World': 'w11-g77-4o',
   "Bowser's Fury": 'bf-5h-1',
-  'Mario Kart 8 Deluxe': 'mkgp-pg2a-r1',
+  'Mario Kart 8 Deluxe': 'mkgp-np47-drive-pg-e-r1',
   'ANIMAL WELL': 'animalwell-g77-3q',
   Celeste: 'celeste-g77-3q',
   'FINAL FANTASY IV': 'ff4-intro-g77-3q',
@@ -33,7 +33,7 @@ const samples = {
   'Stardew Valley': 'stardew-farm-g77-3q',
   'Super Mario Bros. Wonder': 'smbw45',
   'The Alto Collection': 'alto-adv-4t',
-  "The Legend of Zelda: Link's Awakening": 'la44cfg-2',
+  "The Legend of Zelda: Link's Awakening": 'la-np47-cfg-b',
   Tinykin: 'tinykin-pg200-stock-walk',
   'Untitled Goose Game': 'goose-stockpin-2',
   'FINAL FANTASY I': 'ff1-map',
@@ -48,13 +48,13 @@ const samples = {
   'Kirby and the Forgotten Land': 'kirby45',
   'Super Mario Odyssey': 'sv-new2-smo',
   'Metroid Prime Remastered': 'mpr-6i-ball',
-  'The Legend of Zelda: Breath of the Wild': 'b44cfg-2',
-  'The Legend of Zelda: Tears of the Kingdom': 'totk-ubo3-soak60',
-  'Paper Mario: The Origami King': 'pm-upd1-r4-castle',
+  'The Legend of Zelda: Breath of the Wild': 'botw-np46-afbc-b',
+  'The Legend of Zelda: Tears of the Kingdom': 'totk-np46-knobs-b',
+  'Paper Mario: The Origami King': 'pm-np47-ncefix-a-castle',
   "Pokémon: Let's Go, Pikachu!": 'lgp-room',
   'Octopath Traveler': 'sv-1-octo',
   'Animal Crossing: New Horizons': 'acnh-island',
-  'LEGO Horizon Adventures': 'lego-ubo3-soak60',
+  'LEGO Horizon Adventures': 'lego-np47-cfg-a',
 }
 
 function sampleRun(name, files) {
@@ -119,10 +119,10 @@ export function gamesFrom(status, readme, files = []) {
         : entry.result.match(/~?\d+(?:\.\d+)?(?:–\d+(?:\.\d+)?)?/g)?.[0]
     if (!fps && entry?.grouped) fps = entry.result
     let note = entry?.note
-    const gp = clean(statusText).match(/Grand Prix ([\d.–-]+)/)?.[1]
+    const gp = clean(statusText).match(/Grand Prix (~?\d+(?:\.\d+)?(?:[–-]\d+(?:\.\d+)?)?)/)?.[1]
     if (gp) {
       fps = gp
-      const ghost = clean(statusText).match(/ghost replay ([\d.–-]+)/i)?.[1]
+      const ghost = clean(statusText).match(/ghost replay (~?\d+(?:\.\d+)?(?:[–-]\d+(?:\.\d+)?)?)/i)?.[1]
       note =
         'Grand Prix races with twelve karts run at ' +
         gp +
