@@ -2928,7 +2928,7 @@ All within noise (~44–52). Neither is adopted.
 
 ## BotW 1.9.0 runs natively (NCE); submit interval (np46) doesn't help (2026-12-12)
 **NCE.** The owner heard that BotW from 1.6 on supports NCE. Confirmed on the device: an in-process profile of the
-guest cores (`debug.mesa.panvk.prof=CPUCore`, 12 s during the walk, `results/prof-botw-190-np46.txt`) shows
+guest cores (`debug.mesa.panvk.prof=CPUCore`, 12 s during the walk, `results/prof-botw-190-np46-symbolized.txt`) shows
 `Core::ArmNce::RunThread`, ~71 % of samples in guest code run straight from `memfd:HostMemory`, and no Dynarmic
 frames. The updates switch the program to the 39-bit address space, so Eden's NCE accepts it, and its log has no
 "Program does not utilize 39-bit address space" warning. The 2026-12-10 NCE failures (36-bit layout) were all v1.0.0,

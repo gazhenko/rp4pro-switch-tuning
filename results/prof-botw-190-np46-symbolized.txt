@@ -1,0 +1,220 @@
+
+=== CPUCore_2: 600 samples
+  by library (self): memfd:HostMemory 71%, libyuzu-android 20%, libc.so 9%
+  self:
+    70.7%  memfd:HostMemory
+     9.0%  libc.so
+     4.0%  libyuzu-android!__emutls_get_address
+     3.0%  libyuzu-android!??
+     1.0%  libyuzu-android!Core::ArmNce::RunThread
+     0.8%  libyuzu-android!Core::ArmNce::LockThreadParameters
+     0.7%  libyuzu-android!Kernel::PhysicalCore::SaveSvcArguments
+     0.7%  libyuzu-android!thread-local initialization routine for Kernel::KernelCore::Impl::tls_data
+     0.7%  libyuzu-android!Core::ArmNce::ReturnToRunCodeByExceptionLevelChangeSignalHandler
+     0.7%  libyuzu-android!Kernel::KScheduler::YieldWithCoreMigration
+     0.5%  libyuzu-android!jump_fcontext
+     0.5%  libyuzu-android!Core::ArmNce::BreakFromRunCodeSignalHandler
+     0.5%  libyuzu-android!Kernel::KernelCore::Impl::GetCurrentHostThreadID
+     0.3%  libyuzu-android!Kernel::PhysicalCore::LoadSvcArguments
+     0.3%  libyuzu-android!Core::System::DebuggerEnabled
+     0.3%  libyuzu-android!Kernel::KernelCore::System
+     0.3%  libyuzu-android!Core::Timing::CoreTiming::GetClockTicks
+     0.3%  libyuzu-android!Core::ArmNce::ReturnToRunCodeByTrampoline
+     0.3%  libyuzu-android!Core::ArmNce::SetContext
+     0.3%  libyuzu-android!Kernel::KernelCore::Impl::GetCurrentEmuThread
+     0.3%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::Unlock
+     0.2%  libyuzu-android!std::__ndk1::vector<ankerl::unordered_dense::v4_8_1::bucket_type::standard, std::__ndk1::a
+     0.2%  libyuzu-android!std::__ndk1::unique_ptr<Core::Memory::Memory::Impl, std::__ndk1::default_delete<Core::Memo
+     0.2%  libyuzu-android!std::__ndk1::__cxx_atomic_thread_fence[abi:ne190000]
+     0.2%  libyuzu-android!Kernel::KProcess::GetArmInterface
+  inclusive:
+    71.2%  memfd:HostMemory
+    23.7%  libyuzu-android!Common::Fiber::Fiber
+    23.7%  libyuzu-android!Core::CpuManager::MultiCoreRunGuestThread
+    22.5%  libyuzu-android!make_fcontext
+    21.5%  libyuzu-android!Core::CpuManager::GuestThreadFunction
+     9.0%  libc.so
+     6.2%  libyuzu-android!Kernel::Svc::SvcWrap_SleepThread64
+     5.8%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::Unlock
+     5.3%  libyuzu-android!__emutls_get_address
+     5.0%  libyuzu-android!Kernel::Svc::Call
+     4.0%  libyuzu-android!Kernel::KernelCore::Impl::GetCurrentEmuThread
+     3.5%  libyuzu-android!Kernel::PhysicalCore::RunThread
+     3.3%  libyuzu-android!Core::ArmNce::RunThread
+     3.0%  libyuzu-android!??
+     3.0%  libyuzu-android!Kernel::KScheduler::YieldWithCoreMigration
+     3.0%  libyuzu-android!Kernel::Svc::SvcWrap_WaitProcessWideKeyAtomic64
+     2.8%  libyuzu-android!Kernel::GetCurrentThreadPointer
+     2.5%  ?
+     2.5%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     2.3%  libyuzu-android!Kernel::KernelCore::Impl::GetHostThreadId
+     2.3%  libyuzu-android!thread-local initialization routine for Kernel::KernelCore::Impl::tls_data
+     2.2%  libyuzu-android!std::__ndk1::__libcpp_mutex_lock[abi:ne190000]
+     2.2%  libyuzu-android!Kernel::KConditionVariable::Wait
+     2.0%  libyuzu-android!Core::CpuManager::IdleThreadFunction
+     2.0%  libyuzu-android!std::__ndk1::__libcpp_condvar_signal[abi:ne190000]
+  libc self-time by first non-libc caller:
+     2.5%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     2.0%  libyuzu-android!std::__ndk1::__libcpp_condvar_signal[abi:ne190000]
+     1.8%  libyuzu-android!std::__ndk1::__libcpp_mutex_lock[abi:ne190000]
+     1.3%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+     1.0%  libyuzu-android!__emutls_get_address
+     0.2%  libyuzu-android!Kernel::PhysicalCore::Interrupt
+     0.2%  libyuzu-android!Common::HostMemory::Impl::Protect
+
+=== CPUCore_1: 589 samples
+  by library (self): memfd:HostMemory 70%, libyuzu-android 21%, libc.so 9%, anon 0%
+  self:
+    70.1%  memfd:HostMemory
+     9.2%  libc.so
+     2.9%  libyuzu-android!??
+     1.5%  libyuzu-android!Core::ArmNce::BreakFromRunCodeSignalHandler
+     0.7%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::Lock
+     0.5%  libyuzu-android!Common::Fiber::YieldTo
+     0.5%  libyuzu-android!Kernel::KAutoObject::Close
+     0.5%  libyuzu-android!thread-local initialization routine for Kernel::KernelCore::Impl::tls_data
+     0.5%  libyuzu-android!std::__ndk1::__wrap_iter<std::__ndk1::pair<unsigned long, unsigned long>*> ankerl::unorder
+     0.5%  libyuzu-android!Core::ArmNce::GuestAccessFaultSignalHandler
+     0.3%  libyuzu-android!__aarch64_swp1_acq
+     0.3%  libyuzu-android!boost::enable_if<boost::icl::is_discrete_interval<boost::icl::discrete_interval<unsigned l
+     0.3%  libyuzu-android!Kernel::KernelCore::GetCurrentEmuThread
+     0.3%  libyuzu-android!Core::ArmNce::SetContext
+     0.3%  libyuzu-android!Kernel::KSynchronizationObject::UnlinkNode
+     0.3%  libyuzu-android!std::__ndk1::pair<std::__ndk1::__wrap_iter<Kernel::KAutoObject* const*>, bool> ankerl::uno
+     0.3%  libyuzu-android!Core::ArmNce::LockThreadParameters
+     0.3%  libyuzu-android!Kernel::KThread::GetWaitResult
+     0.3%  libyuzu-android!unsigned char* Core::Memory::Memory::Impl::GetPointerImpl<void Core::Memory::Memory::Impl:
+     0.3%  libyuzu-android!Kernel::KScheduler::DisableScheduling
+     0.3%  libyuzu-android!Kernel::KScheduler::RescheduleCurrentCore
+     0.3%  libyuzu-android!Kernel::Svc::Call
+     0.2%  libyuzu-android!Kernel::KPriorityQueue<Kernel::KThread, 4ul, 63, 0>::KPriorityQueueImpl::PushFront
+     0.2%  libyuzu-android!Kernel::KScheduler::ScheduleImplFiber
+     0.2%  libyuzu-android!Kernel::KScheduler::RequestScheduleOnInterrupt
+  inclusive:
+    72.8%  memfd:HostMemory
+    19.4%  libyuzu-android!Common::Fiber::Fiber
+    17.3%  libyuzu-android!make_fcontext
+    16.3%  libyuzu-android!Core::CpuManager::MultiCoreRunGuestThread
+    15.1%  libyuzu-android!Core::CpuManager::GuestThreadFunction
+     9.2%  libc.so
+     5.8%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::Unlock
+     3.9%  libyuzu-android!Kernel::Svc::SvcWrap_SendSyncRequest64
+     3.6%  libyuzu-android!Kernel::Svc::
+     3.2%  libyuzu-android!Kernel::Svc::SvcWrap_WaitProcessWideKeyAtomic64
+     3.2%  [vdso]
+     3.1%  libyuzu-android!Core::CpuManager::IdleThreadFunction
+     2.9%  libyuzu-android!??
+     2.7%  libyuzu-android!Core::ArmNce::GuestAccessFaultSignalHandler
+     2.7%  libyuzu-android!std::__ndk1::__libcpp_condvar_signal[abi:ne190000]
+     2.5%  libyuzu-android!Kernel::KSession::OnRequest
+     2.5%  libyuzu-android!Core::ArmNce::HandleGuestAccessFault
+     2.4%  libyuzu-android!Core::Memory::Memory::InvalidateNCE
+     2.4%  libyuzu-android!Core::Memory::Memory::Impl::InvalidateGPUMemory
+     2.4%  libyuzu-android!VideoCommon::WordManager<Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>, 16ul, 4194
+     2.4%  libyuzu-android!VideoCommon::MemoryTrackerBase<Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>>::Mar
+     2.2%  libyuzu-android!Kernel::KScheduler::KScheduler
+     2.2%  libyuzu-android!Kernel::KConditionVariable::Wait
+     2.0%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     1.9%  libyuzu-android!Kernel::KServerSession::OnRequest
+  libc self-time by first non-libc caller:
+     2.7%  libyuzu-android!std::__ndk1::__libcpp_condvar_signal[abi:ne190000]
+     2.0%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     1.2%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+     1.2%  libyuzu-android!Common::HostMemory::Impl::Protect
+     0.8%  libyuzu-android!std::__ndk1::__libcpp_mutex_lock[abi:ne190000]
+     0.3%  libyuzu-android!__emutls_get_address
+     0.3%  libyuzu-android!std::__ndk1::__libcpp_recursive_mutex_lock[abi:ne190000]
+     0.2%  libyuzu-android!void std::__ndk1::__libcpp_operator_delete[abi:ne190000]<void*>
+     0.2%  libyuzu-android!std::__ndk1::__libcpp_recursive_mutex_unlock[abi:ne190000]
+     0.2%  libyuzu-android!Core::ArmNce::SetContext
+
+=== CPUCore_0: 553 samples
+  by library (self): memfd:HostMemory 74%, libyuzu-android 15%, libc.so 11%, anon 0%
+  self:
+    74.1%  memfd:HostMemory
+    11.0%  libc.so
+     1.4%  libyuzu-android!??
+     1.3%  libyuzu-android!__emutls_get_address
+     1.1%  libyuzu-android!Core::ArmNce::GuestAccessFaultSignalHandler
+     0.9%  libyuzu-android!auto Kernel::KPriorityQueue<Kernel::KThread, 4ul, 63, 0>::KPriorityQueueImpl::GetFront
+     0.7%  libyuzu-android!Common::PageTable::PageInfo::ExtractPointer
+     0.5%  libyuzu-android!Kernel::KThread::EndWait
+     0.5%  libyuzu-android!Core::ArmNce::LockThreadParameters
+     0.4%  libyuzu-android!Kernel::KPriorityQueue<Kernel::KThread, 4ul, 63, 0>::KPriorityQueueImpl::PushBack
+     0.4%  libyuzu-android!Kernel::KThread::QueueEntry::SetNext
+     0.4%  libyuzu-android!Kernel::KScheduler::YieldWithCoreMigration
+     0.4%  libyuzu-android!Kernel::KernelCore::Impl::GetCurrentEmuThread
+     0.2%  libyuzu-android!Kernel::KScheduler::RescheduleCurrentCore
+     0.2%  libyuzu-android!Common::IntrusiveListNode::Unlink
+     0.2%  libyuzu-android!std::__ndk1::condition_variable::notify_one
+     0.2%  libyuzu-android!Core::ArmNce::ReturnToRunCodeByTrampoline
+     0.2%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::IsLockedByCurrentThread
+     0.2%  libyuzu-android!Kernel::GetCurrentProcessPointer
+     0.2%  libyuzu-android!Kernel::KThread::NotifyAvailable
+     0.2%  libyuzu-android!Kernel::PhysicalCore::RunThread
+     0.2%  libyuzu-android!Kernel::PhysicalCore::LoadContext
+     0.2%  libyuzu-android!ankerl::unordered_dense::v4_8_1::detail::table<unsigned long, unsigned long, ankerl::unord
+     0.2%  libyuzu-android!__aarch64_cas8_acq_rel
+     0.2%  libyuzu-android!Kernel::KernelCore::CurrentScheduler
+  inclusive:
+    76.1%  memfd:HostMemory
+    18.4%  libyuzu-android!Core::CpuManager::MultiCoreRunGuestThread
+    14.6%  libyuzu-android!Common::Fiber::Fiber
+    14.5%  libyuzu-android!Core::CpuManager::GuestThreadFunction
+    11.4%  libyuzu-android!make_fcontext
+    11.0%  libc.so
+     8.5%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::Unlock
+     8.0%  libyuzu-android!Kernel::Svc::SvcWrap_ArbitrateUnlock64
+     7.4%  libyuzu-android!Kernel::KConditionVariable::SignalToAddress
+     5.2%  libyuzu-android!Kernel::KScheduler::RescheduleOtherCores
+     5.1%  libyuzu-android!Kernel::PhysicalCore::Interrupt
+     4.7%  libyuzu-android!Kernel::KScheduler::RescheduleCores
+     4.3%  libyuzu-android!std::__ndk1::__libcpp_condvar_signal[abi:ne190000]
+     3.3%  libyuzu-android!Kernel::Svc::SvcWrap_SignalProcessWideKey64
+     2.7%  libyuzu-android!Core::ArmNce::GuestAccessFaultSignalHandler
+     2.4%  libyuzu-android!Kernel::Svc::SvcWrap_WaitForAddress64
+     2.4%  [vdso]
+     2.4%  libyuzu-android!Kernel::KConditionVariable::Signal
+     2.2%  libyuzu-android!Kernel::KScopedLock<Kernel::KAbstractSchedulerLock<Kernel::KScheduler>>::KScopedLock
+     1.8%  libyuzu-android!Core::Memory::Memory::InvalidateNCE
+     1.8%  libyuzu-android!Core::ArmNce::HandleGuestAccessFault
+     1.8%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     1.8%  libyuzu-android!Kernel::KAddressArbiter::WaitIfEqual
+     1.6%  libyuzu-android!Core::Memory::Memory::Impl::InvalidateGPUMemory
+     1.6%  libyuzu-android!__emutls_get_address
+  libc self-time by first non-libc caller:
+     4.3%  libyuzu-android!std::__ndk1::__libcpp_condvar_signal[abi:ne190000]
+     1.8%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     1.1%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+     0.9%  libyuzu-android!std::__ndk1::__libcpp_mutex_lock[abi:ne190000]
+     0.7%  libyuzu-android!Common::HostMemory::Impl::Protect
+     0.5%  libyuzu-android!Kernel::PhysicalCore::Interrupt
+     0.5%  libyuzu-android!std::__ndk1::__libcpp_recursive_mutex_unlock[abi:ne190000]
+     0.5%  libyuzu-android!Core::ArmNce::SetContext
+     0.4%  libyuzu-android!__emutls_get_address
+     0.2%  libyuzu-android!std::__ndk1::__libcpp_recursive_mutex_lock[abi:ne190000]
+
+=== CPUCore_3: 4 samples
+  by library (self): libc.so 100%
+  self:
+   100.0%  libc.so
+  inclusive:
+   100.0%  libc.so
+    75.0%  libyuzu-android!void std::__ndk1::condition_variable::wait<Kernel::PhysicalCore::Idle
+    75.0%  libyuzu-android!Common::Fiber::Fiber
+    75.0%  libyuzu-android!Core::CpuManager::MultiCoreRunIdleThread
+    75.0%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+    75.0%  libyuzu-android!Core::CpuManager::IdleThreadFunction
+    50.0%  libyuzu-android!make_fcontext
+    25.0%  libyuzu-android!Service::AM::LoopProcess
+    25.0%  libyuzu-android!__emutls_get_address
+    25.0%  libyuzu-android!Service::Mutex::lock
+    25.0%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::Unlock
+    25.0%  libyuzu-android!Kernel::KAbstractSchedulerLock<Kernel::KScheduler>::IsLockedByCurrentThread
+    25.0%  libyuzu-android!std::__ndk1::scoped_lock<Service::Mutex>::scoped_lock
+    25.0%  libyuzu-android!Service::ServerManager::WaitAndProcessImpl
+    25.0%  libyuzu-android!Kernel::KReadableEvent::Reset
+    25.0%  libyuzu-android!Kernel::KernelCore::Impl::GetCurrentEmuThread
+  libc self-time by first non-libc caller:
+    75.0%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+    25.0%  libyuzu-android!__emutls_get_address
