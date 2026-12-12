@@ -2914,3 +2914,14 @@ won't help. Intro and race screenshots render correctly (`shots/mk8d-pg2-intro*.
 **Adopted:** `configs/per-game-rp4/0100152000022000.ini` sets `fast_gpu_time=2` (MK8D only; it lowered Kirby and
 Paper Mario on 2026-12-08, so the global value stays 0). The Medium run (`g1`) and one High run failed in the menus
 before the bench fix, so Medium is untested here.
+
+**Grand Prix A/B on top of it** (per-game `fast_gpu_time=2`, alternating, 3 × 30 s; r1 of base1/pw1 was still in
+the countdown at GPU 44 % and is left out):
+
+| variant | round 1 | round 2 |
+|---|---|---|
+| base (PanVK `5m`) | – / 50.60 / 45.08 | 51.75 / 46.28 / 47.89 |
+| `debug.eden.present_wait=1` | – / 51.94 / 46.96 | 52.04 / 45.70 / 49.09 |
+| PanVK `6z4` (per-game driver) | 41.50 / 49.73 / 45.86 | 50.68 / 43.64 / 47.71 |
+
+All within noise (~44–52). Neither is adopted.
