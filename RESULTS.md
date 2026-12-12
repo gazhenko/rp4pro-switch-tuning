@@ -3556,3 +3556,53 @@ with the corresponding np55 library. Use the reported slot times in ms.
 The tool's @60 and @50 columns are reference rates. The archive contains
 only the summaries. I cleared the diagnostic properties and verified
 the restored save and game profile.
+
+## BotW image copies on the Great Plateau (2026-12-12)
+
+The GPU trace pointed to two types of copy. I tested one setting at a
+time in Eden RP4 np55, starting each launch from the same forest save.
+The game was still version 1.9.0 on NCE at 1× handheld scale with
+`6g-afbc-h16`, normal GPU cache flushes and automatic pacing. All timings
+below use the same two 20-second walks after loading, without tracing.
+The control combines the two default launches from the previous section.
+I tested the buffer option between the two image-copy launches.
+
+* `rp4_drawcopy` uses a point-sampled draw to copy eligible color images
+  of the same format. This avoids moving that work to the compute queue
+  and back. Ineligible copies use the regular transfer path.
+* `rp4_copy_vtxonly` narrows the synchronization stages for buffer copies
+  whose destination was used only before rasterization.
+
+| Profile | Walks (fps) | Pooled fps | Two refreshes | p99 ms | Longest ms | Over 100 ms | GPU busy |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Control | 27.04 / 26.76 / 26.69 / 26.91 | **26.85** | 59.8% | 83.30 | 99.98 | 0 | 88.9% |
+| Image A [start](shots/botw-np55-forest-draw-r1-pre.png) · [end](shots/botw-np55-forest-draw-r2-end.png) | 28.69 / 28.59 | **28.64** | 64.3% | 66.65 | 99.97 | 0 | 89.7% |
+| Buffer [start](shots/botw-np55-forest-vtx-r1-pre.png) · [end](shots/botw-np55-forest-vtx-r2-end.png) | 27.06 / 26.99 | **27.03** | 62.8% | 66.69 | 116.64 | 1 | 87.2% |
+| Image B [start](shots/botw-np55-forest-draw2-r1-pre.png) · [end](shots/botw-np55-forest-draw2-r2-end.png) | 28.59 / 28.66 | **28.62** | 64.5% | 66.65 | 99.97 | 0 | 89.2% |
+| Image A and B | 28.69 / 28.59 / 28.59 / 28.66 | **28.63** | 64.4% | 66.65 | 99.97 | 0 | 89.4% |
+
+**Saved the image-copy setting for BotW only.** The [saved profile](configs/per-game-rp4/01007EF00011E000.ini)
+gained **1.78 fps**, with 64.4% of
+intervals at two refreshes compared with 59.8% on
+the control. The 99th percentile changed from 83.30 to
+66.65 ms. There is still a **1.37 fps** gap and
+uneven frame delivery. The buffer option stayed off.
+
+**Tracing the change.** I took a separate ten-second sample during the
+third walk of trial A. In the [control](results/trace/botw-np55-forest-base/passes.txt),
+image transfers ended 13.74 passes per guest frame. The [image test](results/trace/botw-np55-forest-draw/passes.txt)
+shows no ends attributed to that call. The blit shader's read barrier
+ended 44.25 passes per frame. Total passes rose from 170.7 to 229.4,
+while the Vulkan worker's [time inside submission calls](results/trace/botw-np55-forest-draw/summary.txt)
+fell from 562 to 504 ms per second. These times include waits.
+
+**Resume check.** After the two scored walks in trial B I sent the game
+to the background and turned off the display for 42 seconds. The app kept
+the same PID. I checked the [paused image](shots/botw-np55-forest-draw2-sleep-paused.png),
+[resumed play](shots/botw-np55-forest-draw2-sleep-after-8.png) and [end of the next walk](shots/botw-np55-forest-draw2-resume-end.png)
+and saw no horizontal strips or broken terrain. That walk measured **29.04 fps**
+with p99 66.65 ms. It is excluded from the table. This is a
+short test in one area. The [raw results](results/) use
+`botw-np55-forest-{draw,vtx,draw2}-r[12]` and `botw-np55-forest-draw2-resume`.
+The original save matched its file hashes after every test. The handheld
+profile matched both image trials byte for byte.

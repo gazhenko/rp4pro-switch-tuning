@@ -1,0 +1,44 @@
+65839 render passes over 287 guest frames: 229.4 per frame; 559 distinct framebuffers
+
+Render pass ends by reason (per frame):
+  107.65  CallMethod @ maxwell_3d.cpp:411:5
+   58.68  framebuffer switch
+   44.25  RecordShaderReadBarrier @ blit_image.cpp:446:15
+    9.19  CopyBuffer @ vk_buffer_cache.cpp:460:15
+    5.73  other (submit / flush / end of frame)
+    1.28  DispatchCompute @ vk_rasterizer.cpp:892:15
+    1.10  UploadMemory @ vk_texture_cache.cpp:1893:16
+    1.00  DownloadMemory @ vk_texture_cache.cpp:2039:20
+    0.51  RenderAppletCaptureLayer @ renderer_vulkan.cpp:354:15
+    0.01  ClearBuffer @ vk_buffer_cache.cpp:525:15
+    0.00  flush deferred clear
+
+Attachment area at pass begin (does not imply a load): 76.8 M per frame (full-screen 1280x720 = 0.92 M); passes >= 1280x720: 7.3 per frame
+Consecutive passes with matching framebuffer ID and area per frame: 23.63
+Most common pass sizes (w, h, images): per frame, of which consecutive matches
+  (8, 8, 1): 30.36, 0.00
+  (16, 8, 1): 19.66, 0.00
+  (512, 288, 2): 15.26, 5.40
+  (1024, 576, 5): 10.10, 9.12
+  (24, 24, 1): 10.00, 0.00
+  (1024, 576, 2): 9.34, 2.44
+  (128, 72, 1): 9.01, 0.14
+  (64, 36, 1): 6.90, 0.00
+Pass ends followed by a matching framebuffer on the same thread (per frame)
+  (512, 288, 2): 4.95  CopyBuffer @ vk_buffer_cache.cpp:460:15
+  (1024, 576, 5): 3.82  other (submit / flush / end of frame)
+  (1024, 576, 5): 2.62  CopyBuffer @ vk_buffer_cache.cpp:460:15
+  (110, 720, 1): 2.00  CallMethod @ maxwell_3d.cpp:411:5
+  (1024, 576, 2): 1.44  CopyBuffer @ vk_buffer_cache.cpp:460:15
+  (720, 720, 1): 0.99  other (submit / flush / end of frame)
+  (1024, 576, 5): 0.99  CallMethod @ maxwell_3d.cpp:411:5
+  (1024, 576, 6): 0.99  CallMethod @ maxwell_3d.cpp:411:5
+  (512, 288, 7): 0.99  CallMethod @ maxwell_3d.cpp:411:5
+  (1024, 576, 2): 0.99  CallMethod @ maxwell_3d.cpp:411:5
+  (1024, 576, 5): 0.82  DispatchCompute @ vk_rasterizer.cpp:892:15
+  (64, 36, 2): 0.54  other (submit / flush / end of frame)
+
+Clears per frame: 9.2; first op in pass AND full area: 9.2
+   6.14  first+full+rgba
+   3.02  first+full+depth
+   0.03  full+depth
