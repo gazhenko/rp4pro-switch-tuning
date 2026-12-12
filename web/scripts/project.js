@@ -33,7 +33,7 @@ const samples = {
   'Stardew Valley': 'stardew-farm-g77-3q',
   'Super Mario Bros. Wonder': 'smbw45',
   'The Alto Collection': 'alto-adv-4t',
-  "The Legend of Zelda: Link's Awakening": 'la-np47-cfg-b',
+  "The Legend of Zelda: Link's Awakening": 'la-np62-control-a-r1',
   Tinykin: 'tinykin-pg200-stock-walk',
   'Untitled Goose Game': 'goose-stockpin-2',
   'FINAL FANTASY I': 'ff1-map',

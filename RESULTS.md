@@ -4008,3 +4008,33 @@ increase the bound. I restored the [16,384 profile](configs/per-game-rp4/0100152
 and rebuilt the saved np62 source with a newer APK version code. The native
 library matched the tested np62 binary byte for byte. I checked the installed
 APK hash and the Mario Kart and BotW profiles on the handheld.
+
+## Mabe Village on np62 (2026-12-12)
+
+The saved [Link's Awakening profile](configs/per-game-rp4/01006BB00C6F0000.ini)
+already uses compute uniform streaming, deferred clears and a copy fence
+wait. I tried the other BotW changes together. The first launch added
+`rp4_upload_pages=8` and `rp4_fence_only=true`. The second used the saved
+profile. Both used the same verified autosave copy, NCE, 1× handheld,
+automatic pacing, PanVK `6g-afbc-sc10-h16` and the [same stick movements](harness/run_la_bench.sh).
+The GPU stayed at 836 MHz. Each launch included two 30-second walks in
+one process. Compare the [test](shots/la-np62-village-a-r1-pre.png)
+and [control](shots/la-np62-control-a-r1-pre.png) starting positions.
+
+| Settings | Walks in fps | Pooled fps | One refresh | Two refreshes | Three refreshes | P99 ms | Mean GPU load |
+|---|---|---|---|---|---|---|---|
+| [Two extra settings](shots/la-np62-village-a-r2-end.png) | 57.59 / 57.15 | **57.37** | 95.4% | 155 | 2 | 33.33 | 93.5% |
+| [Saved profile](shots/la-np62-control-a-r2-end.png) | 58.75 / 59.39 | **59.07** | 98.4% | 55 | 1 | 33.32 | 92.2% |
+
+The comparison counts all 3,443 test frames and 3,546 control frames.
+A three-refresh frame misses two refreshes. Across the two walks the
+test missed 159 refreshes, the control 57. The earlier np47 result
+of 59.42 fps came from two separate launches with 31.6 and 31.7 seconds
+of intervals. I excluded those samples from this comparison. Recompute
+the control with `python3 -I harness/frame_pacing.py 60 results/bench-la-np62-control-a-r[12]-*.json`
+and substitute `village` for `control` for the test.
+
+**Decision.** Keep the saved profile. Both walks were faster with it.
+The character, greenery, water and HUD looked consistent at the
+checkpoints. I did not run a new video flicker test. Neither launch
+logged a guest fault. Save and profile hashes matched after both launches.
