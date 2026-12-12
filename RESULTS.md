@@ -4995,3 +4995,55 @@ unmapped device read appeared in either log. The temporary settings
 were cleared. The separate RP4 app remains on np74 with the idle wait
 off. The last device check found both emulators closed and the screen
 asleep.
+
+## Kakariko cube faces (2026-12-12)
+
+In the [earlier road trace](#where-kakariko-loses-frames-2026-12-12),
+Eden was spending extra passes on 8×8 and 16×8 targets. A first probe
+on np75 recorded every texture view and filled the trace buffer after
+eight complete guest intervals. I used those events only to identify
+which images to check. The measurements below come from two new,
+unsaturated 14-second traces on the same np76 build.
+
+The game writes six faces of a cube texture at a time. It specifies
+16×8 storage for each face but clips the draw to 8×8. These 32-bit pixels
+fit in a 64-byte row for either width. Eden was keeping both a separate
+padded render target and a smaller mip level in the cube. It copied
+the 8×8 pixels out of the cube before the draw and back afterwards.
+
+The [experiment](eden/experiments/np76.patch) checks that all six
+addresses identify distinct layers of one existing 8×8 mip, in order.
+When they match, the six attachments point directly at the corresponding
+faces. This preserves all six writes and the original sampled image
+dimensions. Other assignments keep the existing render path.
+
+| Count per complete guest interval | [Off](results/trace/botw-np76-shops-cubebase/cube.json) | [On](results/trace/botw-np76-shops-cubetrace/cube.json) |
+|---|---|---|
+| Complete intervals in trace | 349 | 358 |
+| Direct groups of six | 0 | 5 |
+| 8×8 copies between images with base width 16 | 60 | 0 |
+| All 8×8 B10G11R11 copies done by drawing | 76.23 | 15.94 |
+| All render passes | [288.37](results/trace/botw-np76-shops-cubebase/passes.txt) | [227.10](results/trace/botw-np76-shops-cubetrace/passes.txt) |
+| Passes ending at RecordShaderReadBarrier | 79.03 | 19.77 |
+
+The number of matching groups was 1,790 out of 2,148 lookups. All
+of them were mip level 1. Each group avoids six copies in each direction.
+Other copies remain. The runs used separate launches and the same
+[road controls](harness/bench_botw_kakariko.sh) on a private test save.
+The 20-second walks, with tracing enabled during part of each walk,
+averaged [25.64 fps with direct rendering](results/bench-botw-np76-shops-cubetrace-trace-174849.json)
+and [25.00 fps on the control](results/bench-botw-np76-shops-cubebase-trace-175204.json),
+in that order. The control started under a moving shadow. The
+[control finish](shots/botw-np76-shops-cubebase-trace-end.png) and
+[direct finish](shots/botw-np76-shops-cubetrace-trace-end.png) show a
+similar view, with slightly different angles and NPC positions.
+These timings are diagnostic only. The original save and profile
+matched their backups after each run.
+
+To repeat the trace, apply the np76 patch to the np74 sources.
+Set `debug.eden.cube_rt` to 0 or 1 before starting the RP4 app.
+Use the [trace reader](tools/edentrace/cube_trace.py) on the resulting
+`rp4-trace.bin`. Events 90 and 91 record lookups and matches. Event 92
+records the widths of the two images for each eligible 8×8 copy.
+Count events from the first QueueBuffer timestamp up to, but excluding,
+the last. The reader rejects a full buffer.

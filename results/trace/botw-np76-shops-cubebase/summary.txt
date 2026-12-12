@@ -1,0 +1,28 @@
+368599 events over 14.00 s
+
+== Time in spans (ms per second of trace), per thread ==
+GPU                GpuCmd        n=  1059 total=  979.8 ms/s  mean= 12.95  p50=  0.23  p95= 39.95  max= 60.45
+GPUFencingThrea    SemWait       n=   775 total=  890.6 ms/s  mean= 16.09  p50= 11.22  p95= 39.59  max= 71.74
+VulkanWorker       Submit        n=  6744 total=  543.9 ms/s  mean=  1.13  p50=  0.04  p95=  8.51  max= 24.45
+VulkanPresent      PresentCopy   n=   349 total=  332.8 ms/s  mean= 13.35  p50= 11.79  p95= 23.96  max= 51.05
+GPU                RvComposite   n=   350 total=   85.4 ms/s  mean=  3.41  p50=  0.21  p95= 23.53  max= 60.40
+GPU                AdaptDraw     n=   700 total=   77.9 ms/s  mean=  1.56  p50=  0.01  p95=  8.90  max= 59.90
+GPU                AppletCapture n=   350 total=   74.8 ms/s  mean=  2.99  p50=  0.01  p95= 23.01  max= 59.90
+GPU                LayerWait     n=   700 total=   74.3 ms/s  mean=  1.48  p50=  0.00  p95=  8.89  max= 59.88
+GPU                SemWait       n=    66 total=   74.2 ms/s  mean= 15.74  p50=  9.29  p95= 47.64  max= 59.88
+vi                 Dequeue       n=   349 total=   67.9 ms/s  mean=  2.72  p50=  0.01  p95= 29.34  max= 49.28
+VSyncThread        Vsync         n=  4155 total=   53.7 ms/s  mean=  0.18  p50=  0.00  p95=  0.06  max= 46.61
+VSyncThread        ReqComposite  n=   349 total=   51.9 ms/s  mean=  2.08  p50=  0.04  p95= 13.90  max= 46.57
+VulkanPresent      QueuePresent  n=   349 total=   31.6 ms/s  mean=  1.27  p50=  0.26  p95= 11.31  max= 18.80
+VulkanPresent      AcquireImage  n=   350 total=   10.7 ms/s  mean=  0.43  p50=  0.09  p95=  0.12  max= 48.39
+VulkanPresent      SemWait       n=     5 total=    8.4 ms/s  mean= 23.42  p50= 14.44  p95= 48.29  max= 48.29
+GPU                GetFrame      n=   350 total=    0.1 ms/s  mean=  0.00  p50=  0.00  p95=  0.01  max=  0.03
+GPU                CompFlush     n=   350 total=    0.1 ms/s  mean=  0.00  p50=  0.00  p95=  0.01  max=  0.03
+GPU                Screenshot    n=   350 total=    0.0 ms/s  mean=  0.00  p50=  0.00  p95=  0.00  max=  0.02
+
+HwcAcquire per vsync: {2: 482, 1: 349}  (0 none, 1 new frame, 2 repeated)
+Guest QueueBuffer: 350 frames, 25.00/s; interval p50 37.58 ms
+interval histogram (ms): 26:1 28:8 30:26 32:50 34:54 36:44 38:57 40:23 42:23 44:10 46:14 48:5 50:5 52:3 54:4 56:2 58:2 60:18
+
+== Per guest frame (QueueBuffer interval): slow (> 20 ms) vs normal ==
+slow   n= 349 iv=40.10  push=0.00  deq=2.72  gpu=39.30  rvc=3.42  getf=0.00  req=2.08  sem=39.03  ww=0.00

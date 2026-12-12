@@ -1,0 +1,17 @@
+{
+  "guest_intervals": 349,
+  "passes": 100641,
+  "passes_per_frame": 288.37,
+  "lookups": 0,
+  "six_face_matches": 0,
+  "matches_by_level": {},
+  "copies": 26606,
+  "copies_per_frame": 76.235,
+  "copies_by_parent_width": {
+    "16 to 16": 20940,
+    "16 to 64": 1958,
+    "16 to 8": 1050,
+    "64 to 16": 1783,
+    "8 to 16": 875
+  }
+}
