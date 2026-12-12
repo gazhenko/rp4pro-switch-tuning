@@ -297,7 +297,7 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     [Grand Prix trials](../RESULTS.md#mario-kart-worker-placement-and-idle-waits-2026-12-12)
     an idle wait helped more than moving the Vulkan worker. The test
     controls are Android properties and default to zero.
-58. **np74, per-game idle wait.** The installed build reads
+58. **np74, per-game idle wait.** Eden reads
     `[Cpu] rp4_idle_us` only for the first three cores when multicore
     emulation is enabled on Android ARM64. Zero disables polling. The
     budget is capped at 50 microseconds. The interrupt check under the
@@ -305,3 +305,19 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     for the reason the setting stays off. Run
     `EDEN_SRC=/path/to/eden python3 -I eden/test_idle.py` against the
     patched tree for checks of early, mid-poll and parked interrupts.
+59. **np75 and np76, Kakariko image copies.** The first probe identified
+    pairs of textures. The [np76 diagnostic patch](experiments/np76.patch)
+    applies to np74. Use it with the [trace reader](../tools/edentrace/cube_trace.py)
+    to [count copies and matching faces](../RESULTS.md#kakariko-cube-faces-2026-12-12)
+    on complete guest intervals. The reader rejects a saturated capture.
+60. **np77, six color attachments in Breath of the Wild.** At 1× on Vulkan,
+    `[Renderer] rp4_cube_rt=true` lets six padded 16×8 render targets write
+    directly to the six 8×8 faces of an existing 16×16 B10G11R11 float
+    cube texture. Each GPU address must identify the expected layer at
+    mip level 1, in order, with a matching format and a zero-origin 8×8
+    clip. All six slots are checked again together if a target or the clip
+    changes. Other layouts use the existing path. The option defaults
+    to false and the profile enables it only for BotW. The release removes
+    the diagnostic property and counters. Run
+    `EDEN_SRC=/path/to/eden python3 -I eden/test_cube_rt.py` to check the
+    matching rules, including partial and mixed-layer bindings.

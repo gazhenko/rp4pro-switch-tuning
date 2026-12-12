@@ -5047,3 +5047,63 @@ Use the [trace reader](tools/edentrace/cube_trace.py) on the resulting
 records the widths of the two images for each eligible 8×8 copy.
 Count events from the first QueueBuffer timestamp up to, but excluding,
 the last. The reader rejects a full buffer.
+
+## Kakariko main road with direct rendering (2026-12-12)
+
+**25.61 fps with direct rendering, 24.88 without.** The
+[BotW profile](configs/per-game-rp4/01007EF00011E000.ini) keeps
+`rp4_cube_rt=true`. The gain was 0.73 fps across the two pairs.
+66.0% of frames arrived on the intended two-refresh interval,
+up 6.4 percentage points. The mean absolute timing error fell from
+7.21 to 6.00 ms. The slowest 1% still took about 67 ms or more.
+
+| np77 launch | Two 20 s walks in fps | Pooled fps | Two refreshes | p99 ms | Max ms | Over 100 ms | GPU load |
+|---|---|---|---|---|---|---|---|
+| [Direct A](shots/botw-np77-shops-direct-a-r1-pre.png) | 25.49 / 25.29 | **25.39** | 64.6% | 66.64 | 83.31 | 0 | 90.1% |
+| [Control A](shots/botw-np77-shops-control-a-r1-pre.png) | 25.19 / 24.95 | **25.07** | 61.0% | 66.64 | 83.32 | 0 | 91.1% |
+| [Direct B](shots/botw-np77-shops-direct-b-r1-pre.png) | 25.97 / 25.72 | **25.84** | 67.4% | 66.64 | 83.30 | 0 | 90.4% |
+| [Control B](shots/botw-np77-shops-control-b-r1-pre.png) | 24.79 / 24.59 | **24.69** | 58.2% | 66.66 | 99.98 | 0 | 91.7% |
+| Control combined | 80 s | **24.88** | 59.6% | 66.65 | 99.98 | 0 | 91.3% |
+| Direct combined | 80 s | **25.61** | 66.0% | 66.64 | 83.31 | 0 | 90.2% |
+
+The scene needs 39.05 ms per frame on average. A steady 30 fps
+allows 33.33 ms. The change saved about 1.15 ms, leaving a
+5.71 ms gap. Of 2,051 intervals on the new path, 17 lasted
+one refresh, 1,354 lasted two, 643 lasted three and
+37 lasted at least four. Both pairs improved in average frame
+rate and in the share of frames on time.
+
+### What the measurements cover
+
+Each launch used the same [private copy of a Kakariko autosave](#botw-in-kakariko-village-2026-12-12)
+and [the same turns and walks](harness/bench_botw_kakariko.sh).
+The game ran on Eden RP4 np77, BotW 1.9.0, NCE, 1× handheld
+and the 6g AFBC driver with 16 tiler heaps. The game outputs 1280×720
+and can use [smaller internal buffers](#where-kakariko-loses-frames-2026-12-12).
+The emulator scale and 30 fps cap stayed fixed. The settings differed
+only in the cube option. Each pair ran direct first. The starting case
+temperatures were 38.1, 38.5, 38.4 and 38.4 °C. Across scored walks the
+peak sampled CPU temperature was 86.5 °C with direct rendering and
+87.8 °C on the control. The thermal guard stayed enabled.
+
+The village and HUD remained visible on the [direct run](shots/botw-np77-shops-direct-b-r2-end.png)
+and the [control](shots/botw-np77-shops-control-b-r2-end.png). The camera turned a
+little farther in some walks. The [first control](shots/botw-np77-shops-control-a-r2-end.png)
+also ended with a view farther to the right. NPCs, shader compilation
+and sunlight varied. Two launches per setting give a useful comparison
+for this road, with limited precision for small changes. The captures
+cannot rule out visual differences elsewhere. No game crash, guest
+memory fault or device loss appeared in the scored runs. The original
+save matched the private backup after each test.
+
+### Separate check after the walks
+
+After the second walk in each B launch I recorded five seconds with
+Link standing on the road. Both scoring windows had already ended.
+The [control](results/trace/botw-np77-shops-control-b/passes.txt) had
+281.9 render passes per frame, 78.15 ending at the helper’s shader-read barrier.
+The [direct run](results/trace/botw-np77-shops-direct-b/passes.txt)
+had 219.6 and 20.09, respectively. The earlier
+[diagnostic build](#kakariko-cube-faces-2026-12-12) counted the individual
+copies. The release matches only the 8×8 mip of a 16×16, five-level,
+six-layer image. Other sizes and incomplete bindings use the original path.
