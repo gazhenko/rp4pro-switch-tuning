@@ -3606,3 +3606,60 @@ short test in one area. The [raw results](results/) use
 `botw-np55-forest-{draw,vtx,draw2}-r[12]` and `botw-np55-forest-draw2-resume`.
 The original save matched its file hashes after every test. The handheld
 profile matched both image trials byte for byte.
+
+## BotW pacing after the image-copy change (2026-12-12)
+
+I rechecked the two options that had given mixed results before changing
+image copies. Eden RP4 np55 reported handheld, 1× resolution, NCE and
+`rp4_drawcopy=true` throughout. The [previous four walks](#botw-image-copies-on-the-great-plateau-2026-12-12)
+provide the automatic pacing comparison. Both new paced launches logged
+`Target_30`. The separate barrier test used `Target_Auto`.
+
+| Image copies by draw | Walks (fps) | Pooled fps | Two refreshes | Mean error ms | Four or more refreshes | p99 ms | Longest ms |
+|---|---|---:|---:|---:|---:|---:|---:|
+| [Automatic](shots/botw-np55-forest-draw2-r2-end.png) | 28.69 / 28.59 / 28.59 / 28.66 | **28.63** | 64.4% | 6.99 | 5.7% | 66.65 | 99.97 |
+| [Automatic + deferred barriers](shots/botw-np55-forest-both-r2-end.png) | 28.61 / 28.69 | **28.65** | 64.5% | 6.79 | 5.1% | 66.65 | 83.31 |
+| [30 fps pacing A](shots/botw-np55-forest-pace-r2-end.png) | 28.44 / 28.49 | **28.46** | 74.6% | 4.75 | 2.9% | 66.65 | 83.31 |
+| [30 fps pacing B](shots/botw-np55-forest-pace2-r2-end.png) | 29.06 / 28.64 | **28.85** | 74.6% | 4.58 | 1.7% | 66.64 | 83.30 |
+| [30 fps pacing combined](shots/botw-np55-forest-pace2-r2-end.png) | 28.44 / 28.49 / 29.06 / 28.64 | **28.65** | 74.6% | 4.66 | 2.3% | 66.65 | 83.31 |
+
+On the 60 Hz screen, a 30 fps frame should last two refreshes. The
+[mean error](harness/frame_pacing.py) is the average absolute difference
+between each interval and two refreshes. Four or more refreshes take
+about 67 ms or longer.
+
+**Saved 30 fps pacing with image copies by draw.** Both launches put
+74.6% of frames on time. Intervals of four or more refreshes fell from
+131 of 2,292 to 53 of 2,294. The 0.02 fps change from automatic pacing
+is too small to establish a speed gain. The reason to keep this setting
+is smoother delivery. Deferring fragment barriers separately changed the
+average by 0.02 fps and left the timing distribution close to automatic.
+That option remains off.
+
+Across the full set of changes the forest average rose from 26.85 to
+**28.65 fps**. The share of two-refresh intervals rose from 59.8% to 74.6%.
+The target is still a steady 30 fps. Lighting varied between launches,
+including a moving shadow across the second paced walk. The sample
+covers a short route, with no combat or travel into another region.
+
+**Checks beyond the scoring windows.** After the last pair I sent the game
+to the background for a 42-second screen-off test. The same process
+resumed. I saw no horizontal streaks or broken terrain in the
+[paused view](shots/botw-np55-forest-pace2-sleep-paused.png),
+[resumed view](shots/botw-np55-forest-pace2-sleep-after-8.png) or
+[following walk](shots/botw-np55-forest-pace2-resume-end.png).
+That extra walk averaged 28.86 fps and 73.4% of intervals hit two refreshes.
+
+On a fresh launch with the [saved profile](configs/per-game-rp4/01007EF00011E000.ini)
+I loaded the Shrine of Resurrection on a separate copy and repeated the earlier
+20-second input sequence. The walk measured **29.96 fps** with
+91.3% of intervals at two refreshes and p99
+49.99 ms. I checked the [starting view](shots/botw-np55-shrine-saved-pre.png)
+and [end of the walk](shots/botw-np55-shrine-saved-end.png).
+The original save matched its SHA-256 manifest after each launch.
+The diagnostic runs and resume checks are separate from the forest score.
+
+To pool the four timed walks on the final profile run
+`python3 -I harness/frame_pacing.py 30 results/bench-botw-np55-forest-{pace,pace2}-r[12]-*.json`.
+The [other timings](results/) use `botw-np55-forest-both-r[12]`,
+`botw-np55-forest-pace2-resume` and `botw-np55-shrine-saved`.
