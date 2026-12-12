@@ -189,3 +189,14 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     `Memory::InvalidateNCE` leaves the mapping alone, and `ArmNce` emulates the one instruction
     (`HandleGuestAlignmentFault`'s interpreter) instead of invalidating and retrying. It targets Paper Mario's NCE fault
     loop. Upstream's partial-page buffer-cache changes are not ported.
+43. **np48–51, Mario Kart CPU scheduling experiments.** The [worker and CPU tests](experiments/np48-50.patch)
+    and [separate CPU placement test](experiments/np51.patch) are optional patches against np47.
+    The installed build omits these changes. See the [Grand Prix runs](../RESULTS.md#mario-kart-stadium-cpu-scheduling-in-grand-prix-2026-12-12).
+44. **np52–53, Android 30 fps pacing.** On Android API level 30 and newer the swapchain
+    skips the frame pacing option during image acquisition. With `Renderer.frame_pacing_mode=1`
+    (Target_30), np53 waits until the next 30 fps deadline immediately before presentation and
+    outside the queue submission mutex. A delay over half a frame resets the schedule.
+    Automatic pacing and the other targets keep the original path. This is an opt-in
+    for 30 fps games. It does not increase the rendering rate. The np52 debug switches
+    were removed. Run `python3 -I eden/test_present_deadline.py` to test the deadline
+    function in the patch with a C++20 compiler.

@@ -3275,3 +3275,121 @@ The [scheduler analysis](tools/edentrace/scheduling.py) reads a local Android tr
 Eden thread list and the Eden binary trace. It counts complete scheduling intervals and
 clips both running and waiting time to guest frame boundaries. Only the aggregate
 summaries are published.
+
+## BotW at the Great Plateau and Android frame pacing (2026-12-12)
+
+The [title screen](shots/botw-go-01.png) shows 1.9.0. Eden RP4 logged `Nce`, `Res1X`
+and `Handheld`. The test ran on a verified copy of the save. It uses the original
+30 fps target. The screen refreshes about every 16.66 ms, so the expected interval
+is two refreshes. Each measurement counts Android presentation times, including stalls.
+The [pacing report](harness/frame_pacing.py) rounds each interval to the nearest whole refresh.
+The mean error measures the absolute difference from 33.322 ms across all intervals.
+
+**From the shrine to the plateau.** On np47 with the saved PanVK 6g profile,
+the [shrine walk](shots/botw-np47-shrine-walk-a-end.png) measured 28.94 fps with
+57.9% of frames at two refreshes. The first [outdoor walk](shots/botw-np47-plateau-a-end.png)
+averaged 24.75 fps and 54.6% with a 99th percentile of 83.31 ms. The opening panorama
+was over and the controls were active. The end of the walk still showed shader
+compilation. Later tests started from outdoor saves, with a warmer cache and
+different camera paths. The difference between those results cannot be assigned
+to a single setting.
+
+**Pacing test.** On Android API 30 and above, Eden skips the selected pacing rate
+when it waits for a swapchain image. The np52 experiment instead waits for an early
+frame just before presentation, outside the queue submission mutex. It keeps
+the deadline on a 30 fps schedule through a small delay and resets after a larger
+stall. It does not generate or discard frames.
+
+At a fixed viewpoint, automatic pacing measured 27.81 and 27.31 fps. The fixed
+schedule measured 27.68. Adding an initial quarter-frame delay measured 27.71
+but raised p99 from 66.65 to 83.28 ms. I dropped that variant.
+A [separate trace](results/trace/botw-np52-plateau-walk-b/summary.txt) during a walk
+measured 27.24 guest frames per second. A tutorial opened during the next walk,
+so I excluded that measurement and completed the tutorial on the test copy.
+
+The eight scored walks below used the same [controller sequence](harness/bench_botw_plateau.sh)
+without tracing. Link ran back and forth on the grass for 20 seconds per window.
+The [first set](shots/botw-np52-plateau-pair-r1-pre.png) used automatic, paced, paced, automatic. The [second set](shots/botw-np52-plateau-reverse-r4-end.png) reversed the order.
+The camera drifted and the lighting changed during these walks.
+
+| Order | Setting | Windows in fps | Pooled fps | Two refreshes | Mean error | Intervals of 4+ refreshes |
+|---|---|---:|---:|---:|---:|---:|
+| First | Automatic | 27.69 / 27.21 | 27.45 | 60.6% | 7.36 ms | 47 |
+| First | Paced | 27.54 / 27.34 | 27.44 | 67.4% | 6.26 ms | 47 |
+| Reversed | Automatic | 27.36 / 27.79 | 27.57 | 61.8% | 7.50 ms | 66 |
+| Reversed | Paced | 27.61 / 27.36 | 27.49 | 65.0% | 6.69 ms | 47 |
+
+Across all eight walks, automatic pacing averaged 27.51 fps and the paced runs
+averaged 27.46. The share of frames arriving after two refreshes rose from 61.2%
+to 66.2%. Long frames of four refreshes or more fell from 113 to 94. The 99th
+percentile stayed at 66.65 ms. The longest frame was 99.97 ms on automatic and
+116.63 ms with pacing. The improvement is in typical frame spacing. The game
+still misses the steady 30 fps target.
+
+**Repeating the pacing test on np53.** I loaded the same [forest view](shots/botw-np53-auto-r1-pre.png)
+after the tutorial for each pair of 20-second walks. The np53 build uses the existing
+per-game `Target_30` setting. The first temporary profile contained two conflicting
+`use_global` entries. Eden logged `Target_Auto`, so those two walks count as automatic.
+I removed the extra entry and confirmed `Target_30` in the log for the paced runs.
+
+| PanVK driver | Pacing | Walks in fps | Pooled fps | Two refreshes | Mean error | p99 |
+|---|---|---:|---:|---:|---:|---:|
+| 6g AFBC, 16 heaps, skipcache 10 | Auto | 27.51 / 27.54 | 27.52 | 64.7% | 7.25 ms | 66.66 ms |
+| Same | Target_30 | 27.56 / 27.24 | 27.40 | 64.1% | 7.31 ms | 83.30 ms |
+| 6e AFBC, normal flushes | Auto | 26.34 / 25.99 | 26.17 | 54.3% | 9.60 ms | 83.31 ms |
+| Same | Target_30 | 26.66 / 26.64 | 26.65 | 61.3% | 8.23 ms | 83.31 ms |
+| 6g with normal flushes set at launch | Auto | 26.94 / 27.11 | 27.03 | 62.9% | 7.44 ms | 66.67 ms |
+| Rebuilt 6g AFBC, 16 heaps, normal flushes | Auto | 26.99 / 27.01 | 27.00 | 62.8% | 7.51 ms | 83.30 ms |
+| Same | Target_30 | 26.99 / 26.64 | 26.81 | 62.3% | 7.83 ms | 83.31 ms |
+
+On the faster 6g configuration, the pacing improvement from the first route disappeared
+in this view. The 6e pair did improve with pacing, but neither 6e result matched 6g with
+normal flushes. Using the rebuilt driver, automatic pacing averaged 27.00 fps across
+1,081 frame intervals, with 71 lasting four refreshes or more. Selecting Target_30
+averaged 26.81 fps across 1,073 intervals, 80 of them at least four refreshes.
+The longest interval was 99.98 ms on automatic and 116.64 ms on Target_30.
+Automatic pacing remains selected. The np53 timing change is opt-in.
+
+**Sleep and resume.** With `6g-afbc-sc10-h16`, I saw [distorted terrain](shots/botw-go-45.png)
+after sleep. It [cleared on movement](shots/botw-go-46.png). Three further resumes
+showed strips across the paused image on [np52](shots/botw-np52-resume-b-paused.png)
+and np53 with both [automatic](shots/botw-np53-6g-sleep-paused.png)
+and [30 fps pacing](shots/botw-np53-6g-pg-sleep-paused.png).
+These strips cleared after pressing play. The [5m driver](shots/botw-np52-5m-long-paused.png)
+and 6e with [automatic](shots/botw-np53-6e-auto-sleep-paused.png) and
+[30 fps pacing](shots/botw-np53-6e-sleep-paused.png) resumed cleanly in these checks.
+
+I then kept the same 6g binary, 16 tiler heaps, compression and automatic pacing.
+The single change was `debug.mesa.panvk.rp4.skipcache=0` at startup. PanVK reads
+this value once on first use. I cleared the override after launch. This restored
+the GPU cache flushes at the end of fragment and vertex/tiler jobs. Both [short](shots/botw-np53-6g-flush-sleep-paused.png)
+and [108-second](shots/botw-np53-6g-flush-long-paused.png) sleeps resumed cleanly
+and the [resumed game](shots/botw-np53-6g-flush-long-after-8.png) looked correct.
+The result implicates skipped flushes in the pause-screen issue. A single occurrence
+of the terrain distortion leaves its cause uncertain.
+
+**Saved profile.** The [per-game driver patch](panvk/0004-botw-afbc-h16.patch) keeps
+compression and 16 tiler heaps with the standard flushes. I built it on the 6g source,
+gave it a new zip name so Eden would extract it, and verified the package hash on
+the handheld. These runs used no temporary overrides. See the [starting view](shots/botw-np53-h16-auto-r1-pre.png),
+[walk one](shots/botw-np53-h16-auto-r1-end.png) and [walk two](shots/botw-np53-h16-auto-r2-end.png).
+The [paused image](shots/botw-np53-h16-auto-sleep-paused.png) and [resumed game](shots/botw-np53-h16-auto-sleep-after-8.png)
+were clear, as were the [paused](shots/botw-np53-h16-pg-sleep-paused.png) and
+[resumed](shots/botw-np53-h16-pg-sleep-after-8.png) views with Target_30.
+This is a short test of one area.
+
+The [saved profile](configs/per-game-rp4/01007EF00011E000.ini) uses automatic pacing.
+Across the two walks it averaged **27.00 fps**. Only 62.8% of frame intervals
+matched two refreshes. The 99th percentile was 83.30 ms and the longest frame
+was 99.98 ms. This gives up 0.52 fps compared with the faster driver
+that showed artifacts. The game still falls short of steady 30 fps.
+I archived the benchmark copy separately, restored the original save and matched
+each file against its pre-test SHA-256 digest.
+
+To repeat, load the outdoor autosave after the map tutorial on a test copy.
+Reserve the device with `harness/devlock.sh` and run
+`bash harness/bench_botw_plateau.sh <new-label>` with Eden RP4 in the foreground.
+Check the two screenshots for camera direction and any menu or quest prompts.
+Release the device lock when finished. For the first route use the prefixes
+`botw-np52-plateau-pair` and `botw-np52-plateau-reverse`. For the saved driver use
+`botw-np53-h16-auto` and `botw-np53-h16-pg` in [the raw results](results/).

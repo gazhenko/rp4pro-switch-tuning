@@ -1,0 +1,25 @@
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -65,5 +65,5 @@
+    if (v < 0) {
+       const char *e = os_get_option("PANVK_RP4_HEAPS");
+-      v = e ? CLAMP(atoi(e), 2, 16) : 4;
++      v = e ? CLAMP(atoi(e), 2, 16) : 16;
+    }
+    return v;
+@@ -92,5 +92,5 @@
+     * heap grows from its own base (kbase commits up to the faulting page). */
+    struct panvk_priv_bo *tiler_heap2;
+-   /* rp4pro (v9, PANVK_RP4_HEAPS, default 4): more tiler heaps, so a render
++   /* rp4pro (v9, PANVK_RP4_HEAPS, default 16): more tiler heaps, so a render
+     * pass's vertex/tiler job waits for the fragment job of the pass
+     * PANVK_RP4_HEAPS earlier instead of two earlier. */
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -198,5 +198,5 @@
+        * as a storage image stays AFBC, which the G77 can't store to from a
+        * shader (Paper Mario rendered its lit scene black). */
+-      on = e && e[0] == '1';
++      on = !e || e[0] == '1';
+    }
+    return on;

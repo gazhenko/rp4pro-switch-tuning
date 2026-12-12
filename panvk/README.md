@@ -102,6 +102,22 @@ jm-v7-wip and fails on `gs_bo_pool`), `git apply` this patch, then `build-androi
 --api 29`. Package `libvulkan_panfrost.so` + `meta.json` as an adrenotools zip, push to
 `Android/data/dev.eden.eden_emulator/files/gpu_drivers/`, set `[GpuDriver] driver_path` to it.
 
+### Breath of the Wild on Eden RP4
+
+For the 6g driver, apply the [cumulative 6g patch](0003-rp4-g77-perf-cumulative.patch)
+to the release-equivalent tree. It includes the Android swapchain changes.
+Then apply the [BotW defaults](0004-botw-afbc-h16.patch) before building.
+This sets 16 tiler heaps and enables AFBC on storage-flagged render targets.
+Leave the cache skip mask at zero. The previous mask of 10 produced visible
+bands after sleep in the [Great Plateau tests](../RESULTS.md#botw-at-the-great-plateau-and-android-frame-pacing-2026-12-12).
+
+Use a distinct zip and metadata name, `Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16`.
+Eden can reuse an extracted driver when the filename stays the same.
+Put the zip in `Android/data/dev.eden.eden_emulator.rp4/files/gpu_drivers/`
+and choose it only in the [BotW profile](../configs/per-game-rp4/01007EF00011E000.ini).
+The Android defaults and other profiles stay unchanged.
+The tested library's SHA-256 is `c2f16229014a4257944727c9e349b2e5feda0d5dbc93c1aeee85a9d719fdebb4`.
+
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).

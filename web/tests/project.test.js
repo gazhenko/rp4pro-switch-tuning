@@ -16,6 +16,14 @@ test('each status row appears exactly once and keeps the recorded verdict', () =
   assert.ok(dataset.demos.every((d) => Number(d.fps) > 0))
 })
 
+test('the dashboard includes the current status update', () => {
+  const status = readFileSync(root + 'STATUS.md', 'utf8')
+  const line = status.split('\n').find((row) => row.startsWith('**Right now '))
+  assert.ok(dataset.latest)
+  const content = line.slice(line.indexOf('** ', 2) + 3).replace(/[*`]/g, '').trim()
+  assert.ok(content.startsWith(dataset.latest))
+})
+
 test('chart buckets preserve the worst frame of each example run', () => {
   const runs = dataset.games.map((g) => g.run).filter(Boolean)
   assert.ok(runs.length > 0)

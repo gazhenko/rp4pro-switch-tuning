@@ -1,4 +1,4 @@
-"""Offline tests for the SurfaceFlinger timer and Mario Kart scene checks."""
+"""Offline tests for the SurfaceFlinger timing, frame pacing and Mario Kart scene checks."""
 import contextlib
 import io
 import json
@@ -74,6 +74,28 @@ class BenchTest(unittest.TestCase):
     def test_rejects_buffer_overrun(self):
         with self.assertRaises(SystemExit):
             self.capture(range(1, 5000))
+
+
+class FramePacingTest(unittest.TestCase):
+    def setUp(self):
+        self.summarize = runpy.run_path(str(Path(__file__).with_name('frame_pacing.py')))['summarize']
+
+    def test_two_refreshes_with_early_and_late_frames(self):
+        row = self.summarize([16.661, 33.32, 33.33, 49.98, 66.64], 30)
+        self.assertEqual(row['at_target_interval_pct'], 40)
+        self.assertEqual((row['short'], row['long'], row['at_least_double']), (1, 2, 1))
+
+    def test_one_refresh_and_a_stall(self):
+        row = self.summarize([16.66, 16.66, 166.68], 60)
+        self.assertEqual(row['fps_avg'], 15)
+        self.assertEqual(row['at_target_interval_pct'], 66.67)
+        self.assertEqual(row['at_least_double'], 1)
+        self.assertEqual(row['p99_ms'], 166.68)
+
+    def test_invalid_capture(self):
+        for intervals in ([], [0], [-10], [float('nan')]):
+            with self.assertRaises(ValueError):
+                self.summarize(intervals, 30)
 
 
 class MenuTest(unittest.TestCase):
