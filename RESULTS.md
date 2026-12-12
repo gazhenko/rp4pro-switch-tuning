@@ -2980,3 +2980,20 @@ Screenshots (`shots/botw-np46-WCDN-c-*.png` vs `base-c`) are the same. `lazy_don
 **Adopted:** BotW's per-game config now has those five switches and driver `6g-afbc-sc10-h16`: **~29.3 of 30**
 (24.0–24.3 this morning). p99 67 ms; the AFBC screenshots are clean (`shots/botw-np46-afbc-a-end.png`, counter 30.0).
 Only the Shrine of Resurrection walk is benched; the outdoor Great Plateau is next.
+
+### Same recipe on LEGO Horizon (2026-12-12)
+Eden RP4 np46, LEGO's config (`rp4_ubo_stream`, `rp4_wfi_noevent`, `rp4_cubo_stream`, PanVK `5m`), prologue walk
+(`run_lego_bench.sh`), alternating. "Switches" = `rp4_lazy_wfi` + `rp4_lazy_clear` + `rp4_defer_clear` + `rp4_wfi_noquery`.
+
+| variant | runs (fps) |
+|---|---|
+| config | 27.57, 27.38 |
+| + switches | 27.75, 27.46, 28.00, 28.29 |
+| + PanVK `6g-afbc-sc10-h16` | 28.18, 28.77, **picture blown out** |
+| + both | 29.56, 28.89, **picture blown out** |
+| + both, `debug.mesa.panvk.afbc.storage=0` (AFBC hack off, skipcache kept) | 26.48, 27.63 |
+
+The speed-up comes from AFBC on storage-flagged render targets, and LEGO really does use one of them as a storage
+image (bloom whites everywhere, `shots/lego-np46-both-a-end.png`). np45's integer outputs don't change that. **Adopted:**
+the switches (~27.9 avg, +0.4, picture correct). LEGO stays ~28 of 30. Reaching 30 would take AFBC that stays correct
+under storage access (an AFBC↔linear resolve, or AFBC only on targets never bound as storage), which needs more work.
