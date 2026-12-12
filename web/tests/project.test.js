@@ -1,0 +1,46 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { gamesFrom, project, root } from '../scripts/project.js'
+
+const dataset = project()
+
+test('each status row appears exactly once and keeps the recorded verdict', () => {
+  const rows = readFileSync(root + 'STATUS.md', 'utf8')
+    .split('\n')
+    .filter((line) => /^\|[^|]+\|\s*[0-9a-f]{16}\s*\|/i.test(line))
+  assert.equal(rows.length, dataset.games.length)
+  assert.equal(dataset.games.filter((g) => g.passed).length, rows.filter((r) => r.includes('✅')).length)
+  assert.equal(new Set(dataset.games.map((g) => g.name)).size, rows.length)
+  assert.ok(dataset.games.length > 0)
+  assert.ok(dataset.demos.every((d) => Number(d.fps) > 0))
+})
+
+test('chart buckets preserve the worst frame of each example run', () => {
+  const runs = dataset.games.map((g) => g.run).filter(Boolean)
+  assert.ok(runs.length > 0)
+  for (const { file, peaks } of runs) {
+    const { frametimes_ms } = JSON.parse(readFileSync(root + 'results/' + file, 'utf8'))
+    assert.equal(Math.max(...peaks), +Math.max(...frametimes_ms).toFixed(2))
+    assert.ok(peaks.length <= 144)
+  }
+})
+
+test('scene-specific rates and new titles survive a refresh', () => {
+  const status = `
+| Mario Kart 8 Deluxe | 0100152000022000 | ok | 🟠 **ghost replay 59.0–59.9; Grand Prix 47–52** | Grand Prix race | |
+| Extra game | 0100000000000000 | ok | ✅ | field **59.9** | |
+| Multi | 0100000000000001 | ok | ⚠️ | sample | |`
+  const summary = `
+### Still being worked on
+| Mario Kart 8 Deluxe | **28–47** in a race | 60 | Rendering fixed |
+| Multi | **30** in the menu, **~24.5** in town (was ~20–23) | 30 | Runs slowly |`
+  const [race, added, multi] = gamesFrom(status, summary)
+  assert.equal(race.fps, '47–52')
+  assert.equal(race.passed, false)
+  assert.equal(added.fps, '59.9')
+  assert.equal(added.passed, true)
+  assert.equal(multi.fps, '~24.5')
+  assert.equal(multi.target, 30)
+  assert.throws(() => gamesFrom('', summary), /STATUS/)
+})

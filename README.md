@@ -4,7 +4,7 @@ This project tries to get Nintendo Switch games running at full speed on a
 **Retroid Pocket 4 Pro**, a ~$200 Android handheld (MediaTek Dimensity 1100, Mali-G77 GPU, 8 GB RAM), using the
 **Eden** emulator, without lowering the resolution.
 
-**Website: [rp4p.gazhenko.dev](https://rp4p.gazhenko.dev)**, a 3D map of every benchmark run, rebuilt from this repo every day and on every push.
+Explore the [interactive benchmarks and gameplay demos](https://rp4p.gazhenko.dev) on a 3D Retroid Pocket 4 Pro. The [website](web/README.md) rebuilds daily and on every push to main.
 
 The rules we hold ourselves to:
 - **720p (1.0x handheld) for every game.** No dropping to 0.5x or 0.75x to hit a number.

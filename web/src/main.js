@@ -1,0 +1,293 @@
+import data from 'virtual:project'
+import { start } from './world.js'
+import { soundtrack } from './audio.js'
+
+const { games, demos, date, commits } = data
+const $ = (selector) => document.querySelector(selector)
+const $$ = (selector) => [...document.querySelectorAll(selector)]
+const repo = 'https://github.com/gazhenko/rp4pro-switch-tuning'
+const icon = (id) => '<svg aria-hidden="true"><use href="#' + id + '"/></svg>'
+const fmtDate = (d) =>
+  new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(d))
+function escape(value) {
+  const el = document.createElement('span')
+  el.textContent = value
+  return el.innerHTML
+}
+const link = (path, text) =>
+  '<a target="_blank" rel="noopener" href="' +
+  repo +
+  '/' +
+  path +
+  '">' +
+  escape(text) +
+  icon('external') +
+  '</a>'
+const source = (path, text) => link('blob/main/' + path, text)
+
+const clips = import.meta.glob('../../demos/*.mp4', { eager: true, query: '?url', import: 'default' })
+const thumbs = import.meta.glob('../../demos/thumbs/*.jpg', { eager: true, query: '?url', import: 'default' })
+const thumbnail = (d) => thumbs['../../demos/thumbs/' + d.file + '.jpg']
+const dialog = $('dialog')
+const video = $('dialog video')
+soundtrack($('#sound'), dialog)
+function play(d) {
+  $('#demo-name').textContent = d.name
+  video.src = clips['../../demos/' + d.file + '.mp4']
+  video.poster = thumbnail(d) || ''
+  $('.dialog-details').innerHTML =
+    '<strong>' +
+    d.fps +
+    ' FPS during capture</strong><p>' +
+    escape(d.scene) +
+    '</p><p>' +
+    escape(d.setup) +
+    '</p>'
+  dialog.showModal()
+  video.play().catch(() => {
+    /* Native controls stay available for manual playback. */
+  })
+}
+
+$('#close').onclick = () => dialog.close()
+dialog.addEventListener('close', () => {
+  video.pause()
+  video.removeAttribute('src')
+  video.load()
+})
+dialog.addEventListener('click', (e) => {
+  if (e.target !== dialog) return
+  const r = dialog.getBoundingClientRect()
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close()
+})
+
+function gallery() {
+  $('#demos').innerHTML = `
+    <h2>Gameplay demos</h2>
+    <p>Recorded on the handheld. Capturing video can cost 1–4 FPS in GPU-heavy scenes.</p>
+    <div class="clips">${demos
+      .map(
+        (d) => `
+      <button class="clip" aria-label="Play ${escape(d.name)}">
+        <span class="thumb"><img fetchpriority="low" width="400" height="225" src="${thumbnail(d) || './worlds/land-0.png'}" alt="">${icon('play')}</span>
+        <strong>${escape(d.name)}</strong><span>${d.fps} FPS during capture</span>
+      </button>`,
+      )
+      .join('')}
+    </div>`
+  $$('.clip').forEach((button, i) => (button.onclick = () => play(demos[i])))
+}
+
+function chart({ avg, p99, seconds, peaks, file }) {
+  const max = Math.max(35, ...peaks)
+  const height = (value) => (value * 72) / max
+  const bars = peaks
+    .map(
+      (v, i) =>
+        '<rect x="' +
+        i * 4 +
+        '" y="' +
+        (74 - height(v)) +
+        '" width="3" height="' +
+        height(v) +
+        '"><title>' +
+        v +
+        ' ms</title></rect>',
+    )
+    .join('')
+  return `<figure>
+    <figcaption>Sample run <span>${seconds}s</span></figcaption>
+    <svg class="plot" viewBox="0 0 ${peaks.length * 4} 76" preserveAspectRatio="none" role="img" aria-label="Peak frame times by interval. Worst frame ${Math.max(...peaks)} milliseconds.">${bars}</svg>
+    <div class="measure"><span>Average <b>${avg} FPS</b></span><span>99th percentile <b>${p99} ms</b></span></div>
+    <small>Each bar shows the slowest frame in a group of consecutive frames. ${source('results/' + file, 'Raw data')}</small>
+  </figure>`
+}
+
+function notes(game) {
+  const { name, note, detail, run, config } = game
+  const demo = demos.findIndex((d) => d.name === name)
+  return `<div class="notes">
+      <div>
+        <h3>Tuning notes</h3>
+        <p>${escape(!note || note === 'Nothing' ? detail : note)}</p>
+        ${note && note !== 'Nothing' && detail ? '<details><summary>Measurement details</summary><p>' + escape(detail) + '</p></details>' : ''}
+        <div class="links">
+          ${source('STATUS.md', 'Full status')}
+          ${config ? source(config, 'Game config') : ''}
+          ${demo >= 0 ? '<button data-demo="' + demo + '">' + icon('play') + 'Play demo</button>' : ''}
+        </div>
+      </div>
+      ${run ? chart(run) : ''}
+    </div>`
+}
+
+const count = games.filter((g) => g.passed).length
+const filters = ['All games', 'At target', 'In progress']
+const norm = (value) =>
+  value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+function benchmarks() {
+  $('#benchmarks').innerHTML = `
+    <h2>Benchmarks</h2>
+    <p><strong>${count} of ${games.length} games</strong> reach their target at 720p in the scenes tested.</p>
+    <div class="controls">
+      <div class="filters" role="group" aria-label="Benchmark status">
+        ${filters.map((f, i) => '<button aria-pressed="' + (i === 0) + '">' + f + ' <span>' + [games.length, count, games.length - count][i] + '</span></button>').join('')}
+      </div>
+      <label class="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none"/><path d="m15 15 6 6"/></svg>
+        <input type="search" placeholder="Search games" aria-label="Search games" autocomplete="off">
+      </label>
+    </div>
+    <div class="row headings" aria-hidden="true"><span>Game</span><span>720p FPS</span><span>Target</span><span>Status</span></div>
+    <div id="results"></div>
+    <div class="pagination">
+      <span id="matches" role="status"></span>
+      <div><button class="step prev" aria-label="Previous page">${icon('next')}</button>
+      <button class="step next" aria-label="Next page">${icon('next')}</button></div>
+    </div>
+    <details class="methods">
+      <summary>How are games tested?</summary>
+      <p>We run Eden at 1× handheld resolution on a Retroid Pocket 4 Pro with a Dimensity 1100, Mali-G77 and 8 GB of RAM. Most runs use our PanVK driver. Some games run faster on Arm’s stock driver.</p>
+      <p>After shaders compile, we replay the same scene and measure frames presented by Android’s compositor for about 30 seconds. We repeat the run and check the picture for rendering errors. An at-target result applies to the scenes we tested. Games with a built-in 30 FPS limit can pass at 30.</p>
+      <div class="links">${source('harness/bench.py', 'Benchmark script')}${source('eden/README.md', 'Eden changes')}${source('panvk/README.md', 'PanVK driver')}</div>
+    </details>`
+  const input = $('.search input')
+  const list = $('#results')
+  const prev = $('.pagination .prev'),
+    next = $('.pagination .next')
+  const tabs = $$('.filters button')
+  let filter = 0,
+    page = 0
+  const limit = 9
+  function render() {
+    const query = norm(input.value.trim())
+    const results = games.filter(
+      (g) => (!filter || g.passed === (filter === 1)) && norm(g.name).includes(query),
+    )
+    const start = page * limit
+    const visible = results.slice(start, start + limit)
+    list.innerHTML =
+      visible
+        .map(
+          (g) => `
+      <details class="game ${g.passed ? 'passed' : 'testing'}">
+        <summary class="row"><strong>${escape(g.name)}</strong>
+          <span class="rate" aria-label="${g.fps} FPS">${g.fps}</span>
+          <span class="target" aria-label="Target ${g.target || 'unknown'}">${g.target || '—'}</span>
+          <span class="state"><i></i>${g.passed ? 'At target' : 'In progress'}</span>${icon('down')}
+        </summary>${notes(g)}
+      </details>`,
+        )
+        .join('') || '<p class="empty">No games match. <button>Clear filters</button></p>'
+    $('#matches').textContent = results.length
+      ? start + 1 + '–' + (start + visible.length) + ' of ' + results.length + ' games'
+      : '0 games'
+    prev.disabled = page === 0
+    next.disabled = start + limit >= results.length
+    if (!visible.length)
+      $('.empty button').onclick = () => {
+        input.value = ''
+        tabs[0].click()
+        input.focus()
+      }
+  }
+  list.onclick = (e) => {
+    const btn = e.target.closest('[data-demo]')
+    if (btn) play(demos[Number(btn.dataset.demo)])
+  }
+  tabs.forEach(
+    (button, i) =>
+      (button.onclick = () => {
+        filter = i
+        tabs.forEach((el, j) => el.setAttribute('aria-pressed', i === j))
+        page = 0
+        render()
+      }),
+  )
+  input.oninput = () => {
+    page = 0
+    render()
+  }
+  function move(step) {
+    page += step
+    render()
+    $('.controls').scrollIntoView({ block: 'start' })
+  }
+  prev.onclick = () => move(-1)
+  next.onclick = () => move(1)
+  render()
+}
+
+function log() {
+  if (date) {
+    $('.updated time').dateTime = date
+    $('.updated time').textContent = fmtDate(date)
+  } else $('.updated').hidden = true
+  $('#devlog').innerHTML = `
+    <h2>Devlog</h2>
+    <p class="news">${escape(data.latest || 'Latest project changes from GitHub.')}</p>
+    <ol>${commits
+      .slice(0, 6)
+      .map(
+        (c) => `<li><time datetime="${c.date}">${fmtDate(c.date)}</time>
+      ${link('commit/' + c.sha, c.subject)}</li>`,
+      )
+      .join('')}</ol>
+    <div class="links">${link('commits/main/', 'All commits')}${source('RESULTS.md', 'Experiment log')}</div>`
+}
+
+function header() {
+  const bar = $('header'),
+    menu = $('.menu')
+  const anchors = $$('nav a')
+  const sections = anchors.map((a) => $(a.hash))
+  function opened(open) {
+    bar.classList.toggle('open', open)
+    menu.setAttribute('aria-expanded', open)
+  }
+  menu.onclick = () => opened(!bar.classList.contains('open'))
+  document.addEventListener('click', (e) => {
+    if (!menu.contains(e.target)) opened(false)
+  })
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && bar.classList.contains('open')) {
+      opened(false)
+      menu.focus()
+    }
+  })
+  function update() {
+    bar.classList.toggle('scrolled', scrollY > 48)
+    const last = innerHeight + scrollY >= document.documentElement.scrollHeight - 2
+    const i = last
+      ? anchors.length - 1
+      : sections.findLastIndex((s) => s.getBoundingClientRect().top <= innerHeight * 0.35)
+    anchors.forEach((a, j) => {
+      if (j === i) a.setAttribute('aria-current', 'location')
+      else a.removeAttribute('aria-current')
+    })
+  }
+  addEventListener('scroll', update, { passive: true })
+  addEventListener('resize', update)
+  update()
+}
+benchmarks()
+gallery()
+log()
+header()
+const player = start(
+  demos.map((d) => ({
+    ...d,
+    url: clips['../../demos/' + d.file + '.mp4'],
+    poster: thumbnail(d) || '',
+  })),
+  dialog,
+)
+$('#watch').onclick = $('#playing').onclick = () => play(player.current())
