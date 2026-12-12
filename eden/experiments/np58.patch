@@ -1,0 +1,63 @@
+diff --git a/src/video_core/buffer_cache/buffer_cache.h b/src/video_core/buffer_cache/buffer_cache.h
+--- a/src/video_core/buffer_cache/buffer_cache.h
++++ b/src/video_core/buffer_cache/buffer_cache.h
+@@ -1738,7 +1738,7 @@
+         staging_offset += sz;
+         largest_copy = (std::max)(largest_copy, sz);
+     };
+-    memory_tracker.ForEachUploadRange(device_addr, size, [&](u64 addr, u64 range_size) {
++    const auto add_range = [&](u64 addr, u64 range_size) {
+         u64 start = addr;
+         u64 end = addr + range_size;
+         gpu_modified_ranges.ForEachInRange(start, range_size, [&](u64 gstart, u64 gsize) {
+@@ -1749,10 +1749,49 @@
+         push(start, end);
+         ClearDownload(addr, range_size);
+         gpu_modified_ranges.Subtract(addr, range_size);
+-    });
++    };
++    memory_tracker.ForEachUploadRange(device_addr, size, add_range);
+     if (upload_copies.empty()) {
+         return true;
+     }
++#if defined(__ANDROID__) && defined(__aarch64__)
++    // Test grouping nearby pending CPU uploads into an existing transfer.
++    // Only extend a full-page upload in this same registered buffer. Never
++    // cross an unmapped, clean or GPU-modified page. Use the normal upload
++    // tracker and ordering checks for the whole set of ranges.
++    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS_FOR_UPLOADS) {
++        static const long pages =
++            std::clamp(Common::Rp4Trace::PropInt("debug.eden.upload_pages", 0), 0L, 32L);
++        if (pages > 0 && upload_copies.size() == 1 && staging_offset == DEVICE_PAGESIZE &&
++            device_addr >= buffer_start && size > 0 && size <= DEVICE_PAGESIZE) {
++            const u64 offset = upload_copies.front().dst_offset;
++            const DAddr next = buffer_start + offset + DEVICE_PAGESIZE;
++            if (next == Common::AlignUp(device_addr + size, DEVICE_PAGESIZE) &&
++                Common::AlignDown(next, DEVICE_PAGESIZE) == next) {
++                const DAddr limit = buffer_start + buffer.SizeBytes();
++                DAddr end = next;
++                for (long i = 0; i < pages && end + DEVICE_PAGESIZE <= limit; ++i) {
++                    if (!memory_tracker.IsRegionCpuModified(end, DEVICE_PAGESIZE) ||
++                        memory_tracker.IsRegionGpuModified(end, DEVICE_PAGESIZE) ||
++                        IsRegionGpuModified(end, DEVICE_PAGESIZE) ||
++                        device_memory.GetPointer<u8>(end) == nullptr) {
++                        break;
++                    }
++                    end += DEVICE_PAGESIZE;
++                }
++                if (end > next) {
++                    memory_tracker.ForEachUploadRange(next, end - next, add_range);
++                    if (upload_copies.size() == 2 &&
++                        upload_copies[1].dst_offset == offset + DEVICE_PAGESIZE) {
++                        upload_copies.front().size = staging_offset;
++                        upload_copies.pop_back();
++                        largest_copy = staging_offset;
++                    }
++                }
++            }
++        }
++    }
++#endif
+     UploadMemory(buffer, staging_offset, largest_copy, std::span(upload_copies));
+     return false;
+ }

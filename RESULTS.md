@@ -3771,3 +3771,116 @@ The np57 race alone averaged 57.00 fps. The pooled number includes the
 two trials with the equivalent temporary setting on np56. Neither reaches
 60 fps. These runs cover the first two laps on one course. They do not
 establish thermal stability over an entire cup.
+
+## BotW forest uploads and presentation (2026-12-12)
+
+Version 1.9.0 ran on NCE with 1× handheld rendering, the 6g AFBC driver
+with 16 tiler heaps and normal flushes, copies by draw and 30 fps pacing.
+The [display crop](results/trace/botw-np57-uploads-cubo/crop.txt) reached
+1280×720, as before. This is the displayed image size. The game also uses
+smaller internal rendering buffers.
+
+Each measured launch used a verified copy of the same Great Plateau save and two
+20-second walks. The [input sequence](harness/bench_botw_plateau.sh)
+moves across the forest clearing and back. Each row pools the Android
+presentation intervals. A frame on cadence lasts two display refreshes.
+The mean error is the absolute deviation in ms from two refreshes. The
+last column counts frames that lasted at least four refreshes.
+
+| Change | 20 s walks in fps | Pooled fps | On cadence | Mean error | p99 ms | Max ms | ≥4 refreshes |
+|---|---|---|---|---|---|---|---|
+| [Saved profile before this test](shots/botw-np55-forest-pace2-r2-end.png) | 28.44 / 28.49 / 29.06 / 28.64 | **28.65** | 74.6% | 4.66 | 66.65 | 83.31 | 53 / 2294 |
+| [Diagnostic, saved settings](shots/botw-np57-uploads-a-r2-end.png) | 28.71 / 28.51 | **28.61** | 72.7% | 5.18 | 66.65 | 99.97 | 37 / 1147 |
+| [Diagnostic, compute streaming](shots/botw-np57-uploads-cubo-r2-end.png) | 29.71 / 29.71 | **29.71** | 69.7% | 5.16 | 50.00 | 66.65 | 7 / 1190 |
+| [Compute streaming alone](shots/botw-np57-forest-stream-a-r2-end.png) | 29.59 / 29.41 | **29.50** | 75.3% | 4.28 | 50.19 | 66.65 | 11 / 1181 |
+| [Streaming and grouped uploads](shots/botw-np58-forest-group-a-r2-end.png) | 29.73 / 29.93 | **29.83** | 75.4% | 4.19 | 50.00 | 66.65 | 6 / 1194 |
+| [Streaming and display change](shots/botw-np59-forest-fence-a-r2-end.png) | 29.51 / 29.58 | **29.55** | 79.0% | 3.54 | 50.00 | 66.64 | 2 / 1183 |
+| [All three, A](shots/botw-np60-forest-pair-a-r2-end.png) | 29.76 / 29.98 | **29.87** | 81.9% | 3.03 | 49.99 | 66.64 | 1 / 1196 |
+| [All three, B](shots/botw-np60-forest-check-sleep-r2-end.png) | 29.96 / 30.01 | **29.98** | 83.5% | 2.75 | 49.99 | 50.03 | 0 / 1201 |
+| [All three, combined](shots/botw-np60-forest-check-sleep-r2-end.png) | 29.76 / 29.98 / 29.96 / 30.01 | **29.93** | 82.7% | 2.89 | 49.99 | 66.64 | 1 / 2397 |
+
+The first two np57 runs used the driver tracer for three seconds during
+the first walk and upload counters throughout. The grouped upload test
+used the counters only. I excluded these diagnostic rows and the extra
+walks recorded for tracing or resume checks from the combined result.
+Both np60 runs used the same per-game settings with no temporary
+graphics overrides. Different light, camera positions and temperatures
+limit comparisons between launches.
+
+### What interrupted the rendering
+
+In twenty samples of roughly two seconds each, the baseline averaged 557
+uploads per sample inside an active render pass. Of these, 387 supplied
+compute uniform buffers. Streaming those inputs through an existing mapped
+buffer cut the total to 276. Compare the [baseline counters](results/trace/botw-np57-uploads-a/uploads.txt)
+and [streaming counters](results/trace/botw-np57-uploads-cubo/uploads.txt).
+The two [baseline](results/trace/botw-np57-uploads-a/stacks.txt) and
+[streamed](results/trace/botw-np57-uploads-cubo/stacks.txt) GPU traces also
+attributed 324 and 271 ms of fragment dependency waits to in-order
+buffer transfers. Some passes would have ended for the compute dispatch
+anyway. Fewer interruptions alone do not predict a frame rate.
+
+The [np58 test](eden/experiments/np58.patch) combined neighboring
+CPU-modified pages in the same buffer. The mean number of in-order uploads
+per sample fell from about 1,146 to [571](results/trace/botw-np58-forest-group-a/uploads.txt).
+The upload path checks both GPU modification trackers, the mapping and the
+buffer end. It stops on the first ineligible page. The original transfer
+barriers and upload ordering checks still run. The [boundary tests](eden/test_uploads.py)
+exercise the code in the Eden patch.
+
+### Display timing
+
+The [np58 trace](results/trace/botw-np58-forest-group-a/presentation.txt)
+showed calls starting 33.08 to 33.60 ms apart but returning 13.22 to
+54.91 ms apart. The app already waited for a fence confirming that its
+copy to the display image had finished. With a binary semaphore on the
+same copy, the [PanVK release path](panvk/0003-rp4-g77-perf-cumulative.patch)
+could submit more work and wait behind newer draws.
+
+The [np59 test](eden/experiments/np59.patch) kept both input waits,
+the final layout transition and the host fence. After a successful fence
+wait, the app presents without signaling or waiting on the redundant
+binary semaphore. Vulkan permits [zero presentation waits](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentInfoKHR.html)
+and specifies [visibility of available writes](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html).
+The ordinary semaphore path still applies when the host wait is disabled.
+
+The [np59 trace](results/trace/botw-np59-forest-fence-a/presentation.txt)
+measured 1.34 ms per presentation call versus 4.51 ms on np58. These
+two tests isolate different changes relative to the compute streaming
+run. They differ in both grouping and presentation. The
+[combined np60 trace](results/trace/botw-np60-forest-pair-a/presentation.txt)
+averaged 2.17 ms. This interval includes time waiting to acquire the
+submit mutex. The [trace reader](tools/edentrace/presentation.py) uses a
+separate walk from the scored pairs. Only SurfaceFlinger timestamps
+contribute to the reported frame rates.
+
+For the np58 and np59 tests, apply each experimental patch separately to
+the Eden source represented by tuning repository commit `3548269`.
+Use `debug.eden.upload_pages=8` with np58 or `debug.eden.fence_only=1`
+with np59. The [np60 source](eden/rp4-tuning.diff) uses per-game settings
+instead. Recompute the combined result with
+`python3 -I harness/frame_pacing.py 30 results/bench-botw-np60-forest-{pair-a,check-sleep}-r[12]-*.json`.
+
+**Sleep check.** After the two walks in B, I suspended the app and put
+the screen to sleep for 42 seconds. The same process resumed. I checked
+the [paused view](shots/botw-np60-forest-check-sleep-sleep-paused.png),
+[resumed scene](shots/botw-np60-forest-check-sleep-sleep-after-8.png)
+and [following walk](shots/botw-np60-forest-check-sleep-resume-end.png).
+The walk after resume averaged 30.01 fps, with
+95.2% of frames lasting two refreshes. The
+original save matched its full hash manifest after each launch.
+
+**Decision.** Keep all three changes in the [BotW profile](configs/per-game-rp4/01007EF00011E000.ini).
+In 80 seconds at each setting the count of frames lasting at least
+four refreshes fell from 53 to one. The HUD, grass, rocks, shadows and
+character remained visible on both completed launches. Timing still
+varies, and these short walks cover only one outdoor area. The CPU
+reported thermal severity 4 for one reading during the earlier diagnostics.
+Neither scored np60 pair reached that level.
+
+A separate np60 launch froze before the title screen. The first guest
+fault was a store to address `0x1f8` at a thread entry point. A null
+instruction fetch followed. This launch yielded no gameplay intervals
+and counts as a stability failure. The next start with identical settings
+completed both walks and the sleep test. The cause of the failed launch
+needs a separate check. BotW remains below the steady 30 fps target.

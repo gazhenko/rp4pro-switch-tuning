@@ -1,0 +1,21 @@
+Walk 1, 10 samples of roughly 2 s each. Means per sample
+synced ordered 2041.5
+KB synced ordered 9498.8
+synced reordered 1471.4
+KB synced reordered 6332.4
+open render pass 561.6
+open with draws 561.6
+index 0.2
+vertex alt 133.8
+compute uniform 391
+compute storage 36.6
+Walk 2, 10 samples of roughly 2 s each. Means per sample
+synced ordered 2025.6
+KB synced ordered 9388.8
+synced reordered 1438.5
+KB synced reordered 6204
+open render pass 552.4
+open with draws 552.4
+vertex alt 139.8
+compute uniform 382.8
+compute storage 29.8

@@ -53,7 +53,7 @@ index 04f3a6577..fdefc8632 100644
  }
  
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..8c1ffac06 100644
+index e10f5105a..afc5b27da 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
 @@ -258,6 +258,10 @@ struct Values {
@@ -67,7 +67,7 @@ index e10f5105a..8c1ffac06 100644
      SwitchableSetting<CpuAccuracy, true> cpu_accuracy{linkage, CpuAccuracy::Auto,
                                                        "cpu_accuracy", Category::Cpu};
      SwitchableSetting<CpuClock> fast_cpu_time{linkage,
-@@ -395,6 +399,34 @@ struct Values {
+@@ -395,6 +399,38 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
@@ -80,6 +80,10 @@ index e10f5105a..8c1ffac06 100644
 +    SwitchableSetting<u32> rp4_wfi_flush{linkage, 0, "rp4_wfi_flush", Category::Renderer};
 +    // rp4-tuning: wait for a frame's GPU work before vkQueuePresentKHR, outside the submit mutex
 +    SwitchableSetting<bool> rp4_present_wait{linkage, false, "rp4_present_wait", Category::Renderer};
++    // RP4. Present using a completed copy fence. Requires rp4_present_wait.
++    SwitchableSetting<bool> rp4_fence_only{linkage, false, "rp4_fence_only", Category::Renderer};
++    // RP4. Maximum adjacent CPU-dirty pages to upload with a single page.
++    SwitchableSetting<u32> rp4_upload_pages{linkage, 0, "rp4_upload_pages", Category::Renderer};
 +    SwitchableSetting<bool> rp4_lazy_dontcare{linkage, false, "rp4_lazy_dontcare", Category::Renderer};
 +    SwitchableSetting<bool> rp4_hdr11{linkage, false, "rp4_hdr11", Category::Renderer};
 +    SwitchableSetting<bool> rp4_drawcopy{linkage, false, "rp4_drawcopy", Category::Renderer};
@@ -1102,7 +1106,7 @@ index be53b7139..39428f2a8 100644
  target_link_libraries(video_core PRIVATE ${FFmpeg_LIBRARIES})
  target_link_options(video_core PRIVATE ${FFmpeg_LDFLAGS})
 diff --git a/src/video_core/buffer_cache/buffer_cache.h b/src/video_core/buffer_cache/buffer_cache.h
-index b36dd4617..9aa0c2d6b 100644
+index b36dd4617..956bda46c 100644
 --- a/src/video_core/buffer_cache/buffer_cache.h
 +++ b/src/video_core/buffer_cache/buffer_cache.h
 @@ -11,11 +11,47 @@
@@ -1369,7 +1373,66 @@ index b36dd4617..9aa0c2d6b 100644
      const BufferId buffer_id = FindBuffer(*device_addr, size);
      channel_state->transform_feedback_buffers[index] = Binding{
          .device_addr = *device_addr,
-@@ -1706,6 +1809,12 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
+@@ -1635,7 +1738,7 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
+         staging_offset += sz;
+         largest_copy = (std::max)(largest_copy, sz);
+     };
+-    memory_tracker.ForEachUploadRange(device_addr, size, [&](u64 addr, u64 range_size) {
++    const auto add_range = [&](u64 addr, u64 range_size) {
+         u64 start = addr;
+         u64 end = addr + range_size;
+         gpu_modified_ranges.ForEachInRange(start, range_size, [&](u64 gstart, u64 gsize) {
+@@ -1646,10 +1749,48 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
+         push(start, end);
+         ClearDownload(addr, range_size);
+         gpu_modified_ranges.Subtract(addr, range_size);
+-    });
++    };
++    memory_tracker.ForEachUploadRange(device_addr, size, add_range);
+     if (upload_copies.empty()) {
+         return true;
+     }
++#if defined(__ANDROID__) && defined(__aarch64__)
++    // Group nearby pending CPU uploads into an existing transfer.
++    // Only extend a full-page upload in this same registered buffer. Never
++    // cross an unmapped, clean or GPU-modified page. Use the normal upload
++    // tracker and ordering checks for the whole set of ranges.
++    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS_FOR_UPLOADS) {
++        const u32 pages = std::min<u32>(Settings::values.rp4_upload_pages.GetValue(), 8);
++        if (pages > 0 && upload_copies.size() == 1 && staging_offset == DEVICE_PAGESIZE &&
++            device_addr >= buffer_start && size > 0 && size <= DEVICE_PAGESIZE) {
++            const u64 offset = upload_copies.front().dst_offset;
++            const DAddr next = buffer_start + offset + DEVICE_PAGESIZE;
++            if (next == Common::AlignUp(device_addr + size, DEVICE_PAGESIZE) &&
++                Common::AlignDown(next, DEVICE_PAGESIZE) == next) {
++                const DAddr limit = buffer_start + buffer.SizeBytes();
++                DAddr end = next;
++                for (u32 i = 0; i < pages && end + DEVICE_PAGESIZE <= limit; ++i) {
++                    if (!memory_tracker.IsRegionCpuModified(end, DEVICE_PAGESIZE) ||
++                        memory_tracker.IsRegionGpuModified(end, DEVICE_PAGESIZE) ||
++                        IsRegionGpuModified(end, DEVICE_PAGESIZE) ||
++                        device_memory.GetPointer<u8>(end) == nullptr) {
++                        break;
++                    }
++                    end += DEVICE_PAGESIZE;
++                }
++                if (end > next) {
++                    memory_tracker.ForEachUploadRange(next, end - next, add_range);
++                    if (upload_copies.size() == 2 &&
++                        upload_copies[1].dst_offset == offset + DEVICE_PAGESIZE) {
++                        upload_copies.front().size = staging_offset;
++                        upload_copies.pop_back();
++                        largest_copy = staging_offset;
++                    }
++                }
++            }
++        }
++    }
++#endif
+     UploadMemory(buffer, staging_offset, largest_copy, std::span(upload_copies));
+     return false;
+ }
+@@ -1706,6 +1847,12 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
              copy.src_offset += upload_staging.offset;
          }
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
@@ -1382,7 +1445,7 @@ index b36dd4617..9aa0c2d6b 100644
          runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
      }
  }
-@@ -1736,6 +1845,7 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+@@ -1736,6 +1883,7 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
  
      BufferId buffer_id = FindBuffer(dest_address, static_cast<u32>(copy_size));
      auto& buffer = slot_buffers[buffer_id];
@@ -1390,7 +1453,7 @@ index b36dd4617..9aa0c2d6b 100644
      SynchronizeBuffer(buffer, dest_address, static_cast<u32>(copy_size));
  
      if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
-@@ -1748,6 +1858,12 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+@@ -1748,6 +1896,12 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
          u8* const src_pointer = upload_staging.mapped_span.data();
          std::memcpy(src_pointer, inlined_buffer.data(), copy_size);
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
@@ -2241,7 +2304,7 @@ index d0f98091c..12d17f814 100644
      host_info = Shader::HostTranslateInfo{
          .support_float64 = device.IsFloat64Supported(),
 diff --git a/src/video_core/renderer_vulkan/vk_present_manager.cpp b/src/video_core/renderer_vulkan/vk_present_manager.cpp
-index de854554c..281a2ee26 100644
+index de854554c..b04de6160 100644
 --- a/src/video_core/renderer_vulkan/vk_present_manager.cpp
 +++ b/src/video_core/renderer_vulkan/vk_present_manager.cpp
 @@ -4,6 +4,7 @@
@@ -2268,7 +2331,34 @@ index de854554c..281a2ee26 100644
      bool requires_recreation = false;
  
      while (true) {
-@@ -485,6 +488,16 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
+@@ -449,7 +452,14 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
+     cmdbuf.End();
+
+     const VkSemaphore present_semaphore = swapchain.CurrentPresentSemaphore();
+-    const VkSemaphore render_semaphore = swapchain.CurrentRenderSemaphore();
++    static const bool present_wait_prop = Common::Rp4Trace::PropFlag("debug.eden.present_wait", false);
++    const bool wait_for_copy = present_wait_prop || Settings::values.rp4_present_wait.GetValue();
++    // Only omit this binary semaphore when the host will wait for the same
++    // blit's fence before presenting. Keep both input waits and the image
++    // transition. Avoid signaling a semaphore that no one will consume.
++    const bool fence_only = wait_for_copy && Settings::values.rp4_fence_only.GetValue();
++    const VkSemaphore render_semaphore =
++        fence_only ? VK_NULL_HANDLE : swapchain.CurrentRenderSemaphore();
+     const std::array wait_semaphores = {present_semaphore, *frame->render_ready};
+
+     static constexpr std::array<VkPipelineStageFlags, 2> wait_stage_masks{
+@@ -465,8 +475,8 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
+         .pWaitDstStageMask = wait_stage_masks.data(),
+         .commandBufferCount = 1,
+         .pCommandBuffers = cmdbuf.address(),
+-        .signalSemaphoreCount = 1U,
+-        .pSignalSemaphores = &render_semaphore,
++        .signalSemaphoreCount = fence_only ? 0U : 1U,
++        .pSignalSemaphores = fence_only ? nullptr : &render_semaphore,
+     };
+
+     // Submit the image copy/blit to the swapchain
+@@ -485,6 +495,18 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
          }
      }
  
@@ -2277,9 +2367,11 @@ index de854554c..281a2ee26 100644
 +    // fence for unfinished GPU work (PanVK on kbase job-manager GPUs) blocks in vkQueuePresentKHR until the image is
 +    // done, and Swapchain::Present holds submit_mutex for that call: no submit of the next frame got through
 +    // until this frame had finished on the GPU, so frames never overlapped on the GPU.
-+    static const bool present_wait_prop = Common::Rp4Trace::PropFlag("debug.eden.present_wait", false);
-+    if (present_wait_prop || Settings::values.rp4_present_wait.GetValue()) {
-+        frame->present_done.Wait();
++    if (wait_for_copy) {
++        const VkResult result = frame->present_done.Wait();
++        if (fence_only) {
++            vk::Check(result);
++        }
 +    }
 +
      // Present

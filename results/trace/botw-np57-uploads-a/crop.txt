@@ -1,0 +1,4 @@
+rp4 present: image 1920x1080, config 1920x1080, crop l0 t0 r0 b0
+rp4 present: image 1920x1080, config 1920x1080, crop l0 t0 r1280 b720
+rp4 present: image 1920x1080, config 1920x1080, crop l0 t0 r0 b0
+rp4 present: image 1920x1080, config 1920x1080, crop l0 t0 r1280 b720

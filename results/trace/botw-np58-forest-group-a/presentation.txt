@@ -1,0 +1,5 @@
+QueuePresent including submit mutex, in ms
+Series               n    mean     min     p50     p90     p99     max
+Call duration      300   4.508   0.225   0.361  12.980  20.343  21.838
+Between starts     299  33.333  33.076  33.333  33.340  33.365  33.601
+Between returns    299  33.304  13.225  33.313  44.054  53.160  54.912

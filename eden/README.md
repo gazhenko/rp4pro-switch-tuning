@@ -225,3 +225,15 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     rendering threads keep their normal policy. Check the actual values with
     `adb shell 'ps -T -p $(pidof dev.eden.eden_emulator.rp4) -o COMM,NI,PSR'`.
     See the [Grand Prix runs](../RESULTS.md#mario-kart-game-thread-priority-2026-12-12).
+48. **np58 to np60, uploads and presentation.** The [np58](experiments/np58.patch)
+    and [np59](experiments/np59.patch) experiments both use np57 at
+    `3548269` as their base. The np60 build adds two Android renderer options
+    that default to off. `rp4_upload_pages=8` lets the Vulkan buffer cache
+    extend a one-page CPU upload over at most eight adjacent eligible
+    pages. The limit defaults to zero and is capped at eight. The
+    [test](test_uploads.py) covers boundaries, missing mappings and GPU writes.
+    `rp4_fence_only=true` requires `rp4_present_wait=true`. The present
+    thread waits on the copy fence and skips a redundant binary semaphore
+    after the wait succeeds. The BotW profile combines both with the existing
+    `rp4_cubo_stream=true` for compute uniforms. See the
+    [forest walks](../RESULTS.md#botw-forest-uploads-and-presentation-2026-12-12).
