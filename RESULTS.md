@@ -7254,3 +7254,86 @@ the [summary](tools/edentrace/execution.py), run
 `python3 -I tools/edentrace/execution.py BENCH.json rp4-trace.bin usage.bin`.
 Only the aggregated counts and timings are included alongside the
 [guest gap measurements](tools/edentrace/guest_gaps.py).
+
+## Grand Prix on Eden RP4 np130 2026-12-13
+
+**Decision.** I kept the 32-bit decoder and segmented link table in
+Eden RP4 np130 with the original PanVK drivers. Across five minutes
+of Grand Prix driving per build, the new code delivered 113 more frames
+and reduced late frames from 184 to 70. It still falls short of 60 fps.
+Both builds produced six pauses over 100 ms. The worst pause increased
+from 450 to 633 ms. The cause of those long pauses remains unresolved.
+
+**How the comparison changed.** The [initial comparison](#mario-kart-and-kakariko-on-eden-rp4-np122-2026-12-13)
+had only one continuous drive per build and favored the original by
+0.07 fps overall. I repeated that drive on each build, with the same
+start temperature limit. The original also had a long pause on the repeat.
+Android received higher version codes for the two installs. I verified
+that the packaged native libraries for np129 and np130 matched np112
+and np122 respectively. The [cumulative release patch](eden/rp4-tuning.diff)
+includes the [np122 changes](eden/experiments/np122.patch).
+
+| Continuous drive | fps | One refresh | p99 ms | Longest ms | Frames over 100 ms |
+|---|---|---|---|---|---|
+| [Original A](shots/mkgp-np112-idle8-steady-a-end.png) | [59.56](results/bench-mkgp-np112-idle8-steady-a-r1-050913.json) | 99.33% | 16.69 | 66.66 | 0 |
+| [Original B](shots/mkgp-np129-idle8-steady-b-end.png) | [58.44](results/bench-mkgp-np129-idle8-steady-b-r1-081126.json) | 98.31% | 33.32 | 449.86 | 4 |
+| [Revised A](shots/mkgp-np122-mask-steady-a-end.png) | [58.61](results/bench-mkgp-np122-mask-steady-a-r1-065449.json) | 99.41% | 16.69 | 633.13 | 6 |
+| [Revised B](shots/mkgp-np130-mask-steady-b-end.png) | [59.85](results/bench-mkgp-np130-mask-steady-b-r1-082503.json) | 99.72% | 16.69 | 33.34 | 0 |
+
+Every group includes all of its SurfaceFlinger intervals. The shorter
+comparison is [two original launches](#grand-prix-on-eden-rp4-np112-2026-12-13)
+and [two revised launches](#mario-kart-and-kakariko-on-eden-rp4-np122-2026-12-13)
+with two 30-second windows in each. The other two launches per build
+ran for 90 seconds apiece without a screenshot break. The five-minute
+figures pool all six windows per build by elapsed time. The tests covered
+Mario Kart Stadium in 50cc Grand Prix, with 12 karts, Smart Steering,
+1× handheld output and no generated frames. They reached lap two.
+A complete race or cup could expose other problems.
+
+| Driving time per build | Original fps | Revised fps | Original on time | Revised on time | Late frames, original → revised |
+|---|---|---|---|---|---|
+| 120 s across shorter windows | 59.19 | 59.79 | 99.17% | 99.67% | 59 → 24 |
+| 180 s across continuous drives | 59.00 | 59.23 | 98.82% | 99.57% | 125 → 46 |
+| **300 s combined** | **59.08** | **59.45** | **98.96%** | **99.61%** | **184 → 70** |
+
+The 99th percentile improved from 33.31 to 16.69 ms. Total lost
+refreshes fell from 283 to 170. The two 90-second repeats started
+with case readings of 32.98 and 32.93 °C. The CPU peaked at 86.07 °C and
+84.86 °C in the guard samples. Both loads used the original PanVK 5m
+and 9,034 pipelines. The 121 settings matched across all eight launches.
+The repeats showed no thermal stop, guest memory error or GPU fault.
+The [opening straight](shots/mkgp-np130-mask-steady-b-driving.png) and
+[banked turn](shots/mkgp-np130-mask-steady-b-end.png) retained shading,
+track detail and reflections. The [earlier diagnostic races](#mario-kart-with-precomputed-instruction-masks-2026-12-13)
+and [scheduler probes](#mario-kart-game-thread-timing-over-90-seconds-2026-12-13)
+are excluded from this comparison.
+
+## Kakariko on Eden RP4 np130 2026-12-13
+
+I repeated the same 20-second walk on the installed APK. The
+[start](shots/botw-np130-shops-verify-b-r1-pre.png) and
+[end](shots/botw-np130-shops-verify-b-r1-end.png) passed the HUD and
+camera checks. The scenery offsets from the reference were −2.75%
+and −2.25% of screen width. Both runs used BotW 1.9.0, NCE, 1× handheld
+output, PanVK 6g and 6,044 saved pipelines. All 121 compared settings
+matched the reference. BotW can lower its internal resolution.
+
+| Main road | fps | Two refreshes | p99 ms | Longest ms | GPU busy |
+|---|---|---|---|---|---|
+| [np122](results/bench-botw-np122-shops-verify-a-r1-070100.json) | 27.61 | 80.83% | 50.00 | 66.64 | 92.7% |
+| [np130](results/bench-botw-np130-shops-verify-b-r1-083113.json) | 27.16 | 76.65% | 50.00 | 83.31 | 93.1% |
+| Same native code, combined | **27.39** | **78.76%** | 50.00 | 83.31 | 92.9% |
+
+This is close to the [four-walk reference](#kakariko-frame-waits-2026-12-12)
+of 27.47 fps. I kept that reference in the table. The Mario Kart
+decoder change applies to 32-bit guests. BotW uses native execution.
+The [Eden and Mesa nightly comparison](#nightly-comparison-and-release-decision-2026-12-13)
+averaged 24.84 fps with both updates on this road. The device retains
+the tuned release with the original drivers. The nightly source and
+patches remain separate.
+
+After testing, I verified the installed APK against the np130 build
+and checked all 170 original profile, shader cache and save files.
+Both emulators were stopped, the tracing properties were clear and
+the device was asleep. No heat guard trip or guest fault occurred
+during the last walk. There are still 30 games meeting target out of 36.

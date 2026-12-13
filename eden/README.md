@@ -456,3 +456,18 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     To check both branches, set `EDEN_SRC` to the patched source, then run
     `python3 -I eden/test_guest_priority.py` and
     `python3 -I eden/test_nvmap_wait.py` in the tuning repository.
+70. **np130, Dynarmic instruction decoding and block linking.** The
+    [release patch](rp4-tuning.diff) computes the ARM, Thumb, VFP and
+    Advanced SIMD instruction masks at compile time. It also uses a
+    segmented map for incoming block references on the ARM64 backend.
+    The new decoder calculation applies to 32-bit guests, including
+    Mario Kart 1.0.0. BotW 1.9.0 uses NCE. No profiles changed. The
+    native library is identical to np122. The APK version code increased
+    to install over the diagnostic builds. See the
+    [matched races](../RESULTS.md#grand-prix-on-eden-rp4-np130-2026-12-13)
+    and [Kakariko verification](../RESULTS.md#kakariko-on-eden-rp4-np130-2026-12-13).
+    With `EDEN_SRC` set to the patched checkout, run
+    `python3 -I eden/experiments/test_a32_masks.py` and
+    `python3 -I eden/experiments/test_segmented_refs.py`.
+    If Eden has multiple cached copies of unordered_dense, set
+    `UNORDERED_DENSE_INCLUDE` to the include directory used by Eden.

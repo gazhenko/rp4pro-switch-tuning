@@ -1247,7 +1247,7 @@ index aa3611983..e0cacaa9a 100644
      reverse_block_entries.clear();
      block_infos.clear();
 diff --git a/src/dynarmic/src/dynarmic/backend/arm64/address_space.h b/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
-index fba199aef..fc07d313c 100644
+index fba199aef..cf03d5506 100644
 --- a/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
 +++ b/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
 @@ -9,6 +9,7 @@
@@ -1282,6 +1282,86 @@ index fba199aef..fc07d313c 100644
      virtual EmitConfig GetEmitConfig() = 0;
      virtual void RegisterNewBasicBlock(const IR::Block& block, const EmittedBlockInfo& block_info) = 0;
  
+@@ -78,7 +95,8 @@ protected:
+     std::map<CodePtr, IR::LocationDescriptor> reverse_block_entries;
+     ankerl::unordered_dense::map<IR::LocationDescriptor, CodePtr> block_entries;
+     ankerl::unordered_dense::map<CodePtr, EmittedBlockInfo> block_infos;
+-    ankerl::unordered_dense::map<IR::LocationDescriptor, ankerl::unordered_dense::set<CodePtr>> block_references;
++    // Keep existing reference sets in place when compiling more blocks.
++    ankerl::unordered_dense::segmented_map<IR::LocationDescriptor, ankerl::unordered_dense::set<CodePtr>> block_references;
+
+     ExceptionHandler exception_handler;
+     FastmemManager fastmem_manager;
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h
+index a9309ef5a..5783c56a7 100644
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h
+@@ -41,7 +41,8 @@ static std::optional<ReturnType> DecodeArm(V& visitor, u32 instruction) noexcept
+         for (size_t i = 0; i < t.size(); ++i) {
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(ArmMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(ArmMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         if ((i & make_fast_index(mask)) == make_fast_index(expect)) { \
+             t[i].emplace_back([](V& visitor, u32 instruction) -> bool { \
+                 return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(ArmMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/asimd.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/asimd.h
+index 4feae6f47..925ce6d9b 100644
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/asimd.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/asimd.h
+@@ -30,7 +30,8 @@ template<typename V, typename ReturnType>
+ static std::optional<ReturnType> DecodeASIMD(V& visitor, u32 instruction) noexcept {
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(ASIMDMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(ASIMDMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         if ((instruction & mask) == expect) return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(ASIMDMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
+     } while (0);
+ #include "./asimd.inc"
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb16.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb16.h
+index 465159a00..2bf6dac01 100644
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb16.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb16.h
+@@ -27,7 +27,8 @@ template<typename V, typename ReturnType>
+ static std::optional<ReturnType> DecodeThumb16(V& visitor, u16 instruction) {
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(Thumb16Matcher, fn, name, Decoder::detail::StringToArray<16>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(Thumb16Matcher, fn, name, Decoder::detail::StringToArray<16>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         if ((instruction & mask) == expect) return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(Thumb16Matcher, fn, name, Decoder::detail::StringToArray<16>(bitstring)); \
+     } while (0);
+ #include "./thumb16.inc"
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb32.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb32.h
+index b3588c7a1..2826f5a6a 100644
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb32.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb32.h
+@@ -26,7 +26,8 @@ template<typename V, typename ReturnType>
+ static std::optional<ReturnType> DecodeThumb32(V& visitor, u32 instruction) {
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(Thumb32Matcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(Thumb32Matcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         if ((instruction & mask) == expect) return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(Thumb32Matcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
+     } while (0);
+ #include "./thumb32.inc"
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/vfp.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/vfp.h
+index 8703aa24b..6d8e9ebc7 100644
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/vfp.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/vfp.h
+@@ -28,7 +28,8 @@ static std::optional<ReturnType> DecodeVFP(V& visitor, u32 instruction) {
+     bool const i_uncond = (instruction & 0xF0000000) == 0xF0000000;
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(VFPMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(VFPMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         bool const m_uncond = (mask & 0xF0000000) == 0xF0000000; \
+         if ((instruction & mask) == expect && m_uncond == i_uncond) return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(VFPMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
+     } while (0);
 diff --git a/src/video_core/CMakeLists.txt b/src/video_core/CMakeLists.txt
 index be53b7139..39428f2a8 100644
 --- a/src/video_core/CMakeLists.txt

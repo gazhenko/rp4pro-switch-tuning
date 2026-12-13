@@ -23,7 +23,7 @@ const key = (name) => name.replace(/^The Legend of /, '').toLowerCase()
 const samples = {
   'Super Mario 3D World': 'w11-g77-4o',
   "Bowser's Fury": 'bf-5h-1',
-  'Mario Kart 8 Deluxe': 'mkgp-np112-idle8-b-r1',
+  'Mario Kart 8 Deluxe': 'mkgp-np122-mask-steady-a-r1',
   'ANIMAL WELL': 'animalwell-g77-3q',
   Celeste: 'celeste-g77-3q',
   'FINAL FANTASY IV': 'ff4-intro-g77-3q',
