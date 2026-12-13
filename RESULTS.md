@@ -6624,3 +6624,36 @@ in the decoded manifest. The 170 original configuration, shader and
 user save files matched their SHA-256 digests. I backed up the five
 files created by the nightly cache and verified each copy before
 removing those files from the device.
+
+## Release repeat and driver-only tests 2026-12-13
+
+| Game on np99 | Driver | Measured fps | Pooled fps | On time | p99 ms | Longest ms | Over 100 ms | GPU |
+|---|---|---|---|---|---|---|---|---|
+| [Kakariko](shots/botw-np99-shops-mesa-a-r1-pre.png) | Mesa 27 6g | [27.46](results/bench-botw-np99-shops-mesa-a-r1-022503.json) | 27.46 | 79.45% | 50.00 | 66.64 | 0 | 90.9% |
+| [Grand Prix](shots/mkgp-np99-base-b-driving.png) | Original 5m | [57.52](results/bench-mkgp-np99-base-b-r1-023537.json) / [57.19](results/bench-mkgp-np99-base-b-r2-023615.json) | 57.35 | 95.73% | 33.33 | 116.62 | 1 | 57.5% |
+
+All 121 settings checked on the restored release matched the np95
+controls. Kakariko loaded 6,044 pipelines, with a view offset of 3.25%
+at the start and 5.25% at the [end](shots/botw-np99-shops-mesa-a-r1-end.png).
+It gained 0.27 fps against the fresh control and finished within 0.01
+of the earlier 27.47 fps average on the original driver. The single
+walk gives little reason to switch drivers for BotW.
+
+With the original 9,034-pipeline cache and new 5m driver, Mario Kart
+was still compiling graphics pipelines when the temperature guard
+sent Eden to the background at 89.97 °C. The CPU peaked at 92.34 °C
+and status 4 before cooling. The Android surface was gone when the
+present thread tried to use it, and Eden aborted with
+`VK_ERROR_INITIALIZATION_FAILED`. I excluded the attempt and verified
+the original files. This is a startup issue with the full cache. There
+is no timed race result for that attempt.
+
+The [second control](shots/mkgp-np99-base-b-end.png) with the original
+driver used the same cache. The CPU peaked at 77.4 °C during startup
+and 84.9 °C overall. Across two races, one before the upgrade and one
+after restoring the same code, the release averaged **56.52 fps** with
+94.25% of frames on time. Both nightly builds together delivered
+**58.38 fps** and 97.67%, a gain of **1.86 fps** and 3.42 percentage
+points. Their longest frame was 133.30 ms against 216.60 ms on the
+release. These are four 30-second windows per combination. Shader
+cache sizes and traffic differ between builds and races.

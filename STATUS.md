@@ -12,7 +12,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 02:19 EST)** 30 of 36 games meet their targets. [Two Grand Prix races with both nightly builds](RESULTS.md#grand-prix-with-matching-gpu-timing-2026-12-13) averaged **58.38 fps**. [Kakariko](RESULTS.md#kakariko-with-matching-gpu-timing-2026-12-13) slowed from **27.19** to **24.84 fps**. The release is back on the Retroid as np99. I’m checking the new driver by itself on each game.
+**Right now (2026-12-13, 02:37 EST)** 30 of 36 games meet their targets. [Matched Grand Prix tests](RESULTS.md#release-repeat-and-driver-only-tests-2026-12-13) averaged **56.52 fps** on the release and **58.38 fps** on both nightly builds. The release with the new driver reached **27.46 fps** in Kakariko. Mario Kart hit the thermal guard at startup with that combination. I’m checking a fresh, temporary cache.
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 
