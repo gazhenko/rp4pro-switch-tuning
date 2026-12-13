@@ -6336,3 +6336,70 @@ frames overall. I kept the original driver and the **27.47 fps**
 release score. After each launch, I restored the original save,
 profile and two Vulkan cache files and verified their contents.
 The temporary driver was removed.
+
+## Kakariko vertex shader constants (2026-12-12)
+
+In the [draw trace](#kakariko-draw-calls-and-vertex-inputs-2026-12-12),
+the scene and shadow passes account for most vertex inputs. I tested
+an existing PanVK option that gives vertex shaders frequently used
+constant buffer values in the fast access uniform table. This can
+save GPU loads, at the cost of more work on the CPU before each draw.
+
+The old shader cache key used one boolean for uniform promotion.
+It could reuse the same key for fragment-only and vertex-plus-fragment
+shaders. The [experimental driver](panvk/experiments/6g-ubo-stages.patch)
+includes the complete mode in the key and logs the first populated table
+in each stage. The build reproduced byte for byte after removing the
+patch, rebuilding the original driver and reapplying the patch. It
+uses the ordinary writes from the [previous test](#kakariko-shader-constant-writes-2026-12-12).
+
+### Main road trial
+
+Eden RP4 np95, NCE, 1× handheld, same temporary road save and original
+pipeline cache at each launch. The driver log confirmed mode 2 with a
+fragment table only, then mode 1 with both vertex and fragment tables.
+Both launches started at the same case temperature. The GPU clock
+samples stayed at 836 MHz. Each walk lasted 20 seconds.
+
+| Path | Starting case °C | Walks (fps) | Combined fps | On time | p99 ms | Longest ms | ≥4 refreshes | GPU busy |
+|---|---|---|---|---|---|---|---|---|
+| [Fragment only](shots/botw-np95-shops-fragment-stages-a-r1-pre.png) | 35.52 | 27.44 / 27.06 | **27.25** | 77.8% | 50.05 | 66.65 | 7 | 91.5% |
+| [Vertex and fragment](shots/botw-np95-shops-vertex-stages-b-r1-pre.png) | 35.52 | 28.76 / 28.29 | **28.52** | 82.3% | 49.99 | 66.64 | 1 | 87.7% |
+
+A separate first attempt at mode 1 ended in a conversation with the
+guard. The [HUD check](harness/botw_kakariko_hud.py) rejected it.
+I excluded the entire launch. For the retry I reduced the final turn
+from 0.37 to 0.31 s. That put the camera close to the control. The
+[scenery check](harness/botw_kakariko_view.py) measured shifts of
+2.875%, 1.0%, 1.125% and 1.0% of screen width across all four
+checkpoints. Compare the last frames for [fragment only](shots/botw-np95-shops-fragment-stages-a-r2-end.png)
+and [both stages](shots/botw-np95-shops-vertex-stages-b-r2-end.png).
+
+Mean absolute timing error fell from 3.809 to 2.967 ms. Of 1,091
+control intervals, 228 arrived late, compared with 160 of 1,142 using
+both stages. The 99th percentile remained near 50 ms. The test still
+falls short of steady 30 fps.
+
+### Driver and thermal readings
+
+Between the first and last five-second log samples inside the two
+walks and their screenshot checks, PanVK resolved 36,446,221 words
+in 45.078 s for fragment shaders and 416,806,135 words in 45.026 s
+for both stages. That amounts to 0.809 and 9.257 million words per
+second. No unresolved words or GPU gather dispatches appeared during
+those intervals. Before the measured walks, the combined path used
+five GPU gathers for 62 words. Neither run logged a guest fault, a
+failed GPU job or device loss.
+
+The control peaked at CPU thermal status 3 and 88.5 °C. The combined
+path reached 90.75 °C and status 4 in one sample at the end of the
+second walk. The next sample during sleep was at status 0. The case
+sensor reached 47.8 and 48.5 °C respectively.
+
+After 58 seconds asleep, the same Eden process [resumed](shots/botw-np95-shops-vertex-stages-b-sleep-after-1.png).
+I saw no bands or missing scenery in the four wake-up screenshots.
+A [separate walk after wake](shots/botw-np95-shops-vertex-stages-b-resume-end.png)
+averaged **28.16 fps**, with 80.9% of frames on time and a longest
+interval of 50.01 ms. I verified the original save, profile and
+shader caches after both launches. The next step is a longer run
+with a driver that selects both stages by default for this game.

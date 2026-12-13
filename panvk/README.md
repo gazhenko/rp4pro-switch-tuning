@@ -145,6 +145,16 @@ with Eden stopped and check the mode in the process log on each launch.
   `6e3a3b719c30a1fc9b55ca7f6b40f9a9c4dc098477feb2cfa6e9a565e063b7b9`.
   See [Kakariko results](../RESULTS.md#kakariko-shader-constant-writes-2026-12-12).
 
+* [Separate stage modes](experiments/6g-ubo-stages.patch) put the full
+  uniform promotion mode in the shader cache key. In this build,
+  `debug.mesa.panvk.ubo.push` selects off at 0, vertex and fragment
+  at 1, or fragment only at 2 (default). Restart the app for each
+  mode and verify the first populated table for each selected stage in
+  the log. Clear the temporary property when done.
+  SHA-256 of the tested library is
+  `12a920e05995a66ce95fccccac8006a5b01794090adc19d101310b2e735b56d3`.
+  See [Kakariko results](../RESULTS.md#kakariko-vertex-shader-constants-2026-12-12).
+
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).
