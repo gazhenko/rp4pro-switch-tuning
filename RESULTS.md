@@ -7946,3 +7946,61 @@ do not establish a general fps gain for games using NCE.
 After both games I verified the installed np138 APK, the source
 patch and all 170 original settings, cache and save files. The
 device returned to sleep with profiling off.
+
+## Render pass settings across five games 2026-12-13
+
+I compared 26 saved runs on Eden RP4 np46 to see which games benefited
+from the same group of settings. **Paper Mario had the clearest improvement
+in frame pacing.** In the castle courtyard, on-time frames rose from
+65.71% to 78.81%. The 99th percentile fell from 200 to 83 ms. LEGO
+improved slightly. Tears of the Kingdom ran closer to 30 fps, but the
+share of frames lasting two refreshes fell slightly.
+
+The controls and tests used different starting profiles in each game.
+
+- [Paper Mario](#same-switches-on-paper-marios-castle-2026-12-12),
+  [LEGO](#same-recipe-on-lego-horizon-2026-12-12) and
+  [Tears of the Kingdom](#same-switches-on-tears-of-the-kingdom-2026-12-12)
+  added `rp4_lazy_wfi`, `rp4_lazy_clear`, `rp4_defer_clear` and
+  `rp4_wfi_noquery` to profiles already using `rp4_wfi_noevent`.
+  Paper Mario used Arm with stockpin. The others used PanVK 5m.
+- [Mario Kart](#same-switches-on-mk8d-grand-prix-2026-12-12) added all
+  five together. I omitted the first window of every race because it
+  could include the menus and countdown. The remaining windows predate
+  the driving checks. The longest interval increased from 233 to 317 ms.
+- [BotW](#botw-190-render-pass-knobs-from-lasmbw-24--283-2026-12-12)
+  added all five plus the experimental fragment barrier and attachment
+  load settings. The tests included 87 intervals lasting at least four
+  refreshes out of 1,310, up from 51 out of 1,160. This was an earlier
+  shrine test on PanVK 5m. The two extra settings stayed out of the
+  recommended profile.
+
+The [old timer](#mario-kart-grand-prix-at-720p-cpu-settings-and-a-timing-correction-np47-2026-12-12)
+could include about 127 earlier timestamps and discarded intervals of
+a second or more. The first two metrics use every interval saved in
+the linked files. For the last four columns I removed the first 127
+intervals **from each file** to check how much the lead-in affected
+the comparison. This also discards some valid intervals. Neither
+calculation recovers missing stalls or verifies the scene boundaries.
+These historical comparisons leave the current library scores unchanged.
+
+| Setting | Captures | All fps | All on time | Remaining intervals | Remaining fps | Remaining on time | Remaining p99 ms |
+|---|---|---|---|---|---|---|---|
+| Paper Mario control | [cfg-a-castle](results/bench-pm-np46-cfg-a-castle-043332.json) / [cfg-b-castle](results/bench-pm-np46-cfg-b-castle-044550.json) | 24.92 | 65.71% | 892 | 23.77 | 62.44% | 233.24 |
+| Paper Mario test | [knobs-a-castle](results/bench-pm-np46-knobs-a-castle-043941.json) / [knobs-b-castle](results/bench-pm-np46-knobs-b-castle-045159.json) | 28.64 | 78.81% | 1,086 | 28.35 | 78.36% | 99.96 |
+| LEGO control | [cfg-a](results/bench-lego-np46-cfg-a-034459.json) / [cfg-b](results/bench-lego-np46-cfg-b-035956.json) | 27.47 | 79.67% | 1,030 | 27.48 | 79.42% | 50.00 |
+| LEGO test | [knobs-a](results/bench-lego-np46-knobs-a-034845.json) / [knobs-b](results/bench-lego-np46-knobs-b-040342.json) / [knobs-c](results/bench-lego-np46-knobs-c-041914.json) / [knobs-d](results/bench-lego-np46-knobs-d-042645.json) | 27.87 | 82.66% | 2,133 | 27.89 | 82.47% | 49.99 |
+| Tears of the Kingdom control | [cfg-a](results/bench-totk-np46-cfg-a-053308.json) / [cfg-b](results/bench-totk-np46-cfg-b-053915.json) | 29.21 | 68.63% | 1,139 | 29.37 | 72.78% | 50.00 |
+| Tears of the Kingdom test | [knobs-a](results/bench-totk-np46-knobs-a-053613.json) / [knobs-b](results/bench-totk-np46-knobs-b-054217.json) | 29.79 | 67.83% | 1,151 | 29.85 | 67.68% | 50.00 |
+| BotW control | [base-c](results/bench-botw-np46-base-c-022655.json) / [base-d](results/bench-botw-np46-base-d-024613.json) | 24.14 | 50.60% | 906 | 24.19 | 50.88% | 83.30 |
+| BotW test | [WCDN-c](results/bench-botw-np46-WCDN-c-024221.json) / [WCDN-d](results/bench-botw-np46-WCDN-d-030139.json) | 28.30 | 59.85% | 1,056 | 28.01 | 59.28% | 66.65 |
+| Mario Kart control | [cfg-a-r2](results/bench-mkgp-np46-cfg-a-r2-045634.json) / [cfg-a-r3](results/bench-mkgp-np46-cfg-a-r3-045709.json) / [cfg-b-r2](results/bench-mkgp-np46-cfg-b-r2-050545.json) / [cfg-b-r3](results/bench-mkgp-np46-cfg-b-r3-050621.json) | 47.04 | 73.09% | 5,580 | 47.30 | 73.82% | 33.34 |
+| Mario Kart test | [knobs-a-r2](results/bench-mkgp-np46-knobs-a-r2-050110.json) / [knobs-a-r3](results/bench-mkgp-np46-knobs-a-r3-050147.json) / [knobs-b-r2](results/bench-mkgp-np46-knobs-b-r2-051019.json) / [knobs-b-r3](results/bench-mkgp-np46-knobs-b-r3-051055.json) | 50.48 | 82.17% | 5,864 | 50.97 | 83.19% | 33.34 |
+
+To reproduce the table, concatenate the `frametimes_ms` lists within
+each row, once intact and once with each list sliced at index 127.
+Pass each concatenation to [summarize](harness/frame_pacing.py) with a
+target of 60 for Mario Kart and 30 for the others. On-time intervals
+last one refresh for 60 fps and two for 30 fps. These comparisons
+measure the combined settings. They cannot attribute the change to
+any single switch.
