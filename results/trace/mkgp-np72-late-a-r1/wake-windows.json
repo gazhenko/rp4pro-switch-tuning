@@ -1,0 +1,137 @@
+{
+  "CPUCore_0": {
+    "0-8": {
+      "migrations": 462,
+      "ready_us": 61831,
+      "wakes": 4030
+    },
+    "17-32": {
+      "migrations": 1230,
+      "ready_us": 118986,
+      "wakes": 3661
+    },
+    "33-50": {
+      "migrations": 927,
+      "ready_us": 54268,
+      "wakes": 1966
+    },
+    "51+": {
+      "migrations": 1629,
+      "ready_us": 190692,
+      "wakes": 5143
+    },
+    "9-16": {
+      "migrations": 441,
+      "ready_us": 36918,
+      "wakes": 2417
+    }
+  },
+  "CPUCore_1": {
+    "0-8": {
+      "migrations": 586,
+      "ready_us": 76655,
+      "wakes": 3357
+    },
+    "17-32": {
+      "migrations": 1480,
+      "ready_us": 223129,
+      "wakes": 3511
+    },
+    "33-50": {
+      "migrations": 1033,
+      "ready_us": 149735,
+      "wakes": 2167
+    },
+    "51+": {
+      "migrations": 2749,
+      "ready_us": 326540,
+      "wakes": 8248
+    },
+    "9-16": {
+      "migrations": 447,
+      "ready_us": 60835,
+      "wakes": 1721
+    }
+  },
+  "CPUCore_2": {
+    "0-8": {
+      "migrations": 718,
+      "ready_us": 84212,
+      "wakes": 3292
+    },
+    "17-32": {
+      "migrations": 1418,
+      "ready_us": 202091,
+      "wakes": 2985
+    },
+    "33-50": {
+      "migrations": 835,
+      "ready_us": 100777,
+      "wakes": 1512
+    },
+    "51+": {
+      "migrations": 3294,
+      "ready_us": 660037,
+      "wakes": 8764
+    },
+    "9-16": {
+      "migrations": 501,
+      "ready_us": 69521,
+      "wakes": 1694
+    }
+  },
+  "GPU": {
+    "0-8": {
+      "migrations": 31,
+      "ready_us": 65272,
+      "wakes": 1214
+    },
+    "17-32": {
+      "migrations": 22,
+      "ready_us": 25127,
+      "wakes": 117
+    },
+    "33-50": {
+      "migrations": 16,
+      "ready_us": 4781,
+      "wakes": 54
+    },
+    "51+": {
+      "migrations": 460,
+      "ready_us": 50779,
+      "wakes": 826
+    },
+    "9-16": {
+      "migrations": 23,
+      "ready_us": 34092,
+      "wakes": 183
+    }
+  },
+  "VulkanWorker": {
+    "0-8": {
+      "migrations": 1888,
+      "ready_us": 295968,
+      "wakes": 11893
+    },
+    "17-32": {
+      "migrations": 1039,
+      "ready_us": 206672,
+      "wakes": 5745
+    },
+    "33-50": {
+      "migrations": 473,
+      "ready_us": 122189,
+      "wakes": 2193
+    },
+    "51+": {
+      "migrations": 1133,
+      "ready_us": 324127,
+      "wakes": 3400
+    },
+    "9-16": {
+      "migrations": 1295,
+      "ready_us": 207081,
+      "wakes": 9521
+    }
+  }
+}

@@ -7,7 +7,7 @@ a different CPU before dispatch. Durations on different threads may overlap.
 The output contains only fixed thread roles, aggregate counts and timings.
 """
 import argparse
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 import io
 import json
@@ -17,6 +17,7 @@ import zlib
 
 
 GAME = ('CPUCore_0', 'CPUCore_1', 'CPUCore_2')
+WAKE_BUCKETS = ('0-8', '9-16', '17-32', '33-50', '51+')
 TRACK = (*GAME, 'GPU', 'VulkanWorker')
 ROLES = (*TRACK, 'CPUCore_3', 'VulkanPresent', 'HostTiming', 'GPUFencingThrea', 'vi')
 EVENT = re.compile(rb'-(\d+)\s+(?:\([^)]+\)\s+)?\[(\d+)\]\s+(\S+)\s+(\d+)\.(\d{6}): sched_(switch|waking): (.*)')
@@ -82,12 +83,13 @@ def events(lines, names):
     return intervals, delays
 
 
-def analyze(intervals, delays):
+def analyze(intervals, delays, windows=False):
     if not intervals or not delays:
         raise ValueError('No complete CPU scheduling data')
     result = {}
     for role, rows in sorted(delays.items()):
         activity, wakes, run, stats = Counter(), Counter(), Counter(), Counter()
+        buckets = {key: dict(wakes=0, ready_us=0, migrations=0) for key in WAKE_BUCKETS}
         for core, spans in intervals.items():
             run[core] = sum(b - a for a, b, who in spans if who == role)
         for left, start, end, core, old, cause in rows:
@@ -103,6 +105,13 @@ def analyze(intervals, delays):
                 stats['preemptions'] += 1
             else:
                 wakes[cause] += 1
+                if windows:
+                    # Group by switch-out to wake request. Measure dispatch delay separately.
+                    index = bisect_left((8, 16, 32, 50), start - left)
+                    bucket = buckets[WAKE_BUCKETS[index]]
+                    bucket['wakes'] += 1
+                    bucket['ready_us'] += duration
+                    bucket['migrations'] += int(core != old)
                 if start - left <= 50:
                     stats['wakes_within_50us'] += 1
                     stats['ready_after_short_sleep_us'] += duration
@@ -115,6 +124,8 @@ def analyze(intervals, delays):
             raise ValueError('Incomplete accounting for dispatch delay')
         result[role] = dict(stats=stats, wake_sources=wakes,
                             eventual_cpu_while_ready_us=activity, running_by_cpu_us=run)
+        if windows:
+            result[role]['wake_windows_us'] = buckets
     return result
 
 
@@ -122,7 +133,9 @@ if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('comm', type=Path)
     cli.add_argument('scheduler', type=Path)
+    cli.add_argument('--windows', action='store_true',
+                     help='Group wake counts, migrations and ready time by sleep duration')
     args = cli.parse_args()
     raw = args.scheduler.read_bytes().split(b'TRACE:', 1)[-1].lstrip(b'\r\n')
     data = events(io.BytesIO(zlib.decompress(raw)), roles(args.comm.read_text()))
-    print(json.dumps(analyze(*data), indent=2, sort_keys=True))
+    print(json.dumps(analyze(*data, windows=args.windows), indent=2, sort_keys=True))

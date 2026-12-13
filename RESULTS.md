@@ -6712,3 +6712,43 @@ status zero. The [Eden patches](eden/experiments/np96.md) and [Mesa
 build recipe](panvk/experiments/mesa27/) reproduce the test sources.
 The Android kbase fork had not advanced, so the driver combines Mesa
 main with the retained Android kbase and G77 code.
+
+## Grand Prix with an 8 microsecond idle wait 2026-12-13
+
+I tested a shorter version of the [32 µs wait](#mario-kart-per-game-idle-wait-over-90-seconds-2026-12-12)
+in a temporary Mario Kart profile. The release emulator np99 loaded
+9,034 pipelines on PanVK 5m. I verified the 8 µs limit in the log,
+along with the 16,384 mutex limit, original GPU timing and 1× handheld
+output. The three game threads remained at nice −4.
+
+| Mario Kart Stadium, 50cc | Measured fps | Pooled fps | One refresh | p99 ms | Longest ms | GPU |
+|---|---|---|---|---|---|---|
+| [8 µs](shots/mkgp-np99-idle8-a-driving.png) | [57.85](results/bench-mkgp-np99-idle8-a-r1-030129.json) / [57.75](results/bench-mkgp-np99-idle8-a-r2-030206.json) | 57.80 | 96.54% | 33.33 | 99.97 | 61.1% |
+
+The two [release controls](#release-repeat-and-driver-only-tests-2026-12-13)
+with no wait averaged 56.52 fps. This single race gained 1.28 fps.
+The CPU peaked at 82.88 °C, skin at 48.63 °C, with no guard stop.
+I saw no broad white patches in the [night section](shots/mkgp-np99-idle8-a-r1.png)
+or [daylight](shots/mkgp-np99-idle8-a-end.png). The profile and save
+returned to their original contents.
+
+### Where the game threads waited
+
+I replayed the earlier nine-second [scheduler capture](#cpu-scheduling-later-in-mario-kart-stadium-2026-12-12)
+through [dispatch.py](tools/edentrace/dispatch.py) with `--windows`.
+The original summary reproduced exactly. The [new counts](results/trace/mkgp-np72-late-a-r1/wake-windows.json)
+group requests by time from switch-out to wake request. The cells
+show total milliseconds from the request to the next dispatch, excluding
+preemptions.
+
+| Game thread | 0–8 µs | 9–16 µs | 17–32 µs | 33–50 µs | Above 50 µs |
+|---|---|---|---|---|---|
+| CPUCore_0 | 61.8 | 36.9 | 119.0 | 54.3 | 190.7 |
+| CPUCore_1 | 76.7 | 60.8 | 223.1 | 149.7 | 326.5 |
+| CPUCore_2 | 84.2 | 69.5 | 202.1 | 100.8 | 660.0 |
+
+For sleeps of 17–32 µs, the last two threads frequently moved between
+CPUs on wakeup (42.2% and 47.5%). They also accumulated the most
+dispatch delay. This suggests testing a longer wait on those two
+threads. The capture includes sleep sites outside the idle loop. The
+delays can overlap, so the cells do not predict a speedup.
