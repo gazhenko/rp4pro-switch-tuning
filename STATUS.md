@@ -12,7 +12,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 05:17 EST)** 30 of 36 games meet their targets. Mario Kart now averages **59.19 fps** across two Grand Prix races and Kakariko measured **27.64 fps** on the retained build. A [continuous 90-second drive](RESULTS.md#grand-prix-on-eden-rp4-np112-2026-12-13) reached 59.56 fps. One shorter run had a 400 ms hitch. The full nightly pair [slowed Kakariko](RESULTS.md#kakariko-check-on-eden-rp4-np112-2026-12-13) to 24.84 fps. Both games remain below target.
+**Right now (2026-12-13, 05:33 EST)** 30 of 36 games meet their targets. Mario Kart’s game threads were busy in 12 of 14 long gaps before frame submission. [Two diagnostic races](RESULTS.md#mario-kart-pauses-before-frame-submission-2026-12-13) point to the CPU. I’m measuring how much of each pause Dynarmic spends translating code. The untraced Grand Prix score remains 59.19 fps.
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 

@@ -6990,3 +6990,40 @@ installed APK hash and compared the 170 files in the original and
 final backups. Only the Mario Kart profile changed. The test saves,
 temporary driver archives and test scheduling property are gone.
 The library remains at 30 of 36.
+
+## Mario Kart pauses before frame submission 2026-12-13
+
+I traced two first laps on the retained np112 profile at 1× handheld
+output, with PanVK 5m and all 9,034 pipelines. The first 30 seconds
+of driving in each race were covered by the Eden event trace, Mali
+counters and thread CPU timers. The counter sampler ran every 5 ms.
+These measurements are diagnostic. The [untraced score](#grand-prix-on-eden-rp4-np112-2026-12-13)
+remains 59.19 fps.
+
+| Launch | Display fps | Longest display interval | Longest guest interval | GPU busy over 30 s | GPU busy inside longest guest interval |
+|---|---|---|---|---|---|
+| [A](shots/mkgp-np112-gaps-a-driving.png) | [58.95](results/bench-mkgp-np112-gaps-a-r1-052430.json) | 66.64 ms | [85.94 ms](results/trace/mkgp-np112-gaps-a-r1/guest-gaps.json) | 56.02% | 11.37% |
+| [B](shots/mkgp-np112-gaps-b-driving.png) | [59.32](results/bench-mkgp-np112-gaps-b-r1-053043.json) | 83.31 ms | [97.00 ms](results/trace/mkgp-np112-gaps-b-r1/guest-gaps.json) | 57.15% | 14.95% |
+
+There were 14 gaps of at least 50 ms between successive guest
+`QueueBuffer` calls. One or more game threads used over 80% of a
+core in 12 of those gaps. The median GPU activity across these gaps was
+17.36%. In race B, a gap of 86.69 ms began 10.71 seconds into the
+window. The first game thread used 97.61% of a core, with 9.29% GPU
+activity. During the 97 ms gap all three game threads used more than
+88% of a core. I did not capture another 400 ms pause.
+
+The [analysis](tools/edentrace/guest_gaps.py) only uses complete
+counter samples within each gap and requires the traces to cover
+the entire display window. The minimum and mean sampled GPU clocks
+were 836 MHz. The display and guest intervals are independent. Only
+1,329 of 1,952 presentation calls in A could be paired by timestamp,
+below the existing 95% threshold. The traces identify gaps before
+submission. They do not explain every missed display refresh.
+
+Both launches reached the [banked](shots/mkgp-np112-gaps-a-end.png)
+[turn](shots/mkgp-np112-gaps-b-end.png). No thermal stop, GPU fault
+or unmapped read appeared. I restored the original traces, saves
+and caches. To reproduce the summary locally,
+run `python3 -I tools/edentrace/guest_gaps.py BENCH.json rp4-trace.bin usage.bin`.
+Keep the raw traces private.

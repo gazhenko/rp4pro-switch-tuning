@@ -4,19 +4,31 @@ Decodes tools/gtl captures (<prefix>.bin + <prefix>.sf.txt). Prints a per-thread
 timeline: one row per sample with GPU busy (GPU_ACTIVE / cycles in the interval), job-slot 0/1 busy, the top threads'
 on-CPU fraction, and a '|' where SurfaceFlinger presented an Eden frame."""
 import struct, sys
+from pathlib import Path
 
-def load(prefix):
-    d = open(prefix + '.bin', 'rb').read()
-    assert d[:4] == b'GTL1'; n = struct.unpack_from('<I', d, 4)[0]; off = 8; th = []
+def load_samples(path):
+    """Read the counters without requiring a matching SurfaceFlinger text file."""
+    d = Path(path).read_bytes()
+    if len(d) < 8 or d[:4] != b'GTL1':
+        raise ValueError('Invalid GTL1 header')
+    n = struct.unpack_from('<I', d, 4)[0]; off = 8; th = []
+    if n > 512 or len(d) < off + 20 * n:
+        raise ValueError('Invalid GTL1 thread table')
     for _ in range(n):
         tid = struct.unpack_from('<i', d, off)[0]; comm = d[off + 4:off + 20].split(b'\0')[0].decode(errors='replace')
         th.append((tid, comm)); off += 20
     rs = 8 + 16 + 8 * n; recs = []
+    if (len(d) - off) % rs:
+        raise ValueError('Partial GTL1 sample')
     while off + rs <= len(d):
         t, g, j0, j1, j2 = struct.unpack_from('<Q4I', d, off)
         cpu = struct.unpack_from('<%dQ' % n, d, off + 24); recs.append((t, g, j0, j1, j2, cpu)); off += rs
+    return th, recs
+
+def load(prefix):
+    th, recs = load_samples(prefix + '.bin')
     pres = []
-    for l in open(prefix + '.sf.txt'):
+    for l in Path(prefix + '.sf.txt').read_text().splitlines():
         f = l.split()
         if len(f) == 3 and int(f[1]) not in (0, 9223372036854775807): pres.append(int(f[1]))
     return th, recs, pres
