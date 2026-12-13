@@ -183,6 +183,48 @@ python3 -I panvk/experiments/test_group.py
 
 See the [Kakariko measurements](../RESULTS.md#kakariko-vertex-shader-tests-on-np130-2026-12-13).
 
+### Choose vertex constant promotion by draw size
+
+[Dual](experiments/6g-dual.patch) applies after First buffer above. The G77
+build compiles two versions of the ordinary hardware vertex shader from the
+same lowered shader and uses the existing descriptor and varying layouts.
+One version reads uniforms on the GPU. The other lets the CPU put eligible
+values from the first buffer in the fast access uniform table. The extra
+shader slot has a new cache key. Both versions travel together in the
+pipeline cache. The fragment policy stays the same.
+
+At each direct draw the driver multiplies the vertex or index count by the
+instance count using 64-bit arithmetic. Repeated indices count each time.
+It selects the second version at or above the cutoff when that version has
+values to promote. Indirect draws, generated draws, other stages, shaders
+with memory writes and transform feedback shaders keep their original path.
+
+The trial uses `debug.mesa.panvk.rp4.vcut` at startup. The default is 512.
+Other choices are 128, 256, 1024, 2048, `off` and `all`. The last two select
+the ordinary and promoted versions respectively for eligible nonempty draws.
+Keep the test archive and cache separate, check the cutoff in the process
+log and clear the temporary property after closing Eden. The SHA-256 of
+the Android library is
+`d61b11301de04142f986d647e6c797cfd855163f25be96674e58b3175900c77f`.
+
+The measurement build reports cumulative counts per worker every 262,144
+eligible draws. To compare workloads, record the device time in epoch
+seconds immediately before and after a timed walk and capture the process's
+MESA log in Android threadtime format. Supply the minimum timed duration
+and device time zone. The [reader](experiments/dual_counts.py) uses the
+part of the bracket that must fall inside the walk, excluding setup and
+screenshots. It rejects missing reports and mixed workers. Word counts
+describe the vertex table entries requested by the selected draws. They
+do not measure bytes transferred from memory or unique vertices.
+
+```sh
+python3 -I panvk/experiments/test_dual.py
+python3 -I panvk/experiments/test_dual_counts.py
+python3 -I panvk/experiments/dual_counts.py LOG START STOP 20 America/New_York
+```
+
+See the [Kakariko comparison](../RESULTS.md#kakariko-vertex-constants-by-draw-size-2026-12-13).
+
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).

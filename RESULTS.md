@@ -8004,3 +8004,162 @@ target of 60 for Mario Kart and 30 for the others. On-time intervals
 last one refresh for 60 fps and two for 30 fps. These comparisons
 measure the combined settings. They cannot attribute the change to
 any single switch.
+
+## Kakariko vertex constants by draw size 2026-12-13
+
+The [first-buffer driver](#kakariko-vertex-shader-tests-on-np130-2026-12-13)
+reached the temperature limit during its second walk. I tested whether
+the CPU could copy fewer constants and still save GPU work on the
+larger draws. The [Dual experiment](panvk/README.md#choose-vertex-constant-promotion-by-draw-size)
+builds two versions of the same vertex shader. For eligible direct
+draws at or above the cutoff, the CPU supplies values from the first
+uniform buffer to the GPU’s fast uniform table. Smaller draws keep
+ordinary GPU loads. The cutoff counts vertices or indices times
+instances. It counts repeated indices each time.
+
+I used BotW 1.9.0 on Eden RP4 np138 with NCE and 1× handheld output.
+All 121 logged settings matched. The game still controls its
+[internal resolution](#kakariko-render-resolution). Each launch
+used a fresh copy of the same village save, 6,044 pipelines and
+[the same inputs](harness/bench_botw_plateau.sh). Each row covers
+20 seconds of walking in front of the shops. The GPU sampled at
+836 MHz throughout. A frame is on time at two display refreshes.
+The last column gives the peaks sampled by Android’s thermal service
+over the entire launch, including loading. The guard pauses at a CPU
+reading of 89.5 °C, a case reading of 50.5 °C or thermal status 4.
+
+### Single walks
+
+Launch A used the regular 6g AFBC h16 driver. B built the new pipeline
+cache. The cache grew from 24,241,689 to 28,861,497 bytes, an
+extra 4.41 MiB. Eden took 8.34 seconds from the pipeline count to
+the cache write in B and 1.87 seconds in A. C, D and F each started
+with a verified copy of B’s cache and took 1.81–1.95 seconds.
+The case sensor read 34.24–34.29 °C before each launch. C disabled
+vertex promotion while keeping both programs and the experimental
+fragment constant code. E stopped before loading because the save
+selection image failed the match threshold. I verified the selection,
+added a second reference at the same threshold and retried as F.
+
+The two short 512-input trials averaged **27.78 fps** with 81.40% of
+1,113 intervals on time. Four took at least four refreshes. The
+[warm-cache control](shots/botw-np138-shops-dual-off-c-r1-end.png)
+finished 5.38% of a screen width away from D according to the
+[scenery check](harness/botw_kakariko_view.py). That limits the
+comparison. The earlier [np138 release walks](#kakariko-on-eden-rp4-np138-2026-12-13)
+ranged from 27.11 to 27.89 fps on this road.
+
+| Launch and minimum inputs | View | fps | Two refreshes | Early / late | ≥4 refreshes | p99 ms | Longest ms | GPU busy | Peak CPU / case °C |
+|---|---|---|---|---|---|---|---|---|---|
+| A · Release | [Start](shots/botw-np138-shops-size-control-a-r1-pre.png) / [End](shots/botw-np138-shops-size-control-a-r1-end.png) | [27.26](results/bench-botw-np138-shops-size-control-a-r1-133357.json) | 78.94% | 3 / 112 | 1 | 50.00 | 66.64 | 92.7% | 84.14 / 46.33 |
+| B · 512 | [Start](shots/botw-np138-shops-dual-512-b-r1-pre.png) / [End](shots/botw-np138-shops-dual-512-b-r1-end.png) | [27.59](results/bench-botw-np138-shops-dual-512-b-r1-134512.json) | 82.10% | 2 / 97 | 2 | 49.99 | 66.65 | 90.6% | 86.61 / 46.93 |
+| C · Off | [Start](shots/botw-np138-shops-dual-off-c-r1-pre.png) / [End](shots/botw-np138-shops-dual-off-c-r1-end.png) | [27.04](results/bench-botw-np138-shops-dual-off-c-r1-135713.json) | 75.42% | 11 / 122 | 8 | 66.65 | 66.65 | 92.3% | 84.51 / 46.13 |
+| D · 512 | [Start](shots/botw-np138-shops-dual-512-d-r1-pre.png) / [End](shots/botw-np138-shops-dual-512-d-r1-end.png) | [27.96](results/bench-botw-np138-shops-dual-512-d-r1-140823.json) | 80.71% | 14 / 94 | 2 | 50.00 | 66.65 | 92.5% | 86.13 / 46.20 |
+| F · 256 | [Start](shots/botw-np138-shops-dual-256-f-r1-pre.png) / [End](shots/botw-np138-shops-dual-256-f-r1-end.png) | [27.71](results/bench-botw-np138-shops-dual-256-f-r1-142133.json) | 80.18% | 11 / 99 | 3 | 50.02 | 83.31 | 92.3% | 84.62 / 46.13 |
+
+### Consecutive walks
+
+Launch G used the 512 cutoff and B’s cache. Launch I used the
+regular 6g driver and its own warm cache. The case sensor read
+33.57 °C before both launches. The cache load times were 1.91 and
+1.98 seconds respectively. Each launch included two consecutive walks.
+I pooled the presentation intervals within each launch using
+[frame_pacing.py](harness/frame_pacing.py).
+
+The 512 cutoff delivered **27.97 fps** with 81.88% on time.
+The regular driver delivered **27.30 fps** with 78.32% on time.
+Two of 1,120 intervals in G lasted at least four refreshes.
+The regular driver had four such intervals in 1,093. Mean absolute timing error was
+3.056 ms in G and 3.679 ms in I. At the four checkpoints
+the largest scenery shift between launches was 4.88% of screen width.
+The starting view matched exactly at the resolution of the scenery
+check. Differences in framing, moving characters and lighting during
+the walks could account for some of the gap.
+
+| Launch and minimum inputs | View | fps | Two refreshes | Early / late | ≥4 refreshes | p99 ms | Longest ms | GPU busy | Peak CPU / case °C |
+|---|---|---|---|---|---|---|---|---|---|
+| G1 · 512 | [Start](shots/botw-np138-shops-dual-512-g-r1-pre.png) / [End](shots/botw-np138-shops-dual-512-g-r1-end.png) | [27.86](results/bench-botw-np138-shops-dual-512-g-r1-143358.json) | 81.18% | 10 / 95 | 1 | 50.01 | 66.64 | 91.8% | 87.44 / 47.33 |
+| G2 · 512 | [Start](shots/botw-np138-shops-dual-512-g-r2-pre.png) / [End](shots/botw-np138-shops-dual-512-g-r2-end.png) | [28.09](results/bench-botw-np138-shops-dual-512-g-r2-143421.json) | 82.56% | 11 / 87 | 1 | 49.99 | 66.64 | 92.3% | 87.44 / 47.33 |
+| I1 · Release | [Start](shots/botw-np138-shops-size-control-i-r1-pre.png) / [End](shots/botw-np138-shops-size-control-i-r1-end.png) | [27.21](results/bench-botw-np138-shops-size-control-i-r1-150215.json) | 78.90% | 3 / 112 | 3 | 50.00 | 66.65 | 92.6% | 83.63 / 46.86 |
+| I2 · Release | [Start](shots/botw-np138-shops-size-control-i-r2-pre.png) / [End](shots/botw-np138-shops-size-control-i-r2-end.png) | [27.39](results/bench-botw-np138-shops-size-control-i-r2-150238.json) | 77.74% | 9 / 113 | 1 | 50.00 | 66.64 | 92.2% | 83.63 / 46.86 |
+
+As a broader check, I pooled all four 512 walks (B, D and both G
+windows). They averaged **27.88 fps** with 81.64% on time.
+For four regular walks, I used A, both windows from launch I and the
+[earlier 34.29 °C control](results/bench-botw-np138-shops-verify-b-r1-132254.json).
+They averaged **27.44 fps** with 78.84% on time.
+These totals include the two-walk comparison above and mix launch
+conditions, including the cache rebuild in B.
+
+### Excluded comparison
+
+The first two-walk release test, H, also started at 33.57 °C. Its
+starting view matched G within 0.88% of the screen width. By the end
+of the first walk the fire and guard had moved across the screen.
+Both middle checkpoints failed the scenery comparison in both
+directions. The launch measured 27.34 fps with 78.98% on time.
+I excluded it from both comparisons and repeated the release
+test with the original settings.
+
+| Launch and minimum inputs | View | fps | Two refreshes | Early / late | ≥4 refreshes | p99 ms | Longest ms | GPU busy | Peak CPU / case °C |
+|---|---|---|---|---|---|---|---|---|---|
+| H1 · Release | [Start](shots/botw-np138-shops-size-control-h-r1-pre.png) / [End](shots/botw-np138-shops-size-control-h-r1-end.png) | [27.29](results/bench-botw-np138-shops-size-control-h-r1-144731.json) | 78.75% | 7 / 109 | 7 | 66.64 | 66.65 | 91.7% | 84.94 / 46.86 |
+| H2 · Release | [Start](shots/botw-np138-shops-size-control-h-r2-pre.png) / [End](shots/botw-np138-shops-size-control-h-r2-end.png) | [27.39](results/bench-botw-np138-shops-size-control-h-r2-144755.json) | 79.20% | 7 / 107 | 5 | 50.02 | 66.65 | 93.5% | 84.94 / 46.86 |
+
+### How much work changed
+
+The [counter reader](panvk/experiments/dual_counts.py) used consecutive
+reports from one driver worker inside each timed walk. It excluded
+screenshots and partial intervals at either end. Each percentage is
+the share of eligible work that used the second program. Words count
+requested vertex table entries. Repeated work and cache reuse mean
+these counts cannot establish memory traffic.
+
+| Launch and minimum inputs | Sample seconds | Eligible draws | Selected draws | Selected inputs | Selected words |
+|---|---|---|---|---|---|
+| B · 512 | 13.910 | 1,835,008 | 39.60% | 87.13% | 38.06% |
+| C · Off | 14.282 | 1,835,008 | 0.00% | 0.00% | 0.00% |
+| D · 512 | 13.877 | 1,835,008 | 40.07% | 87.41% | 38.52% |
+| F · 256 | 13.821 | 1,835,008 | 60.69% | 96.49% | 58.54% |
+| G1 · 512 | 13.852 | 1,835,008 | 39.70% | 87.15% | 38.16% |
+| G2 · 512 | 15.626 | 2,097,152 | 39.63% | 87.17% | 38.10% |
+
+Across B and D, the 512 cutoff covered **87.27%** of eligible inputs
+at **38.29%** of the vertex words. Lowering it to 256 covered 96.49%
+at 58.54% of the words. The driver resolved 3.10 million words
+per second in F versus 2.34 million in D and 0.85 million in C.
+Those separate five-second counter samples bracket the walk more
+loosely and include fragment work. F had an 83.31 ms frame and
+showed no clear advantage over 512.
+
+### Verification and decision
+
+All three 512 launches reached CPU thermal status 3 briefly. Launch G
+had two such readings in 92 samples. The guard recorded 87.44 °C in G
+and 83.63 °C in I. The separate [benchmark sampler](harness/bench.py)
+reads the CPU thermal zone at different times. Its highest readings
+during those walks were 88.2 and 85.6 °C respectively. No launch in
+the tables triggered a thermal stop.
+
+The [HUD check](harness/botw_kakariko_hud.py) passed at every recorded
+endpoint. I saw the shops, grass, fire, shadows and characters in the
+expected places, with no obvious new rendering error. No new emulator
+errors, guest faults, GPU job failures or device loss appeared. These
+short checks leave longer play and other games unverified.
+
+I checked each recorded frame interval against the Android presentation
+timestamps, rebuilt the original first-buffer and Dual libraries byte
+for byte and tested the [selector](panvk/experiments/test_dual.py)
+and [counter reader](panvk/experiments/test_dual_counts.py). The
+[regular BotW profile](configs/per-game-rp4/01007EF00011E000.ini)
+remains on 6g AFBC h16. I removed the experimental archive and
+verified the installed np138 APK and all 170 original configuration,
+shader and save files.
+
+**Keep the regular driver.** The two-walk gain was 0.67 fps and
+3.56 percentage points on time. Across the four walks per driver,
+the gap narrowed to 0.44 fps and 2.80 points. The extra CPU heat,
+larger cache and remaining gap to steady 30 fps make the instrumented
+build a trial. The most useful result for another driver experiment
+is that across all four 512 walks, selecting 39.75% of eligible draws
+covered 87.22% of inputs at 38.21% of the vertex table words.

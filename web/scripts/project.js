@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
-import { optimizationsFrom } from './optimizations.js'
+import { activeSetting, optimizationsFrom } from './optimizations.js'
 
 export const root = fileURLToPath(new URL('../../', import.meta.url))
 const read = (path) => readFileSync(resolve(root, path), 'utf8')
@@ -171,8 +171,9 @@ export function project() {
   const saved = new Map(rows(inventory).slice(2).map(([name, driver, switches]) => [
     name, { driver, settings: switches === '—' ? {} :
       Object.fromEntries(switches.split(' · ').map((setting) => {
-        if (!/^rp4_\w+=(?:true|[1-9]\d*)$/.test(setting)) throw Error('Invalid RP4 setting for ' + name)
-        return setting.split('=')
+        const pair = setting.split('=')
+        if (pair.length !== 2 || !activeSetting(...pair)) throw Error('Invalid RP4 setting for ' + name)
+        return pair
       })) },
   ]))
   for (const game of games) Object.assign(game, saved.get(game.name))

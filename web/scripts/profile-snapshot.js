@@ -3,7 +3,7 @@
 import { readFileSync, existsSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { profileSettings } from './optimizations.js'
+import { activeSetting, profileSettings } from './optimizations.js'
 
 export function driverName(text, fallback) {
   if (fallback && !/^driver_path\\use_global=false\r?$/m.test(text)) return fallback
@@ -21,14 +21,15 @@ export function snapshot(status, folder, build, date) {
     throw Error('Supply the verified build and snapshot date')
   const global = readFileSync(resolve(folder, 'config.ini'), 'utf8')
   const driver = driverName(global)
-  if (/^rp4_\w+=(?:true|[1-9]\d*)\r?$/m.test(global))
-    throw Error('Global RP4 overrides need to be included in the inventory')
+  for (const [, key, value] of global.matchAll(/^(\w+)=(\w+)\r?$/gm)) {
+    if (activeSetting(key, value)) throw Error('Global RP4 overrides need to be included in the inventory')
+  }
   const lines = [
     '# Library settings',
     '',
     'Eden RP4 ' + build + ' · ' + date + ' · Global driver ' + driver,
     '',
-    'These are the saved settings at the time of the snapshot. A dash means no active per-game RP4 switches.',
+    'These are the saved RP4 overrides, including Eden’s frame_pacing_mode=1 for 30 fps. A dash means no active overrides in this set.',
     'Built-in defaults still apply. The driver used for an older benchmark may differ.',
     'See the [shared optimization tracker](../OPTIMIZATIONS.md) for evidence and limitations.',
     '',

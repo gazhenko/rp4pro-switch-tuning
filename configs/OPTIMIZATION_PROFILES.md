@@ -2,7 +2,7 @@
 
 Eden RP4 np138 · 2026-12-13 · Global driver PanVK 5m
 
-These are the saved settings at the time of the snapshot. A dash means no active per-game RP4 switches.
+These are the saved RP4 overrides, including Eden’s frame_pacing_mode=1 for 30 fps. A dash means no active overrides in this set.
 Built-in defaults still apply. The driver used for an older benchmark may differ.
 See the [shared optimization tracker](../OPTIMIZATIONS.md) for evidence and limitations.
 
@@ -37,7 +37,7 @@ See the [shared optimization tracker](../OPTIMIZATIONS.md) for evidence and limi
 | Kirby and the Forgotten Land | PanVK 5m | rp4_wfi_noevent=true |
 | Super Mario Odyssey | PanVK 5m | — |
 | Metroid Prime Remastered | PanVK 6i | — |
-| The Legend of Zelda: Breath of the Wild | PanVK 6g-afbc-h16 | rp4_cube_rt=true · rp4_cubo_stream=true · rp4_defer_clear=true · rp4_drawcopy=true · rp4_fence_only=true · rp4_lazy_clear=true · rp4_lazy_wfi=true · rp4_present_wait=true · rp4_ubo_stream=true · rp4_upload_pages=8 · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
+| The Legend of Zelda: Breath of the Wild | PanVK 6g-afbc-h16 | frame_pacing_mode=1 · rp4_cube_rt=true · rp4_cubo_stream=true · rp4_defer_clear=true · rp4_drawcopy=true · rp4_fence_only=true · rp4_lazy_clear=true · rp4_lazy_wfi=true · rp4_present_wait=true · rp4_ubo_stream=true · rp4_upload_pages=8 · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
 | The Legend of Zelda: Tears of the Kingdom | PanVK 5m | rp4_cubo_stream=true · rp4_defer_clear=true · rp4_lazy_clear=true · rp4_lazy_wfi=true · rp4_ubo_stream=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
 | Paper Mario: The Origami King | Arm + stockpin 4 | rp4_defer_clear=true · rp4_lazy_clear=true · rp4_lazy_wfi=true · rp4_nce_gpuwrites=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
 | Pokémon: Let's Go, Pikachu! | PanVK 5m | — |

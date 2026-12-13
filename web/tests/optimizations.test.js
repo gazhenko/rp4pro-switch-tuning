@@ -105,6 +105,20 @@ test('broken evidence, duplicate changes, missing games and unknown rollout valu
   }
 })
 
+test('only explicit Target_30 overrides connect games to the Android frame pacer', () => {
+  const mode = 'frame_pacing_mode'
+  const override = (value) => mode + '\\use_global=false\n' + mode + '=' + value
+  assert.deepEqual(profileSettings(override('1')), { frame_pacing_mode: '1' })
+  for (const value of ['0', '2', 'true', '01', 'private']) assert.deepEqual(profileSettings(override(value)), {})
+  assert.deepEqual(profileSettings(override('1') + '\n' + mode + '\\default=true'), {})
+  assert.deepEqual(profileSettings(override('1').replace('false', 'true')), {})
+  const paced = optimizations.find((c) => c.settings.some((s) => s.key === mode))
+  assert.ok(paced && !paced.applies.includes('frame_pacing_mode'))
+  assert.ok(matchesChange(paced, '', 'Opt-in', mode, String))
+  assert.deepEqual(paced.settings.find((s) => s.key === mode).profiles,
+    games.filter((g) => g.settings[mode] === '1').map(({ name }) => ({ name, value: '1' })))
+})
+
 test('the profile export keeps only active switches and known driver labels', (t) => {
   const folder = mkdtempSync(join(tmpdir(), 'rp4-inventory-'))
   t.after(() => rmSync(folder, { recursive: true, force: true }))
@@ -126,4 +140,8 @@ test('the profile export keeps only active switches and known driver labels', (t
   assert.equal(driverName(stale, 'PanVK 5m'), 'PanVK 5m')
   assert.equal(driverName(stale + '\ndriver_path\\use_global=false', 'PanVK 5m'), 'Arm')
   assert.throws(() => driverName('driver_path=/private/not-recognized.zip'), /Unrecognized/)
+  for (const value of ['frame_pacing_mode=1', 'rp4_lazy_clear=true', 'rp4_idle_us=8']) {
+    writeFileSync(join(folder, 'config.ini'), 'driver_path=\n' + value + '\r\n')
+    assert.throws(() => snapshot(titles, folder, 'np130', '2026-12-13'), /Global RP4 overrides/)
+  }
 })

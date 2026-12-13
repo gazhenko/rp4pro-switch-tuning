@@ -1,0 +1,181 @@
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -646,8 +646,11 @@
+ #if PAN_ARCH >= 9
+    PANVK_VS_VARIANT_GPU_LOWERED,
+    PANVK_VS_VARIANT_GPU_PASSTHROUGH,
+    PANVK_VS_VARIANT_GPU_POLYGON,
++#if PAN_ARCH == 9
++   PANVK_VS_VARIANT_RP4_PUSH,
++#endif
+ #endif
+
+    PANVK_VS_VARIANTS,
+ };
+@@ -722,8 +725,11 @@
+ #if PAN_ARCH >= 9
+    [PANVK_VS_VARIANT_GPU_LOWERED] = "GPU_LOWERED",
+    [PANVK_VS_VARIANT_GPU_PASSTHROUGH] = "GPU_PASSTHROUGH",
+    [PANVK_VS_VARIANT_GPU_POLYGON] = "GPU_POLYGON",
++#if PAN_ARCH == 9
++   [PANVK_VS_VARIANT_RP4_PUSH] = "RP4_PUSH",
++#endif
+ #endif
+ };
+
+ static const char *
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -384,9 +384,9 @@
+    if (unlikely(current < 0)) {
+       const char *e = os_get_option("PANVK_UBO_PUSH");
+       const int selected = !e || !e[0] ? 1 : e[0] == '0' ? 0 : e[0] == '1' ? 1 : 2;
+       if (p_atomic_cmpxchg(&mode, -1, selected) == -1)
+-         mesa_logi("rp4: IDVS first buffer stage mode %d", selected);
++         mesa_logi("rp4: IDVS dual stage mode %d", selected);
+       current = p_atomic_read_relaxed(&mode);
+    }
+    return current;
+ }
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -2663,10 +2663,10 @@
+ #endif
+ #if PAN_ARCH >= 9
+    /* Each stage policy generates different shader binaries. Use a wider
+     * field to distinguish all three modes from the old one-byte flag. */
+-   /* Restrict vertex promotion to the first buffer on this build. */
+-   const uint32_t rp4_ubo_push = 0x49560300u | panvk_rp4_ubo_push_mode();
++   /* Version the extra serialized VS slot, even in fragment-only mode. */
++   const uint32_t rp4_ubo_push = 0x49560400u | panvk_rp4_ubo_push_mode();
+    _mesa_blake3_update(&blake3_ctx, &rp4_ubo_push, sizeof(rp4_ubo_push));
+ #endif
+ #if PAN_ARCH >= 9
+    const bool robust_ssbo_vec = PANVK_DEBUG(ROBUST_SSBO_VEC);
+@@ -5495,13 +5495,46 @@
+ #if PAN_ARCH >= 9
+          const bool merge_wg = gpu_lower && panvk_gpu_prerast_merge_wg(nir);
+ #endif
+
++#if PAN_ARCH == 9
++         /* Clone only the normal hardware VS. Both programs start with
++          * identical lowered input, descriptor layout and varying layout.
++          * The original variant retains ordinary GPU uniform loads. */
++         nir_shader *push_nir = NULL;
++         if (v == PANVK_VS_VARIANT_HW && info->stage == MESA_SHADER_VERTEX &&
++             !shader->gpu_prerast.has_side_effects && !info->nir->xfb_info &&
++             panvk_rp4_ubo_push_mode() == 1) {
++            push_nir = nir_shader_clone(NULL, nir);
++            if (!push_nir) {
++               ralloc_free(nir);
++               panvk_shader_destroy(&dev->vk, &shader->vk, pAllocator);
++               return panvk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
++            }
++         }
++         rp4_push_allowed = false;
++#else
+          rp4_push_allowed = v == PANVK_VS_VARIANT_HW;
++#endif
+          result = panvk_compile_nir(dev, nir, info->flags, &inputs, state,
+                                     noperspective_varyings,
+                                     &shader->desc_info, variant);
+          rp4_push_allowed = false;
++#if PAN_ARCH == 9
++         if (push_nir) {
++            if (result == VK_SUCCESS) {
++               struct panvk_shader_variant *push =
++                  &shader->variants[PANVK_VS_VARIANT_RP4_PUSH];
++               push->own_bin = true;
++               rp4_push_allowed = true;
++               result = panvk_compile_nir(dev, push_nir, info->flags, &inputs,
++                                          state, noperspective_varyings,
++                                          &shader->desc_info, push);
++               rp4_push_allowed = false;
++            }
++            ralloc_free(push_nir);
++         }
++#endif
+
+ #if PAN_ARCH >= 9
+          if (result == VK_SUCCESS && merge_wg)
+             variant->info.cs.allow_merging_workgroups = true;
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -7106,8 +7106,66 @@
+    if (!ok)
+       vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+ }
+
++/* Moving constants into the FAU costs CPU time once per draw. Use the
++ * second program only for direct draws large enough to amortize it.
++ * Changing the cutoff at launch does not change either shader binary. */
++static unsigned
++rp4_vertex_cutoff(void)
++{
++   static __thread int threshold = -1;
++   if (unlikely(threshold < 0)) {
++      const char *value = os_get_option("PANVK_RP4_VCUT");
++      threshold = !value || !*value ? 512 :
++                  !strcmp(value, "off") ? 0 :
++                  !strcmp(value, "all") ? 1 :
++                  !strcmp(value, "128") ? 128 :
++                  !strcmp(value, "256") ? 256 :
++                  !strcmp(value, "512") ? 512 :
++                  !strcmp(value, "1024") ? 1024 :
++                  !strcmp(value, "2048") ? 2048 : 0;
++      mesa_logi("rp4: vertex cutoff %d", threshold);
++   }
++   return threshold;
++}
++
++static const struct panvk_shader_variant *
++rp4_vertex_variant(const struct panvk_shader *shader,
++                   const struct panvk_shader_variant *vs,
++                   const struct panvk_draw_info *info, unsigned cutoff)
++{
++   if (!shader || shader->vk.stage != MESA_SHADER_VERTEX ||
++       vs != &shader->variants[PANVK_VS_VARIANT_HW] ||
++       info->gpu_prerast_generated || info->indirect.buffer_dev_addr)
++      return vs;
++
++   const struct panvk_shader_variant *push =
++      &shader->variants[PANVK_VS_VARIANT_RP4_PUSH];
++   if (!push->rp4_plan.count || !push->bin_size ||
++       !panvk_priv_mem_check_alloc(push->spds.pos_triangles))
++      return vs;
++
++   const uint64_t elements = (uint64_t)info->vertex.count * info->instance.count;
++   const bool use = cutoff && elements >= cutoff;
++
++   /* One report per 262144 eligible draws for the measurement build. */
++   static __thread uint64_t draws, selected, inputs, covered, words, copied;
++   draws++;
++   selected += use;
++   inputs += elements;
++   words += push->rp4_plan.count;
++   if (use) {
++      covered += elements;
++      copied += push->rp4_plan.count;
++   }
++   if (unlikely(!(draws & 0x3ffff)))
++      mesa_logi("rp4: dual draws %" PRIu64 "/%" PRIu64
++                " inputs %" PRIu64 "/%" PRIu64 " words %" PRIu64 "/%" PRIu64,
++                selected, draws, covered, inputs, copied, words);
++   return use ? push : vs;
++}
++
+ static void
+ v9_cmd_draw_layer(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info *info)
+ {
+    /* C1 (115): lowered or unlowered FS for this draw. */
+@@ -7131,7 +7189,10 @@
+    const struct panvk_shader_variant *vs =
+       v9_raster_vs_variant(cmdbuf, info->gpu_prerast_generated);
+    if (!vs || !panvk_priv_mem_check_alloc(vs->spds.pos_triangles))
+       return;
++
++   vs = rp4_vertex_variant(cmdbuf->state.gfx.vs.shader, vs, info,
++                           rp4_vertex_cutoff());
+
+
+    const struct panvk_shader_variant *fs = panvk_shader_only_variant(get_fs(cmdbuf));

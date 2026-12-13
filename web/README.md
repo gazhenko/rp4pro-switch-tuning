@@ -59,7 +59,7 @@ npm test
 npm run build
 ```
 
-Review the snapshot diff before committing. The export includes only title names, known driver labels and active per-game RP4 switches. The tests check title coverage, evidence links, saved switches and consistency with the checked-in RP4 configs. Run the browser check above after changes to the controls.
+Review the snapshot diff before committing. The export includes only title names, known driver labels and active per-game RP4 switches. The one built-in setting tracked here is `frame_pacing_mode=1`. It selects Target_30 and runs the Android presentation change. Other pacing modes and inherited settings stay out of the per-game list. The tests check title coverage, evidence links, saved switches and consistency with the checked-in RP4 configs. Run the browser check above after changes to the controls.
 
 ## GitHub Pages
 
