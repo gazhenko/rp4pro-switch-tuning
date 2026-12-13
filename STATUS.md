@@ -14,7 +14,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 13:49 EST)** 30 of 36 games meet their targets. The first Kakariko walk with vertex constants selected by draw size reached 27.59 fps versus 27.26 on the original driver. I’m repeating the [control](results/bench-botw-np138-shops-size-control-a-r1-133357.json) and [512-input trial](results/bench-botw-np138-shops-dual-512-b-r1-134512.json) with a matching pipeline cache. The [shared tracker](OPTIMIZATIONS.md) now includes a [comparison of 26 earlier runs across five games](RESULTS.md#render-pass-settings-across-five-games-2026-12-13). [Mario Kart on np138](RESULTS.md#grand-prix-on-eden-rp4-np138-2026-12-13) averaged 59.77 fps over five minutes.
+**Right now (2026-12-13, 14:28 EST)** 30 of 36 games meet their targets. The tracker now compares emulator and driver checks across all 36 games. [Explore the shared changes](https://rp4p.gazhenko.dev/#optimizations) or see [26 earlier runs across five games](RESULTS.md#render-pass-settings-across-five-games-2026-12-13). Two short Kakariko walks with the experimental driver averaged 27.78 fps. I’m testing how well it holds up over consecutive walks. [Mario Kart on np138](RESULTS.md#grand-prix-on-eden-rp4-np138-2026-12-13) averaged 59.77 fps over five minutes.
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 

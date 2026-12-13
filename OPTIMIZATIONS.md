@@ -10,6 +10,11 @@ Select a game and choose **Include shared defaults without a game check** for po
 These appear after the recorded checks and saved switches. **Shared only** indicates that we have no
 measurement for this game. The dashboard leaves PanVK defaults out of Arm profiles.
 
+**Compare checks** shows how many emulator and driver changes we checked in every game.
+A zero means we have no evidence for an individual change on that title. Select a title to inspect its
+settings. **Only changes checked in multiple games** narrows the list to changes with evidence from
+at least two games. The counts include trials and regressions. Each change counts once per game.
+
 - **Default** runs when the stated code path is active in builds carrying the change.
 - **Opt-in** requires a setting. The dashboard lists explicit switches from the [saved RP4 profiles](configs/OPTIMIZATION_PROFILES.md).
 - **Variant** belongs to a particular driver or wrapper. A game using Arm’s stock driver bypasses PanVK.

@@ -115,6 +115,26 @@ try {
   await p.click('#tune-reset')
   await p.click('nav a[href="#optimizations"]')
   const tuning = p.locator('#optimizations')
+  const multi = tuning.getByRole('checkbox', { name: /multiple games/ })
+  const overview = tuning.locator('.tune-coverage')
+  await multi.check()
+  const repeated = optimizations.filter((c) => c.tested.length > 1)
+  assert.match(await p.textContent('#tune-count'), new RegExp(' of ' + repeated.length + ' changes$'))
+  await tuning.getByRole('button', { name: /^Driver/ }).click()
+  const drivers = repeated.filter((c) => c.area === 'Driver')
+  assert.deepEqual(await tuning.locator('.change summary strong').allTextContents(),
+    drivers.slice(0, 6).map((c) => c.name))
+  await overview.locator('summary').click()
+  assert.equal(await overview.locator('tbody tr').count(), games.length)
+  const kartRow = overview.locator('tbody tr').filter({ hasText: kart.name })
+  const counts = ['Emulator', 'Driver'].map((area) =>
+    String(optimizations.filter((c) => c.area === area && c.tested.includes(kart.name)).length))
+  assert.deepEqual(await kartRow.locator('td').allTextContents(), counts)
+  await kartRow.getByRole('button', { name: kart.name, exact: true }).click()
+  assert.equal(await p.inputValue('#tune-game'), kart.name)
+  assert.equal(await multi.isChecked(), false)
+  assert.equal(await overview.locator('table').isVisible(), false)
+  await p.click('#tune-reset')
   assert.ok(await tuning.locator('.component.driver').count() > 0)
   assert.ok(await tuning.locator('.component.emulator').count() > 0)
   await tuning.locator('.change summary').first().click()
@@ -183,6 +203,10 @@ try {
   ]) {
     await p.setViewportSize({ width, height })
     await p.evaluate(() => document.fonts.ready)
+    await overview.evaluate((el) => { el.open = true })
+    assert.ok(await overview.locator('[role=region]').evaluate((el) => el.scrollWidth <= el.clientWidth),
+      'checks table overflow at ' + width)
+    await overview.evaluate((el) => { el.open = false })
     assert.ok(await p.evaluate(() => document.body.scrollWidth <= innerWidth), 'overflow at ' + width)
     const [button, device, footer] = await Promise.all(
       ['.gold', '#device', '.horizon'].map((s) => p.locator(s).boundingBox()),

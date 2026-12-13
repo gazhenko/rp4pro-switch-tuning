@@ -1392,12 +1392,73 @@ footer {
 }
 
 /* Keep the evidence and the saved switches distinct at every width. */
+.tune-coverage {
+  margin-top: 16px;
+}
+.tune-coverage summary {
+  width: fit-content;
+  color: var(--gold);
+  font-weight: 550;
+  padding-block: 6px;
+}
+.tune-coverage p {
+  color: var(--muted);
+  margin: 6px 0 16px;
+}
+.tune-coverage > div {
+  overflow: auto;
+  max-height: min(50vh, 480px);
+  scroll-padding-top: 48px;
+}
+.tune-coverage table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: clamp(14px, 1.4vw, 16px);
+}
+.tune-coverage th,
+.tune-coverage td {
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  font-weight: 500;
+}
+.tune-coverage thead th {
+  background: #211d42;
+  position: sticky;
+  top: 0;
+  padding-block: 10px;
+}
+.tune-coverage th:first-child {
+  width: 46%;
+  text-align: left;
+}
+.tune-coverage button {
+  width: 100%;
+  text-align: left;
+  padding-block: 10px;
+  overflow-wrap: anywhere;
+  outline-offset: 0;
+}
+.tune-coverage tbody tr:is(:hover, :focus-within) {
+  color: var(--gold);
+  background: #211c41;
+}
+.tune-coverage td {
+  color: #88dbff;
+  width: 27%;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(currentColor, currentColor) right 36px center /
+    calc((100% - 44px) * var(--fraction)) 6px no-repeat;
+}
+.tune-coverage td.driver {
+  color: #bba7ff;
+}
 .tune-controls {
   display: grid;
   grid-template-columns: auto minmax(165px, 1fr) 150px minmax(180px, 290px);
   align-items: center;
   gap: 14px;
-  margin-top: 38px;
+  margin-top: 20px;
 }
 .tune-tabs {
   gap: clamp(16px, 2vw, 36px);

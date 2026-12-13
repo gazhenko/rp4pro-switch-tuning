@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { project, root } from '../scripts/project.js'
 import { optimizationsFrom, profileSettings } from '../scripts/optimizations.js'
 import { driverName, snapshot } from '../scripts/profile-snapshot.js'
-import { connection, matchesChange } from '../src/optimizations.js'
+import { connection, coverageByGame, matchesChange } from '../src/optimizations.js'
 
 const { games, profiles, optimizations } = project()
 const read = (file) => readFileSync(join(root, file), 'utf8')
@@ -25,6 +25,27 @@ test('the snapshot covers each library entry once, including shared title IDs', 
       assert.deepEqual(g.settings, profileSettings(config), g.name)
       assert.equal(g.driver, driverName(config, profiles.driver), g.name)
     }
+  }
+})
+
+test('coverage counts distinct checked changes by layer, including trials and zeroes', () => {
+  const saved = { name: 'Saved', settings: { rp4_test: 'true' } }
+  const sample = [{ name: 'Both' }, saved, { name: 'Driver' }]
+  const rows = [
+    { area: 'Emulator', tested: ['Both'], evidence: ['Run 1', 'Run 2'], settings: [{ profiles: [saved] }] },
+    { area: 'Driver', tested: ['Both', 'Driver'], scope: 'Default' },
+    { area: 'Driver', tested: ['Driver'], scope: 'Trial' },
+  ]
+  assert.deepEqual(coverageByGame(sample, rows), [
+    { name: 'Both', Emulator: 1, Driver: 1 },
+    { name: 'Driver', Emulator: 0, Driver: 2 },
+    { name: 'Saved', Emulator: 0, Driver: 0 },
+  ])
+  const coverage = coverageByGame(games, optimizations)
+  assert.equal(coverage.length, games.length)
+  for (const area of ['Emulator', 'Driver']) {
+    assert.equal(coverage.reduce((n, row) => n + row[area], 0),
+      optimizations.filter((c) => c.area === area).reduce((n, c) => n + c.tested.length, 0))
   }
 })
 
