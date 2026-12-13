@@ -225,6 +225,56 @@ python3 -I panvk/experiments/dual_counts.py LOG START STOP 20 America/New_York
 
 See the [Kakariko comparison](../RESULTS.md#kakariko-vertex-constants-by-draw-size-2026-12-13).
 
+### Look up GPU jobs by number
+
+[Indexed JM slots](experiments/6g-slots.patch) changes the userspace job
+table in the Android kbase backend. The Job Manager assigns each job an
+8-bit number from 1 through 255. Each number now owns its matching slot.
+An allocation checks candidate slots in the same rotation as before.
+Completion events, release, waits and queries use a bounds-checked lookup.
+The table still uses the same lock, serial numbers and waiter rules.
+Reclaiming all completed jobs still scans the table. The change does
+not affect shader compilation or the CSF submission path.
+
+For the [Kakariko trial](../RESULTS.md#kakariko-uniform-cache-and-gpu-job-slots-2026-12-13)
+apply this patch after Dual and use the default cutoff of 512. Keep the
+archive and pipeline cache separate. Check for both `rp4: indexed JM atom slots`
+and `rp4: vertex cutoff 512` in the game process log. The SHA-256 of the
+tested library is
+`926a48f9b697a258e45d0f772c1439b6000f3c326bd65fde78d7d91f7082c516`.
+
+The host test builds both versions of the affected functions from the
+patch under AddressSanitizer and UndefinedBehaviorSanitizer. It compares
+the externally visible jobs after filling the table and after 50,000
+operations, including completion failures, reuse and counter wrap.
+The test uses simulated events and serial execution. Device checks still
+matter for actual GPU completion and thread ordering.
+
+### Compare uniform copies and submissions across games
+
+Set `debug.mesa.panvk.rp4.prof` to `1` before starting a diagnostic run.
+Capture the process MESA log in Android threadtime format and use the
+same device clock, bracket and duration as for the draw counts above.
+To test the uniform copy cache separately, set
+`debug.mesa.panvk.rp4.ubo.cache` to `0` before a fresh launch. Restore
+the previous property values after closing Eden. Use separate runs
+without profiling to judge gameplay speed.
+
+The [profiler reader](experiments/prof_intervals.py) pairs each uniform
+report with its submission report from the same worker. The next pair
+can come from another thread in the same process because these counters
+are shared across threads. The reader averages
+the reported rates by elapsed time over complete two-second intervals
+inside gameplay. A rounded rate of zero can hide rare hits. An allocation
+miss counts an attempt at a full table. The driver can reclaim completed
+jobs without blocking. Batch and submit times overlap and include waits.
+
+```sh
+python3 -I panvk/experiments/test_slots.py
+python3 -I panvk/experiments/test_prof_intervals.py
+python3 -I panvk/experiments/prof_intervals.py LOG START STOP 20 America/New_York
+```
+
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).

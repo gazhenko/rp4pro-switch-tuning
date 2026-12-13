@@ -8254,3 +8254,109 @@ capture links. Compare within a row.
   raised the average by 0.74 fps. On Eden RP4 with 5t and query results
   deferred to fences, the difference was 0.11 fps and the runs overlapped.
   Both the app and the driver's eligibility rules changed between rows.
+
+## Kakariko uniform cache and GPU job slots 2026-12-13
+
+I tested two ways to reduce driver work in the village. J, K, L and M
+used the [Dual driver at 512 inputs](#kakariko-vertex-constants-by-draw-size-2026-12-13)
+with driver profiling enabled. The [job table patch](panvk/README.md#look-up-gpu-jobs-by-number)
+indexes jobs by number, avoiding repeated table scans. It preserves the
+255 usable job numbers, the order of allocation, the lock and completion
+rules. It cannot make a full table hold more jobs.
+
+Each capture covers a 20-second walk past the shops on Eden RP4 np138,
+BotW 1.9.0, NCE, 1× handheld output and the 30 fps frame pacer. BotW can
+vary its [internal resolution](#kakariko-render-resolution). I checked
+all 121 logged settings, the selected archive, the vertex cutoff, 6,044
+pipelines, the village HUD and the frame intervals against SurfaceFlinger.
+GPU samples stayed at 836 MHz. On time means two display refreshes.
+Temperature peaks come from the thermal service across the launch,
+including loading. The guard pauses at 89.5 °C CPU, 50.5 °C case or
+thermal status 4.
+
+### Diagnostic walks
+
+- **J** used the ordinary Dual driver with its uniform copy cache. **K**
+  used the same driver and pipeline cache with the copy cache disabled.
+  Pipeline loading took 2.01 and 1.95 seconds. The two launches started
+  at 33.33 and 33.52 °C on the case sensor.
+- **L** built the pipeline cache for the indexed driver in 8.48 seconds.
+  The fire was absent, the lighting changed and the [scenery check](harness/botw_kakariko_view.py)
+  rejected the end view against J. I excluded its 28.99 fps from comparisons.
+- **M** used that driver's warmed cache and loaded it in 1.94 seconds.
+  Both indexed launches started at 33.57 °C. Compared with J, the start
+  and end views shifted by 0.75% and 3.75% of the width for K, and
+  1.25% and 3.25% for M.
+
+| Launch | View | fps | On time | Early / late | ≥4 refreshes | p99 ms | Longest ms | GPU busy | Peak CPU / case °C |
+|---|---|---|---|---|---|---|---|---|---|
+| J · Dual | [Start](shots/botw-np138-shops-dual-512-prof-j-r1-pre.png) / [End](shots/botw-np138-shops-dual-512-prof-j-r1-end.png) | [28.19](results/bench-botw-np138-shops-dual-512-prof-j-r1-151701.json) | 84.40% | 8 / 80 | 1 | 50.00 | 66.66 | 93.6% | 83.66 / 45.62 |
+| K · Cache off | [Start](shots/botw-np138-shops-dual-512-bypass-k-r1-pre.png) / [End](shots/botw-np138-shops-dual-512-bypass-k-r1-end.png) | [27.84](results/bench-botw-np138-shops-dual-512-bypass-k-r1-152822.json) | 80.07% | 14 / 97 | 4 | 50.00 | 66.65 | 91.9% | 83.86 / 46.20 |
+| L · Indexed, warmup | [Start](shots/botw-np138-shops-dual-512-slots-l-r1-pre.png) / [End](shots/botw-np138-shops-dual-512-slots-l-r1-end.png) | [28.99](results/bench-botw-np138-shops-dual-512-slots-l-r1-154159.json) | 79.83% | 38 / 79 | 0 | 49.99 | 50.00 | 92.1% | 88.10 / 46.07 |
+| M · Indexed | [Start](shots/botw-np138-shops-dual-512-slots-m-r1-pre.png) / [End](shots/botw-np138-shops-dual-512-slots-m-r1-end.png) | [27.96](results/bench-botw-np138-shops-dual-512-slots-m-r1-160242.json) | 83.75% | 5 / 86 | 1 | 50.00 | 66.65 | 93.4% | 88.87 / 46.07 |
+
+### Driver counters
+
+The [reader](panvk/experiments/prof_intervals.py) averages the reported
+rates by elapsed time. It accepts only complete two-second intervals
+inside the timed part of each walk. These are process-wide counters.
+Each pair of reports must come from the same thread, but the reporting
+thread can change between intervals. The per-worker [draw counters](panvk/experiments/dual_counts.py)
+also confirmed similar work. Across J, K and M, 39.47–39.82% of eligible
+draws met the cutoff, covering 87.05–87.27% of their inputs.
+
+| Launch | Intervals / seconds | Uniform copies/s | MB/s | Reported hits/s | Draws/s | Draw ms/s | Submit ms/s | Job system calls/s | Full table attempts/s |
+|---|---|---|---|---|---|---|---|---|---|
+| J | 8 / 16.045 | 209,548 | 28.56 | 0 | 137,796 | 224.9 | 404.6 | 1,410 | 932 |
+| K | 7 / 14.022 | 206,532 | 28.12 | 0 | 135,601 | 217.1 | 389.9 | 1,355 | 887 |
+| L | 7 / 14.048 | 211,047 | 28.80 | 0 | 139,286 | 232.2 | 448.8 | 1,451 | 1,023 |
+| M | 7 / 14.040 | 207,275 | 28.23 | 0 | 136,047 | 224.2 | 358.7 | 1,282 | 828 |
+
+**Keep the uniform copy cache.** Kakariko showed zero hits per second
+at the profiler's reporting precision. Bypassing it changed 28.19 to
+27.84 fps and 84.40% to 80.07% on time. This was one walk per setting.
+In [Wonder on 5d](#super-mario-bros-wonder-on-panvk-builds-5b--5d-2026-12-07),
+the driver recorded about 98,000 hits per second. Those builds and
+scenes differ. The evidence supports keeping the default.
+
+**Submission time fell in M.** Compared with J, elapsed time inside
+submission calls dropped from 404.6 to 358.7 ms per second. This
+includes GPU waits. A full table can be cleared by reclaiming completed
+jobs without blocking. These counters cannot isolate CPU time spent
+scanning slots. On these two profiled walks the average fell by
+0.23 fps and on-time frames fell by 0.65 percentage points.
+
+### Consecutive walks without profiling
+
+I compared the [previous Dual launch G](#consecutive-walks) against
+launch N with only the indexed job table added. Both used the 512
+cutoff and their own verified warm caches. Cache loading took 1.91
+and 1.92 seconds respectively. Both launches started at 33.57 °C on
+the case sensor. The [four scenery comparisons](harness/botw_kakariko_view.py)
+passed in both directions. The largest horizontal difference was 2.75%
+of the image width. The fire, buildings, tree, ground and HUD remained
+visible. More of the road was in shadow at the end of N2.
+
+| Launch | View | fps | On time | Early / late | ≥4 refreshes | p99 ms | Longest ms | GPU busy | Peak CPU / case °C |
+|---|---|---|---|---|---|---|---|---|---|
+| G1 · Dual | [Start](shots/botw-np138-shops-dual-512-g-r1-pre.png) / [End](shots/botw-np138-shops-dual-512-g-r1-end.png) | [27.86](results/bench-botw-np138-shops-dual-512-g-r1-143358.json) | 81.18% | 10 / 95 | 1 | 50.01 | 66.64 | 91.8% | 87.44 / 47.33 |
+| G2 · Dual | [Start](shots/botw-np138-shops-dual-512-g-r2-pre.png) / [End](shots/botw-np138-shops-dual-512-g-r2-end.png) | [28.09](results/bench-botw-np138-shops-dual-512-g-r2-143421.json) | 82.56% | 11 / 87 | 1 | 49.99 | 66.64 | 92.3% | 87.44 / 47.33 |
+| N1 · Indexed | [Start](shots/botw-np138-shops-dual-512-slots-n-r1-pre.png) / [End](shots/botw-np138-shops-dual-512-slots-n-r1-end.png) | [27.91](results/bench-botw-np138-shops-dual-512-slots-n-r1-162258.json) | 83.90% | 3 / 87 | 0 | 49.99 | 50.02 | 94.4% | 88.84 / 47.60 |
+| N2 · Indexed | [Start](shots/botw-np138-shops-dual-512-slots-n-r2-pre.png) / [End](shots/botw-np138-shops-dual-512-slots-n-r2-end.png) | [27.86](results/bench-botw-np138-shops-dual-512-slots-n-r2-162321.json) | 82.80% | 6 / 90 | 2 | 49.99 | 66.66 | 92.9% | 88.84 / 47.60 |
+
+**Keep the installed 6g AFBC h16 driver.** Pooled over two consecutive
+walks, indexing changed **27.97 to 27.89 fps** and **81.88% to 83.35%**
+on time. There were fewer early frames (21 to 9) and late frames
+(182 to 177). Both launches still had two frames that took four refreshes.
+The thermal service CPU peak rose from 87.44 to 88.84 °C. The independent
+one-second benchmark samples peaked at 88.2 and 89.1 °C. Neither launch
+triggered the guard. One launch per build cannot establish a repeatable
+pacing improvement or a temperature difference.
+
+The [ordinary 6g control I](#consecutive-walks) averaged 27.30 fps
+with 78.32% on time and a thermal service CPU peak of 83.63 °C.
+Comparing it to N changes both the shader selection and job lookup.
+No trial met the steady 30 fps target. The emulator and driver logs had
+no new error messages or failed GPU jobs. After each launch I verified
+the original profile, save and shader caches. The test driver archives
+and property overrides were removed.

@@ -1,0 +1,295 @@
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -2310,7 +2310,8 @@
+       kbase_dev->atom_stride = atom_stride;
+       kbase_dev->atom_seq_nr = atom_seq_nr;
+       simple_mtx_init(&kbase_dev->atoms_lock, mtx_plain);
+       simple_mtx_init(&kbase_dev->atoms_read_lock, mtx_plain);
++      mesa_logi("rp4: indexed JM atom slots");
+       rp4_at_start(kbase_dev);
+    }
+
+@@ -3618,95 +3619,86 @@
+  * ops vtable
+  * ---------------------------------------------------------------------- */
+
++/* On JM, zero is the sentinel and every valid atom number has a slot.
++ * Keep the same cyclic choice of number and allocation serial. The number
++ * itself now indexes the slot, so no separate free list can go stale when
++ * a wait, a completion or a failed submit clears atom_number.
++ * Callers hold atoms_lock while testing or modifying slot ownership.
++ */
++static inline struct kbase_atom_slot *
++kbase_atom_find_locked(struct kbase_kmod_dev *kd, uint64_t num)
++{
++   if (!num || num >= KBASE_MAX_ATOMS || kd->atoms[num].atom_number != num)
++      return NULL;
++   return &kd->atoms[num];
++}
++
+ static struct kbase_atom_slot *
+ kbase_atom_alloc_try(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
+                       uint32_t nbo, uint32_t core_req, bool no_waiter)
+ {
++   STATIC_ASSERT(KBASE_MAX_ATOMS == UINT8_MAX + 1);
+    simple_mtx_lock(&kd->atoms_lock);
+-   /* rp4pro: one pass over the table for the numbers in use and a free
+-    * slot; the old loop scanned the whole table for every candidate number
+-    * (up to 255 x 256 compares per atom when the table was busy). */
+-   uint64_t used_nums[4] = { 0 };
+-   int free_slot = -1;
+-   for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++) {
+-      const uint64_t n = kd->atoms[i].atom_number;
+-      if (n)
+-         used_nums[(n & 255) >> 6] |= 1ull << (n & 63);
+-      else if (free_slot < 0)
+-         free_slot = i;
+-   }
+-   if (free_slot < 0) {
+-      simple_mtx_unlock(&kd->atoms_lock);
+-      __atomic_fetch_add(&kbase_rp4_alloc_stalls, 1, __ATOMIC_RELAXED);
+-      return NULL;
+-   }
+-   for (unsigned attempt = 0; attempt < 255; attempt++) {
+-      uint64_t num = (kd->next_atom_number++ % 255) + 1;
+-
+-      if (used_nums[num >> 6] & (1ull << (num & 63)))
++   for (unsigned attempt = 0; attempt < UINT8_MAX; attempt++) {
++      uint64_t num = kd->next_atom_number++ % UINT8_MAX + 1;
++      struct kbase_atom_slot *s = &kd->atoms[num];
++      if (s->atom_number)
+          continue;
+
+-      {
+-         {
+-            struct kbase_atom_slot *s = &kd->atoms[free_slot];
+-            s->atom_number = num;
+-            s->serial = ++kd->next_atom_serial;
+-            s->completed = s->errored = false;
+-            s->waiters = no_waiter ? 0 : 1;
+-            s->core_req = core_req;
+-            kd->atom_failed[num] = false;
+-            kd->last_event_code[num] = 0;
+-            kd->last_done_atom_ctx[num] = 0;
+-            kd->last_done_code_ctx[num] = 0;
+-            s->nbo = MIN2(nbo, ARRAY_SIZE(s->bos));
+-            for (uint32_t j = 0; j < s->nbo; j++)
+-               s->bos[j] = bos[j];
+-            simple_mtx_unlock(&kd->atoms_lock);
+-            return s;
+-         }
+-      }
++      s->atom_number = num;
++      s->serial = ++kd->next_atom_serial;
++      s->completed = s->errored = false;
++      s->waiters = no_waiter ? 0 : 1;
++      s->core_req = core_req;
++      kd->atom_failed[num] = false;
++      kd->last_event_code[num] = 0;
++      kd->last_done_atom_ctx[num] = 0;
++      kd->last_done_code_ctx[num] = 0;
++      s->nbo = MIN2(nbo, ARRAY_SIZE(s->bos));
++      for (uint32_t j = 0; j < s->nbo; j++)
++         s->bos[j] = bos[j];
++      simple_mtx_unlock(&kd->atoms_lock);
++      return s;
+    }
+
+    simple_mtx_unlock(&kd->atoms_lock);
+    __atomic_fetch_add(&kbase_rp4_alloc_stalls, 1, __ATOMIC_RELAXED);
+    return NULL;
+ }
+
+ static void
+ kbase_atom_process_event_locked(struct kbase_kmod_dev *kd,
+                                  const struct base_jd_event_v2 *ev)
+ {
+    unsigned num = ev->atom_number;
+    bool errored = ev->event_code != BASE_JD_EVENT_DONE;
+    rp4_at_rec('C', (uint8_t)num, ev->event_code, 0, 0, 0, 0, 0);
+    kd->last_event_code[num] = ev->event_code;
+    kd->atom_failed[num] = errored;
+    kd->last_done_atom_ctx[num] = num;
+    kd->last_done_code_ctx[num] = ev->event_code;
+
+-   for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++) {
+-      if (num && kd->atoms[i].atom_number == num) {
+-         struct kbase_atom_slot *s = &kd->atoms[i];
+-         s->completed = true;
+-         s->errored = errored;
+-         if (s->busy_counted) {
+-            s->busy_counted = false;
+-            if (!--kd->busy_inflight)
+-               kd->busy_ns += os_time_get_nano() - kd->busy_start_ns;
+-         }
+-         if (errored) {
+-            mesa_loge("kbase: JM atom %u failed: event=0x%x core_req=0x%x",
+-                      num, ev->event_code, s->core_req);
+-            kbase_rp4_dump_chain(num, s->jc, s->core_req);
+-         }
+-         if (s->waiters == 0)
+-            s->atom_number = 0;
+-         return;
++   struct kbase_atom_slot *s = kbase_atom_find_locked(kd, num);
++   if (s) {
++      s->completed = true;
++      s->errored = errored;
++      if (s->busy_counted) {
++         s->busy_counted = false;
++         if (!--kd->busy_inflight)
++            kd->busy_ns += os_time_get_nano() - kd->busy_start_ns;
+       }
++      if (errored) {
++         mesa_loge("kbase: JM atom %u failed: event=0x%x core_req=0x%x",
++                   num, ev->event_code, s->core_req);
++         kbase_rp4_dump_chain(num, s->jc, s->core_req);
++      }
++      if (s->waiters == 0)
++         s->atom_number = 0;
++      return;
+    }
+
+    if (errored)
+       mesa_loge("kbase: untracked JM atom %u failed: event=0x%x",
+                 num, ev->event_code);
+ }
+
+@@ -3944,55 +3936,48 @@
+ static bool
+ kbase_wait_atom(struct kbase_kmod_dev *kd, uint64_t atom_num,
+                  int64_t timeout_ns)
+ {
+    if (!atom_num)
+       return true;
+    if (atom_num >= KBASE_MAX_ATOMS) {
+       errno = EINVAL;
+       return false;
+    }
+
+    int64_t deadline = timeout_ns < 0 ? -1 :
+                       os_time_get_absolute_timeout(timeout_ns);
+    kbase_pend_flush(kd);
+    if (kbase_drain_events(kd, 0) < 0)
+       return false;
+
+    for (;;) {
+       simple_mtx_lock(&kd->atoms_lock);
+-      bool present = false;
+-      for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++) {
+-         struct kbase_atom_slot *s = &kd->atoms[i];
+-         if (s->atom_number != atom_num)
+-            continue;
+-         present = true;
+-         if (s->completed) {
+-            bool ok = !s->errored;
+-            if (s->waiters > 0 && --s->waiters == 0)
+-               s->atom_number = 0;
+-            simple_mtx_unlock(&kd->atoms_lock);
+-            return ok;
+-         }
+-         break;
++      struct kbase_atom_slot *s = kbase_atom_find_locked(kd, atom_num);
++      if (s && s->completed) {
++         bool ok = !s->errored;
++         if (s->waiters > 0 && --s->waiters == 0)
++            s->atom_number = 0;
++         simple_mtx_unlock(&kd->atoms_lock);
++         return ok;
+       }
+
+-      if (!present) {
++      if (!s) {
+          if (kd->atom_failed[atom_num]) {
+             simple_mtx_unlock(&kd->atoms_lock);
+             return false;
+          }
+          if (kd->last_done_atom_ctx[atom_num] == atom_num) {
+             bool ok = kd->last_done_code_ctx[atom_num] == BASE_JD_EVENT_DONE;
+             simple_mtx_unlock(&kd->atoms_lock);
+             return ok;
+          }
+       }
+       simple_mtx_unlock(&kd->atoms_lock);
+
+       if (deadline >= 0 && os_time_get_nano() >= deadline)
+          return false;
+       if (kbase_drain_events(kd, 1) < 0)
+          return false;
+    }
+ }
+
+@@ -4217,25 +4202,22 @@
+ void
+ kbase_kmod_atom_release(struct pan_kmod_dev *dev, uint64_t atom_num)
+ {
+    struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
+    if (kd->is_csf) {
+       errno = ENOTSUP;
+       return;
+    }
+    if (!atom_num)
+       return;
+
+    simple_mtx_lock(&kd->atoms_lock);
+-   for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++) {
+-      struct kbase_atom_slot *s = &kd->atoms[i];
+-      if (s->atom_number != atom_num)
+-         continue;
++   struct kbase_atom_slot *s = kbase_atom_find_locked(kd, atom_num);
++   if (s) {
+       if (s->waiters > 0)
+          s->waiters--;
+       if (s->waiters == 0 && s->completed)
+          s->atom_number = 0;
+-      break;
+    }
+    simple_mtx_unlock(&kd->atoms_lock);
+ }
+
+@@ -4314,40 +4296,33 @@
+ uint64_t
+ kbase_kmod_atom_serial(struct pan_kmod_dev *dev, uint64_t atom_num)
+ {
+    struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
+    uint64_t serial = 0;
+    if (!atom_num || kd->is_csf)
+       return 0;
+    simple_mtx_lock(&kd->atoms_lock);
+-   for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++) {
+-      if (kd->atoms[i].atom_number == atom_num) {
+-         serial = kd->atoms[i].serial;
+-         break;
+-      }
+-   }
++   const struct kbase_atom_slot *s = kbase_atom_find_locked(kd, atom_num);
++   if (s)
++      serial = s->serial;
+    simple_mtx_unlock(&kd->atoms_lock);
+    return serial;
+ }
+
+ /* rp4pro: true while that exact atom (number + serial) has not completed.
+  * Unlike kbase_kmod_wait_atom(), never consumes a waiter. */
+ bool
+ kbase_kmod_atom_pending(struct pan_kmod_dev *dev, uint64_t atom_num,
+                         uint64_t serial)
+ {
+    struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
+    if (!atom_num || !serial || kd->is_csf)
+       return false;
+    kbase_drain_events(kd, 0);
+    bool pending = false;
+    simple_mtx_lock(&kd->atoms_lock);
+-   for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++) {
+-      const struct kbase_atom_slot *s = &kd->atoms[i];
+-      if (s->atom_number == atom_num && s->serial == serial) {
+-         pending = !s->completed;
+-         break;
+-      }
+-   }
++   const struct kbase_atom_slot *s = kbase_atom_find_locked(kd, atom_num);
++   if (s && s->serial == serial)
++      pending = !s->completed;
+    simple_mtx_unlock(&kd->atoms_lock);
+    return pending;
+ }
