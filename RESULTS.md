@@ -6431,7 +6431,8 @@ I pinned the [Eden test build](eden/experiments/np96.md) and repeated
 both scenes first with release np95. The Kakariko checkpoint uses a
 temporary copy. The Grand Prix test runs the first race of Mushroom Cup
 at 50cc on Mario Kart Stadium with 12 racers and Smart Steering enabled.
-Both use 1× handheld output and native CPU execution. The tests measure
+Both use 1× handheld output. BotW uses NCE and Mario Kart 1.0.0 falls
+back to Dynarmic because of its address space. The tests measure
 the frames Android presented. A single pass gives a comparison point
 within the session. It does not replace the multi-run scores above.
 
@@ -6537,3 +6538,30 @@ trees, people and lighting were present. The new driver gained 0.28 fps
 over 6g on the same nightly in one walk but missed the release by 5.32 fps.
 Both tests finished without a detected GPU fault or thermal stop. The
 save and original shader files passed verification after each run.
+
+## Grand Prix with both nightly builds 2026-12-13
+
+| Grand Prix on np98 | Driver | Measured fps | Pooled fps | On time | p99 ms | Longest ms | Over 100 ms | GPU |
+|---|---|---|---|---|---|---|---|---|
+| [Race 1](shots/mkgp-np98-mesa-a-driving.png) | Mesa 27 5m | [57.95](results/bench-mkgp-np98-mesa-a-r1-013144.json) / [58.29](results/bench-mkgp-np98-mesa-a-r2-013222.json) | 58.12 | 97.42% | 33.33 | 83.31 | 0 | 61.2% |
+| [Race 2](shots/mkgp-np98-mesa-b-driving.png) | Mesa 27 5m | [58.05](results/bench-mkgp-np98-mesa-b-r1-014009.json) / [56.55](results/bench-mkgp-np98-mesa-b-r2-014047.json) | 57.30 | 95.99% | 33.33 | 116.63 | 1 | 61.5% |
+
+Over 120 seconds per driver on np98, Mesa 27 averaged **57.71 fps**
+and 96.71% on time. The original driver averaged **57.48** and 96.10%.
+The 0.23 fps gap is smaller than the swing between races. The new driver
+had one pause over 100 ms. Its first race loaded 1,234 pipelines and
+still showed 51 shaders building at the start. The second loaded 2,252.
+The kart region in six samples had no pure white pixels. The [night
+section](shots/mkgp-np98-mesa-b-r1.png) and [daylight](shots/mkgp-np98-mesa-a-end.png)
+retained shading. This is a spot check across different camera positions.
+Both races finished the timed windows without a GPU fault or guard stop.
+
+### Timing difference found in the logs
+
+All np98 runs above used **Boost** for the emulated GPU timing. The new
+Eden changed which section of the INI file it reads. The release used
+Normal for BotW and High for Mario Kart. The [comparison tool](harness/compare_settings.py)
+identified this difference on all six np98 captures above. The physical
+GPU sampled at 836 MHz. The two-driver comparisons within np98 used
+the same timing setting. The release-to-nightly comparisons above
+include this change. I’m repeating those with [matched timing](eden/experiments/np96.md#matching-the-timing-values-games-see).
