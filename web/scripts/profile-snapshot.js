@@ -21,6 +21,8 @@ export function snapshot(status, folder, build, date) {
     throw Error('Supply the verified build and snapshot date')
   const global = readFileSync(resolve(folder, 'config.ini'), 'utf8')
   const driver = driverName(global)
+  if (!/^use_speed_limit=true\r?$/m.test(global) || !/^speed_limit=100\r?$/m.test(global))
+    throw Error('Global RP4 overrides need to be included in the inventory. Expected an active 100% speed limit.')
   if (!/^fast_gpu_time\\default=false\r?$/m.test(global) || !/^fast_gpu_time=0\r?$/m.test(global))
     throw Error('Global RP4 overrides need to be included in the inventory. Expected Normal GPU timing.')
   for (const [, key, value] of global.matchAll(/^(\w+)=(\w+)\r?$/gm)) {
@@ -32,6 +34,7 @@ export function snapshot(status, folder, build, date) {
     'Eden RP4 ' + build + ' · ' + date + ' · Global driver ' + driver,
     '',
     'These are the saved RP4 overrides, including frame_pacing_mode=1 for 30 fps and fast_gpu_time for GPU timing.',
+    'The global emulation speed limit is 100%. A local speed_limit=200 doubles the limit. Check game speed separately from frame rate.',
     'Global GPU timing is Normal (0). A local Eden default selects Medium (1). High is 2. A dash means no active overrides in this set.',
     'Built-in defaults still apply. The driver used for an older benchmark may differ.',
     'See the [shared optimization tracker](../OPTIMIZATIONS.md) for evidence and limitations.',

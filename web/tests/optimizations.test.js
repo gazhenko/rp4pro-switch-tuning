@@ -164,7 +164,7 @@ test('the profile export keeps only active switches and known driver labels', (t
   mkdirSync(join(folder, 'custom'))
   const id = '0100000000000001'
   const titles = '| Alpha | ' + id + ' |\n| Beta | ' + id + ' |\n| Gamma | 0100000000000002 |'
-  const normal = 'fast_gpu_time\\default=false\nfast_gpu_time=0\n'
+  const normal = 'use_speed_limit=true\nspeed_limit=100\nfast_gpu_time\\default=false\nfast_gpu_time=0\n'
   writeFileSync(join(folder, 'config.ini'), 'driver_path=/private/Mesa-PanVK-26.3.1-rp4-g77-5m.zip\n' + normal)
   writeFileSync(join(folder, 'custom', id + '.ini'), [
     'driver_path\\use_global=false', 'driver_path=/private/Stock-Mali-bigcore-pin-4.zip',
@@ -181,8 +181,23 @@ test('the profile export keeps only active switches and known driver labels', (t
   assert.equal(driverName(stale + '\ndriver_path\\use_global=false', 'PanVK 5m'), 'Arm')
   assert.throws(() => driverName('driver_path=/private/not-recognized.zip'), /Unrecognized/)
   for (const value of ['fast_gpu_time=2', 'fast_gpu_time\\default=true\nfast_gpu_time=0', '',
-                       normal + 'frame_pacing_mode=1', normal + 'rp4_lazy_clear=true', normal + 'rp4_idle_us=8']) {
+                       normal + 'frame_pacing_mode=1', normal + 'rp4_lazy_clear=true', normal + 'rp4_idle_us=8',
+                       normal.replace('speed_limit=100', 'speed_limit=200'), normal.replace('use_speed_limit=true', 'use_speed_limit=false')]) {
     writeFileSync(join(folder, 'config.ini'), 'driver_path=\n' + value + '\r\n')
     assert.throws(() => snapshot(titles, folder, 'np130', '2026-12-13'), /Global RP4 overrides/)
   }
+})
+
+test('a saved speed limit counts only when the game overrides the 100% default', () => {
+  const local = 'speed_limit\\use_global=false\nspeed_limit\\default=false\nspeed_limit='
+  assert.deepEqual(profileSettings(local + '200'), { speed_limit: '200' })
+  for (const value of ['100', '0', '02', 'private']) assert.deepEqual(profileSettings(local + value), {})
+  assert.deepEqual(profileSettings(local.replace('global=false', 'global=true') + '200'), {})
+  assert.deepEqual(profileSettings(local.replace('default=false', 'default=true') + '200'), {})
+  const off = 'use_speed_limit\\use_global=false\nuse_speed_limit\\default=false\nuse_speed_limit=false\n'
+  assert.deepEqual(profileSettings(off + local + '200'), {})
+  const change = optimizations.find((c) => c.settings.some((s) => s.key === 'speed_limit'))
+  assert.deepEqual(change.settings[0].profiles.map((p) => p.name).sort(),
+    ['Pokémon Brilliant Diamond', 'Super Mario Bros. Wonder', 'Tinykin'])
+  assert.ok(change.settings[0].profiles.every((p) => p.value === '200'))
 })

@@ -7,6 +7,7 @@ const scopes = ['Default', 'Opt-in', 'Variant', 'Trial']
 // Other frame pacing modes do not use it.
 export function activeSetting(key, value) {
   if (key === 'fast_gpu_time') return value === '1' || value === '2'
+  if (key === 'speed_limit') return /^[1-9]\d{0,3}$/.test(value) && value !== '100'
   return key === 'frame_pacing_mode' ? value === '1' :
     /^rp4_\w+$/.test(key) && /^(?:true|[1-9]\d*)$/.test(value)
 }
@@ -14,7 +15,7 @@ export function activeSetting(key, value) {
 export function profileSettings(text) {
   const entries = new Map(
     text.split(/\r?\n/).flatMap((line) => {
-      const kv = line.match(/^((?:rp4_\w+|frame_pacing_mode|fast_gpu_time)(?:\\(?:default|use_global))?)=(\w+)$/)
+      const kv = line.match(/^((?:rp4_\w+|frame_pacing_mode|fast_gpu_time|(?:use_)?speed_limit)(?:\\(?:default|use_global))?)=(\w+)$/)
       return kv ? [[kv[1], kv[2]]] : []
     }),
   )
@@ -26,6 +27,11 @@ export function profileSettings(text) {
   // value. In np138 GPU timing defaults to Medium, while global is Normal.
   if (entries.get('fast_gpu_time\\use_global') === 'false' &&
       entries.get('fast_gpu_time\\default') !== 'false') settings.fast_gpu_time = '1'
+  // The paired limiter defaults to enabled. Ignore a stored percentage
+  // when the game disables it or resets the limit to the compiled 100%.
+  const disabled = entries.get('use_speed_limit\\use_global') === 'false' &&
+    entries.get('use_speed_limit\\default') === 'false' && entries.get('use_speed_limit') === 'false'
+  if (disabled || entries.get('speed_limit\\default') !== 'false') delete settings.speed_limit
   return settings
 }
 
@@ -59,7 +65,7 @@ export function optimizationsFrom(markdown, games, results) {
         fail('missing evidence ' + ref)
       return path
     })
-    const flagPattern = / ?`(rp4_\w+|frame_pacing_mode|fast_gpu_time)`/g
+    const flagPattern = / ?`(rp4_\w+|frame_pacing_mode|fast_gpu_time|speed_limit)`/g
     const flags = [...applies.matchAll(flagPattern)].map((m) => m[1])
     const settings = flags.map((key) => ({
       key,

@@ -3,6 +3,7 @@
 Eden RP4 np138 · 2026-12-13 · Global driver PanVK 5m
 
 These are the saved RP4 overrides, including frame_pacing_mode=1 for 30 fps and fast_gpu_time for GPU timing.
+The global emulation speed limit is 100%. A local speed_limit=200 doubles the limit. Check game speed separately from frame rate.
 Global GPU timing is Normal (0). A local Eden default selects Medium (1). High is 2. A dash means no active overrides in this set.
 Built-in defaults still apply. The driver used for an older benchmark may differ.
 See the [shared optimization tracker](../OPTIMIZATIONS.md) for evidence and limitations.
@@ -17,13 +18,13 @@ See the [shared optimization tracker](../OPTIMIZATIONS.md) for evidence and limi
 | FINAL FANTASY IV | PanVK 5m | — |
 | FINAL FANTASY VI | PanVK 5m | — |
 | Little Kitty, Big City | Arm + stockpin 2 | — |
-| Pokémon Brilliant Diamond | PanVK 5m | rp4_lazy_clear=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
+| Pokémon Brilliant Diamond | PanVK 5m | rp4_lazy_clear=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true · speed_limit=200 |
 | Sea of Stars | PanVK 5m | — |
 | Stardew Valley | PanVK 5m | — |
-| Super Mario Bros. Wonder | PanVK 5m | fast_gpu_time=1 · rp4_query_nopost=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
+| Super Mario Bros. Wonder | PanVK 5m | fast_gpu_time=1 · rp4_query_nopost=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true · speed_limit=200 |
 | The Alto Collection | PanVK 5m | — |
 | The Legend of Zelda: Link's Awakening | PanVK 6g-afbc-sc10-h16 | rp4_cubo_stream=true · rp4_defer_clear=true · rp4_lazy_clear=true · rp4_present_wait=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
-| Tinykin | Arm + stockpin 2 | — |
+| Tinykin | Arm + stockpin 2 | speed_limit=200 |
 | Untitled Goose Game | Arm + stockpin 2 | — |
 | FINAL FANTASY I | PanVK 5m | — |
 | FINAL FANTASY II | PanVK 5m | — |

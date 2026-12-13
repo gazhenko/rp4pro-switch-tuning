@@ -155,7 +155,7 @@ export function tuning(data, { escape, icon, source, norm, fmtDate }) {
         <div><h3>How it works</h3><p>${escape(c.applies)}</p><p class="scope-note">${labels[c.scope]}</p>
           ${c.settings.map((s) => `<div class="switch"><code>${s.key}</code>
             <span>${s.profiles.length} saved</span>
-            <p>${s.profiles.map((p) => escape(p.name) + (p.value === 'true' ? '' : ' (' + p.value + ')')).join(' · ') || 'No enabled overrides in this snapshot.'}</p></div>`).join('')}
+            <p>${s.profiles.map((p) => escape(p.name) + (p.value === 'true' ? '' : ' (' + p.value + (s.key === 'speed_limit' ? '%' : '') + ')')).join(' · ') || 'No enabled overrides in this snapshot.'}</p></div>`).join('')}
         </div>
         <div><h3>What we saw</h3><p>${escape(c.result)}</p>
           <p class="checked"><b>Checked in</b> ${escape(c.tested.join(' · '))}</p>
