@@ -1,0 +1,88 @@
+{
+  "game": "Mario Kart 8 Deluxe",
+  "scene": "startup before Grand Prix",
+  "units": "seconds from Eden start",
+  "coverage": "np104 A and B progressed into races. Menu checks stop at the mode selector. Sampled index bindings are for one watched page.",
+  "launches": [
+    {
+      "launch": "mkgp-np104-idle8-a",
+      "reads": [
+        {
+          "second": 42.365,
+          "bytes": 4096
+        }
+      ]
+    },
+    {
+      "launch": "mkgp-np104-idle8-b",
+      "reads": [
+        {
+          "second": 42.762,
+          "bytes": 4096
+        }
+      ]
+    },
+    {
+      "launch": "mkgp-np104-title-c",
+      "reads": []
+    },
+    {
+      "launch": "mkgp-np106-title-a",
+      "reads": []
+    },
+    {
+      "launch": "mkgp-np106-title-b",
+      "reads": []
+    },
+    {
+      "launch": "mkgp-np106-title-c",
+      "reads": []
+    },
+    {
+      "launch": "mkgp-np108-title-a",
+      "reads": []
+    },
+    {
+      "launch": "mkgp-np108-title-b",
+      "reads": [
+        {
+          "second": 42.715,
+          "bytes": 4096
+        }
+      ]
+    },
+    {
+      "launch": "mkgp-np110-title-a",
+      "reads": [],
+      "index_bindings": 22,
+      "direct_16bit": 22,
+      "first_is_zero": 22,
+      "overlaps_page": 22,
+      "spans_next_page": 4,
+      "mapped": 22,
+      "cpu_dirty": 10
+    },
+    {
+      "launch": "mkgp-np110-title-b",
+      "reads": [],
+      "index_bindings": 22,
+      "direct_16bit": 22,
+      "first_is_zero": 22,
+      "overlaps_page": 22,
+      "spans_next_page": 4,
+      "mapped": 22,
+      "cpu_dirty": 10
+    },
+    {
+      "launch": "mkgp-np110-title-c",
+      "reads": [],
+      "index_bindings": 22,
+      "direct_16bit": 22,
+      "first_is_zero": 22,
+      "overlaps_page": 22,
+      "spans_next_page": 4,
+      "mapped": 22,
+      "cpu_dirty": 10
+    }
+  ]
+}

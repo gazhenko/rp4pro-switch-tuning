@@ -6863,3 +6863,50 @@ Both logs contained one unmapped 4 KiB device read of the same page,
 startup, before the driving samples. Eden fills an unmapped read with
 zeros. The visual impact is unknown. I flagged both launches and left
 them out of the published game score.
+
+## Tracking the Mario Kart startup read 2026-12-13
+
+Across [11 launches](results/trace/mkgp-startup-20261213/summary.json)
+with the higher priority and 8 µs idle wait, three logs contained a
+single unmapped 4 KiB device read each. Two came from [np104](#guest-scheduling-release-checks-2026-12-13).
+The other occurred at 42.71 seconds on the page immediately following
+the first one. That test stopped at the menu. A race was unnecessary
+to trigger the issue. Instrumentation varied across launches.
+
+* np106 showed repeated maps and releases of the same page near the
+  time of the error. The map size was 256 KiB and the unmapped portion
+  covering this page was 172 KiB.
+* On np108 I resolved a successful read on the original page to
+  `BindHostIndexBuffer`, `MappedUploadMemory` and `ReadBlockUnsafe`.
+  The release went through `IocFree`, `FreeHandle`, `UnmapHandle` and
+  `HeapMapper::Unmap`. I did not obtain the full stack for a failing read.
+* np110 recorded 22 overlapping direct draws in each of three launches.
+  All 66 used 16-bit indices starting at index zero. Four per launch
+  extended into the next page. Skipping unused leading indices would
+  have saved nothing in these draws. All 66 bindings had a valid page
+  when checked.
+
+The timing suggests a guest release could overtake the graphics thread.
+These traces alone cannot establish that ordering. The next test lets
+the graphics thread finish already submitted commands before NvMap frees
+the guest handle. It leaves the unmapped-read error and fallback visible.
+
+## First check of the pending graphics work 2026-12-13
+
+In np112, raising the game thread priority also enables a short wait
+during guest NvMap release. If there are queued graphics commands, the
+service thread waits for the last one already submitted. It takes no
+NvMap or submission lock during the wait. It stops on shutdown or after
+an 8 ms deadline check. The separate 8 µs idle wait is unchanged.
+
+The first completed wait was logged at 42.015 seconds. The log showed
+no timeout or unmapped read. The [race](shots/mkgp-np112-idle8-a-driving.png)
+used nice −16 on the three game threads, the 5m driver and all 9,034
+pipelines. The [first 30 seconds](results/bench-mkgp-np112-idle8-a-r1-044448.json)
+averaged 58.79 fps. The [second sample](results/bench-mkgp-np112-idle8-a-r2-044525.json)
+averaged 59.65 fps. Together they averaged **59.22 fps**, with 98.96%
+at one refresh. The longest pause was 166.61 ms and p99 was 33.31 ms.
+The [banked turn](shots/mkgp-np112-idle8-a-r1.png) and
+[lap two](shots/mkgp-np112-idle8-a-end.png) showed track lighting
+and reflections. A single successful launch does not prove that the
+intermittent read is fixed.
