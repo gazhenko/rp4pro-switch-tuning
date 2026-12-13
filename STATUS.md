@@ -12,7 +12,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 07:02 EST)** 30 of 36 games meet their targets. Mario Kart on [np122](RESULTS.md#mario-kart-and-kakariko-on-eden-rp4-np122-2026-12-13) averaged 59.79 fps over two short races, then 58.61 fps in a continuous 90-second drive with a 633 ms pause. I’m tracing those stalls before adopting a build. Kakariko measured 27.61 fps with NCE.
+**Right now (2026-12-13, 07:59 EST)** 30 of 36 games meet their targets. Four [90-second diagnostic drives](RESULTS.md#mario-kart-game-thread-timing-over-90-seconds-2026-12-13) reached 59.66–59.71 fps with no repeat of the 633 ms freeze. I’m comparing the original and revised Mario Kart builds again without timing probes. The last Kakariko walk averaged 27.61 fps.
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 

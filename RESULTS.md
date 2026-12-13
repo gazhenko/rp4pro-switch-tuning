@@ -7212,3 +7212,45 @@ of 27.64 fps. The [complete nightly pair](#nightly-comparison-and-release-decisi
 averaged 24.84 fps here. The 32-bit decoder work does not apply to
 NCE. After the four launches I verified the 170 saved files including
 profiles, game saves and caches.
+
+## Mario Kart game thread timing over 90 seconds 2026-12-13
+
+I ran four continuous 90-second drives with diagnostics enabled to
+investigate the [633 ms pause](#mario-kart-and-kakariko-on-eden-rp4-np122-2026-12-13).
+The longest displayed frame in these four runs lasted 83.31 ms. **The
+large freeze did not recur, and its cause remains open.** Timing probes
+can change scheduling. These runs are excluded from the release scores.
+
+| Diagnostic race | Display fps | One refresh | Max display ms | Guest gaps ≥50 ms | Scheduler callbacks in 93 seconds |
+|---|---|---|---|---|---|
+| [np124 A](shots/mkgp-np124-jit-steady-a-driving.png) | [59.68](results/bench-mkgp-np124-jit-steady-a-r1-071551.json) | 99.42% | 33.35 | [3](results/trace/mkgp-np124-jit-steady-a-r1/guest-gaps.json) | [9,300](results/trace/mkgp-np124-jit-steady-a-r1/execution.json) |
+| [np124 B](shots/mkgp-np124-jit-steady-b-driving.png) | [59.69](results/bench-mkgp-np124-jit-steady-b-r1-073005.json) | 99.50% | 83.31 | [2](results/trace/mkgp-np124-jit-steady-b-r1/guest-gaps.json) | [9,300](results/trace/mkgp-np124-jit-steady-b-r1/execution.json) |
+| [np128 A](shots/mkgp-np128-sync-steady-a-driving.png) | [59.66](results/bench-mkgp-np128-sync-steady-a-r1-074346.json) | 99.40% | 33.36 | [1](results/trace/mkgp-np128-sync-steady-a-r1/guest-gaps.json) | [9,300](results/trace/mkgp-np128-sync-steady-a-r1/execution.json) |
+| [np128 B](shots/mkgp-np128-sync-steady-b-driving.png) | [59.71](results/bench-mkgp-np128-sync-steady-b-r1-075807.json) | 99.48% | 33.34 | [0](results/trace/mkgp-np128-sync-steady-b-r1/guest-gaps.json) | [9,300](results/trace/mkgp-np128-sync-steady-b-r1/execution.json) |
+
+**What the scheduler saw.** [np124](eden/experiments/np124.patch) timed
+the 32-bit game threads and recorded each scheduler preemption callback.
+The longest gap between guest submissions lasted 139.05 ms, beginning
+40.17 seconds into B. The scheduler callback ran 14 times. The first
+and third game threads each spent about 126 ms inside a single call to
+Dynarmic. The second thread’s longest such call was 5.37 ms. All three
+used at least 96% of a core, with no new compilation and only 8.81% GPU
+activity. The other four gaps showed a similar split. Calls can include
+guest work, waiting inside the emulator and time off the CPU. A
+preemption callback does not guarantee a switch of guest threads.
+
+**Shared memory.** [np128](eden/experiments/np128.patch) added samples
+of the global exclusive monitor lock, counts of exclusive operations,
+guest timer reads and groups of system calls. The only gap over 50 ms
+included 36.39 ms of new compilation on the third thread. These
+measurements do not establish that the global lock caused the long
+pauses. I left synchronization unchanged.
+
+All four races used the original 5m driver, 9,034 pipelines, 1× handheld
+output and the same 121 settings. Each reached the second lap. No
+thermal stop or memory fault appeared. The original traces, settings,
+shader caches and saves were restored after each launch. To reproduce
+the [summary](tools/edentrace/execution.py), run
+`python3 -I tools/edentrace/execution.py BENCH.json rp4-trace.bin usage.bin`.
+Only the aggregated counts and timings are included alongside the
+[guest gap measurements](tools/edentrace/guest_gaps.py).

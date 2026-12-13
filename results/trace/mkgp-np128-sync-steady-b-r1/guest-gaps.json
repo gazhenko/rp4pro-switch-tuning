@@ -1,0 +1,14 @@
+{
+  "guest_intervals": 5376,
+  "gpu_mhz": 836.0,
+  "window": {
+    "sampled_ms": 90000.009,
+    "game_cpu_pct": [
+      73.05,
+      57.25,
+      51.69
+    ],
+    "gpu_pct": 56.37
+  },
+  "gaps": []
+}

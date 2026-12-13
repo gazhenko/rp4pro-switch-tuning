@@ -1,0 +1,24 @@
+{
+  "scheduler_ticks": 9300,
+  "max_tick_ms": 19.821,
+  "gaps": [
+    {
+      "guest_ms": 62.1,
+      "ticks": 6,
+      "longest_run_ms": [
+        46.529,
+        3.249,
+        46.508
+      ]
+    },
+    {
+      "guest_ms": 139.051,
+      "ticks": 14,
+      "longest_run_ms": [
+        126.14,
+        5.374,
+        126.085
+      ]
+    }
+  ]
+}

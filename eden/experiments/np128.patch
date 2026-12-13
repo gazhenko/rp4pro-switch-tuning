@@ -1,0 +1,293 @@
+diff --git a/src/common/rp4_trace.cpp b/src/common/rp4_trace.cpp
+--- a/src/common/rp4_trace.cpp
++++ b/src/common/rp4_trace.cpp
+@@ -108,6 +108,10 @@
+     if (!g_recording.load(std::memory_order_acquire)) {
+         return;
+     }
++    const auto id = static_cast<uint16_t>(ev);
++    if (id != 9 && id != 12 && id != 13 && id != 160 && (id < 174 || id > 183)) {
++        return;
++    }
+     const size_t i = g_index.fetch_add(1, std::memory_order_relaxed);
+     if (i >= Capacity) {
+         return;
+diff --git a/src/core/arm/dynarmic/arm_dynarmic_32.cpp b/src/core/arm/dynarmic/arm_dynarmic_32.cpp
+--- a/src/core/arm/dynarmic/arm_dynarmic_32.cpp
++++ b/src/core/arm/dynarmic/arm_dynarmic_32.cpp
+@@ -6,6 +6,7 @@
+
+ #include "common/settings.h"
+ #include "common/rp4_trace.h"
++#include <chrono>
+ #include "core/arm/dynarmic/arm_dynarmic.h"
+ #include "core/arm/dynarmic/arm_dynarmic_32.h"
+ #include "core/arm/dynarmic/dynarmic_cp15.h"
+@@ -80,7 +81,10 @@
+     return CheckMemoryAccess(vaddr, 2, Kernel::DebugWatchpointType::Write) &&
+             m_memory.WriteExclusive16(vaddr, value, expected);
+ }
++static thread_local u32 rp4_exclusive_attempts{};
++
+ bool DynarmicCallbacks32::MemoryWriteExclusive32(u32 vaddr, u32 value, u32 expected) {
++    ++rp4_exclusive_attempts;
+     return CheckMemoryAccess(vaddr, 4, Kernel::DebugWatchpointType::Write) &&
+             m_memory.WriteExclusive32(vaddr, value, expected);
+ }
+@@ -108,7 +112,15 @@
+     }
+ }
+
++static thread_local u32 rp4_svcs{};
++
+ void DynarmicCallbacks32::CallSVC(u32 swi) {
++    const u32 shift = (swi == 0x1a || swi == 0x1b) ? 0 :
++                      (swi == 0x1c || swi == 0x1d) ? 8 :
++                      (swi == 0x0b || swi == 0x18) ? 16 : 24;
++    if (((rp4_svcs >> shift) & 255) != 255) {
++        rp4_svcs += 1u << shift;
++    }
+     m_parent.m_svc_swi = swi;
+     m_parent.m_jit->HaltExecution(SupervisorCall);
+ }
+@@ -341,7 +353,34 @@
+
+ HaltReason ArmDynarmic32::RunThread(Kernel::KThread* thread) {
+     m_jit->ClearExclusiveState();
+-    return TranslateHaltReason(m_jit->Run());
++    using Clock = std::chrono::steady_clock;
++    using namespace std::chrono;
++    static thread_local Clock::time_point last{};
++    static thread_local nanoseconds busy{};
++    static thread_local u32 calls{};
++    const auto started = Clock::now();
++    const auto reason = m_jit->Run();
++    const auto ended = Clock::now();
++    const auto dt = duration_cast<nanoseconds>(ended - started);
++    busy += dt;
++    ++calls;
++    if (dt >= milliseconds{1}) {
++        Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(174),
++                                  static_cast<u32>(duration_cast<microseconds>(dt).count()));
++    }
++    if (ended - last >= milliseconds{5}) {
++        Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(175), calls);
++        Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(176), rp4_exclusive_attempts);
++        Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(177),
++                                  static_cast<u32>(duration_cast<microseconds>(busy).count()));
++        Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(182), rp4_svcs);
++        rp4_svcs = 0;
++        calls = 0;
++        rp4_exclusive_attempts = 0;
++        busy = nanoseconds::zero();
++        last = ended;
++    }
++    return TranslateHaltReason(reason);
+ }
+
+ HaltReason ArmDynarmic32::StepThread(Kernel::KThread* thread) {
+diff --git a/src/core/arm/dynarmic/dynarmic_cp15.cpp b/src/core/arm/dynarmic/dynarmic_cp15.cpp
+--- a/src/core/arm/dynarmic/dynarmic_cp15.cpp
++++ b/src/core/arm/dynarmic/dynarmic_cp15.cpp
+@@ -6,6 +6,7 @@
+
+ #include <fmt/ranges.h>
+ #include "common/logging.h"
++#include "common/rp4_trace.h"
+ #include "core/arm/dynarmic/arm_dynarmic_32.h"
+ #include "core/arm/dynarmic/dynarmic_cp15.h"
+ #include "core/core.h"
+@@ -124,6 +125,10 @@
+         // CNTPCT
+         const auto callback = [](void* arg, u32, u32) -> u64 {
+             const auto& parent_arg = *static_cast<ArmDynarmic32*>(arg);
++            static thread_local u32 count{};
++            if ((++count & 4095) == 0) {
++                Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(181));
++            }
+             return parent_arg.m_system.CoreTiming().GetClockTicks();
+         };
+         return Callback{callback, &parent};
+diff --git a/src/core/hle/kernel/kernel.cpp b/src/core/hle/kernel/kernel.cpp
+--- a/src/core/hle/kernel/kernel.cpp
++++ b/src/core/hle/kernel/kernel.cpp
+@@ -14,6 +14,7 @@
+ #include <utility>
+
+ #include "common/assert.h"
++#include "common/rp4_trace.h"
+ #include "common/logging.h"
+ #include "common/scope_exit.h"
+ #include "common/thread.h"
+@@ -260,6 +261,7 @@
+             {
+                 KScopedSchedulerLock lock(kernel);
+                 global_scheduler_context->PreemptThreads();
++                Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(178));
+             }
+             return std::nullopt;
+         });
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
+--- a/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -21,6 +21,7 @@
+ #include "dynarmic/interface/A32/config.h"
+ #include "dynarmic/interface/exclusive_monitor.h"
+ #include "dynarmic/ir/opt_passes.h"
++#include "common/rp4_trace.h"
+
+ namespace Dynarmic::Backend::Arm64 {
+
+@@ -92,6 +93,10 @@
+     oaknut::Label l_addr, l_this;
+
+     auto fn = [](const A32::UserConfig& conf, A32::VAddr vaddr) -> T {
++        static thread_local u32 loads{};
++        if ((++loads & 2047) == 0) {
++            ::Common::Rp4Trace::Instant(static_cast<::Common::Rp4Trace::Ev>(179));
++        }
+         return conf.global_monitor->ReadAndMark<T>(conf.processor_id, vaddr, [&]() -> T {
+             return (conf.callbacks->*callback)(vaddr);
+         });
+@@ -158,6 +163,10 @@
+     oaknut::Label l_addr, l_this;
+
+     auto fn = [](const A32::UserConfig& conf, A32::VAddr vaddr, T value) -> u32 {
++        static thread_local u32 stores{};
++        if ((++stores & 2047) == 0) {
++            ::Common::Rp4Trace::Instant(static_cast<::Common::Rp4Trace::Ev>(180));
++        }
+         return conf.global_monitor->DoExclusiveOperation<T>(conf.processor_id, vaddr,
+                                                             [&](T expected) -> bool {
+                                                                 return (conf.callbacks->*callback)(vaddr, value, expected);
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp b/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+--- a/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
++++ b/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+@@ -9,6 +9,7 @@
+ #include <cstdio>
+
+ #include <bit>
++#include "common/rp4_trace.h"
+
+ #include "dynarmic/backend/arm64/a64_address_space.h"
+ #include "dynarmic/backend/arm64/a64_jitstate.h"
+@@ -73,6 +74,7 @@
+     if (CodePtr block_entry = Get(descriptor)) {
+         return block_entry;
+     }
++    ::Common::Rp4Trace::Scope block_miss{static_cast<::Common::Rp4Trace::Ev>(160)};
+     GenerateIR(ir_block, descriptor);
+     const EmittedBlockInfo block_info = Emit(std::move(ir_block));
+     return block_info.entry_point;
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/address_space.h b/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
+--- a/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
++++ b/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
+@@ -95,7 +95,8 @@
+     std::map<CodePtr, IR::LocationDescriptor> reverse_block_entries;
+     ankerl::unordered_dense::map<IR::LocationDescriptor, CodePtr> block_entries;
+     ankerl::unordered_dense::map<CodePtr, EmittedBlockInfo> block_infos;
+-    ankerl::unordered_dense::map<IR::LocationDescriptor, ankerl::unordered_dense::set<CodePtr>> block_references;
++    // Keep existing reference sets in place when compiling more blocks.
++    ankerl::unordered_dense::segmented_map<IR::LocationDescriptor, ankerl::unordered_dense::set<CodePtr>> block_references;
+
+     ExceptionHandler exception_handler;
+     FastmemManager fastmem_manager;
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/exclusive_monitor.cpp b/src/dynarmic/src/dynarmic/backend/arm64/exclusive_monitor.cpp
+--- a/src/dynarmic/src/dynarmic/backend/arm64/exclusive_monitor.cpp
++++ b/src/dynarmic/src/dynarmic/backend/arm64/exclusive_monitor.cpp
+@@ -9,6 +9,8 @@
+ #include "dynarmic/interface/exclusive_monitor.h"
+
+ #include <algorithm>
++#include <chrono>
++#include "common/rp4_trace.h"
+
+ #include "common/assert.h"
+
+@@ -22,7 +24,21 @@
+ }
+
+ void ExclusiveMonitor::Lock() {
++    using namespace std::chrono;
++    static thread_local unsigned calls{};
++    static thread_local nanoseconds elapsed{};
++    if ((calls & 2047) == 0 && calls) {
++        ::Common::Rp4Trace::Instant(static_cast<::Common::Rp4Trace::Ev>(183),
++                                    static_cast<unsigned>(elapsed.count()));
++        elapsed = nanoseconds::zero();
++    }
++    if ((++calls & 63) != 0) {
++        lock.Lock();
++        return;
++    }
++    const auto before = steady_clock::now();
+     lock.Lock();
++    elapsed += duration_cast<nanoseconds>(steady_clock::now() - before);
+ }
+
+ void ExclusiveMonitor::Unlock() {
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h
+@@ -41,7 +41,8 @@
+         for (size_t i = 0; i < t.size(); ++i) {
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(ArmMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(ArmMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         if ((i & make_fast_index(mask)) == make_fast_index(expect)) { \
+             t[i].emplace_back([](V& visitor, u32 instruction) -> bool { \
+                 return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(ArmMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/asimd.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/asimd.h
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/asimd.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/asimd.h
+@@ -30,7 +30,8 @@
+ static std::optional<ReturnType> DecodeASIMD(V& visitor, u32 instruction) noexcept {
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(ASIMDMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(ASIMDMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         if ((instruction & mask) == expect) return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(ASIMDMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
+     } while (0);
+ #include "./asimd.inc"
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb16.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb16.h
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb16.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb16.h
+@@ -27,7 +27,8 @@
+ static std::optional<ReturnType> DecodeThumb16(V& visitor, u16 instruction) {
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(Thumb16Matcher, fn, name, Decoder::detail::StringToArray<16>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(Thumb16Matcher, fn, name, Decoder::detail::StringToArray<16>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         if ((instruction & mask) == expect) return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(Thumb16Matcher, fn, name, Decoder::detail::StringToArray<16>(bitstring)); \
+     } while (0);
+ #include "./thumb16.inc"
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb32.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb32.h
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb32.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb32.h
+@@ -26,7 +26,8 @@
+ static std::optional<ReturnType> DecodeThumb32(V& visitor, u32 instruction) {
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(Thumb32Matcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(Thumb32Matcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         if ((instruction & mask) == expect) return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(Thumb32Matcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
+     } while (0);
+ #include "./thumb32.inc"
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/vfp.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/vfp.h
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/vfp.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/vfp.h
+@@ -28,7 +28,8 @@
+     bool const i_uncond = (instruction & 0xF0000000) == 0xF0000000;
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(VFPMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(VFPMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         bool const m_uncond = (mask & 0xF0000000) == 0xF0000000; \
+         if ((instruction & mask) == expect && m_uncond == i_uncond) return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(VFPMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
+     } while (0);
