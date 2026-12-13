@@ -8,8 +8,14 @@ import unittest
 
 class UploadGrouping(unittest.TestCase):
     def test_adjacent_pages(self):
-        patch = Path(__file__).with_name('rp4-tuning.diff').read_text()
-        start = patch.index('+    // Group nearby pending CPU uploads')
+        self.check_patch('rp4-tuning.diff')
+
+    def test_adjacent_pages_nightly(self):
+        self.check_patch('experiments/np96.patch')
+
+    def check_patch(self, name):
+        patch = (Path(__file__).parent / name).read_text()
+        start = patch.rindex('\n+', 0, patch.index('// Group nearby pending CPU uploads')) + 1
         end = patch.index('\n+#endif', start)
         body = '\n'.join(s[1:] for s in patch[start:end].splitlines())
         code = r"""
@@ -64,6 +70,7 @@ u64 total(u32 limit, u64 bytes, Pages memory_tracker = {}, u64 written = 0,
     Buffer buffer{bytes};
     std::vector<Copy> upload_copies{{unit, first}};
     u64 staging_offset = first, largest_copy = first;
+    [[maybe_unused]] u64& total_size_bytes = staging_offset;
     auto add_range = [&](u64 a, u64 n) {
         assert(a + n <= buffer_start + bytes);
         upload_copies.push_back({a - buffer_start, n});

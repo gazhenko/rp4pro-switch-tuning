@@ -1,0 +1,54 @@
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index fe1ead8af..f8d549f7c 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -305,26 +305,29 @@ lower_layer_writes(nir_shader *nir)
+       return false;
+
+-   nir_variable *temp_layer_var = NULL;
+-   bool has_layer_var = false;
+-
+-   nir_foreach_variable_with_modes(var, nir,
+-                                   nir_var_shader_out | nir_var_shader_temp) {
+-      if (var->data.mode == nir_var_shader_out &&
+-          var->data.location == VARYING_SLOT_LAYER)
+-         has_layer_var = true;
+-
+-      if (var->data.mode == nir_var_shader_temp &&
+-          var->data.location == VARYING_SLOT_LAYER)
+-         temp_layer_var = var;
+-   }
+-
+-   if (!has_layer_var)
++   nir_variable *layer = nir_find_variable_with_location(
++      nir, nir_var_shader_out, VARYING_SLOT_LAYER);
++   if (!layer)
+       return false;
+
+-   assert(temp_layer_var);
+-
+-   return nir_shader_instructions_pass(nir, lower_gl_pos_layer_writes,
+-                                       nir_metadata_control_flow,
+-                                       temp_layer_var);
++   /* The temporary no longer inherits the output location (Mesa 5a82a05e2).
++    * Follow the output copy instead. Keep the real output declaration so
++    * the JM v9 shader still records writes_layer for layered draws. */
++   nir_function_impl *impl = nir_shader_get_entrypoint(nir);
++   nir_foreach_block(block, impl) {
++      nir_foreach_instr(instr, block) {
++         if (instr->type != nir_instr_type_intrinsic)
++            continue;
++         nir_intrinsic_instr *copy = nir_instr_as_intrinsic(instr);
++         if (copy->intrinsic != nir_intrinsic_copy_deref ||
++             nir_intrinsic_get_var(copy, 0) != layer)
++            continue;
++         nir_variable *temp = nir_intrinsic_get_var(copy, 1);
++         if (temp && temp->data.mode == nir_var_shader_temp)
++            return nir_shader_instructions_pass(nir, lower_gl_pos_layer_writes,
++                                                 nir_metadata_control_flow,
++                                                 temp);
++      }
++   }
++   return false;
+ }
+ #endif

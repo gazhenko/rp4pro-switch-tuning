@@ -6475,3 +6475,39 @@ Three things changed with the same saved settings.
 The [Mesa 27.0 development builds](panvk/experiments/mesa27/) are
 separate from these emulator changes. Both source trees have been
 reproduced from the saved patches and checked against the builds.
+
+## Eden nightly with the original drivers 2026-12-13
+
+I verified that np98 ran with anisotropic filtering disabled, bilinear
+scaling, GPU video decoding, NCE and 1× handheld mode. Frame generation
+was off. Each title used its original PanVK build. The scores here
+measure Android presentations after the HUD appeared.
+
+| Game | Build | Measured fps | Pooled fps | On time | p99 ms | Longest ms | GPU |
+|---|---|---|---|---|---|---|---|
+| Kakariko 6g | [Release](shots/botw-np95-shops-daily-a-r1-pre.png) | 27.19 | 27.19 | 77.39% | 66.64 | 66.64 | 92.7% |
+| Kakariko 6g | [np98](shots/botw-np98-shops-base-a-r1-pre.png) | [21.59](results/bench-botw-np98-shops-base-a-r1-005753.json) | 21.59 | 31.94% | 83.31 | 83.31 | 86.0% |
+| Grand Prix 5m | [Release](shots/mkgp-np95-daily-a-driving.png) | 56.42 / 54.95 | 55.69 | 92.73% | 33.33 | 216.60 | 53.3% |
+| Grand Prix 5m | [np98](shots/mkgp-np98-base-a-driving.png) | [56.82](results/bench-mkgp-np98-base-a-r1-010733.json) / [57.65](results/bench-mkgp-np98-base-a-r2-010810.json) | 57.24 | 95.66% | 33.33 | 66.65 | 63.0% |
+
+The 20-second village walk matched the release camera within 3.5% of
+the screen width at the start and 2.75% at the [end](shots/botw-np98-shops-base-a-r1-end.png).
+The nightly loaded 1,278 pipelines after the previous attempt. The
+overlay still showed a shader being built at the start. 230 of 432 frames
+lasted three refreshes. During gameplay the CPU game threads and
+Vulkan worker were on cores 4–7.
+
+The first nightly race started with an empty cache. The release loaded
+9,034 pipelines. Across the two 30-second windows the nightly gained
+1.55 fps and avoided stalls over 100 ms. I saw two pure white pixels
+in the [middle](shots/mkgp-np98-base-a-r1.png) kart sample and none
+at the start or [finish of the measurement](shots/mkgp-np98-base-a-end.png).
+The track and kart retained shading. The different lighting at each
+point limits the comparison. Both titles passed the HUD check, save
+verification and temperature guard.
+
+The first Mesa test on BotW returned to the library before the title
+screen. The crash was in shader preprocessing and was excluded from
+timing. I tracked it to a cleared temporary variable location and rebuilt
+both [driver profiles](panvk/experiments/mesa27/) to follow the copy into
+the layer output. The build scripts verify the corrected source hashes.

@@ -22,6 +22,16 @@ heaps. The [5m delta](mk5m.patch) comes from the older tuning at
 `177a920`, with the staged compiler fixes and the new Mesa interfaces.
 It removes the BotW overrides for the Grand Prix comparison.
 
+Apply the [layer output fix](layers.patch) to both trees. The preparation
+script includes it. The first 6g attempt crashed in `nir_load_var` while
+compiling a graphics copy shader before BotW reached the title screen.
+Mesa change `5a82a05e2` clears the output location on the temporary created
+for a shader output. The Android lowering pass still tried to find the
+temporary by that location. The updated pass follows the copy into the
+layer output and keeps the original declaration for G77 layered draws.
+The loader reports 26.99.99 for both versions so the ZIP names include
+the first eight characters of each library digest.
+
 ## Reproducing the source
 
 Start with a local Mesa Git repository that includes the pinned commit.
@@ -65,8 +75,8 @@ ninja -C "$OUT" src/panfrost/vulkan/libvulkan_panfrost.so
 
 | Profile | Library SHA-256 | Temporary package name |
 |---|---|---|
-| BotW 6g | `3171ea2b540f3ab94ecfc6e691076d2374cc6edce7caa43a67f50ce2a3a4eb6d` | `Mesa-PanVK-27-rp4-g77-6g-3171ea2b` |
-| Mario Kart 5m | `ace62a31d366df9998f9c191fe11aa6f3579c9d8ce6d26e5fed75facee03eebb` | `Mesa-PanVK-27-rp4-g77-5m-ace62a31` |
+| BotW 6g | `8e0150dd651a7e5852e05db72493b5eeb0b31f1670b1b7308c8da0c9e68767e9` | `Mesa-PanVK-27-rp4-g77-6g-8e0150dd` |
+| Mario Kart 5m | `d90cddb0ca0632c90870145c8e6869902b3f03b6602f20ae2e578bdd06e41212` | `Mesa-PanVK-27-rp4-g77-5m-d90cddb0` |
 
 The unique package names keep Eden’s extraction cache separate. The tests
 check the live driver version in the game log. The system driver and

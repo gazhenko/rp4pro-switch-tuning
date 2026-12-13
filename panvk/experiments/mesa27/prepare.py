@@ -10,9 +10,15 @@ from tempfile import TemporaryDirectory
 
 BASE = "cad5ef5553b83009f6e5c805011b653bd72a46db"
 OVERLAY = "8813432f6d7c3dc7260acc9a4584186448d98f42"
-TREES = {
+PRE_LAYER_FIX = {
     "6g": "3300d0e9b1d6dc4a111e71242ce13a846287fd4d",
     "5m": "51b1a86c2b3a2607cd3cf2ed488874c2df9faff2",
+}
+
+
+TREES = {
+    "6g": "d6a06add2bc1e34349ab1c0a1d79e8be9853d484",
+    "5m": "a27225d0176b340dcdea81fea84cf51290ab9079",
 }
 
 
@@ -56,7 +62,7 @@ def main():
         git("update-index", "--index-info", data="".join(updates).encode())
         check_tree(OVERLAY)
         git("apply", "--cached", str(here / "mesa27.patch"))
-        check_tree(TREES["6g"])
+        check_tree(PRE_LAYER_FIX["6g"])
         if args.profile == "5m":
             git("apply", "--cached", str(here / "mk5m.patch"))
             # The 5m source also trims one comment that had trailing whitespace.
@@ -65,7 +71,9 @@ def main():
             source = source.replace(b"chain of fmuls, making it \n", b"chain of fmuls, making it\n")
             sha = git("hash-object", "-w", "--stdin", data=source)
             git("update-index", "--cacheinfo", "100644", sha, path)
-            check_tree(TREES["5m"])
+            check_tree(PRE_LAYER_FIX["5m"])
+        git("apply", "--cached", str(here / "layers.patch"))
+        check_tree(TREES[args.profile])
         dest.mkdir(parents=True, exist_ok=False)
         git("checkout-index", "--all", f"--prefix={dest}/")
         print(f"Verified {args.profile} tree {TREES[args.profile]} in {dest}")
