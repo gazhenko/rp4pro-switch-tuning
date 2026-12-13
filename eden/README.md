@@ -509,3 +509,6 @@ used external counters. To test the lock on an ARM64 host, set
 `EDEN_SRC` to the patched checkout and run
 `python3 -I eden/experiments/test_np136.py`. This exercises the same
 C++ monitor using four workers, including a queue across counter wrap.
+The [first unprofiled drive](../RESULTS.md#queued-locking-without-profiling-on-np136-2026-12-13)
+missed six refreshes, but the second launch hit the temperature
+cutoff. The np137 recovery build has the same native library as np130.

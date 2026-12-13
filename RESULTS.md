@@ -7716,3 +7716,37 @@ uneven pacing and unverified game speed.
 The [Tinykin and Pokémon comparisons](#speed-limit-200--for-30-capped-unity-games-2026-12-07)
 also use the experimental limit. Tinykin reached 59.80 fps on Arm
 with stockpin. Pokémon Brilliant Diamond was faster on PanVK.
+
+## Queued locking without profiling on np136 2026-12-13
+
+**I kept the release lock.** The first race missed only six refreshes
+in 90 seconds. The second measured window also had no pauses over
+100 ms, but the thermal guard stopped the game during the final
+race check. I excluded that launch from the release comparison.
+
+| Grand Prix | fps | One refresh | Late frames | Missed refreshes | p99 ms | Longest ms | Peak CPU / case °C |
+|---|---|---|---|---|---|---|---|
+| [A](results/bench-mkgp-np136-ticket-clean-a-r1-112205.json) | 59.95 | 99.89% | 6 | 6 | 16.68 | 33.35 | 86.25 / 49.12 |
+| [B, thermal stop](results/bench-mkgp-np136-ticket-clean-b-r1-114234.json) | 59.78 | 99.65% | 19 | 22 | 16.69 | 83.31 | 89.58 / 49.97 |
+
+Both used Mario Kart Stadium, 50cc Grand Prix, 12 karts, Smart
+Steering, 1× handheld, PanVK 5m, the same 121 settings and 9,034
+cached pipelines. Neither Eden profiling nor the external CPU/GPU
+sampler ran. I checked each interval against the original SurfaceFlinger
+timestamps. The two 90-second windows contain 5,396 and 5,380 frames.
+The [first start](shots/mkgp-np136-ticket-clean-a-driving.png) shows second place and the
+[second start](shots/mkgp-np136-ticket-clean-b-driving.png) fourth place. See the second lap in
+[run A](shots/mkgp-np136-ticket-clean-a-end.png) and [run B](shots/mkgp-np136-ticket-clean-b-end.png).
+Traffic, items and the start boost can vary.
+
+A began at 33.43 °C case temperature and B at 33.67 °C. The host saved
+B’s frame data at 11:42:34 EST. The guard paused the game at 11:42:40
+when the CPU crossed 89.5 °C. The [run with external counters](#mario-kart-with-queued-locking-on-np136-2026-12-13)
+also came close to both limits. These observations leave the thermal
+cost of polling uncertain. One passing drive is insufficient to
+replace the [five-minute release result](#grand-prix-on-eden-rp4-np130-2026-12-13).
+
+I restored np137 and verified that its native library matches np130.
+The installed APK, production source diff and all 170 original save,
+cache and settings files passed verification. The 89.5 °C CPU and
+50.5 °C case limits remain in place.
