@@ -12,7 +12,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 08:31 EST)** 30 of 36 games meet their targets. Eden RP4 np130 is installed with the original drivers. [Mario Kart](RESULTS.md#grand-prix-on-eden-rp4-np130-2026-12-13) averaged 59.45 fps over five minutes with 99.61% of frames on time. Late frames fell from 184 to 70, but a 633 ms freeze remains unexplained. [Two Kakariko walks](RESULTS.md#kakariko-on-eden-rp4-np130-2026-12-13) averaged 27.39 fps on NCE.
+**Right now (2026-12-13, 09:24 EST)** 30 of 36 games meet their targets. Eden RP4 np130 and the original drivers remain installed. In [Kakariko](RESULTS.md#kakariko-vertex-shader-tests-on-np130-2026-12-13), a driver test reached 28.41 fps but the thermal guard stopped its longer test. The release averaged 27.60 fps on two walks. [Mario Kart](RESULTS.md#grand-prix-on-eden-rp4-np130-2026-12-13) averaged 59.45 fps across five minutes of Grand Prix with a 633 ms pause.
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 

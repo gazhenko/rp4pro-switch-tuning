@@ -15,7 +15,7 @@ Raw data (every frame time) in `results/`, screenshots of each run in `shots/`.
 | Setting | Stock | Tuned | How |
 |---|---|---|---|
 | Performance mode (quick settings) | Standard | **High Performance** | `settings put system performance_mode 2` (tile also sets `fan_mode=5`) |
-| Fan | Off (`fan_mode=0`) | auto via High Performance (`fan_mode=5`) | |
+| Fan | Off (`fan_mode=0`) | Sport via High Performance (`fan_mode=5`) | |
 
 High Performance also pins the GPU DVFS floor (`/sys/kernel/ged/hal/custom_boost_gpu_freq` 24 → 0, top OPP).
 
@@ -7337,3 +7337,84 @@ and checked all 170 original profile, shader cache and save files.
 Both emulators were stopped, the tracing properties were clear and
 the device was asleep. No heat guard trip or guest fault occurred
 during the last walk. There are still 30 games meeting target out of 36.
+
+## Kakariko vertex shader tests on np130 2026-12-13
+
+I tested [four PanVK builds](panvk/README.md#kakariko-vertex-shader-tests-on-np130)
+with BotW 1.9.0 on Eden RP4 np130. The 121 emulator settings in the logs
+matched across launches, including NCE, 1× handheld output and the 30 fps
+target. The game's own [dynamic internal resolution](#kakariko-render-resolution)
+remained enabled. Each walk used the [same inputs](harness/bench_botw_plateau.sh)
+for 20 seconds in front of the shops. I used a fresh copy of the early
+story save for each launch. The GPU clock samples were 836 MHz throughout
+the timed walks.
+
+### First launch of each build
+
+Each launch began with the original Vulkan files and 6,044 pipeline
+entries. The release could use its existing cache. The experiments
+rebuilt pipelines for the new driver. Load times below run from Eden's
+pipeline count to the cache write. CPU peaks are from the thermal guard
+over the whole launch.
+
+| Driver | Load s | Start case °C | Peak CPU °C | fps | On time | p99 ms | Worst ms | GPU busy | Million words/s |
+|---|---|---|---|---|---|---|---|---|---|
+| [Release](shots/botw-np130-shops-constants-a-r1-pre.png) | 1.91 | 34.34 | 82.95 | [27.54](results/bench-botw-np130-shops-constants-a-r1-083901.json) | 80.07% | 50.00 | 66.65 | 90.7% | 0.814 |
+| [Reuse](shots/botw-np130-shops-idvs-reuse-b-r1-pre.png) | 6.59 | 35.58 | 86.53 | [28.06](results/bench-botw-np130-shops-idvs-reuse-b-r1-084420.json) | 80.25% | 49.99 | 66.65 | 86.5% | 7.064 |
+| [Group](shots/botw-np130-shops-idvs-group-c-r1-pre.png) | 6.78 | 35.52 | 86.96 | [28.29](results/bench-botw-np130-shops-idvs-group-c-r1-085031.json) | 83.92% | 50.00 | 83.16 | 86.2% | 7.139 |
+| [Distinct](shots/botw-np130-shops-idvs-distinct-d-r1-pre.png) | 6.57 | 35.46 | 86.25 | [28.21](results/bench-botw-np130-shops-idvs-distinct-d-r1-085640.json) | 79.47% | 50.00 | 66.63 | 85.2% | 7.856 |
+| [First buffer](shots/botw-np130-shops-idvs-first-g-r1-pre.png) | 7.07 | 35.69 | 88.99 | [28.41](results/bench-botw-np130-shops-idvs-first-g-r1-091634.json) | 84.53% | 50.01 | 83.31 | 91.0% | 4.796 |
+
+The last column uses the change in the driver's resolved 32-bit word
+counter between the first and last five-second log samples around each
+walk. It includes both shader stages. First buffer cut that rate by
+33% versus Group and by 39% versus Distinct. The [scenery check](harness/botw_kakariko_view.py)
+put Reuse up to 7.75% of screen width away from the release camera.
+After I tightened the last camera turn, the other experiments were
+within 4.75% of the release. Different views, starting temperatures and
+cache work limit what one walk can show.
+
+### Relaunch with a matching driver cache
+
+I copied each build's saved pipeline cache into the temporary test
+before launch. The game still loaded 6,044 pipelines. I pooled the
+display intervals from two consecutive walks per launch. A frame is
+on time when it lasts two display refreshes.
+
+| Driver | Load s | Start case °C | Peak CPU °C | Walks in fps | Pooled fps | On time | p99 ms | Worst ms | ≥4 refreshes | GPU busy |
+|---|---|---|---|---|---|---|---|---|---|---|
+| [Release](shots/botw-np130-shops-constants-warm-e-r2-end.png) | 1.97 | 35.58 | 88.07 | [27.51](results/bench-botw-np130-shops-constants-warm-e-r1-090237.json) / [27.69](results/bench-botw-np130-shops-constants-warm-e-r2-090300.json) | **27.60** | 81.18% | 50.01 | 66.65 | 5 | 93.2% |
+| [Group](shots/botw-np130-shops-idvs-group-warm-f-r2-end.png) | 1.93 | 35.69 | 88.53 | [27.84](results/bench-botw-np130-shops-idvs-group-warm-f-r1-090927.json) / [27.56](results/bench-botw-np130-shops-idvs-group-warm-f-r2-090951.json) | **27.70** | 77.19% | 50.00 | 50.16 | 0 | 85.9% |
+
+Group was within 1.88% of the release camera at all four checkpoints.
+It avoided four-refresh frames but had 34 early and 219 late intervals
+in 1,109 frames. The release had 10 early and 198 late in 1,105 frames.
+Mean absolute error rose from 3.219 to 3.806 ms. The initial advantage
+in frame pacing disappeared on relaunch.
+
+First buffer loaded the cache in 1.86 seconds. The [first walk](results/bench-botw-np130-shops-idvs-first-warm-h-r1-092305.json)
+reached 28.36 fps with 83.98% on time. During the second walk the CPU
+sensor reported 90.91 °C and thermal status 4. The guard paused the game.
+I excluded the incomplete window and left this launch out of the paired
+table. The CPU returned to status 0 on the next sample. The Retroid used
+High Performance and the Sport fan setting throughout.
+
+**Decision.** Keep the original 6g AFBC h16 driver for BotW. The short
+tests improved average speed, but none established a steady 30 fps with
+repeatable frame pacing and acceptable temperatures.
+
+### Checks
+
+I rebuilt the original driver and all four variants from the patches
+and compared each binary byte for byte. The [component tests](panvk/experiments/test_idvs_reuse.py)
+cover permuted and overlapping vector loads, partial vectors, reserved
+words and capacity limits. The [grouping test](panvk/experiments/test_group.py)
+compares a per-word reference against the grouped copy loop on 25,000
+generated layouts. Both passed with address and undefined behavior
+sanitizers.
+
+The completed walks passed the HUD checks. The tree, shops, shadows,
+fire and characters were visible in the checkpoints. There were no
+logged guest faults, unresolved words or failed GPU jobs. I restored
+the original driver selection, save and both Vulkan caches after each
+launch. All 170 tracked files matched the pre-test hashes.

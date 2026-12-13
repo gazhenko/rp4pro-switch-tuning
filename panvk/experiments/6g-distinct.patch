@@ -1,0 +1,87 @@
+--- a/src/panfrost/compiler/bifrost/bi_opt_push_ubo.c
++++ b/src/panfrost/compiler/bifrost/bi_opt_push_ubo.c
+@@ -180,8 +180,35 @@
+    }
+    return mask == (1u << channels) - 1;
+ }
+
++/* Budget for the complete load before adding any word. Earlier programs
++ * may already have allocated all or part of a vector. Never move a word
++ * that the position program already addresses. */
++static void
++bi_rp4_add_missing(struct pan_fau_layout *fau, unsigned ubo, unsigned offset,
++                   unsigned channels)
++{
++   if (channels < 1 || channels > 4 || offset > 65536u - 4u * channels)
++      return;
++
++   unsigned need = 0;
++   unsigned offsets[4];
++   for (unsigned i = 0; i < channels; ++i) {
++      unsigned off = offset + i * 4;
++      if (!bi_rp4_can_reuse(fau, ubo, off, 1))
++         offsets[need++] = off;
++   }
++
++   if (need > pan_fau_available(fau))
++      return;
++
++   for (unsigned i = 0; i < need; ++i)
++      pan_fau_emit_reloc(fau, (struct pan_ubo_relocation) {
++         .ubo = ubo, .offset = offsets[i],
++      });
++}
++
+ void
+ bi_opt_push_ubo(bi_context *ctx)
+ {
+    struct bi_ubo_analysis analysis = bi_analyze_ranges(ctx);
+@@ -194,10 +221,19 @@
+
+    ctx->ubo_reloc.start = fau->count;
+    const bool reuse = ctx->idvs == BI_IDVS_VARYING &&
+                       ctx->inputs->fau.pushable_ubo_table;
+-   if (!reuse)
++   if (reuse) {
++      for (int ubo = (int)analysis.nr_blocks - 1; ubo >= 0; --ubo) {
++         const struct bi_ubo_block *block = &analysis.blocks[ubo];
++         for (unsigned word = 0; word < MAX_UBO_WORDS; ++word) {
++            if (block->range[word])
++               bi_rp4_add_missing(fau, ubo, word * 4, block->range[word]);
++         }
++      }
++   } else {
+       bi_pick_ubo(fau, &analysis);
++   }
+    ctx->ubo_reloc.end = fau->count;
+    ctx->ubo_mask = 0;
+
+    bi_foreach_instr_global_safe(ctx, ins) {
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -384,9 +384,9 @@
+    if (unlikely(current < 0)) {
+       const char *e = os_get_option("PANVK_UBO_PUSH");
+       const int selected = !e || !e[0] ? 1 : e[0] == '0' ? 0 : e[0] == '1' ? 1 : 2;
+       if (p_atomic_cmpxchg(&mode, -1, selected) == -1)
+-         mesa_logi("rp4: IDVS reuse stage mode %d", selected);
++         mesa_logi("rp4: IDVS distinct stage mode %d", selected);
+       current = p_atomic_read_relaxed(&mode);
+    }
+    return current;
+ }
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -2663,10 +2663,10 @@
+ #endif
+ #if PAN_ARCH >= 9
+    /* Each stage policy generates different shader binaries. Use a wider
+     * field to distinguish all three modes from the old one-byte flag. */
+-   /* The varying program can only reuse the position program's words. */
+-   const uint32_t rp4_ubo_push = 0x49560100u | panvk_rp4_ubo_push_mode();
++   /* The varying program can add missing words to the shared table. */
++   const uint32_t rp4_ubo_push = 0x49560200u | panvk_rp4_ubo_push_mode();
+    _mesa_blake3_update(&blake3_ctx, &rp4_ubo_push, sizeof(rp4_ubo_push));
+ #endif
+ #if PAN_ARCH >= 9
+    const bool robust_ssbo_vec = PANVK_DEBUG(ROBUST_SSBO_VEC);

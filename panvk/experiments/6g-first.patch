@@ -1,0 +1,42 @@
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -384,9 +384,9 @@
+    if (unlikely(current < 0)) {
+       const char *e = os_get_option("PANVK_UBO_PUSH");
+       const int selected = !e || !e[0] ? 1 : e[0] == '0' ? 0 : e[0] == '1' ? 1 : 2;
+       if (p_atomic_cmpxchg(&mode, -1, selected) == -1)
+-         mesa_logi("rp4: IDVS distinct stage mode %d", selected);
++         mesa_logi("rp4: IDVS first buffer stage mode %d", selected);
+       current = p_atomic_read_relaxed(&mode);
+    }
+    return current;
+ }
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -2663,10 +2663,10 @@
+ #endif
+ #if PAN_ARCH >= 9
+    /* Each stage policy generates different shader binaries. Use a wider
+     * field to distinguish all three modes from the old one-byte flag. */
+-   /* The varying program can add missing words to the shared table. */
+-   const uint32_t rp4_ubo_push = 0x49560200u | panvk_rp4_ubo_push_mode();
++   /* Restrict vertex promotion to the first buffer on this build. */
++   const uint32_t rp4_ubo_push = 0x49560300u | panvk_rp4_ubo_push_mode();
+    _mesa_blake3_update(&blake3_ctx, &rp4_ubo_push, sizeof(rp4_ubo_push));
+ #endif
+ #if PAN_ARCH >= 9
+    const bool robust_ssbo_vec = PANVK_DEBUG(ROBUST_SSBO_VEC);
+@@ -4041,8 +4041,12 @@
+     * mapping of the buffer (panvk_vX_cmd_push_constant.c). */
+    if (panvk_rp4_ubo_push_enabled() && rp4_push_allowed &&
+        ((nir->info.stage == MESA_SHADER_VERTEX && panvk_rp4_ubo_push_mode() == 1) ||
+         nir->info.stage == MESA_SHADER_FRAGMENT)) {
+-      input.fau.pushable_ubos = ~0u;
++      /* Kakariko has many vertex constants in descriptor 0. Leave
++       * the other vertex buffers as ordinary GPU loads to reduce
++       * CPU-side descriptor, mapping and copy work on each draw. */
++      input.fau.pushable_ubos =
++         nir->info.stage == MESA_SHADER_VERTEX ? BITFIELD_BIT(0) : ~0u;
+       input.fau.pushable_ubo_table = 1;
+    }
+ #endif

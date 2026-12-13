@@ -1,0 +1,349 @@
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -27,8 +27,55 @@
+
+ #include "vk_pipeline_layout.h"
+
+ #include "vk_shader.h"
++#include <string.h>
++
++#if PAN_ARCH >= 9
++/* Derived at compile or load time. Never part of the cache file. */
++struct rp4_ubo_span {
++   uint16_t first, last; /* byte offsets, inclusive */
++   uint8_t end;          /* exclusive end in the index array */
++};
++
++struct rp4_ubo_plan {
++   struct rp4_ubo_span spans[32];
++   uint8_t indices[PAN_MAX_PUSH];
++   uint8_t count;
++};
++
++static inline bool
++rp4_plan_ubo_reads(const struct pan_fau_layout *fau, struct rp4_ubo_plan *plan)
++{
++   STATIC_ASSERT(PAN_MAX_PUSH <= UINT8_MAX);
++   if (fau->count > PAN_MAX_PUSH || fau->reserved > fau->count)
++      return false;
++
++   unsigned cursor[32] = {0};
++   memset(plan, 0, sizeof(*plan));
++   pan_fau_foreach_reloc(fau, i) {
++      const struct pan_ubo_relocation word = fau->words[i].relocation;
++      if (word.ubo >= ARRAY_SIZE(plan->spans))
++         return false;
++      struct rp4_ubo_span *span = &plan->spans[word.ubo];
++      if (!span->end || word.offset < span->first)
++         span->first = word.offset;
++      span->last = MAX2(span->last, word.offset);
++      span->end++;
++   }
++   for (unsigned k = 0; k < ARRAY_SIZE(plan->spans); ++k) {
++      struct rp4_ubo_span *span = &plan->spans[k];
++      cursor[k] = plan->count;
++      plan->count += span->end;
++      span->end = plan->count;
++   }
++   pan_fau_foreach_reloc(fau, i) {
++      unsigned ubo = fau->words[i].relocation.ubo;
++      plan->indices[cursor[ubo]++] = i;
++   }
++   return true;
++}
++#endif
+
+ extern const struct vk_device_shader_ops panvk_per_arch(device_shader_ops);
+
+ struct panvk_device;
+@@ -553,8 +600,11 @@
+    } gs;
+ #endif
+
+    struct panvk_shader_fau_info fau;
++#if PAN_ARCH >= 9
++   struct rp4_ubo_plan rp4_plan;
++#endif
+
+    const void *bin_ptr;
+    uint32_t bin_size;
+    bool own_bin;
+--- a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
+@@ -3,8 +3,9 @@
+  * SPDX-License-Identifier: MIT
+  */
+
+ #include "util/cache_ops.h"
++#include "util/u_endian.h"
+ #include "panvk_cmd_alloc.h"
+ #include "panvk_cmd_buffer.h"
+ #include "panvk_entrypoints.h"
+ #include "panvk_device_memory.h"
+@@ -29,8 +30,12 @@
+                     const struct panvk_shader_variant *shader,
+                     const struct panvk_descriptor_state *desc_state,
+                     uint64_t *repeat_faus, uint64_t repeat_faus_gpu)
+ {
++   const struct rp4_ubo_plan *plan = &shader->rp4_plan;
++   if (!plan->count)
++      return;
++
+    uint64_t gather[2 * PAN_MAX_PUSH];
+    unsigned ngather = 0;
+    bool cached_dev_ok = false;
+    const struct pan_fau_layout *fau = &shader->info.fau;
+@@ -47,35 +52,14 @@
+     * is a DRAM round trip), then the words are read from the copy. */
+    static int bulk = -1;
+    if (bulk < 0)
+       bulk = debug_get_bool_option("PANVK_RP4_UBO_BULK", true);
+-   struct { uint32_t ubo, lo, hi; } spans[8];
+-   unsigned nspans = 0;
+-   if (bulk) {
+-      pan_fau_foreach_reloc(fau, i) {
+-         uint32_t ubo = fau->words[i].relocation.ubo;
+-         uint32_t off = fau->words[i].relocation.offset;
+-         unsigned k;
+-         for (k = 0; k < nspans && spans[k].ubo != ubo; k++)
+-            ;
+-         if (k == nspans) {
+-            if (nspans == ARRAY_SIZE(spans))
+-               continue;
+-            spans[nspans].ubo = ubo;
+-            spans[nspans].lo = off;
+-            spans[nspans].hi = off + 4;
+-            nspans++;
+-         } else {
+-            spans[k].lo = MIN2(spans[k].lo, off);
+-            spans[k].hi = MAX2(spans[k].hi, off + 4);
+-         }
+-      }
+-   }
+    alignas(16) uint8_t local[4096];
+    const uint8_t *local_src = local;
+    uint32_t local_lo = 0, local_hi = 0;
+
+-   pan_fau_foreach_reloc(fau, i) {
++   for (unsigned j = 0; j < plan->count; ++j) {
++      unsigned i = plan->indices[j];
+       uint32_t ubo = fau->words[i].relocation.ubo;
+       uint32_t off = fau->words[i].relocation.offset;
+
+       if (ubo != cached_ubo) {
+@@ -95,67 +79,76 @@
+             cached_dev_ok = !cached_host && b.address && b.size &&
+                             panvk_rp4_is_device_va(b.address, b.size);
+          }
+          local_lo = local_hi = 0;
+-         if (cached_host && !cached_wb) {
+-            for (unsigned k = 0; k < nspans; k++) {
+-               if (spans[k].ubo != ubo)
+-                  continue;
+-               uint32_t lo = spans[k].lo & ~15u;
+-               uint32_t hi = MIN2(ALIGN_POT(spans[k].hi, 16), cached_size);
+-               if (hi > lo && hi - lo <= sizeof(local)) {
+-                  /* rp4 5c: the same UBO range is often read again a few
+-                   * draws later (VS then FS, or a constant buffer bound for
+-                   * many draws). Keep the last copy per UBO address in a
+-                   * per-thread cache, valid until the next queue submit
+-                   * (panvk_rp4_ubo_epoch): the app can only reuse memory a
+-                   * recorded draw reads after that draw's submit completes. */
+-                  extern uint64_t panvk_rp4_ubo_stat[4];
+-                  extern uint32_t panvk_rp4_ubo_epoch;
+-                  static int uc_on = -1;
+-                  if (uc_on < 0)
+-                     uc_on = debug_get_bool_option("PANVK_RP4_UBO_CACHE", true);
+-                  const uint8_t *src = NULL;
+-                  if (uc_on && hi - lo <= RP4_UC_BYTES) {
+-                     if (!rp4_uc)
+-                        rp4_uc = calloc(RP4_UC_SLOTS, sizeof(*rp4_uc));
+-                     if (rp4_uc) {
+-                        struct rp4_uc_ent *e =
+-                           &rp4_uc[((cached_va >> 4) ^ (cached_va >> 13)) & (RP4_UC_SLOTS - 1)];
+-                        const uint32_t ep =
+-                           __atomic_load_n(&panvk_rp4_ubo_epoch, __ATOMIC_ACQUIRE);
+-                        const bool same = e->va == cached_va && e->epoch == ep;
+-                        if (same && e->lo <= lo && e->hi >= hi) {
+-                           src = e->data + (lo - e->lo);
+-                           __atomic_fetch_add(&panvk_rp4_ubo_stat[2], 1, __ATOMIC_RELAXED);
+-                        } else {
+-                           uint32_t nlo = lo, nhi = hi;
+-                           if (same && MAX2(hi, e->hi) - MIN2(lo, e->lo) <= RP4_UC_BYTES) {
+-                              nlo = MIN2(lo, e->lo);
+-                              nhi = MAX2(hi, e->hi);
+-                           }
+-                           memcpy(e->data, cached_host + nlo, nhi - nlo);
+-                           e->va = cached_va;
+-                           e->lo = nlo;
+-                           e->hi = nhi;
+-                           e->epoch = ep;
+-                           src = e->data + (lo - nlo);
+-                           __atomic_fetch_add(&panvk_rp4_ubo_stat[0], 1, __ATOMIC_RELAXED);
+-                           __atomic_fetch_add(&panvk_rp4_ubo_stat[1], nhi - nlo, __ATOMIC_RELAXED);
++         if (bulk && cached_host && !cached_wb) {
++            const struct rp4_ubo_span *span = &plan->spans[ubo];
++            uint32_t lo = span->first & ~15u;
++            uint32_t hi = MIN2(ALIGN_POT(span->last + 4u, 16), cached_size);
++            if (hi > lo && hi - lo <= sizeof(local)) {
++               /* rp4 5c: the same UBO range is often read again a few
++                * draws later (VS then FS, or a constant buffer bound for
++                * many draws). Keep the last copy per UBO address in a
++                * per-thread cache, valid until the next queue submit
++                * (panvk_rp4_ubo_epoch): the app can only reuse memory a
++                * recorded draw reads after that draw's submit completes. */
++               extern uint64_t panvk_rp4_ubo_stat[4];
++               extern uint32_t panvk_rp4_ubo_epoch;
++               static int uc_on = -1;
++               if (uc_on < 0)
++                  uc_on = debug_get_bool_option("PANVK_RP4_UBO_CACHE", true);
++               const uint8_t *src = NULL;
++               if (uc_on && hi - lo <= RP4_UC_BYTES) {
++                  if (!rp4_uc)
++                     rp4_uc = calloc(RP4_UC_SLOTS, sizeof(*rp4_uc));
++                  if (rp4_uc) {
++                     struct rp4_uc_ent *e =
++                        &rp4_uc[((cached_va >> 4) ^ (cached_va >> 13)) & (RP4_UC_SLOTS - 1)];
++                     const uint32_t ep =
++                        __atomic_load_n(&panvk_rp4_ubo_epoch, __ATOMIC_ACQUIRE);
++                     const bool same = e->va == cached_va && e->epoch == ep;
++                     if (same && e->lo <= lo && e->hi >= hi) {
++                        src = e->data + (lo - e->lo);
++                        __atomic_fetch_add(&panvk_rp4_ubo_stat[2], 1, __ATOMIC_RELAXED);
++                     } else {
++                        uint32_t nlo = lo, nhi = hi;
++                        if (same && MAX2(hi, e->hi) - MIN2(lo, e->lo) <= RP4_UC_BYTES) {
++                           nlo = MIN2(lo, e->lo);
++                           nhi = MAX2(hi, e->hi);
+                         }
++                        memcpy(e->data, cached_host + nlo, nhi - nlo);
++                        e->va = cached_va;
++                        e->lo = nlo;
++                        e->hi = nhi;
++                        e->epoch = ep;
++                        src = e->data + (lo - nlo);
++                        __atomic_fetch_add(&panvk_rp4_ubo_stat[0], 1, __ATOMIC_RELAXED);
++                        __atomic_fetch_add(&panvk_rp4_ubo_stat[1], nhi - nlo, __ATOMIC_RELAXED);
+                      }
+                   }
+-                  if (!src) {
+-                     memcpy(local, cached_host + lo, hi - lo);
+-                     src = local;
+-                     __atomic_fetch_add(&panvk_rp4_ubo_stat[0], 1, __ATOMIC_RELAXED);
+-                     __atomic_fetch_add(&panvk_rp4_ubo_stat[1], hi - lo, __ATOMIC_RELAXED);
+-                  }
+-                  local_src = src;
+-                  local_lo = lo;
+-                  local_hi = hi;
+-               }
+-               break;
++               }
++               if (!src) {
++                  memcpy(local, cached_host + lo, hi - lo);
++                  src = local;
++                  __atomic_fetch_add(&panvk_rp4_ubo_stat[0], 1, __ATOMIC_RELAXED);
++                  __atomic_fetch_add(&panvk_rp4_ubo_stat[1], hi - lo, __ATOMIC_RELAXED);
++               }
++               local_src = src;
++               local_lo = lo;
++               local_hi = hi;
++            }
++            /* Every source word is in this copy. The descriptor and
++             * mapping need no further checks until the next buffer. */
++            if (local_hi >= span->last + 4u) {
++               resolved += span->end - j;
++               for (unsigned k = j; k < span->end; ++k) {
++                  unsigned dst = plan->indices[k];
++                  unsigned src = fau->words[dst].relocation.offset;
++                  memcpy((uint8_t *)repeat_faus + 4 * dst,
++                         local_src + (src - local_lo), 4);
++               }
++               j = span->end - 1;
++               continue;
+             }
+          }
+       }
+
+@@ -200,13 +193,9 @@
+                                      shader->info.stage, 0);
+          }
+       }
+
+-      bool hi = (i & 1) != 0;
+-      unsigned idx = i / 2;
+-      repeat_faus[idx] =
+-         (repeat_faus[idx] & ((uint64_t)UINT32_MAX << (32 * !hi))) |
+-         ((uint64_t)v << (32 * hi));
++      memcpy((uint8_t *)repeat_faus + 4 * i, &v, sizeof(v));
+    }
+
+    if (ngather) {
+       struct pan_ptr pairs =
+@@ -231,9 +220,9 @@
+       int *seen = shader->info.stage == MESA_SHADER_VERTEX ? &first_vs :
+                   shader->info.stage == MESA_SHADER_FRAGMENT ? &first_fs : NULL;
+       if (seen && unlikely(!p_atomic_read_relaxed(seen)) &&
+           p_atomic_cmpxchg(seen, 0, 1) == 0)
+-         mesa_logi("rp4: UBO table %s resolved %u unresolved %u gathered %u",
++         mesa_logi("rp4: UBO table %s resolved %u unresolved %u gathered %u grouped",
+                    seen == &first_vs ? "vertex" : "fragment",
+                    resolved, unresolved, ngather);
+       panvk_rp4_ubo_push_stats(resolved, unresolved);
+    }
+@@ -298,8 +287,18 @@
+       BITSET_FOREACH_SET(w, shader->fau.used_push_consts, MAX_PUSH_CONST_FAUS)
+          repeat_faus[fau_idx++] = push_consts[w];
+       assert(fau_idx <= shader->fau.total_count);
+
++#if PAN_ARCH >= 9
++      STATIC_ASSERT(UTIL_ARCH_LITTLE_ENDIAN);
++      STATIC_ASSERT(sizeof(fau->words[0]) == sizeof(uint32_t));
++      assert(fau_idx * 2 <= fau->reserved &&
++             fau->count <= 2 * shader->fau.total_count);
++      if (fau->count > fau->reserved) {
++         memcpy((uint8_t *)repeat_faus + 4 * fau->reserved,
++                fau->words + fau->reserved, 4 * (fau->count - fau->reserved));
++      }
++#else
+       pan_fau_foreach_imm(fau, i) {
+          bool hi = (i & 1) != 0;
+          unsigned idx = i / 2;
+          assert(fau_idx <= idx && idx < shader->fau.total_count);
+@@ -307,8 +306,9 @@
+          repeat_faus[idx] =
+             (repeat_faus[idx] & ((uint64_t)UINT32_MAX << (32 * !hi))) |
+             ((uint64_t)fau->words[i].constant << (32 * hi));
+       }
++#endif
+ #if PAN_ARCH >= 9
+       rp4_fill_ubo_relocs(cmdbuf, shader, desc_state, repeat_faus,
+                           push_uniforms->gpu +
+                              r * shader->fau.total_count * sizeof(uint64_t));
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -4123,8 +4123,12 @@
+       shader->info.fau.words[w].constant = 0;
+       BITSET_SET(shader->info.fau.is_const, w);
+    }
+    shader->info.fau.count = shader->fau.total_count * 2;
++#if PAN_ARCH >= 9
++   if (!rp4_plan_ubo_reads(&shader->info.fau, &shader->rp4_plan))
++      return panvk_error(dev, VK_ERROR_UNKNOWN);
++#endif
+
+ #if PAN_ARCH < 9
+    /* Patch the descriptor count */
+    shader->info.ubo_count =
+@@ -6527,7 +6531,12 @@
+       return panvk_error(device, VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT);
+
+    shader->info = info;
+    blob_copy_bytes(blob, &shader->fau, sizeof(shader->fau));
++#if PAN_ARCH >= 9
++   if (blob->overrun ||
++       !rp4_plan_ubo_reads(&shader->info.fau, &shader->rp4_plan))
++      return panvk_error(device, VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT);
++#endif
+ #if PAN_ARCH < 9
+    blob_copy_bytes(blob, &shader->gs, sizeof(shader->gs));
+ #endif

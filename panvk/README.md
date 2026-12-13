@@ -155,6 +155,34 @@ with Eden stopped and check the mode in the process log on each launch.
   `12a920e05995a66ce95fccccac8006a5b01794090adc19d101310b2e735b56d3`.
   See [Kakariko results](../RESULTS.md#kakariko-vertex-shader-constants-2026-12-12).
 
+### Kakariko vertex shader tests on np130
+
+Start from the BotW driver and apply [separate stage modes](experiments/6g-ubo-stages.patch)
+first. The four patches below are cumulative. Each row shows the SHA-256
+of the tested Android library after applying that patch and the preceding
+ones. These builds default to vertex and fragment promotion. Keep each in
+a separately named archive and select it only for the BotW test profile.
+The original per-game archive uses fragment promotion alone.
+
+| Step | What changes | Library SHA-256 |
+|---|---|---|
+| [Reuse](experiments/6g-idvs-reuse.patch) | Both parts of the vertex shader share a table. The varying program reuses a load only when the position program already put every component in the table. | `0ef87cd7037f662e25825b089a8f69b17e19d3e12dac6482dcaa00e50bef21c3` |
+| [Group](experiments/6g-group.patch) | Build the list of reads for each buffer at compile time and again on cache load. At draw time, read each descriptor once and write the words into their original slots. | `f576d380f873de42ece9385f8da7d5cf98c779bd4e9005852428621b2f785a98` |
+| [Distinct](experiments/6g-distinct.patch) | Let the varying program add missing words when the complete vector fits. Keep the slot numbers used by the position program. | `2d8a97b4cbce13104e7e06c13d799d6152a3a6ec785fd27bed2cdc35ffa2dad8` |
+| [First buffer](experiments/6g-first.patch) | Promote vertex data only from descriptor 0 and leave all other vertex loads to the GPU. Fragment shaders still use all eligible descriptors. | `8892fc8e4ad71066e8dc09478e4b6c2e7506ef4e0c70e1f6b065bdb646b70caa` |
+
+Reuse and Group generate the same shaders. Distinct and First buffer
+each have a separate cache key. Starting with Group, the first reports
+for both stages end with `grouped`. The CPU tests compile the
+helpers from the patches under AddressSanitizer and UndefinedBehaviorSanitizer.
+
+```sh
+python3 -I panvk/experiments/test_idvs_reuse.py
+python3 -I panvk/experiments/test_group.py
+```
+
+See the [Kakariko measurements](../RESULTS.md#kakariko-vertex-shader-tests-on-np130-2026-12-13).
+
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).

@@ -1,0 +1,103 @@
+--- a/src/panfrost/compiler/bifrost/bi_opt_push_ubo.c
++++ b/src/panfrost/compiler/bifrost/bi_opt_push_ubo.c
+@@ -159,8 +159,29 @@
+       }
+    }
+ }
+
++/* Both IDVS programs read one FAU table. Keep the first program's
++ * allocation fixed and reuse its relocations in the second program.
++ * Check every component because vector loads can overlap and the first
++ * program may have permuted the words. */
++static bool
++bi_rp4_can_reuse(const struct pan_fau_layout *fau, unsigned ubo,
++                 unsigned offset, unsigned channels)
++{
++   if (channels < 1 || channels > 4 || offset > 65536u - 4u * channels)
++      return false;
++
++   unsigned mask = 0;
++   pan_fau_foreach_reloc(fau, i) {
++      const struct pan_ubo_relocation word = fau->words[i].relocation;
++      unsigned delta = (unsigned)word.offset - offset;
++      if (word.ubo == ubo && delta < 4 * channels && !(delta & 3))
++         mask |= 1u << (delta / 4);
++   }
++   return mask == (1u << channels) - 1;
++}
++
+ void
+ bi_opt_push_ubo(bi_context *ctx)
+ {
+    struct bi_ubo_analysis analysis = bi_analyze_ranges(ctx);
+@@ -171,9 +192,12 @@
+        !ctx->inputs->fau.pushable_ubo_table)
+       bi_pick_blend_constants(ctx, &analysis);
+
+    ctx->ubo_reloc.start = fau->count;
+-   bi_pick_ubo(fau, &analysis);
++   const bool reuse = ctx->idvs == BI_IDVS_VARYING &&
++                      ctx->inputs->fau.pushable_ubo_table;
++   if (!reuse)
++      bi_pick_ubo(fau, &analysis);
+    ctx->ubo_reloc.end = fau->count;
+    ctx->ubo_mask = 0;
+
+    bi_foreach_instr_global_safe(ctx, ins) {
+@@ -195,9 +219,14 @@
+       }
+
+       /* Check if we decided to push this */
+       assert(ubo < analysis.nr_blocks);
+-      if (!BITSET_TEST(analysis.blocks[ubo].pushed, offset / 4)) {
++      /* Use the same bounds as bi_analyze_ranges before testing a bit. */
++      const bool pushed = reuse
++         ? bi_rp4_can_reuse(fau, ubo, offset, bi_get_opcode_props(ins)->sr_count)
++         : offset / 4 < MAX_UBO_WORDS &&
++           BITSET_TEST(analysis.blocks[ubo].pushed, offset / 4);
++      if (!pushed) {
+          ctx->ubo_mask |= BITSET_BIT(ubo);
+          continue;
+       }
+
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -371,9 +371,9 @@
+       mesa_logi("rp4 ubo-push unresolved: va 0x%" PRIx64 " size %u ubo %u stage %u words %u alloc type %d [0x%" PRIx64 "+0x%" PRIx64 "]",
+                 va, size, ubo, stage, words, type, astart, aend - astart);
+ }
+
+-/* PANVK_UBO_PUSH: 0 off, 1 vertex + fragment, fs (default) fragment only.
++/* PANVK_UBO_PUSH: 0 off, 1 (BotW-only default) vertex + fragment, fs fragment only.
+  * With vertex shaders included, FF IV (and rarely BF) hit MALLOC_VERTEX jobs
+  * that never finish (JS1 hard-stop, DEVICE_LOST); cause not found yet, see
+  * RESULTS.md. */
+ unsigned
+@@ -382,11 +382,11 @@
+    static int mode = -1;
+    int current = p_atomic_read_relaxed(&mode);
+    if (unlikely(current < 0)) {
+       const char *e = os_get_option("PANVK_UBO_PUSH");
+-      const int selected = !e || !e[0] ? 2 : e[0] == '0' ? 0 : e[0] == '1' ? 1 : 2;
++      const int selected = !e || !e[0] ? 1 : e[0] == '0' ? 0 : e[0] == '1' ? 1 : 2;
+       if (p_atomic_cmpxchg(&mode, -1, selected) == -1)
+-         mesa_logi("rp4: UBO stage mode %d", selected);
++         mesa_logi("rp4: IDVS reuse stage mode %d", selected);
+       current = p_atomic_read_relaxed(&mode);
+    }
+    return current;
+ }
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -2663,9 +2663,10 @@
+ #endif
+ #if PAN_ARCH >= 9
+    /* Each stage policy generates different shader binaries. Use a wider
+     * field to distinguish all three modes from the old one-byte flag. */
+-   const uint32_t rp4_ubo_push = panvk_rp4_ubo_push_mode();
++   /* The varying program can only reuse the position program's words. */
++   const uint32_t rp4_ubo_push = 0x49560100u | panvk_rp4_ubo_push_mode();
+    _mesa_blake3_update(&blake3_ctx, &rp4_ubo_push, sizeof(rp4_ubo_push));
+ #endif
+ #if PAN_ARCH >= 9
+    const bool robust_ssbo_vec = PANVK_DEBUG(ROBUST_SSBO_VEC);
