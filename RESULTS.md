@@ -8561,3 +8561,85 @@ is reinstalled and matches the release APK. The Eden source tree
 matches the [release patch](eden/rp4-tuning.diff) again. The BotW
 and LEGO profiles, saves and shader caches were verified after each
 launch, and the test properties are clear.
+
+## Kakariko thread sampling and game thread scheduling 2026-12-13
+
+After the [direct upload test](#writing-buffer-uploads-from-the-cpu-2026-12-13)
+the GPU was still idle for about 8% of the Kakariko walk. I checked
+whether the kernel's handling of finished GPU jobs, or a wait for a
+free CPU, could account for that. All launches used release np138,
+PanVK 6g AFBC h16, NCE, 1× handheld and the usual copy of the save.
+
+[`harness/diag_sched.sh`](harness/diag_sched.sh) runs on the device
+before and after a walk. It reads each thread's run time, the time
+it spent runnable without a CPU and its number of run slices, plus
+the idle-state counters of every core. [`tools/sched_delta.py`](tools/sched_delta.py)
+prints the difference. The [summary](results/trace/botw-np138-shops-sched/threads.json)
+is in the repo and the raw samples stay local.
+
+### Threads during a release walk
+
+| Thread | Running | Runnable, no CPU | Slices per second | Run per slice µs | Wait per slice µs |
+|---|---|---|---|---|---|
+| Eden GPU thread | 80.1% | 4.3% | 1,711 | 468 | 25 |
+| Vulkan worker | 47.1% | 10.1% | 4,122 | 114 | 25 |
+| Game thread 2 | 28.2% | 13.2% | 2,198 | 128 | 60 |
+| Game thread 1 | 26.5% | 17.0% | 3,413 | 78 | 50 |
+| Game thread 0 | 25.7% | 14.8% | 2,993 | 86 | 49 |
+| Mali job completion workers, all | 38.1% | 7.5% | 10,752 | 35 | 7 |
+
+Percentages are of one core over a 28.65 s window. The kernel
+finishes GPU jobs on three or four worker threads. Together they
+use 38% of one core, and a worker starts 7 µs after it is woken on
+average. No kernel thread was near a full core. The four small cores
+were 60–68% idle. Each core entered an idle state deeper than the
+lightest at most 66 times per second, so slow wake-ups from deep idle
+are rare. Kernel-side job handling does not explain the idle GPU time.
+
+The Eden GPU thread ran for 80% of a core. At 27.4–28.2 fps that is
+about 29 ms of CPU time per frame, against 33.3 ms available at 30
+fps. The GPU was 92–94% busy in the same walks. Both stages are
+within about a tenth of the limit, so a faster GPU alone would not
+give a steady 30 fps here.
+
+The game threads were the ones waiting for a CPU. Each ran for about
+a quarter of a core and spent half as long again runnable without
+one, in 2,200 to 3,400 short slices per second.
+
+### Mario Kart's scheduling options in Kakariko
+
+Mario Kart's profile raises the priority of the three game threads,
+polls for 8 µs before an idle game thread sleeps and waits up to
+16,384 iterations for a guest lock. I set the same three options in
+a temporary BotW profile (`rp4_guest_priority`, `rp4_idle_us=8`,
+`rp4_guest_spins=16384`) and verified them in the log. The game
+threads ran at nice −16.
+
+| Launch | Profile | fps | At two refreshes | Late intervals | One refresh | p99 ms | Longest ms | GPU busy | Peak CPU °C |
+|---|---|---|---|---|---|---|---|---|---|
+| [Start](shots/botw-np138-shops-diag-q-r1-pre.png) / [End](shots/botw-np138-shops-diag-q-r1-end.png) | Release | [27.44](results/bench-botw-np138-shops-diag-q-r1-182034.json) | 81.24% | 102 | 1 | 50.00 | 66.64 | 92.8% | 84.3 |
+| [Start](shots/botw-np138-shops-diag-r-r1-pre.png) / [End](shots/botw-np138-shops-diag-r-r1-end.png) | Release | [28.24](results/bench-botw-np138-shops-diag-r-r1-183401.json) | 80.18% | 89 | 23 | 50.02 | 66.64 | 94.4% | 89.0 |
+| [Start](shots/botw-np138-shops-sched-t-r1-pre.png) / [End](shots/botw-np138-shops-sched-t-r1-end.png) | Three options, walk 1 | [27.54](results/bench-botw-np138-shops-sched-t-r1-184840.json) | 74.95% | 112 | 26 | 66.65 | 83.32 | 92.2% | 84.5 |
+| [Start](shots/botw-np138-shops-sched-t-r2-pre.png) / [End](shots/botw-np138-shops-sched-t-r2-end.png) | Three options, walk 2 | [28.14](results/bench-botw-np138-shops-sched-t-r2-184916.json) | 75.31% | 100 | 39 | 66.64 | 83.31 | 91.7% | 90.6 |
+
+The two release walks average 27.84 fps and so do the two walks with
+the options. With the options, fewer intervals lasted exactly two
+refreshes, 23 intervals lasted four refreshes or more against 7, and
+the longest grew from 66.6 to 83.3 ms. The game threads' wait for
+a CPU fell to 7–9%, and the wait moved to the graphics threads: the
+fence thread went from 4.6% to about 21%, the timing thread from
+0.6% to about 10% and the Vulkan worker from 10.1% to about 14%. The
+peak CPU column covers each timed window. The thermal guard stopped
+the game just after the second walk at 90.4 °C with Android thermal
+status 4. The village HUD was visible in every
+screenshot.
+
+The second release walk averaged 0.8 fps more than the first. That
+came from 23 one-refresh intervals that followed late ones, and it
+had 89 late intervals against 102. I count late intervals, and
+treat the averages of single walks as equal within about 0.5 fps.
+
+**Not adopted for BotW.** The options stay in Mario Kart's profile
+alone. The profile, save and shader cache were restored and verified
+after each launch. One earlier launch with the options stopped at
+the bench script's own priority check before any measurement.

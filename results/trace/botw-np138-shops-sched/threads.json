@@ -1,0 +1,311 @@
+{
+ "release": {
+  "window_s": 28.65,
+  "threads": [
+   {
+    "thread": "GPU",
+    "run_pct": 80.1,
+    "runnable_wait_pct": 4.3,
+    "slices_per_s": 1711,
+    "run_us_per_slice": 468.0,
+    "wait_us_per_slice": 25.0
+   },
+   {
+    "thread": "VulkanWorker",
+    "run_pct": 47.1,
+    "runnable_wait_pct": 10.1,
+    "slices_per_s": 4122,
+    "run_us_per_slice": 114.3,
+    "wait_us_per_slice": 24.5
+   },
+   {
+    "thread": "CPUCore_2",
+    "run_pct": 28.2,
+    "runnable_wait_pct": 13.2,
+    "slices_per_s": 2198,
+    "run_us_per_slice": 128.2,
+    "wait_us_per_slice": 60.1
+   },
+   {
+    "thread": "CPUCore_1",
+    "run_pct": 26.5,
+    "runnable_wait_pct": 17.0,
+    "slices_per_s": 3413,
+    "run_us_per_slice": 77.7,
+    "wait_us_per_slice": 49.7
+   },
+   {
+    "thread": "CPUCore_0",
+    "run_pct": 25.7,
+    "runnable_wait_pct": 14.8,
+    "slices_per_s": 2993,
+    "run_us_per_slice": 85.8,
+    "wait_us_per_slice": 49.4
+   },
+   {
+    "thread": "DSP_AudioRender",
+    "run_pct": 13.6,
+    "runnable_wait_pct": 2.0,
+    "slices_per_s": 747,
+    "run_us_per_slice": 181.5,
+    "wait_us_per_slice": 27.1
+   },
+   {
+    "thread": "GPUFencingThrea",
+    "run_pct": 6.5,
+    "runnable_wait_pct": 4.6,
+    "slices_per_s": 3630,
+    "run_us_per_slice": 17.8,
+    "wait_us_per_slice": 12.6
+   },
+   {
+    "thread": "AudioRenderSyst",
+    "run_pct": 4.8,
+    "runnable_wait_pct": 0.6,
+    "slices_per_s": 353,
+    "run_us_per_slice": 136.8,
+    "wait_us_per_slice": 17.2
+   },
+   {
+    "thread": "audio",
+    "run_pct": 4.1,
+    "runnable_wait_pct": 0.6,
+    "slices_per_s": 348,
+    "run_us_per_slice": 117.8,
+    "wait_us_per_slice": 16.2
+   },
+   {
+    "thread": "HostTiming",
+    "run_pct": 3.1,
+    "runnable_wait_pct": 0.6,
+    "slices_per_s": 1795,
+    "run_us_per_slice": 17.3,
+    "wait_us_per_slice": 3.6
+   },
+   {
+    "thread": "Mali job completion workers (kworker/u17 pool)",
+    "run_pct": 38.1,
+    "runnable_wait_pct": 7.5,
+    "slices_per_s": 10752,
+    "run_us_per_slice": 35.4,
+    "wait_us_per_slice": 7.0
+   }
+  ],
+  "deep_idle_entries_per_s": {
+   "cpu0": 8,
+   "cpu1": 66,
+   "cpu2": 62,
+   "cpu3": 61,
+   "cpu4": 51,
+   "cpu5": 18,
+   "cpu6": 26,
+   "cpu7": 35
+  }
+ },
+ "options walk 1": {
+  "window_s": 28.19,
+  "threads": [
+   {
+    "thread": "GPU",
+    "run_pct": 81.2,
+    "runnable_wait_pct": 5.2,
+    "slices_per_s": 1434,
+    "run_us_per_slice": 566.1,
+    "wait_us_per_slice": 36.5
+   },
+   {
+    "thread": "VulkanWorker",
+    "run_pct": 46.5,
+    "runnable_wait_pct": 13.7,
+    "slices_per_s": 6520,
+    "run_us_per_slice": 71.4,
+    "wait_us_per_slice": 21.0
+   },
+   {
+    "thread": "CPUCore_1",
+    "run_pct": 27.2,
+    "runnable_wait_pct": 7.5,
+    "slices_per_s": 2065,
+    "run_us_per_slice": 131.6,
+    "wait_us_per_slice": 36.3
+   },
+   {
+    "thread": "CPUCore_2",
+    "run_pct": 26.8,
+    "runnable_wait_pct": 8.0,
+    "slices_per_s": 1349,
+    "run_us_per_slice": 198.8,
+    "wait_us_per_slice": 59.3
+   },
+   {
+    "thread": "CPUCore_0",
+    "run_pct": 24.4,
+    "runnable_wait_pct": 7.2,
+    "slices_per_s": 1430,
+    "run_us_per_slice": 170.7,
+    "wait_us_per_slice": 50.6
+   },
+   {
+    "thread": "DSP_AudioRender",
+    "run_pct": 13.0,
+    "runnable_wait_pct": 1.8,
+    "slices_per_s": 750,
+    "run_us_per_slice": 173.3,
+    "wait_us_per_slice": 24.5
+   },
+   {
+    "thread": "GPUFencingThrea",
+    "run_pct": 8.0,
+    "runnable_wait_pct": 20.6,
+    "slices_per_s": 2990,
+    "run_us_per_slice": 26.8,
+    "wait_us_per_slice": 68.7
+   },
+   {
+    "thread": "AudioRenderSyst",
+    "run_pct": 4.9,
+    "runnable_wait_pct": 0.7,
+    "slices_per_s": 370,
+    "run_us_per_slice": 131.6,
+    "wait_us_per_slice": 18.1
+   },
+   {
+    "thread": "audio",
+    "run_pct": 3.9,
+    "runnable_wait_pct": 0.6,
+    "slices_per_s": 334,
+    "run_us_per_slice": 117.7,
+    "wait_us_per_slice": 18.4
+   },
+   {
+    "thread": "HostTiming",
+    "run_pct": 2.8,
+    "runnable_wait_pct": 10.5,
+    "slices_per_s": 1543,
+    "run_us_per_slice": 18.2,
+    "wait_us_per_slice": 68.0
+   },
+   {
+    "thread": "Mali job completion workers (kworker/u17 pool)",
+    "run_pct": 35.5,
+    "runnable_wait_pct": 7.2,
+    "slices_per_s": 10481,
+    "run_us_per_slice": 33.9,
+    "wait_us_per_slice": 6.9
+   }
+  ],
+  "deep_idle_entries_per_s": {
+   "cpu0": 55,
+   "cpu1": 77,
+   "cpu2": 65,
+   "cpu3": 62,
+   "cpu4": 70,
+   "cpu5": 24,
+   "cpu6": 26,
+   "cpu7": 35
+  }
+ },
+ "options walk 2": {
+  "window_s": 27.8,
+  "threads": [
+   {
+    "thread": "GPU",
+    "run_pct": 84.0,
+    "runnable_wait_pct": 5.7,
+    "slices_per_s": 1485,
+    "run_us_per_slice": 566.0,
+    "wait_us_per_slice": 38.2
+   },
+   {
+    "thread": "VulkanWorker",
+    "run_pct": 47.8,
+    "runnable_wait_pct": 14.1,
+    "slices_per_s": 4682,
+    "run_us_per_slice": 102.1,
+    "wait_us_per_slice": 30.1
+   },
+   {
+    "thread": "CPUCore_1",
+    "run_pct": 27.3,
+    "runnable_wait_pct": 8.4,
+    "slices_per_s": 2097,
+    "run_us_per_slice": 130.0,
+    "wait_us_per_slice": 39.9
+   },
+   {
+    "thread": "CPUCore_2",
+    "run_pct": 27.0,
+    "runnable_wait_pct": 8.6,
+    "slices_per_s": 1346,
+    "run_us_per_slice": 200.8,
+    "wait_us_per_slice": 63.7
+   },
+   {
+    "thread": "CPUCore_0",
+    "run_pct": 25.7,
+    "runnable_wait_pct": 7.2,
+    "slices_per_s": 1509,
+    "run_us_per_slice": 170.1,
+    "wait_us_per_slice": 48.0
+   },
+   {
+    "thread": "DSP_AudioRender",
+    "run_pct": 13.0,
+    "runnable_wait_pct": 1.8,
+    "slices_per_s": 764,
+    "run_us_per_slice": 169.5,
+    "wait_us_per_slice": 23.8
+   },
+   {
+    "thread": "GPUFencingThrea",
+    "run_pct": 6.3,
+    "runnable_wait_pct": 21.3,
+    "slices_per_s": 3105,
+    "run_us_per_slice": 20.3,
+    "wait_us_per_slice": 68.6
+   },
+   {
+    "thread": "AudioRenderSyst",
+    "run_pct": 4.9,
+    "runnable_wait_pct": 0.7,
+    "slices_per_s": 370,
+    "run_us_per_slice": 131.2,
+    "wait_us_per_slice": 19.0
+   },
+   {
+    "thread": "audio",
+    "run_pct": 4.0,
+    "runnable_wait_pct": 0.6,
+    "slices_per_s": 348,
+    "run_us_per_slice": 114.4,
+    "wait_us_per_slice": 16.9
+   },
+   {
+    "thread": "VulkanPresent",
+    "run_pct": 2.8,
+    "runnable_wait_pct": 9.0,
+    "slices_per_s": 1364,
+    "run_us_per_slice": 20.2,
+    "wait_us_per_slice": 65.6
+   },
+   {
+    "thread": "Mali job completion workers (kworker/u17 pool)",
+    "run_pct": 35.9,
+    "runnable_wait_pct": 7.1,
+    "slices_per_s": 10539,
+    "run_us_per_slice": 34.1,
+    "wait_us_per_slice": 6.7
+   }
+  ],
+  "deep_idle_entries_per_s": {
+   "cpu0": 66,
+   "cpu1": 34,
+   "cpu2": 77,
+   "cpu3": 55,
+   "cpu4": 67,
+   "cpu5": 22,
+   "cpu6": 26,
+   "cpu7": 29
+  }
+ }
+}
