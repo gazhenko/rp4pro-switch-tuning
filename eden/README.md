@@ -472,11 +472,25 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     If Eden has multiple cached copies of unordered_dense, set
     `UNORDERED_DENSE_INCLUDE` to the include directory used by Eden.
 
-### Shared memory lock experiment
+71. **np138, ordered access to the exclusive monitor.** On Android
+    ARM64, each caller takes an unsigned ticket. The owner advances
+    the serving counter with release ordering. A waiter monitors
+    the counter and can wait for an event, then verifies its turn
+    with an acquire load. This keeps one global lock and preserves
+    reservation invalidation across all cores. A preempted owner
+    or next waiter can delay other callers. The change also applies
+    to the monitor used by emulated system calls under NCE.
+    [Grand Prix results](../RESULTS.md#grand-prix-on-eden-rp4-np138-2026-12-13)
+    and [Kakariko check](../RESULTS.md#kakariko-on-eden-rp4-np138-2026-12-13)
+    include the thermal and pacing tradeoffs. With `EDEN_SRC` set
+    to the release checkout on an ARM64 host, run
+    `python3 -I eden/experiments/test_np136.py`.
+
+### Shared memory lock experiments
 
 [Direct ARM64 locking](experiments/np132.patch) is an experiment against
 np130. The [race and isolated timings](../RESULTS.md#mario-kart-with-direct-arm64-locking-2026-12-13)
-explain why the release keeps the original lock. The np133 recovery
+explain why I rejected direct locking. The np133 recovery
 build carries the same native library as np130.
 
 For an isolated comparison, point `BASE_SRC` at the np130 checkout and
@@ -513,8 +527,9 @@ The [first unprofiled drive](../RESULTS.md#queued-locking-without-profiling-on-n
 missed six refreshes, but the second launch hit the temperature
 cutoff. The np137 recovery build has the same native library as np130.
 
-[The event wait experiment](experiments/np138.patch) includes the queue
-from np136. Apply just this patch to np130. The same
+[The event wait patch](experiments/np138.patch) includes the queue
+from np136. Apply just this patch to np130 if reconstructing that
+change alone. The cumulative release patch already includes it. The same
 [monitor test](experiments/test_np136.py) works on either queued lock.
 The Android implementation checks ownership after every wake, including
 spurious events. See the [Grand Prix samples](../RESULTS.md#grand-prix-with-queued-event-waits-on-np138-2026-12-13)

@@ -1292,6 +1292,80 @@ index fba199aef..cf03d5506 100644
 
      ExceptionHandler exception_handler;
      FastmemManager fastmem_manager;
+diff --git a/src/dynarmic/src/dynarmic/common/spin_lock.h b/src/dynarmic/src/dynarmic/common/spin_lock.h
+index e97ba2897..c1a7af009 100644
+--- a/src/dynarmic/src/dynarmic/common/spin_lock.h
++++ b/src/dynarmic/src/dynarmic/common/spin_lock.h
+@@ -5,12 +5,23 @@
+
+ #pragma once
+
++#if defined(__ANDROID__) && defined(__aarch64__)
++#include <atomic>
++#include <cstdint>
++#endif
++
+ namespace Dynarmic {
+
+ struct SpinLock {
+     void Lock() noexcept;
+     void Unlock() noexcept;
++#if defined(__ANDROID__) && defined(__aarch64__)
++    // Keep the queue on its own cache line, outside the reservation data.
++    alignas(64) std::atomic<std::uint32_t> next_ticket{};
++    std::atomic<std::uint32_t> serving{};
++#else
+     volatile int storage = 0;
++#endif
+ };
+
+ }  // namespace Dynarmic
+diff --git a/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp b/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
+index 7833b6540..85cfd9152 100644
+--- a/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
++++ b/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
+@@ -35,6 +35,34 @@ void EmitSpinLockUnlock(oaknut::CodeGenerator& code, oaknut::XReg ptr) {
+     code.STLR(WZR, ptr);
+ }
+
++#if defined(__ANDROID__) && defined(__aarch64__)
++// Preserve a single global reservation lock. Once another core has queued,
++// the releasing core cannot repeatedly reacquire ahead of that waiter.
++void SpinLock::Lock() noexcept {
++    const auto ticket = next_ticket.fetch_add(1, std::memory_order_relaxed);
++    while (serving.load(std::memory_order_acquire) != ticket) {
++        // Arm the exclusive monitor before sleeping, then check the ticket
++        // again. A release between this load and WFE generates an event.
++        // Always confirm ownership with the C++ acquire load above.
++        static_assert(decltype(serving)::is_always_lock_free && sizeof(serving) == 4);
++        std::uint32_t observed;
++        asm volatile("ldxr %w0, [%1]\n"
++                     "cmp %w0, %w2\n"
++                     "b.eq 1f\n"
++                     "wfe\n"
++                     "1: clrex"
++                     : "=&r"(observed)
++                     : "r"(&serving), "r"(ticket)
++                     : "cc", "memory");
++    }
++}
++
++void SpinLock::Unlock() noexcept {
++    // Only the owner advances serving. Both counters wrap unsigned.
++    const auto current = serving.load(std::memory_order_relaxed);
++    serving.store(current + 1, std::memory_order_release);
++}
++#else
+ namespace {
+
+ struct SpinLockImpl {
+@@ -82,5 +110,6 @@ void SpinLock::Unlock() noexcept {
+     std::call_once(flag, &SpinLockImpl::Initialize, impl);
+     impl.unlock(&storage);
+ }
++#endif
+
+ }  // namespace Dynarmic
 diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h
 index a9309ef5a..5783c56a7 100644
 --- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h

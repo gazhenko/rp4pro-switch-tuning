@@ -1,6 +1,6 @@
 # Library settings
 
-Eden RP4 np130 · 2026-12-13 · Global driver PanVK 5m
+Eden RP4 np138 · 2026-12-13 · Global driver PanVK 5m
 
 These are the saved settings at the time of the snapshot. A dash means no active per-game RP4 switches.
 Built-in defaults still apply. The driver used for an older benchmark may differ.

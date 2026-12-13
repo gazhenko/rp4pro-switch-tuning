@@ -7839,3 +7839,110 @@ passed five consecutive times on the ARM64 host. A standalone NDK
 build of its C++ test also passed on the Retroid. Each run included
 200,000 successful updates and a counter wraparound check. The np139
 recovery APK contains the same native library as np130.
+
+## Grand Prix on Eden RP4 np138 2026-12-13
+
+**I kept the queued lock with event waits.** Over five minutes of
+driving per build, Mario Kart delivered 95 more frames with np138.
+The longest frame fell from 633.13 to 66.64 ms. The number of late
+frames rose by three, but they cost 95 fewer display refreshes.
+The new average is **59.77 fps**, still short of 60.
+
+| Five minutes per build | np130 code | np138 |
+|---|---|---|
+| Frames | 17,838 | 17,933 |
+| Average fps | 59.45 | 59.77 |
+| One refresh | 99.61% | 99.59% |
+| Late frames | 70 | 73 |
+| Missed refreshes | 170 | 75 |
+| Frames over 100 ms | 6 | 0 |
+| Longest frame | 633.13 ms | 66.64 ms |
+| 99th percentile | 16.69 ms | 16.69 ms |
+| Mean CPU temperature during windows | 78.75 °C | 80.23 °C |
+| Peak guard CPU / case | 86.51 / 48.63 °C | 88.41 / 49.48 °C |
+
+### Continuous driving
+
+| 90-second drive | fps | One refresh | Late | Missed refreshes | Longest ms | CPU / case peak °C |
+|---|---|---|---|---|---|---|
+| [np122 A](shots/mkgp-np122-mask-steady-a-end.png) | [58.61](results/bench-mkgp-np122-mask-steady-a-r1-065449.json) | 99.41% | 31 | 127 | 633.13 | 85.02 / 48.01 |
+| [np130 B](shots/mkgp-np130-mask-steady-b-end.png) | [59.85](results/bench-mkgp-np130-mask-steady-b-r1-082503.json) | 99.72% | 15 | 15 | 33.34 | 84.86 / 48.29 |
+| [np138 A](shots/mkgp-np138-event-clean-a-end.png) | [59.61](results/bench-mkgp-np138-event-clean-a-r1-123516.json) | 99.31% | 37 | 37 | 33.36 | 86.64 / 49.48 |
+| [np138 B](shots/mkgp-np138-event-clean-b-end.png) | [59.91](results/bench-mkgp-np138-event-clean-b-r1-130055.json) | 99.85% | 8 | 10 | 66.64 | 87.38 / 49.12 |
+
+The [old native library](#grand-prix-on-eden-rp4-np130-2026-12-13)
+was identical in np122 and np130. The two continuous drives with
+that library averaged 59.23 fps. The np138 pair averaged 59.76.
+The [four shorter windows](#grand-prix-with-queued-event-waits-on-np138-2026-12-13)
+averaged 59.79 on both versions. I pooled every display interval
+from these six windows per build using [frame_pacing.py](harness/frame_pacing.py)
+with target 60. I checked the new intervals against Android’s display
+timestamps. External CPU and GPU sampling, Eden profiling and the
+rejected np132 and np136 locks are excluded.
+
+**How to read the change.** Six pauses in the first old 90-second
+race cost 94 refreshes. The other old race had no pause over 100 ms.
+The gain depends heavily on those infrequent stalls. Four launches
+without a long pause do not establish that the issue is gone.
+The mean CPU temperature uses all 302 old and 307 new benchmark
+samples. Peak readings come from a separate guard throughout each
+launch. The two long runs started at 32.98 and 32.93 °C case
+temperature on the old code and 33.43 °C on both new launches.
+There was no thermal stop with np138. These were separate drives
+with cooldowns. They do not test a whole cup or sustained heat.
+
+**Controls.** All 121 logged settings matched. Each race used
+Mario Kart Stadium in 50cc Grand Prix, 12 karts, Smart Steering,
+PanVK 5m, identical starting caches with 9,034 pipelines, 1×
+handheld output and no generated frames. Both [A](shots/mkgp-np138-event-clean-a-driving.png)
+and [B](shots/mkgp-np138-event-clean-b-driving.png) reached lap two. Traffic and item
+effects differed. The four captures from these two drives had zero
+pure-white pixels in the [kart box](#integer-output-checks-in-mario-kart-and-links-awakening-2026-12-13).
+The bright impact during a shorter run remains a single sample.
+
+**Scope.** The [np138 patch](eden/experiments/np138.patch) is part
+of [Eden RP4](eden/rp4-tuning.diff). It orders requests to the shared
+exclusive monitor on Android ARM64 and lets waiting cores use a
+hardware event. It does not change the simulated CPU clock, game
+speed, resolution, driver or any saved profile. Eden also uses the
+monitor for system operations when a game runs natively.
+
+## Kakariko on Eden RP4 np138 2026-12-13
+
+The two walks in front of the shops averaged **27.50 fps** with
+79.04% of frames on the 30 fps cadence.
+The [same route on the previous code](#kakariko-on-eden-rp4-np130-2026-12-13)
+averaged 27.39 fps and 78.76% on cadence. This is a regression
+check on native execution. Neither version held a steady 30.
+
+| Main road | fps | Two refreshes | p99 ms | Longest ms | GPU busy | Peak CPU / case °C |
+|---|---|---|---|---|---|---|
+| [np122](results/bench-botw-np122-shops-verify-a-r1-070100.json) | 27.61 | 80.83% | 50.00 | 66.64 | 92.7% | 88.16 / 46.73 |
+| [np130](results/bench-botw-np130-shops-verify-b-r1-083113.json) | 27.16 | 76.65% | 50.00 | 83.31 | 93.1% | 83.97 / 46.47 |
+| [np138 A](results/bench-botw-np138-shops-verify-a-r1-130950.json) | 27.11 | 78.27% | 50.00 | 66.64 | 89.8% | 88.32 / 47.53 |
+| [np138 B](results/bench-botw-np138-shops-verify-b-r1-132254.json) | 27.89 | 79.79% | 66.64 | 66.65 | 89.6% | 85.39 / 46.27 |
+
+I used the existing BotW 1.9.0 setup with NCE, 1× handheld output,
+the 30 fps target, PanVK 6g AFBC with 16 tiler heaps, the same
+initial shader files and 6,044 cached pipelines. All 121 logged
+settings matched. The game can vary its internal render resolution.
+Each launch used a disposable copy of the same Kakariko save. Both
+new 20-second walks passed the HUD and view checks.
+
+- A began at 35.52 °C case temperature. The scene shifted by 1.50%
+  and 1.00% of screen width from the reference at the
+  [start](shots/botw-np138-shops-verify-a-r1-pre.png) and [end](shots/botw-np138-shops-verify-a-r1-end.png).
+- B began at 34.29 °C. The shifts at the
+  [start](shots/botw-np138-shops-verify-b-r1-pre.png) and [end](shots/botw-np138-shops-verify-b-r1-end.png)
+  were 1.00% and 0.25%.
+
+I checked each of the 1,102 new intervals against the raw
+display timestamps. Ten lasted at least four refreshes, up from six
+on the earlier pair. No guest fault or thermal stop appeared.
+This small sample does not replace the [four-walk reference](#kakariko-frame-waits-2026-12-12)
+in the library table. The [Grand Prix improvements](#grand-prix-on-eden-rp4-np138-2026-12-13)
+do not establish a general fps gain for games using NCE.
+
+After both games I verified the installed np138 APK, the source
+patch and all 170 original settings, cache and save files. The
+device returned to sleep with profiling off.
