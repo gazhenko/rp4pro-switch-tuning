@@ -7418,3 +7418,49 @@ fire and characters were visible in the checkpoints. There were no
 logged guest faults, unresolved words or failed GPU jobs. I restored
 the original driver selection, save and both Vulkan caches after each
 launch. All 170 tracked files matched the pre-test hashes.
+
+## Mario Kart display stalls on np130 2026-12-13
+
+The intermittent freeze returned on the unmodified np130 release. In a
+[90-second race](results/bench-mkgp-np130-stall-a-r1-094639.json) eight pauses over 100 ms cost 118 of
+140 missed refreshes. During the longest one, **583.13 ms**, each of
+the three game threads used over 96% of a CPU core. The GPU was busy
+1.75% of the time. The data point to CPU work or waiting on the game
+threads. They do not identify the code responsible.
+
+| Start (s) | Display (ms) | Game 0 (%) | Game 1 (%) | Game 2 (%) | GPU (%) |
+|---|---|---|---|---|---|
+| 2.832 | 183.28 | 95.76 | 93.58 | 94.70 | 5.11 |
+| 3.299 | 216.60 | 94.24 | 94.21 | 90.66 | 7.70 |
+| 13.446 | 283.25 | 95.41 | 95.14 | 93.81 | 3.99 |
+| 18.811 | 149.95 | 98.06 | 98.95 | 98.56 | 0.61 |
+| 20.443 | 283.25 | 94.79 | 97.37 | 96.14 | 4.06 |
+| 49.301 | 149.96 | 94.91 | 91.88 | 89.48 | 10.23 |
+| 58.631 | 249.92 | 97.25 | 95.25 | 94.55 | 4.08 |
+| 87.905 | 583.13 | 98.40 | 97.75 | 96.48 | 1.75 |
+
+### Measurement
+
+- The [opening](shots/mkgp-np130-stall-a-driving.png) and [second lap](shots/mkgp-np130-stall-a-end.png)
+  show Mario Kart Stadium in 50cc Grand Prix with Smart Steering, 12 karts
+  and 1× handheld output. All 121 settings matched the previous np130 run,
+  including the original game timing and no generated frames. PanVK 5m
+  loaded 9,034 pipelines. The CPU and case readings peaked at 84.49 and
+  48.91 °C in the thermal guard. A separate GPU wait warning occurred
+  68.6 seconds before the measured window.
+- The average was 58.46 fps, 25 late frames in 5,262 and 16.69 ms p99.
+  The [five-minute score](#grand-prix-on-eden-rp4-np130-2026-12-13)
+  excludes this diagnostic. Sampling adds work even with Eden tracing off.
+- The [summary](results/trace/mkgp-np130-stall-a-r1/display-activity.json)
+  uses all the measured display timestamps. Whole counter samples within
+  each interval give thread utilization and GPU busy time. The counters
+  averaged 54.28% GPU activity over the race at 836 MHz. The sampling
+  period was 5 ms and the longest step was 12.42 ms. A display interval
+  can lag the game work that produced it.
+
+Run [the analyzer](tools/gtl/display_activity.py) with
+`python3 -I tools/gtl/display_activity.py BENCH.json DISPLAY.txt USAGE.bin`.
+Use the overlapping `RP4_SF_CAPTURE` from [bench.py](harness/bench.py)
+and a simultaneous [GTL](tools/gtl/gtl.c) capture. It checks the raw
+timestamps against every benchmark interval before reporting activity.
+Keep both raw captures private.
