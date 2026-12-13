@@ -1,0 +1,2755 @@
+diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler/bifrost/bifrost_nir.c
+index ac769b32e..516157ec5 100644
+--- a/src/panfrost/compiler/bifrost/bifrost_nir.c
++++ b/src/panfrost/compiler/bifrost/bifrost_nir.c
+@@ -6,5 +6,4 @@
+  */
+
+-#include "util/u_debug.h"
+ #include "compiler/glsl_types.h"
+ #include "compiler/nir/nir_builder.h"
+@@ -320,23 +319,4 @@ bi_optimize_loop(nir_shader *nir, unsigned arch, bool allow_copies)
+ }
+
+-/* rp4 6c: see the nir_opt_licm call in the optimisation pipeline. */
+-static bool
+-bi_rp4_licm_filter(nir_instr *instr, nir_loop *loop, bool dominates_exit)
+-{
+-   (void)loop;
+-   if (!dominates_exit)
+-      return false;
+-   if (instr->type == nir_instr_type_load_const)
+-      return true;
+-   nir_def *def = nir_instr_def(instr);
+-   if (!def || def->num_components != 1 || def->bit_size > 32)
+-      return false;
+-   if (instr->type == nir_instr_type_alu)
+-      return true;
+-   if (instr->type == nir_instr_type_intrinsic)
+-      return nir_instr_as_intrinsic(instr)->intrinsic == nir_intrinsic_load_ubo;
+-   return false;
+-}
+-
+ static void
+ bi_optimize_late(nir_shader *nir, unsigned arch,
+@@ -404,23 +384,4 @@ bi_optimize_late(nir_shader *nir, unsigned arch,
+    NIR_PASS(_, nir, nir_opt_dce);
+
+-   /* rp4 6c: GCM only hoists out of loops under 100 instructions (we don't
+-    * set max_gcm_loop_pressure), so big light loops reload loop-invariant
+-    * UBO words every iteration, adding a dependent memory round trip.
+-    * Hoist just scalar <=32-bit UBO loads and ALU from blocks that run on
+-    * every iteration (1 register each). BIFROST_RP4_LICM=0 disables. */
+-   {
+-      static int licm = -1;
+-      if (licm < 0)
+-         licm = debug_get_bool_option("BIFROST_RP4_LICM", true);
+-      if (licm) {
+-         bool licm_progress = false;
+-         NIR_PASS(licm_progress, nir, nir_opt_licm, bi_rp4_licm_filter);
+-         if (licm_progress) {
+-            NIR_PASS(_, nir, nir_opt_cse);
+-            NIR_PASS(_, nir, nir_opt_dce);
+-         }
+-      }
+-   }
+-
+    NIR_PASS(_, nir, pan_nir_lower_bool_to_bitsize);
+    NIR_PASS(_, nir, nir_lower_alu_width, bi_vectorize_filter, &arch);
+@@ -1130,15 +1091,4 @@ bifrost_postprocess_nir(nir_shader *nir,
+       vectorize_opts.modes |= nir_var_mem_ssbo;
+
+-   /* RP4: allow merging adjacent UBO loads even when UBO robustness is on.
+-    * Valhall LD_PKA bounds-checks against the descriptor size, and the only
+-    * case this changes is a 32-bit offset wrap, which is already OOB. */
+-   {
+-      static int rp4_ubo_vec = -1;
+-      if (rp4_ubo_vec < 0)
+-         rp4_ubo_vec = debug_get_bool_option("BIFROST_RP4_UBO_VEC", true);
+-      if (rp4_ubo_vec)
+-         vectorize_opts.robust_modes &= ~nir_var_mem_ubo;
+-   }
+-
+    NIR_PASS(_, nir, nir_opt_load_store_vectorize, &vectorize_opts);
+
+@@ -1261,28 +1211,4 @@ bifrost_postprocess_nir(nir_shader *nir,
+
+    bi_optimize_loop(nir, gpu_arch, false /* allow_copies */);
+-
+-   /* RP4: second UBO-only vectorize after the late optimize loop. Loads that
+-    * the early vectorize saw in different blocks (before peephole_select/
+-    * opt_if flattened them) or with not-yet-folded offsets merge here. */
+-   {
+-      static int rp4_ubo_vec2 = -1;
+-      if (rp4_ubo_vec2 < 0)
+-         rp4_ubo_vec2 = debug_get_bool_option("BIFROST_RP4_UBO_VEC2", true);
+-      if (rp4_ubo_vec2) {
+-         nir_load_store_vectorize_options vec2 = {
+-            .modes = nir_var_mem_ubo,
+-            .callback = mem_vectorize_cb,
+-            .cb_data = (void *)&gpu_arch,
+-            .robust_modes = 0,
+-         };
+-         bool vp = false;
+-         NIR_PASS(vp, nir, nir_opt_load_store_vectorize, &vec2);
+-         if (vp) {
+-            NIR_PASS(_, nir, nir_opt_copy_prop);
+-            NIR_PASS(_, nir, nir_opt_cse);
+-            NIR_PASS(_, nir, nir_opt_dce);
+-         }
+-      }
+-   }
+ }
+
+diff --git a/src/panfrost/compiler/pan_nir_lower_fs_outputs.c b/src/panfrost/compiler/pan_nir_lower_fs_outputs.c
+index 33a3bc9cc..d4645d936 100644
+--- a/src/panfrost/compiler/pan_nir_lower_fs_outputs.c
++++ b/src/panfrost/compiler/pan_nir_lower_fs_outputs.c
+@@ -6,5 +6,4 @@
+ #include "panfrost/model/pan_model.h"
+ #include "pan_nir.h"
+-#include "util/u_debug.h"
+ #include "nir_builder.h"
+
+@@ -158,11 +157,5 @@ pan_nir_lower_fs_outputs(nir_shader *shader, bool skip_atest, unsigned arch,
+        * fixed in G78
+        */
+-      /* rp4pro 6l: retain the switch for the upstream G77 fix.
+-       * PAN_RP4_ATEST_DISCARD (debug.mesa.pan.rp4.atest.discard) = 0 turns
+-       * it off for A/B tests. */
+-      static int rp4_atest_discard = -1;
+-      if (rp4_atest_discard < 0)
+-         rp4_atest_discard = (int)debug_get_num_option("PAN_RP4_ATEST_DISCARD", 1);
+-      bool needs_manual_discard = rp4_atest_discard && arch == 9 &&
++      bool needs_manual_discard = arch == 9 &&
+          (model == NULL || PAN_PROD_ID_ARCH_MINOR(model->gpu_prod_id) < 2);
+       if (needs_manual_discard) {
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index 44793bdbc..fabf101ab 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -199,5 +199,4 @@ kbase_rp4_dump_chain(unsigned num, uint64_t jc, uint32_t core_req)
+       return;
+    dumps++;
+-   bool pending_dumped = false;
+    for (unsigned n = 0; jc && n < 96; n++) {
+       uint32_t w[8];
+@@ -219,8 +218,5 @@ kbase_rp4_dump_chain(unsigned num, uint64_t jc, uint32_t core_req)
+        * first shader environment with its FAU words. */
+       const unsigned type = (w[4] >> 1) & 0x7f;
+-      bool first_pending = w[0] == 0 && !pending_dumped;
+-      if (first_pending)
+-         pending_dumped = true;
+-      if ((type == 11 || type == 4) && (n < 4 || first_pending)) {
++      if ((type == 11 || type == 4) && n < 4) {
+          const uint32_t *j = src;
+          for (unsigned k = 8; k < 32; k += 8)
+@@ -2135,9 +2131,4 @@ kbase_jm_warmup(void)
+ }
+
+-static void rp4_at_rec(uint8_t kind, uint8_t atom, uint32_t core_req, uint8_t d0,
+-                       uint8_t t0, uint8_t d1, uint8_t t1, uint8_t js);
+-static int rp4_at_active;
+-static void rp4_at_start(struct kbase_kmod_dev *kd);
+-
+ static struct pan_kmod_dev *
+ kbase_kmod_dev_create(int fd, uint32_t flags,
+@@ -2312,5 +2303,4 @@ kbase_kmod_dev_create(int fd, uint32_t flags,
+       simple_mtx_init(&kbase_dev->atoms_lock, mtx_plain);
+       simple_mtx_init(&kbase_dev->atoms_read_lock, mtx_plain);
+-      rp4_at_start(kbase_dev);
+    }
+
+@@ -2991,15 +2981,5 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
+       container_of(dev, struct kbase_kmod_dev, base);
+
+-   /* rp4 5n: debug.mesa.panvk.rp4.native.gpuonly=1 gives GPU-only BOs
+-    * (NO_MMAP: TLS/WLS, varyings) native kbase memory instead of an
+-    * ION/dma-heap import. */
+-   static int native_gpuonly = -1;
+-   if (native_gpuonly < 0) {
+-      const char *e = os_get_option("PANVK_RP4_NATIVE_GPUONLY");
+-      native_gpuonly = e && e[0] == 0x31;
+-      mesa_logi("rp4 native gpu-only BOs: %d", native_gpuonly);
+-   }
+    if (!exclusive_vm &&
+-       !(native_gpuonly && (kmod_flags & PAN_KMOD_BO_FLAG_NO_MMAP)) &&
+        !(kmod_flags & (PAN_KMOD_BO_FLAG_EXECUTABLE |
+                        PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT |
+@@ -3679,5 +3659,4 @@ kbase_atom_process_event_locked(struct kbase_kmod_dev *kd,
+    unsigned num = ev->atom_number;
+    bool errored = ev->event_code != BASE_JD_EVENT_DONE;
+-   rp4_at_rec('C', (uint8_t)num, ev->event_code, 0, 0, 0, 0, 0);
+    kd->last_event_code[num] = ev->event_code;
+    kd->atom_failed[num] = errored;
+@@ -3711,83 +3690,4 @@ kbase_atom_process_event_locked(struct kbase_kmod_dev *kd,
+ }
+
+-/* rp4pro atom tracer: PANVK_RP4_ATRACE (debug.mesa.panvk.rp4.atrace) = start delay in s (0 = off),
+- * PANVK_RP4_ATRACE_SECS window (default 3), PANVK_RP4_ATRACE_OUT file. Records when each atom is
+- * queued (Q), when queued atoms go to the kernel (F), and when its completion event is read (C);
+- * a helper thread polls the kbase fd during the window so C times are close to the GPU's. */
+-#include <pthread.h>
+-struct rp4_at_ev { uint64_t t; uint32_t core_req; uint8_t kind, atom, d0, d1, t0, t1, js, pad; };
+-#define RP4_AT_MAX (1u << 20)
+-static struct rp4_at_ev *rp4_at_buf;
+-static uint32_t rp4_at_n;
+-static void
+-rp4_at_rec(uint8_t kind, uint8_t atom, uint32_t core_req, uint8_t d0, uint8_t t0,
+-           uint8_t d1, uint8_t t1, uint8_t js)
+-{
+-   if (!__atomic_load_n(&rp4_at_active, __ATOMIC_RELAXED))
+-      return;
+-   uint32_t i = __atomic_fetch_add(&rp4_at_n, 1, __ATOMIC_RELAXED);
+-   if (i >= RP4_AT_MAX)
+-      return;
+-   struct rp4_at_ev *e = &rp4_at_buf[i];
+-   e->t = os_time_get_nano();
+-   e->core_req = core_req;
+-   e->kind = kind; e->atom = atom; e->d0 = d0; e->t0 = t0; e->d1 = d1; e->t1 = t1; e->js = js;
+-}
+-static int kbase_drain_events(struct kbase_kmod_dev *kd, int timeout_ms);
+-static void *
+-rp4_at_thread(void *arg)
+-{
+-   struct kbase_kmod_dev *kd = arg;
+-   const char *v;
+-   unsigned delay = (unsigned)debug_get_num_option("PANVK_RP4_ATRACE", 0);
+-   unsigned secs = (unsigned)debug_get_num_option("PANVK_RP4_ATRACE_SECS", 3);
+-   const char *out = (v = os_get_option("PANVK_RP4_ATRACE_OUT")) && v[0] ? v :
+-      "/sdcard/Android/data/dev.eden.eden_emulator/files/panvk-atrace.txt";
+-   sleep(delay);
+-   rp4_at_buf = calloc(RP4_AT_MAX, sizeof(*rp4_at_buf));
+-   if (!rp4_at_buf)
+-      return NULL;
+-   const uint64_t end = os_time_get_nano() + (uint64_t)secs * 1000000000ull;
+-   __atomic_store_n(&rp4_at_active, 1, __ATOMIC_RELEASE);
+-   while (os_time_get_nano() < end) {
+-      struct pollfd pfd = { .fd = kd->base.fd, .events = POLLIN };
+-      if (poll(&pfd, 1, 2) > 0)
+-         kbase_drain_events(kd, 0);
+-   }
+-   __atomic_store_n(&rp4_at_active, 0, __ATOMIC_RELEASE);
+-   usleep(20000);
+-   FILE *f = fopen(out, "w");
+-   if (f) {
+-      uint32_t n = MIN2(rp4_at_n, RP4_AT_MAX);
+-      for (uint32_t i = 0; i < n; i++) {
+-         const struct rp4_at_ev *e = &rp4_at_buf[i];
+-         fprintf(f, "%" PRIu64 " %c %u %x %u %u %u %u %d\n", e->t, e->kind, e->atom, e->core_req,
+-                 e->d0, e->t0, e->d1, e->t1, (int)(int8_t)e->js);
+-      }
+-      fclose(f);
+-      mesa_logi("rp4 atrace: %u events -> %s", n, out);
+-   }
+-   return NULL;
+-}
+-int kbase_rp4_atrace_active(void);
+-int
+-kbase_rp4_atrace_active(void)
+-{
+-   return __atomic_load_n(&rp4_at_active, __ATOMIC_RELAXED);
+-}
+-
+-static void
+-rp4_at_start(struct kbase_kmod_dev *kd)
+-{
+-   if (!debug_get_num_option("PANVK_RP4_ATRACE", 0))
+-      return;
+-   static int started;
+-   if (__atomic_exchange_n(&started, 1, __ATOMIC_RELAXED))
+-      return;
+-   pthread_t t;
+-   if (!pthread_create(&t, NULL, rp4_at_thread, kd))
+-      pthread_detach(t);
+-}
+-
+ /* rp4pro 5b: submit every queued atom with one JOB_SUBMIT. */
+ extern uint64_t kbase_rp4_submit_ioctls;
+@@ -3805,5 +3705,4 @@ kbase_pend_flush(struct kbase_kmod_dev *kd)
+       };
+       __atomic_fetch_add(&kbase_rp4_submit_ioctls, 1, __ATOMIC_RELAXED);
+-      rp4_at_rec('F', (uint8_t)kd->pend_n, 0, 0, 0, 0, 0, 0);
+       if (ioctl(kd->base.fd, KBASE_IOCTL_JOB_SUBMIT, &sub) < 0)
+          mesa_loge("kbase: JOB_SUBMIT of %u queued atoms failed: %s",
+@@ -3820,14 +3719,4 @@ kbase_pend_push(struct kbase_kmod_dev *kd, const void *src)
+    if (!kd->pend_on || kd->atom_stride > 80)
+       return false;
+-   if (__atomic_load_n(&rp4_at_active, __ATOMIC_RELAXED)) {
+-      const struct base_jd_atom *ja =
+-         (const void *)((const char *)src + (kd->atom_seq_nr ? 8 : 0));
+-      rp4_at_rec('Q', ja->atom_number, ja->core_req, ja->pre_dep[0].atom_id,
+-                 ja->pre_dep[0].dependency_type, ja->pre_dep[1].atom_id,
+-                 ja->pre_dep[1].dependency_type,
+-                 (ja->core_req & BASE_JD_REQ_JOB_SLOT) ? ja->jobslot : -1);
+-      /* 5y: job chain address (>> 6) of the atom, to join with the .stk file */
+-      rp4_at_rec('J', ja->atom_number, (uint32_t)(ja->jc >> 6), 0, 0, 0, 0, 0);
+-   }
+    simple_mtx_lock(&kd->pend_lock);
+    memcpy(kd->pend_buf + kd->pend_n * kd->atom_stride, src, kd->atom_stride);
+@@ -4055,35 +3944,4 @@ kbase_kmod_jm_busy_ns(struct pan_kmod_dev *dev)
+ }
+
+-/* rp4pro: PANVK_RP4_SKIPCACHE (debug.mesa.panvk.rp4.skipcache) bitmask, default 0.
+- * Sets kbase BASE_JD_REQ_SKIP_CACHE_START (1<<15) / _END (1<<16) per atom type:
+- * 1/2 fragment start/end, 4/8 vertex-tiler start/end, 16/32 compute start/end.
+- * Diagnostic: measures the L2 clean/invalidate cost around each atom. */
+-#define RP4_JD_SKIP_CACHE_START (1u << 15)
+-#define RP4_JD_SKIP_CACHE_END   (1u << 16)
+-static uint32_t
+-kbase_rp4_skipcache(uint64_t jc, uint32_t core_req)
+-{
+-   static int mask = -1;
+-   if (mask < 0)
+-      mask = (int)debug_get_num_option("PANVK_RP4_SKIPCACHE", 0);
+-   if (!mask || !jc)
+-      return 0;
+-   unsigned sh;
+-   if (core_req & BASE_JD_REQ_FS)
+-      sh = 0;
+-   else if (core_req & BASE_JD_REQ_T)
+-      sh = 2;
+-   else if (core_req & BASE_JD_REQ_CS)
+-      sh = 4;
+-   else
+-      return 0;
+-   uint32_t r = 0;
+-   if (mask & (1 << sh))
+-      r |= RP4_JD_SKIP_CACHE_START;
+-   if (mask & (2 << sh))
+-      r |= RP4_JD_SKIP_CACHE_END;
+-   return r;
+-}
+-
+ uint64_t
+ kbase_kmod_job_submit(struct pan_kmod_dev *dev, uint64_t jc,
+@@ -4109,5 +3967,5 @@ kbase_kmod_job_submit(struct pan_kmod_dev *dev, uint64_t jc,
+    struct base_jd_atom atom = {
+       .jc = jc,
+-      .core_req = core_req | kbase_rp4_skipcache(jc, core_req),
++      .core_req = core_req,
+       .atom_number = (uint8_t)slot->atom_number,
+    };
+@@ -4173,5 +4031,5 @@ kbase_kmod_job_submit_dep_slot(struct pan_kmod_dev *dev, uint64_t jc,
+    struct base_jd_atom atom = {
+       .jc = jc,
+-      .core_req = core_req | kbase_rp4_skipcache(jc, core_req),
++      .core_req = core_req,
+       .atom_number = (uint8_t)slot->atom_number,
+    };
+diff --git a/src/panfrost/libpan/draw_helper.cl b/src/panfrost/libpan/draw_helper.cl
+index 50e943ce8..57cf2d37f 100644
+--- a/src/panfrost/libpan/draw_helper.cl
++++ b/src/panfrost/libpan/draw_helper.cl
+@@ -870,14 +870,4 @@ panlib_xfb_capture(constant struct panlib_xfb_params *x)
+    }
+
+-   /* rp4 6h: only the streams that have a buffer or a query need the
+-    * prefix sums; each scan costs 16 workgroup barriers per 256 slots. */
+-   uint32_t smask = 0;
+-   for (uint32_t b = 0; b < PANLIB_XFB_MAX_BUFFERS; b++)
+-      if (x->strides[b] && x->buffers[b])
+-         smask |= 1u << ((x->buffer_to_stream >> (2 * b)) & 3);
+-   for (uint32_t s = 0; s < PANLIB_XFB_MAX_STREAMS; s++)
+-      if (x->queries[s])
+-         smask |= 1u << s;
+-
+    if (x->gs_max_vertices) {
+       uint32_t tag_dw = x->record_stride / 4 - 4;
+@@ -902,8 +892,6 @@ panlib_xfb_capture(constant struct panlib_xfb_params *x)
+
+          for (uint32_t s = 0; s < PANLIB_XFB_MAX_STREAMS; s++) {
+-            uint32_t sum = 0;
+-            pre[s] = total[s];
+-            if (smask & (1u << s))
+-               pre[s] += xfb_scan(cnt[s], tmp, &sum);
++            uint32_t sum;
++            pre[s] = total[s] + xfb_scan(cnt[s], tmp, &sum);
+             total[s] += sum;
+             cnt[s] = 0;
+@@ -982,292 +970,4 @@ panlib_xfb_capture(constant struct panlib_xfb_params *x)
+ }
+
+-/* rp4 6h8: multi-workgroup GS capture for a single active stream s0.
+- * panlib_xfb_capture() walks the GS slots in one workgroup, which is latency
+- * bound (Metroid Prime Remastered: ~190 GS+XFB draws/s of up to 34k slots).
+- * Three barrier jobs instead: count (one thread per slot, workgroup-local
+- * exclusive prefix + per-workgroup sums), scan (one workgroup over the sums,
+- * updates the offsets and queries, snapshots the old offsets), emit (one
+- * thread per slot). scratch: [0..3] offsets snapshot, [8..8+nwg) workgroup
+- * sums then prefixes, [8+nwg..) per-slot local prefixes.
+- * rp4 6h13: no private arrays (the dynamically indexed per-stream arrays of
+- * xfb_gs_walk() live on the stack). */
+-static uint32_t
+-xfb_gs_slots(constant struct panlib_xfb_params *x)
+-{
+-   constant uint32_t *counts = (constant uint32_t *)x->counts;
+-   return min((uint64_t)counts[0] * counts[1] * x->gs_invocations,
+-              (uint64_t)x->record_capacity);
+-}
+-
+-static uint32_t
+-xfb_fit_s0(constant struct panlib_xfb_params *x, global uint32_t *off,
+-           uint32_t k, uint32_t s0)
+-{
+-   uint32_t fit = UINT32_MAX;
+-
+-   for (uint32_t b = 0; b < PANLIB_XFB_MAX_BUFFERS; b++) {
+-      if (!x->strides[b] || !x->buffers[b] ||
+-          ((x->buffer_to_stream >> (2 * b)) & 3) != s0)
+-         continue;
+-
+-      uint32_t o = off[b];
+-      uint32_t bytes = k * x->strides[b];
+-      uint32_t avail = o < x->sizes[b] ? (x->sizes[b] - o) / bytes : 0;
+-      fit = min(fit, avail);
+-   }
+-   return fit;
+-}
+-
+-static void
+-xfb_write_s0(constant struct panlib_xfb_params *x, uint32_t s0, uint32_t g,
+-             uint32_t k, uint32_t v0, uint32_t v1, uint32_t v2,
+-             global uint32_t *off)
+-{
+-   global uint32_t *r0 =
+-      (global uint32_t *)(x->records + (uint64_t)v0 * x->record_stride);
+-   global uint32_t *r1 =
+-      (global uint32_t *)(x->records + (uint64_t)v1 * x->record_stride);
+-   global uint32_t *r2 =
+-      (global uint32_t *)(x->records + (uint64_t)v2 * x->record_stride);
+-
+-   for (uint32_t o = 0; o < x->output_count; o++) {
+-      uint32_t out = x->outputs[o];
+-      uint32_t b = (out >> PANLIB_XFB_OUT_BUF_SHIFT) & 3;
+-      uint32_t dst_dw = (out >> PANLIB_XFB_OUT_DST_SHIFT) & 0xfff;
+-      uint32_t src_dw = (out >> PANLIB_XFB_OUT_SRC_SHIFT) & 0xff;
+-      uint32_t stride = x->strides[b];
+-
+-      if (!stride || !x->buffers[b] ||
+-          ((x->buffer_to_stream >> (2 * b)) & 3) != s0)
+-         continue;
+-
+-      global uint32_t *dst =
+-         (global uint32_t *)(x->buffers[b] + off[b] +
+-                             (uint64_t)g * k * stride);
+-      dst[dst_dw] = r0[src_dw];
+-      if (k > 1) {
+-         dst = (global uint32_t *)((global uint8_t *)dst + stride);
+-         dst[dst_dw] = r1[src_dw];
+-      }
+-      if (k > 2) {
+-         dst = (global uint32_t *)((global uint8_t *)dst + stride);
+-         dst[dst_dw] = r2[src_dw];
+-      }
+-   }
+-}
+-
+-/* The stream s0 part of xfb_gs_walk(): returns the primitives of the slot,
+- * writing them from primitive base on when emit. */
+-static uint32_t
+-xfb_gs_walk_s0(constant struct panlib_xfb_params *x, uint32_t slot,
+-               uint32_t k, uint32_t s0, bool emit, uint32_t base,
+-               uint32_t fit, global uint32_t *off)
+-{
+-   uint32_t tag_dw = x->record_stride / 4 - 4;
+-   uint32_t rec0 = slot * x->gs_max_vertices;
+-   global uint32_t *first =
+-      (global uint32_t *)(x->records + (uint64_t)rec0 * x->record_stride);
+-   uint32_t count = min(first[tag_dw + 1], x->gs_max_vertices);
+-   uint32_t len = 0, p0 = 0, p1 = 0, c = 0;
+-
+-   for (uint32_t v = 0; v < count; v++) {
+-      uint32_t r = rec0 + v;
+-      global uint32_t *rec =
+-         (global uint32_t *)(x->records + (uint64_t)r * x->record_stride);
+-      uint32_t tag = rec[tag_dw];
+-
+-      if ((tag & 3) != s0)
+-         continue;
+-
+-      if (tag & 4)
+-         len = 0;
+-
+-      bool prim = false;
+-      uint32_t a = r, b = r, d = r;
+-      if (k == 1) {
+-         prim = true;
+-      } else if (k == 2) {
+-         if (len >= 1) {
+-            a = p1;
+-            b = r;
+-            prim = true;
+-         }
+-      } else if (len >= 2) {
+-         bool odd = (len - 2) & 1;
+-         a = p0;
+-         b = odd ? r : p1;
+-         d = odd ? p1 : r;
+-         prim = true;
+-      }
+-
+-      p0 = p1;
+-      p1 = r;
+-      len++;
+-
+-      if (prim) {
+-         if (emit && base + c < fit)
+-            xfb_write_s0(x, s0, base + c, k, a, b, d, off);
+-         c++;
+-      }
+-   }
+-   return c;
+-}
+-
+-KERNEL(XFB_WG)
+-panlib_xfb_gs_count(constant struct panlib_xfb_params *x,
+-                    global uint32_t *scratch, uint32_t nwg, uint32_t s0)
+-{
+-   local uint32_t tmp[XFB_WG];
+-   uint32_t slot = cl_global_id.x;
+-   uint32_t k = xfb_prim_verts(x->prim);
+-   uint32_t c = 0, sum = 0;
+-
+-   if (!x->active)
+-      return;
+-
+-   s0 &= 3;
+-   uint32_t slots = xfb_gs_slots(x);
+-   if (slot < slots)
+-      c = xfb_gs_walk_s0(x, slot, k, s0, false, 0, 0, scratch);
+-
+-   uint32_t pre = xfb_scan(c, tmp, &sum);
+-   if (slot < slots)
+-      scratch[8 + nwg + slot] = pre;
+-   if (cl_local_id.x == 0)
+-      scratch[8 + cl_group_id.x] = sum;
+-}
+-
+-KERNEL(XFB_WG)
+-panlib_xfb_gs_scan(constant struct panlib_xfb_params *x,
+-                   global uint32_t *scratch, uint32_t nwg, uint32_t s0)
+-{
+-   global uint32_t *offsets = (global uint32_t *)x->offsets;
+-   local uint32_t tmp[XFB_WG];
+-   uint32_t tid = cl_local_id.x;
+-   uint32_t k = xfb_prim_verts(x->prim);
+-   uint32_t running = 0;
+-
+-   if (!x->active)
+-      return;
+-
+-   s0 &= 3;
+-   for (uint32_t base = 0; base < nwg; base += XFB_WG) {
+-      uint32_t i = base + tid, sum = 0;
+-      uint32_t v = i < nwg ? scratch[8 + i] : 0;
+-      uint32_t pre = xfb_scan(v, tmp, &sum);
+-      if (i < nwg)
+-         scratch[8 + i] = running + pre;
+-      running += sum;
+-   }
+-
+-   barrier(CLK_GLOBAL_MEM_FENCE);
+-   if (tid)
+-      return;
+-
+-   uint32_t fit = xfb_fit_s0(x, offsets, k, s0);
+-   uint32_t written = min(running, fit);
+-
+-   for (uint32_t b = 0; b < PANLIB_XFB_MAX_BUFFERS; b++) {
+-      uint32_t o = offsets[b];
+-      scratch[b] = o;
+-      if (x->strides[b] && x->buffers[b] &&
+-          ((x->buffer_to_stream >> (2 * b)) & 3) == s0)
+-         offsets[b] = o + written * k * x->strides[b];
+-   }
+-
+-   global uint64_t *q = (global uint64_t *)x->queries[s0];
+-   if (q) {
+-      q[0] += written;
+-      q[1] += running;
+-   }
+-}
+-
+-/* rp4 6h16: panlib_xfb_gs_count() + panlib_xfb_gs_scan() in one job. The
+- * workgroup sums go through L2 atomics; the last workgroup to finish (counter
+- * scratch[4], zeroed by the CPU) scans them and updates the offsets and
+- * queries. */
+-KERNEL(XFB_WG)
+-panlib_xfb_gs_count_scan(constant struct panlib_xfb_params *x,
+-                         global uint32_t *scratch, uint32_t nwg, uint32_t s0)
+-{
+-   local uint32_t tmp[XFB_WG];
+-   local uint32_t last;
+-   uint32_t tid = cl_local_id.x;
+-   uint32_t slot = cl_global_id.x;
+-   uint32_t k = xfb_prim_verts(x->prim);
+-   uint32_t c = 0, sum = 0;
+-
+-   if (!x->active)
+-      return;
+-
+-   s0 &= 3;
+-   uint32_t slots = xfb_gs_slots(x);
+-   if (slot < slots)
+-      c = xfb_gs_walk_s0(x, slot, k, s0, false, 0, 0, scratch);
+-
+-   uint32_t pre = xfb_scan(c, tmp, &sum);
+-   if (slot < slots)
+-      scratch[8 + nwg + slot] = pre;
+-   if (tid == 0) {
+-      atomic_exchange((global atomic_uint *)&scratch[8 + cl_group_id.x], sum);
+-      last = atomic_fetch_add((global atomic_uint *)&scratch[4], 1u) ==
+-             nwg - 1;
+-   }
+-   barrier(CLK_LOCAL_MEM_FENCE);
+-   if (!last)
+-      return;
+-
+-   global uint32_t *offsets = (global uint32_t *)x->offsets;
+-   uint32_t running = 0;
+-   for (uint32_t base = 0; base < nwg; base += XFB_WG) {
+-      uint32_t i = base + tid, wsum = 0;
+-      uint32_t v = i < nwg ? atomic_fetch_add(
+-                                (global atomic_uint *)&scratch[8 + i], 0u)
+-                           : 0;
+-      uint32_t wpre = xfb_scan(v, tmp, &wsum);
+-      if (i < nwg)
+-         scratch[8 + i] = running + wpre;
+-      running += wsum;
+-   }
+-
+-   barrier(CLK_GLOBAL_MEM_FENCE);
+-   if (tid)
+-      return;
+-
+-   uint32_t fit = xfb_fit_s0(x, offsets, k, s0);
+-   uint32_t written = min(running, fit);
+-
+-   for (uint32_t b = 0; b < PANLIB_XFB_MAX_BUFFERS; b++) {
+-      uint32_t o = offsets[b];
+-      scratch[b] = o;
+-      if (x->strides[b] && x->buffers[b] &&
+-          ((x->buffer_to_stream >> (2 * b)) & 3) == s0)
+-         offsets[b] = o + written * k * x->strides[b];
+-   }
+-
+-   global uint64_t *q = (global uint64_t *)x->queries[s0];
+-   if (q) {
+-      q[0] += written;
+-      q[1] += running;
+-   }
+-}
+-
+-KERNEL(XFB_WG)
+-panlib_xfb_gs_emit(constant struct panlib_xfb_params *x,
+-                   global uint32_t *scratch, uint32_t nwg, uint32_t s0)
+-{
+-   uint32_t slot = cl_global_id.x;
+-   uint32_t k = xfb_prim_verts(x->prim);
+-
+-   if (!x->active || slot >= xfb_gs_slots(x))
+-      return;
+-
+-   s0 &= 3;
+-   uint32_t fit = xfb_fit_s0(x, scratch, k, s0);
+-   uint32_t base = scratch[8 + cl_group_id.x] + scratch[8 + nwg + slot];
+-   if (base < fit)
+-      xfb_gs_walk_s0(x, slot, k, s0, true, base, fit, scratch);
+-}
+-
+ #include "vp_runs.cl"
+ #endif
+diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+index db63a84f8..d5c24f376 100644
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -123,13 +123,7 @@ struct panvk_batch {
+    /* 4k: that barrier also has graphics stages in its second scope */
+    bool rp4_wait_cmp_gfx;
+-   /* 6f: the compute waits recorded straight into this batch came only from
+-    * barriers whose second scope has no pre-rasterization stage (fo), or
+-    * some did not (nfo). fo && !nfo: the wait can go on the fragment atom. */
+-   bool rp4_cmp_fo, rp4_cmp_nfo;
+    /* rp4 5f: a direct-dispatch batch a following dispatch may join, and
+     * the command buffer's barrier count when it was last closed. */
+    bool rp4_cmp_mergeable;
+-   uint64_t rp4_stk[10]; /* 5y: opener call stack while the atom tracer is armed */
+-   uint8_t rp4_nstk;
+    uintptr_t rp4_opener; /* debug: caller of cmd_open_batch */
+    uint32_t rp4_cmp_bar_seq;
+@@ -137,9 +131,4 @@ struct panvk_batch {
+    /* rp4pro (PANVK_RP4_JS2): holds only vkCmdResetQueryPool clears. */
+    bool rp4_reset_only;
+-   /* rp4 6h (PANVK_RP4_DBOX): union of the scissor boxes of the draws in
+-    * this batch (inclusive pixels), used to shrink the fragment job. */
+-   uint32_t rp4_dbox_n;
+-   bool rp4_dbox_full;
+-   int32_t rp4_dbox[4];
+    /* rp4pro: occlusion queries whose availability this batch's fragment
+     * chain writes (after its fragment job). */
+@@ -224,10 +213,8 @@ struct panvk_cmd_buffer {
+       uint64_t tls_ptr, wls_ptr;
+       uint64_t tls_size, wls_size;
+-   } tls_half[18]; /* rp4pro: [0..15] heap slots, [16] no framebuffer, [17] query resets */
++   } tls_half[6]; /* rp4pro: [0..3] heap slots, [4] no framebuffer, [5] query resets */
+    /* rp4pro: a barrier is waiting for the next batch / ended the buffer. */
+    bool rp4_pending_wait;
+    bool rp4_tail_wait;
+-   /* rp4pro 5z: a transfer drew (meta gfx) since the last fragment wait. */
+-   bool rp4_xfer_gfx;
+    bool rp4_pending_cmp;
+    bool rp4_pending_cmp_gfx;
+diff --git a/src/panfrost/vulkan/jm/panvk_queue.h b/src/panfrost/vulkan/jm/panvk_queue.h
+index 0ab8d1dbf..a52b748b8 100644
+--- a/src/panfrost/vulkan/jm/panvk_queue.h
++++ b/src/panfrost/vulkan/jm/panvk_queue.h
+@@ -39,5 +39,5 @@ struct panvk_gpu_queue {
+    uint64_t last_any_atom;
+    /* v67b: last fragment atom per tiler heap half, last vtc atom */
+-   uint64_t half_frag_atom[16];
++   uint64_t half_frag_atom[4];
+    uint64_t last_vtc_atom;
+    /* rp4pro (PANVK_RP4_SCHED): free vertex/compute atoms newer than
+@@ -56,8 +56,4 @@ struct panvk_gpu_queue {
+     * past compute-only batches to the next batch off the compute chain. */
+    uint64_t rp4_cmp_carry;
+-   /* rp4 5s: the newest compute-chain atom was the last atom submitted and
+-    * depends on the vertex chain (and, if cov_frag, on the newest fragment
+-    * atom), so a render batch waiting on it needs no join atom. */
+-   bool rp4_cmp_fresh, rp4_cmp_cov_frag;
+    /* last_frag_atom follows last_vtc_atom (its batch's own vertex atom). */
+    bool rp4_frag_covers_vtc;
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+index 905305343..b2bb1b554 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -20,6 +20,4 @@
+ #include "panvk_v7_knobs.h"
+ #include "util/log.h"
+-#include "util/os_time.h"
+-#include "util/os_misc.h"
+ #include "panvk_cmd_desc_state.h"
+ #include "panvk_cmd_draw.h"
+@@ -53,49 +51,6 @@ static inline int panvk_trace_on_(void) { static int v = -1; if (v < 0) { const
+ /* ---- end gate ---- */
+
+-/* rp4 6h: PANVK_RP4_DBOX (debug.mesa.panvk.rp4.dbox) 1 = shrink the fragment
+- * job to the tiles the batch's draws can touch (the union of their scissor
+- * boxes) when no attachment is cleared on load and nothing is resolved:
+- * tiles outside would only be loaded and stored back unchanged. Games that
+- * render many passes into small parts of a big target (Metroid Prime
+- * Remastered's morph ball) otherwise pay a full-target load/store per pass.
+- * 2 = also log how many tiles were skipped. */
+-#ifndef RP4_DBOX_DEFAULT
+-#define RP4_DBOX_DEFAULT 1
+-#endif
+-static int
+-rp4_dbox_mode(void)
+-{
+-   static int v = -1;
+-   if (v < 0) {
+-      const char *e = os_get_option("PANVK_RP4_DBOX");
+-      v = e ? atoi(e) : RP4_DBOX_DEFAULT;
+-      mesa_logi("rp4 dbox: mode %d (%s)", v, e ? e : "default");
+-   }
+-   return v;
+-}
+-
+-static bool
+-rp4_load_clears(const struct pan_fb_load_target *t)
+-{
+-   return t->in_bounds_load == PAN_FB_LOAD_CLEAR ||
+-          t->border_load == PAN_FB_LOAD_CLEAR;
+-}
+-
+-static bool
+-rp4_dbox_allowed(const struct panvk_cmd_buffer *cmdbuf,
+-                 const struct pan_fb_load *load)
+-{
+-   const struct pan_fb_layout *fb = &cmdbuf->state.gfx.render.fb.layout;
+-   if (fb->sample_count > 1 || !load)
+-      return false;
+-   for (unsigned i = 0; i < PAN_MAX_RTS; i++)
+-      if (rp4_load_clears(&load->rts[i]))
+-         return false;
+-   return !rp4_load_clears(&load->z) && !rp4_load_clears(&load->s);
+-}
+-
+ static VkResult
+-panvk_cmd_prepare_fragment_job(struct panvk_cmd_buffer *cmdbuf, uint64_t fbd,
+-                               const struct pan_fb_load *load)
++panvk_cmd_prepare_fragment_job(struct panvk_cmd_buffer *cmdbuf, uint64_t fbd)
+ {
+    const struct pan_fb_layout *fb = &cmdbuf->state.gfx.render.fb.layout;
+@@ -115,41 +70,4 @@ panvk_cmd_prepare_fragment_job(struct panvk_cmd_buffer *cmdbuf, uint64_t fbd,
+    if (maxy <= miny)
+       maxy = miny + 1;
+-   const int dmode = rp4_dbox_mode();
+-   if (dmode >= 2) {
+-      static uint64_t c[4];
+-      c[!batch->rp4_dbox_n ? 0 : batch->rp4_dbox_full ? 1 : !rp4_dbox_allowed(cmdbuf, load) ? 2 : 3]++;
+-      if ((c[0] + c[1] + c[2] + c[3]) % 4096 == 0) {
+-         const struct pan_fb_layout *l = &cmdbuf->state.gfx.render.fb.layout;
+-         mesa_logi("rp4 dbox: fragment jobs no-draw %" PRIu64 " full %" PRIu64 " blocked %" PRIu64 " ok %" PRIu64
+-                   " (last: samples %u load rt0 %u/%u z %u/%u s %u/%u)", c[0], c[1], c[2], c[3], l->sample_count,
+-                   load ? load->rts[0].in_bounds_load : 9, load ? load->rts[0].border_load : 9,
+-                   load ? load->z.in_bounds_load : 9, load ? load->z.border_load : 9,
+-                   load ? load->s.in_bounds_load : 9, load ? load->s.border_load : 9);
+-      }
+-   }
+-   if (dmode && batch->rp4_dbox_n && !batch->rp4_dbox_full &&
+-       rp4_dbox_allowed(cmdbuf, load)) {
+-      const int t = 1 << MALI_TILE_SHIFT;
+-      int nx0 = MAX2(minx, batch->rp4_dbox[0] & ~(t - 1));
+-      int ny0 = MAX2(miny, batch->rp4_dbox[1] & ~(t - 1));
+-      int nx1 = MIN2(maxx, batch->rp4_dbox[2] | (t - 1));
+-      int ny1 = MIN2(maxy, batch->rp4_dbox[3] | (t - 1));
+-      if (nx1 < nx0 || ny1 < ny0) {
+-         /* no draw inside the tiling area: keep one tile */
+-         nx0 = minx; ny0 = miny; nx1 = MIN2(maxx, minx + t - 1); ny1 = MIN2(maxy, miny + t - 1);
+-      }
+-      if (dmode >= 2) {
+-         static uint64_t all, kept, n, shrunk;
+-         all += (uint64_t)((maxx >> MALI_TILE_SHIFT) - (minx >> MALI_TILE_SHIFT) + 1) *
+-                ((maxy >> MALI_TILE_SHIFT) - (miny >> MALI_TILE_SHIFT) + 1);
+-         kept += (uint64_t)((nx1 >> MALI_TILE_SHIFT) - (nx0 >> MALI_TILE_SHIFT) + 1) *
+-                 ((ny1 >> MALI_TILE_SHIFT) - (ny0 >> MALI_TILE_SHIFT) + 1);
+-         shrunk += nx0 != minx || ny0 != miny || nx1 != maxx || ny1 != maxy;
+-         if (++n % 4096 == 0)
+-            mesa_logi("rp4 dbox: %" PRIu64 " of %" PRIu64 " fragment jobs shrunk, tiles %" PRIu64 " of %" PRIu64,
+-                      shrunk, n, kept, all);
+-      }
+-      minx = nx0; miny = ny0; maxx = nx1; maxy = ny1;
+-   }
+    if (fb->width_px <= 1 || fb->height_px <= 1) {
+       (void)0;
+@@ -186,6 +104,6 @@ rp4_tls_slot(const struct panvk_batch *batch)
+ {
+    if (panvk_rp4_sched() && !batch->fb.desc.gpu)
+-      return batch->rp4_reset_only ? 17 : 16;
+-   return batch->heap_half & 15;
++      return batch->rp4_reset_only ? 5 : 4;
++   return batch->heap_half & 3;
+ }
+
+@@ -306,33 +224,4 @@ void
+ panvk_per_arch(cmd_close_batch)(struct panvk_cmd_buffer *cmdbuf)
+ {
+-   {
+-      /* rp4 6z debug (PANVK_RP4_CLOSELOG): who closes a batch right after a
+-       * lowered GS draw. */
+-      static int lg = -1;
+-      if (lg < 0)
+-         lg = os_get_option("PANVK_RP4_CLOSELOG") != NULL;
+-      if (lg && cmdbuf->state.gfx.rp4_gs_idx) {
+-         static uintptr_t who[16][2];
+-         static uint32_t cnt[16], tot;
+-         uintptr_t r0 = (uintptr_t)__builtin_return_address(0);
+-         uintptr_t r1 = 0;
+-         unsigned k;
+-         for (k = 0; k < 16 && who[k][0] && (who[k][0] != r0 || who[k][1] != r1); k++)
+-            ;
+-         if (k < 16) { who[k][0] = r0; who[k][1] = r1; cnt[k]++; }
+-         if (++tot == 2000) {
+-            Dl_info di;
+-            uintptr_t base = dladdr((void *)r0, &di) ? (uintptr_t)di.dli_fbase : 0;
+-            char buf[640]; int o = 0;
+-            for (k = 0; k < 16 && who[k][0] && o < 600; k++)
+-               o += snprintf(buf + o, sizeof(buf) - o, " %lx/%lx:%u",
+-                             (unsigned long)(who[k][0] - base),
+-                             (unsigned long)(who[k][1] - base), cnt[k]);
+-            mesa_logi("rp4 closelog /2000:%s", buf);
+-            memset(who, 0, sizeof(who)); memset(cnt, 0, sizeof(cnt)); tot = 0;
+-         }
+-      }
+-   }
+-   cmdbuf->state.gfx.rp4_gs_idx = 0;
+ #if PAN_ARCH <= 9
+    /* jm-v7 100: availability of the occlusion queries ended in this batch,
+@@ -591,5 +480,5 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+          /* fontatlas8: no FBD hex dump */
+
+-         result = panvk_cmd_prepare_fragment_job(cmdbuf, tagged_fbd_ptr, fbd_info.load);
++         result = panvk_cmd_prepare_fragment_job(cmdbuf, tagged_fbd_ptr);
+          if (result != VK_SUCCESS)
+             break;
+@@ -829,28 +718,4 @@ panvk_per_arch(cmd_open_batch)(struct panvk_cmd_buffer *cmdbuf)
+    cmdbuf->cur_batch->jobs = UTIL_DYNARRAY_INIT;
+    cmdbuf->cur_batch->rp4_opener = (uintptr_t)__builtin_return_address(0);
+-   {
+-      /* 5y: with the atom tracer armed, keep the opener's call stack so
+-       * traced atoms can be attributed to the app call that recorded them. */
+-      static int at = -1;
+-      if (at < 0)
+-         at = debug_get_num_option("PANVK_RP4_ATRACE", 0) != 0;
+-      if (at) {
+-         struct panvk_batch *b = cmdbuf->cur_batch;
+-         uint64_t sp = (uint64_t)(uintptr_t)&b;
+-         uint64_t fp = (uint64_t)(uintptr_t)__builtin_frame_address(0);
+-         unsigned n = 0;
+-         while (n < 10 && fp >= sp && fp - sp < (1u << 20) && !(fp & 7)) {
+-            const uint64_t *f = (const uint64_t *)(uintptr_t)fp;
+-            uint64_t next = f[0], ret = f[1];
+-            if (!ret)
+-               break;
+-            b->rp4_stk[n++] = ret;
+-            if (next <= fp)
+-               break;
+-            fp = next;
+-         }
+-         b->rp4_nstk = n;
+-      }
+-   }
+ #if PAN_ARCH == 9
+    cmdbuf->cur_batch->malloc_vertex_jobs = UTIL_DYNARRAY_INIT;
+@@ -864,5 +729,4 @@ panvk_per_arch(cmd_open_batch)(struct panvk_cmd_buffer *cmdbuf)
+    if (cmdbuf->rp4_pending_cmp) {
+       cmdbuf->cur_batch->rp4_wait_cmp = true;
+-      cmdbuf->cur_batch->rp4_cmp_nfo = true; /* 6f: origin unknown */
+       cmdbuf->cur_batch->rp4_wait_cmp_gfx = cmdbuf->rp4_pending_cmp_gfx;
+       cmdbuf->rp4_pending_cmp = false;
+@@ -900,6 +764,5 @@ panvk_per_arch(EndCommandBuffer)(VkCommandBuffer commandBuffer)
+  * their slot. Transfers are counted as fragment work (vk_meta may draw). */
+ static bool
+-rp4_barrier_waits_frag(const struct panvk_cmd_buffer *cmdbuf,
+-                       const VkDependencyInfo *dep)
++rp4_barrier_waits_frag(const VkDependencyInfo *dep)
+ {
+    const uint32_t n = dep->memoryBarrierCount + dep->bufferMemoryBarrierCount +
+@@ -943,17 +806,4 @@ rp4_barrier_waits_frag(const struct panvk_cmd_buffer *cmdbuf,
+       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+       VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+-   /* 5z (PANVK_RP4_XFER_NOFRAG): a transfer-only first scope covers fragment
+-    * jobs only if a transfer drew since the last fragment wait; buffer copies,
+-    * fills and updates run as compute jobs. */
+-   static int xfer_nofrag = -1;
+-   if (xfer_nofrag < 0)
+-      xfer_nofrag = debug_get_bool_option("PANVK_RP4_XFER_NOFRAG", false);
+-   const VkPipelineStageFlags2 xfer_src =
+-      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT |
+-      VK_PIPELINE_STAGE_2_BLIT_BIT | VK_PIPELINE_STAGE_2_RESOLVE_BIT |
+-      VK_PIPELINE_STAGE_2_CLEAR_BIT;
+-   if (xfer_nofrag && !cmdbuf->rp4_xfer_gfx && (src & ~not_frag_src) &&
+-       !(src & ~not_frag_src & ~xfer_src))
+-      src &= ~xfer_src;
+    const bool wait = (src & ~not_frag_src) && (dst & ~frag_only_dst);
+    {
+@@ -1021,37 +871,4 @@ rp4_barrier_cmp_gfx(const VkDependencyInfo *dep)
+ }
+
+-/* 6f: does the barrier's second scope include a pre-rasterization stage (or
+- * something that implies one)? If not, later render passes only need the
+- * compute work before it done before their fragment jobs. */
+-static bool
+-rp4_barrier_dst_vtx(const VkDependencyInfo *dep)
+-{
+-   const uint32_t n = dep->memoryBarrierCount + dep->bufferMemoryBarrierCount +
+-                      dep->imageMemoryBarrierCount;
+-   if (!n)
+-      return true;
+-   VkPipelineStageFlags2 dst = 0;
+-   for (uint32_t i = 0; i < dep->memoryBarrierCount; i++)
+-      dst |= dep->pMemoryBarriers[i].dstStageMask;
+-   for (uint32_t i = 0; i < dep->bufferMemoryBarrierCount; i++)
+-      dst |= dep->pBufferMemoryBarriers[i].dstStageMask;
+-   for (uint32_t i = 0; i < dep->imageMemoryBarrierCount; i++)
+-      dst |= dep->pImageMemoryBarriers[i].dstStageMask;
+-   const VkPipelineStageFlags2 frag_side =
+-      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+-      VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+-      VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
+-      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+-      VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT |
+-      VK_PIPELINE_STAGE_2_HOST_BIT |
+-      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+-      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |
+-      VK_PIPELINE_STAGE_2_COPY_BIT |
+-      VK_PIPELINE_STAGE_2_RESOLVE_BIT |
+-      VK_PIPELINE_STAGE_2_BLIT_BIT |
+-      VK_PIPELINE_STAGE_2_CLEAR_BIT;
+-   return (dst & ~frag_side) != 0;
+-}
+-
+ static bool
+ rp4_barrier_waits_cmp(const VkDependencyInfo *dep)
+@@ -1096,39 +913,4 @@ rp4_barrier_waits_cmp(const VkDependencyInfo *dep)
+ }
+
+-#if PAN_ARCH == 9
+-/* rp4 6z: a barrier between transform feedback stages only, on the counter
+- * buffers only (Eden records TRANSFORM_FEEDBACK -> TRANSFORM_FEEDBACK,
+- * COUNTER_WRITE -> COUNTER_READ before every resumed
+- * vkCmdBeginTransformFeedbackEXT). On v9 JM the counter loads and stores and
+- * the captures are all barrier jobs in the vertex/tiler chain (see
+- * CmdBeginTransformFeedbackEXT()), already ordered within a batch, so
+- * splitting the batch (and the render pass) for it buys nothing.
+- * PANVK_RP4_XFBBAR=1 enables it (default off: within noise in Metroid Prime
+- * Remastered, 2026-12-11). */
+-static bool
+-rp4_xfb_only_barrier(const VkDependencyInfo *dep)
+-{
+-   static int on = -1;
+-   if (on < 0) {
+-      const char *e = os_get_option("PANVK_RP4_XFBBAR");
+-      on = e ? e[0] == '1' : 0;
+-      mesa_logi("rp4: xfb-only barriers without batch split %d", on);
+-   }
+-   if (!on || dep->bufferMemoryBarrierCount || dep->imageMemoryBarrierCount ||
+-       !dep->memoryBarrierCount)
+-      return false;
+-   const VkPipelineStageFlags2 tf = VK_PIPELINE_STAGE_2_TRANSFORM_FEEDBACK_BIT_EXT;
+-   const VkAccessFlags2 ctr = VK_ACCESS_2_TRANSFORM_FEEDBACK_COUNTER_READ_BIT_EXT |
+-                              VK_ACCESS_2_TRANSFORM_FEEDBACK_COUNTER_WRITE_BIT_EXT;
+-   for (uint32_t i = 0; i < dep->memoryBarrierCount; i++) {
+-      const VkMemoryBarrier2 *m = &dep->pMemoryBarriers[i];
+-      if ((m->srcStageMask & ~tf) || (m->dstStageMask & ~tf) ||
+-          (m->srcAccessMask & ~ctr) || (m->dstAccessMask & ~ctr))
+-         return false;
+-   }
+-   return true;
+-}
+-#endif
+-
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+@@ -1137,26 +919,6 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
+    RP4_PROF(3);
+-#if PAN_ARCH == 9
+-   if (rp4_xfb_only_barrier(pDependencyInfo)) {
+-      static int lg = -1;
+-      static uint64_t t0, n;
+-      if (lg < 0)
+-         lg = os_get_option("PANVK_RP4_XFBLOG") != NULL;
+-      if (lg) {
+-         n++;
+-         uint64_t now = os_time_get_nano();
+-         if (!t0) t0 = now;
+-         if (now - t0 > 2000000000ull) {
+-            mesa_logi("rp4 xfbbar: %" PRIu64 " xfb-only barriers skipped in 2 s", n);
+-            t0 = now; n = 0;
+-         }
+-      }
+-      return;
+-   }
+-#endif
+    const bool rp4_wait =
+-      panvk_rp4_sched() && rp4_barrier_waits_frag(cmdbuf, pDependencyInfo);
+-   if (rp4_wait)
+-      cmdbuf->rp4_xfer_gfx = false;
++      panvk_rp4_sched() && rp4_barrier_waits_frag(pDependencyInfo);
+    const bool rp4_wcmp =
+       panvk_rp4_js2() && rp4_barrier_waits_cmp(pDependencyInfo);
+@@ -1238,10 +1000,4 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+          cmdbuf->cur_batch->rp4_wait_cmp = true;
+          cmdbuf->cur_batch->rp4_wait_cmp_gfx |= rp4_wcmp_gfx;
+-         if (rp4_wcmp_gfx) {
+-            if (rp4_barrier_dst_vtx(pDependencyInfo))
+-               cmdbuf->cur_batch->rp4_cmp_nfo = true;
+-            else
+-               cmdbuf->cur_batch->rp4_cmp_fo = true;
+-         }
+       } else {
+          cmdbuf->rp4_pending_cmp = true;
+@@ -1291,5 +1047,4 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
+    cmdbuf->rp4_tail_wait = false;
+    cmdbuf->rp4_pending_cmp = false;
+-   cmdbuf->rp4_xfer_gfx = true;
+    cmdbuf->rp4_pending_cmp_gfx = false;
+    cmdbuf->rp4_tail_cmp = false;
+@@ -1440,6 +1195,4 @@ panvk_per_arch(BeginCommandBuffer)(VkCommandBuffer commandBuffer,
+ {
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
+-   /* 5z: earlier submissions may have drawn transfers. */
+-   cmdbuf->rp4_xfer_gfx = true;
+
+    vk_command_buffer_begin(&cmdbuf->vk, pBeginInfo);
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+index ebd4fad40..ea7125f1c 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+@@ -58,18 +58,4 @@ panvk_per_arch(cmd_dispatch_prepare_tls)(
+                                 &phys_dev->kmod.dev->props,
+                                 indirect ? NULL : dim));
+-      {
+-         static int logged;
+-         const char *e = os_get_option("PANVK_RP4_DISPLOG");
+-         if (e && e[0] == 0x31 && logged < 4) {
+-            logged++;
+-            const struct pan_kmod_dev_props *pp = &phys_dev->kmod.dev->props;
+-            mesa_logi("rp4 disp wls: thr/core %u tasks/core %u thr/wg %u regs %u tls_inst %u core_id_range %u; local %ux%ux%u wls %u -> instances %u total %u",
+-                      pp->max_threads_per_core, pp->max_tasks_per_core, pp->max_threads_per_wg,
+-                      pp->num_registers_per_core, pp->max_tls_instance_per_core, core_id_range,
+-                      cs->cs.local_size.x, cs->cs.local_size.y, cs->cs.local_size.z,
+-                      batch->tlsinfo.wls.size, batch->tlsinfo.wls.instances,
+-                      pan_calc_total_wls_size(batch->tlsinfo.wls.size, batch->tlsinfo.wls.instances, core_id_range));
+-         }
+-      }
+       batch->wls_total_size = MAX2(batch->wls_total_size,
+          pan_calc_total_wls_size(batch->tlsinfo.wls.size,
+@@ -177,78 +163,4 @@ pstats_dispatch(struct panvk_cmd_buffer *cmdbuf,
+ }
+
+-
+-/* rp4pro: PANVK_RP4_DSTACK=<n> (debug.mesa.panvk.rp4.dstack) records the call stacks (frame-pointer walk) of
+- * the first <n> dispatches that open a batch of their own (= a kernel atom), tagged with the merge-refusal
+- * reason, and writes them with /proc/self/maps to PANVK_RP4_DSTACK_OUT for tools/prof/symbolize.py. */
+-#include <stdio.h>
+-#define RP4_DS_DEPTH 12
+-struct rp4_ds { int32_t why; int32_t n; uint64_t a[RP4_DS_DEPTH]; };
+-static void
+-rp4_dstack_rec(int why)
+-{
+-   static int max = -1;
+-   static struct rp4_ds *buf;
+-   static uint32_t cnt;
+-   if (max < 0) {
+-      max = (int)debug_get_num_option("PANVK_RP4_DSTACK", 0);
+-      if (max > 0)
+-         buf = calloc(max, sizeof(*buf));
+-   }
+-   if (max <= 0 || !buf)
+-      return;
+-   static uint64_t t0, delay_ns;
+-   if (!t0) {
+-      t0 = os_time_get_nano();
+-      delay_ns = (uint64_t)debug_get_num_option("PANVK_RP4_DSTACK_DELAY", 100) * 1000000000ull;
+-   }
+-   if (os_time_get_nano() - t0 < delay_ns)
+-      return;
+-   uint32_t i = __atomic_fetch_add(&cnt, 1, __ATOMIC_RELAXED);
+-   if (i < (uint32_t)max) {
+-      struct rp4_ds *d = &buf[i];
+-      uint64_t sp = (uint64_t)(uintptr_t)&d;
+-      uint64_t fp = (uint64_t)(uintptr_t)__builtin_frame_address(0);
+-      int n = 0;
+-      while (n < RP4_DS_DEPTH && fp >= sp && fp - sp < (1u << 20) && !(fp & 7)) {
+-         const uint64_t *f = (const uint64_t *)(uintptr_t)fp;
+-         uint64_t next = f[0], ret = f[1];
+-         if (!ret)
+-            break;
+-         d->a[n++] = ret;
+-         if (next <= fp)
+-            break;
+-         fp = next;
+-      }
+-      d->why = why;
+-      d->n = n;
+-   }
+-   if (i + 1 == (uint32_t)max) {
+-      const char *v;
+-      const char *out = (v = os_get_option("PANVK_RP4_DSTACK_OUT")) && v[0] ? v :
+-         "/sdcard/Android/data/dev.eden.eden_emulator/files/panvk-dstack.txt";
+-      FILE *o = fopen(out, "w");
+-      if (!o)
+-         return;
+-      static const char *names[] = { "merged", "indirect", "fragwait", "nobatch", "after-rp",
+-                                     "after-other", "after-evq", "cap", "nomerge" };
+-      for (unsigned k = 0; k < 9; k++)
+-         fprintf(o, "T %u %s\n", k, names[k]);
+-      FILE *m = fopen("/proc/self/maps", "r");
+-      char line[512];
+-      while (m && fgets(line, sizeof(line), m))
+-         fprintf(o, "M %s", line);
+-      if (m)
+-         fclose(m);
+-      for (int k = 0; k < max; k++) {
+-         fprintf(o, "S %d", buf[k].why);
+-         for (int j = 0; j < buf[k].n; j++)
+-            fprintf(o, " %" PRIx64, buf[k].a[j]);
+-         fputc('\n', o);
+-      }
+-      fclose(o);
+-      mesa_logi("rp4 dstack: wrote %d stacks -> %s", max, out);
+-   }
+-}
+-
+ static void
+ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+@@ -262,16 +174,4 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+    pstats_dispatch(cmdbuf, cs, info);
+
+-   {
+-      /* rp4 5n diagnostic: debug.mesa.panvk.rp4.skip.bin=<binary size>
+-       * drops dispatches of that shader (rendering is wrong; timing only). */
+-      static int skip_bin = -1;
+-      if (skip_bin < 0) {
+-         const char *e = os_get_option("PANVK_RP4_SKIP_BIN");
+-         skip_bin = e ? atoi(e) : 0;
+-      }
+-      if (skip_bin && cs->bin_size == (uint32_t)skip_bin)
+-         return;
+-   }
+-
+    /* If there's no compute shader, we can skip the dispatch. */
+ #if PAN_ARCH < 9
+@@ -295,5 +195,4 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+    struct panvk_batch *batch = NULL;
+    bool rp4_bar = false;
+-   int rp4_why = 8;
+    /* why: 0 merged, 1 indirect, 2 fragment wait, 3 no batch, 4 prev render
+     * pass, 5 prev other compute/transfer, 6 prev with events/queries, 7 cap */
+@@ -316,5 +215,4 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+       }
+       why[w]++;
+-      rp4_why = w;
+       if (++nwhy == 20000) {
+          if (panvk_rp4_prof_on())
+@@ -325,23 +223,6 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+       }
+    }
+-   /* rp4 5u: a barrier on fragment work right after a compute batch that
+-    * itself waited for all fragment work (and was the last batch recorded,
+-    * so no fragment work came in between) is already satisfied by that
+-    * batch's own wait: the dispatch can still join it, with the cache
+-    * flush + job barrier standing in for the compute->compute part. This
+-    * is what Eden's back-to-back buffer uploads (ALL_COMMANDS->TRANSFER
+-    * barrier around each CopyBuffer) look like. PANVK_RP4_CMP_MERGE_FW=0
+-    * turns it off. */
+-   static int merge_fw = -1;
+-   if (merge_fw < 0)
+-      merge_fw = debug_get_bool_option("PANVK_RP4_CMP_MERGE_FW", true);
+-   bool rp4_fw_ok = false;
+-   if (merge_fw && cmdbuf->rp4_pending_wait && !list_is_empty(&cmdbuf->batches)) {
+-      struct panvk_batch *pv =
+-         list_last_entry(&cmdbuf->batches, struct panvk_batch, node);
+-      rp4_fw_ok = pv->rp4_cmp_mergeable && pv->rp4_wait_frag;
+-   }
+    if (cmp_merge > 0 && !info->indirect.buffer_dev_addr &&
+-       (!cmdbuf->rp4_pending_wait || rp4_fw_ok) && !cmdbuf->rp4_npend_reset &&
++       !cmdbuf->rp4_pending_wait && !cmdbuf->rp4_npend_reset &&
+        !list_is_empty(&cmdbuf->batches)) {
+       struct panvk_batch *prev =
+@@ -368,11 +249,4 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+          }
+          if (prev) {
+-            if (cmdbuf->rp4_pending_wait) {
+-               /* 5u: satisfied by prev's own fragment wait (see above). */
+-               cmdbuf->rp4_pending_wait = false;
+-               static uint32_t nfw;
+-               if ((++nfw % 20000) == 0 && panvk_rp4_prof_on())
+-                  mesa_logi("rp4 cmp merge-fw: %u", nfw);
+-            }
+             list_del(&prev->node);
+             prev->rp4_cmp_merged++;
+@@ -382,8 +256,6 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+       }
+    }
+-   if (!batch) {
+-      rp4_dstack_rec(rp4_why);
++   if (!batch)
+       batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
+-   }
+
+    const struct panvk_shader_desc_info *cs_desc_info =
+@@ -400,43 +272,4 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+    };
+    bool indirect = info->indirect.buffer_dev_addr != 0;
+-   {
+-      /* rp4 5n: debug.mesa.panvk.rp4.displog=1 aggregates dispatches per
+-       * shader (binary size + local size) and logs them every 400. */
+-      static int dl = -1;
+-      if (dl < 0) {
+-         const char *e = os_get_option("PANVK_RP4_DISPLOG");
+-         dl = e && e[0] == '1';
+-      }
+-      if (dl) {
+-         struct dle { uint32_t bin, lx, ly, lz, wls, tls, n, ind; uint64_t wgs; };
+-         static struct dle t[48];
+-         static unsigned nt, total;
+-         unsigned i;
+-         for (i = 0; i < nt; i++)
+-            if (t[i].bin == cs->bin_size && t[i].lx == cs->cs.local_size.x &&
+-                t[i].ly == cs->cs.local_size.y && t[i].lz == cs->cs.local_size.z)
+-               break;
+-         if (i == nt && nt < 48) {
+-            t[nt] = (struct dle){cs->bin_size, cs->cs.local_size.x,
+-                                 cs->cs.local_size.y, cs->cs.local_size.z,
+-                                 cs->info.wls_size, cs->info.tls_size};
+-            nt++;
+-         }
+-         if (i < 48) {
+-            t[i].n++;
+-            if (indirect) t[i].ind++;
+-            else t[i].wgs += (uint64_t)wg_count.x * wg_count.y * wg_count.z;
+-         }
+-         if (++total == 400) {
+-            for (unsigned j = 0; j < nt; j++)
+-               if (t[j].n)
+-                  mesa_logi("rp4 disp bin %u local %ux%ux%u wls %u tls %u: n %u ind %u wgs/disp %llu",
+-                            t[j].bin, t[j].lx, t[j].ly, t[j].lz, t[j].wls, t[j].tls, t[j].n, t[j].ind,
+-                            (unsigned long long)(t[j].n > t[j].ind ? t[j].wgs / (t[j].n - t[j].ind) : 0));
+-            memset(t, 0, sizeof(t));
+-            nt = total = 0;
+-         }
+-      }
+-   }
+    uint64_t tsd = panvk_per_arch(cmd_dispatch_prepare_tls)(cmdbuf, cs,
+                                                            &wg_count, indirect);
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 3b9c2b460..770e33a7a 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -4691,6 +4691,4 @@ v9_emit_scissor(struct panvk_cmd_buffer *cmdbuf, struct mali_scissor_packed *out
+ {
+    if (v9_multi_viewport(cmdbuf)) {
+-      if (cmdbuf->cur_batch)
+-         cmdbuf->cur_batch->rp4_dbox_full = true;
+       /* The framebuffer: it cannot cut a primitive of another viewport. */
+       uint32_t w = cmdbuf->state.gfx.render.fb.layout.width_px;
+@@ -4717,18 +4715,4 @@ v9_emit_scissor(struct panvk_cmd_buffer *cmdbuf, struct mali_scissor_packed *out
+    maxx = maxx > minx ? maxx - 1 : maxx;
+    maxy = maxy > miny ? maxy - 1 : maxy;
+-   struct panvk_batch *rb = cmdbuf->cur_batch;
+-   if (rb) {
+-      const int bx0 = CLAMP(minx, 0, UINT16_MAX), by0 = CLAMP(miny, 0, UINT16_MAX);
+-      const int bx1 = CLAMP(maxx, 0, UINT16_MAX), by1 = CLAMP(maxy, 0, UINT16_MAX);
+-      if (!rb->rp4_dbox_n++) {
+-         rb->rp4_dbox[0] = bx0; rb->rp4_dbox[1] = by0;
+-         rb->rp4_dbox[2] = bx1; rb->rp4_dbox[3] = by1;
+-      } else {
+-         rb->rp4_dbox[0] = MIN2(rb->rp4_dbox[0], bx0);
+-         rb->rp4_dbox[1] = MIN2(rb->rp4_dbox[1], by0);
+-         rb->rp4_dbox[2] = MAX2(rb->rp4_dbox[2], bx1);
+-         rb->rp4_dbox[3] = MAX2(rb->rp4_dbox[3], by1);
+-      }
+-   }
+    pan_pack(out, SCISSOR, cfg) {
+       cfg.scissor_minimum_x = CLAMP(minx, 0, UINT16_MAX);
+@@ -5135,8 +5119,5 @@ v9_prerast_xfb_active(const struct panvk_cmd_buffer *cmdbuf)
+                                         : cmdbuf->state.gfx.vs.shader;
+
+-   static int noxfb = -1;
+-   if (noxfb < 0)
+-      noxfb = os_get_option("PANVK_RP4_NOXFB") != NULL;
+-   return !noxfb && cmdbuf->state.gfx.xfb.active && last &&
++   return cmdbuf->state.gfx.xfb.active && last &&
+           panvk_gpu_prerast_has_xfb(&last->gpu_prerast.xfb);
+ }
+@@ -5242,36 +5223,11 @@ v9_prerast_job(struct panvk_cmd_buffer *cmdbuf,
+
+ static void
+-v9_prerast_add_job_dep(struct panvk_cmd_buffer *cmdbuf, struct pan_ptr *job,
+-                       uint16_t dep)
++v9_prerast_add_job(struct panvk_cmd_buffer *cmdbuf, struct pan_ptr *job)
+ {
+    struct panvk_batch *batch = cmdbuf->cur_batch;
+
+    util_dynarray_append(&batch->jobs, job->cpu);
+-   pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_COMPUTE, dep == 0, false, dep,
+-                  0, job, false);
+-}
+-
+-static void
+-v9_prerast_add_job(struct panvk_cmd_buffer *cmdbuf, struct pan_ptr *job)
+-{
+-   v9_prerast_add_job_dep(cmdbuf, job, 0);
+-}
+-
+-/* rp4 6y: PANVK_RP4_GSDEP bits (default 0): 1 = the GS prologue's draw
+- * command fill (per-draw memory, ordered by the GS job's barrier) without a
+- * barrier, 2 = the strip table depends on the VS job instead of a barrier,
+- * 4 = the VS job right after a plain direct GS draw depends on that draw's
+- * GS job instead of a barrier (the GS draw and its capture only read the GS
+- * region of the arena, the VS job only writes the VS region). */
+-static int
+-rp4_gsdep(void)
+-{
+-   static int v = -1;
+-   if (v < 0) {
+-      const char *e = os_get_option("PANVK_RP4_GSDEP");
+-      v = e ? atoi(e) & 7 : 0;
+-      mesa_logi("rp4: gsdep %d", v);
+-   }
+-   return v;
++   pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_COMPUTE, true, false, 0, 0,
++                  job, false);
+ }
+
+@@ -5512,11 +5468,7 @@ v9_prerast_gs_prologue(struct panvk_cmd_buffer *cmdbuf,
+ {
+    struct panvk_precomp_ctx ctx = panvk_per_arch(precomp_cs)(cmdbuf);
+-   /* The VS job, added just before. */
+-   const uint16_t vs_idx = cmdbuf->cur_batch->vtc_jc.job_index;
+
+    panlib_fill_scalar(&ctx, panlib_1d(sizeof(VkDrawIndexedIndirectCommand) / 4),
+-                      (rp4_gsdep() & 1) ? PANLIB_BARRIER_NONE
+-                                        : PANLIB_BARRIER_JM_BARRIER,
+-                      gs->draw, 0);
++                      PANLIB_BARRIER_JM_BARRIER, gs->draw, 0);
+
+    if (src->gpu_prerast_prim_base_addr)
+@@ -5528,8 +5480,5 @@ v9_prerast_gs_prologue(struct panvk_cmd_buffer *cmdbuf,
+    if (src->index.restart_enable)
+       panlib_gs_strip_table(
+-         &ctx,
+-         (rp4_gsdep() & 2) ? panlib_1d_with_jm_deps(1, vs_idx, 0)
+-                           : panlib_1d(1),
+-         (rp4_gsdep() & 2) ? PANLIB_BARRIER_NONE : PANLIB_BARRIER_JM_BARRIER,
++         &ctx, panlib_1d(1), PANLIB_BARRIER_JM_BARRIER,
+          arena + PANVK_GPU_PRERAST_INDEX_OFFSET,
+          gs->params + offsetof(struct panvk_gpu_prerast_gs_params, vertex_count),
+@@ -5595,10 +5544,8 @@ v9_prerast_poly(struct panvk_cmd_buffer *cmdbuf,
+  * gpu_prerast_xfb() without the conditional rendering part (v9 has no
+  * VK_EXT_conditional_rendering). */
+-static uint64_t rp4_xfb_slow;
+-
+ static void
+ v9_prerast_xfb(struct panvk_cmd_buffer *cmdbuf,
+                const struct panvk_draw_info *src, uint64_t arena,
+-               uint64_t params, uint16_t late_dep)
++               uint64_t params)
+ {
+    const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
+@@ -5624,26 +5571,4 @@ v9_prerast_xfb(struct panvk_cmd_buffer *cmdbuf,
+    memcpy(x->outputs, xi->outputs, xi->output_count * sizeof(uint32_t));
+
+-   {
+-      /* rp4 6h10: log the distinct transform feedback buffer ranges. */
+-      static int bl = -1;
+-      static uint64_t seen[256];
+-      static unsigned nseen;
+-      if (bl < 0)
+-         bl = os_get_option("PANVK_RP4_XFBBUF") != NULL;
+-      for (unsigned i = 0; bl && i < PANLIB_XFB_MAX_BUFFERS; i++) {
+-         uint64_t a = x->buffers[i];
+-         if (!a || !x->strides[i])
+-            continue;
+-         bool found = false;
+-         for (unsigned j = 0; j < nseen; j++)
+-            found |= seen[j] == a;
+-         if (!found && nseen < ARRAY_SIZE(seen)) {
+-            seen[nseen++] = a;
+-            mesa_logi("rp4 xfbbuf: b%u addr 0x%" PRIx64 " size 0x%x end 0x%" PRIx64 " stride %u gs %d",
+-                      i, a, x->sizes[i], a + x->sizes[i], x->strides[i], gs != NULL);
+-         }
+-      }
+-   }
+-
+    if (gs) {
+       const struct panvk_gpu_prerast_gs_info *g = &gs->gpu_prerast.gs;
+@@ -5669,139 +5594,5 @@ v9_prerast_xfb(struct panvk_cmd_buffer *cmdbuf,
+    x->active = 1;
+
+-   {
+-      static int on = -1;
+-      static uint64_t t0, n, verts, maxv, ngs;
+-      if (on < 0)
+-         on = os_get_option("PANVK_RP4_XFBLOG") != NULL;
+-      if (on) {
+-         n++; ngs += gs != NULL; verts += src->vertex.count * src->instance.count;
+-         maxv = MAX2(maxv, src->vertex.count * src->instance.count);
+-         uint64_t now = os_time_get_nano();
+-         if (!t0) t0 = now;
+-         if (now - t0 > 2000000000ull) {
+-            mesa_logi("rp4 xfb: %" PRIu64 " draws (%" PRIu64 " with GS, %" PRIu64 " single-wg) in 2 s, verts %" PRIu64 " max %" PRIu64 ", gs_maxv %u inv %u outputs %u",
+-                      n, ngs, rp4_xfb_slow, verts, maxv, gs ? gs->gpu_prerast.gs.max_vertices : 0,
+-                      gs ? gs->gpu_prerast.gs.invocations : 0, xi->output_count);
+-            t0 = now; n = ngs = verts = maxv = rp4_xfb_slow = 0;
+-         }
+-      }
+-   }
+-
+    struct panvk_precomp_ctx ctx = panvk_per_arch(precomp_cs)(cmdbuf);
+-
+-   /* rp4 6h8: direct GS draws feeding one stream capture with one thread
+-    * per GS slot across the whole GPU instead of a single workgroup. */
+-   static int mw = -1;
+-   if (mw < 0) {
+-      const char *e = os_get_option("PANVK_RP4_XFBMW");
+-      mw = e && e[0] >= '0' && e[0] <= '7' ? e[0] - '0' : 5;
+-      mesa_logi("rp4: multi-workgroup GS xfb capture mode %d", mw);
+-   }
+-   uint32_t smask = 0;
+-   for (unsigned b = 0; b < PANLIB_XFB_MAX_BUFFERS; b++)
+-      if (x->strides[b] && x->buffers[b])
+-         smask |= 1u << ((x->buffer_to_stream >> (2 * b)) & 3);
+-   for (unsigned q = 0; q < PANLIB_XFB_MAX_STREAMS; q++)
+-      if (x->queries[q])
+-         smask |= 1u << q;
+-   if (mw && gs && !src->indirect.buffer_dev_addr &&
+-       util_bitcount(smask) == 1) {
+-      uint64_t slots = MIN2((uint64_t)src->vertex.count *
+-                               src->instance.count * x->gs_invocations,
+-                            (uint64_t)x->record_capacity);
+-      uint32_t nwg = MAX2(DIV_ROUND_UP(slots, 256), 1);
+-      struct pan_ptr scr = panvk_cmd_alloc_dev_mem(
+-         cmdbuf, desc, (8 + nwg + (uint64_t)nwg * 256) * 4, 16);
+-      if (scr.gpu) {
+-         uint32_t s0 = ffs(smask) - 1;
+-         {
+-            static int pl = -1;
+-            static const void *seen[128];
+-            static unsigned nseen;
+-            if (pl < 0)
+-               pl = os_get_option("PANVK_RP4_XFBBUF") != NULL;
+-            bool found = false;
+-            for (unsigned j = 0; pl && j < nseen; j++)
+-               found |= seen[j] == gs;
+-            if (pl && !found && nseen < ARRAY_SIZE(seen)) {
+-               seen[nseen++] = gs;
+-               mesa_logi("rp4 xfbmw: gs %p rec_stride %u maxv %u inv %u prim %u cap %u records 0x%" PRIx64 " n %u inst %u nwg %u s0 %u outputs %u x 0x%" PRIx64 " scr 0x%" PRIx64,
+-                         gs, x->record_stride, x->gs_max_vertices, x->gs_invocations, x->prim,
+-                         x->record_capacity, x->records, src->vertex.count, src->instance.count,
+-                         nwg, s0, x->output_count, ptr.gpu, scr.gpu);
+-            }
+-         }
+-         /* PANVK_RP4_XFBMW: 0 = single workgroup, 1 = count+scan, emit,
+-          * 5 = count, scan, emit jobs (default: same speed as 1 in Metroid
+-          * Prime Remastered, no cross-workgroup atomics); cost bounds only,
+-          * wrong output: 2 = no emit, 3 = count only, 4 = nothing, 6 = one
+-          * workgroup each, 7 = offsets put back after the capture. */
+-         if (mw == 6) {
+-            /* Cost bound: the same two barrier jobs with one workgroup. */
+-            ((uint32_t *)scr.cpu)[4] = 0;
+-            panlib_xfb_gs_count_scan(&ctx, panlib_1d(1),
+-                                     PANLIB_BARRIER_JM_BARRIER, ptr.gpu,
+-                                     scr.gpu, 1, s0);
+-            panlib_xfb_gs_emit(&ctx, panlib_1d(1), PANLIB_BARRIER_JM_BARRIER,
+-                               ptr.gpu, scr.gpu, 1, s0);
+-            return;
+-         }
+-         if (mw == 7) {
+-            /* Cost bound: full capture, then the offsets are put back so
+-             * nothing downstream draws the captured primitives. */
+-            ((uint32_t *)scr.cpu)[4] = 0;
+-            panlib_xfb_gs_count_scan(&ctx, panlib_1d(nwg),
+-                                     PANLIB_BARRIER_JM_BARRIER, ptr.gpu,
+-                                     scr.gpu, nwg, s0);
+-            panlib_xfb_gs_emit(&ctx, panlib_1d(nwg), PANLIB_BARRIER_JM_BARRIER,
+-                               ptr.gpu, scr.gpu, nwg, s0);
+-            for (unsigned b = 0; b < PANLIB_XFB_MAX_BUFFERS; b++)
+-               panlib_v9_copy32(&ctx, panlib_1d(1), PANLIB_BARRIER_JM_BARRIER,
+-                                x->offsets + 4 * b, scr.gpu + 4 * b);
+-            return;
+-         }
+-         if (mw == 1) {
+-            /* rp4 6h16: count + scan in one job, see
+-             * panlib_xfb_gs_count_scan(). */
+-            ((uint32_t *)scr.cpu)[4] = 0;
+-            panlib_xfb_gs_count_scan(&ctx, panlib_1d(nwg),
+-                                     PANLIB_BARRIER_JM_BARRIER, ptr.gpu,
+-                                     scr.gpu, nwg, s0);
+-            panlib_xfb_gs_emit(&ctx, panlib_1d(nwg), PANLIB_BARRIER_JM_BARRIER,
+-                               ptr.gpu, scr.gpu, nwg, s0);
+-            return;
+-         }
+-         if (mw != 4)
+-            panlib_xfb_gs_count(&ctx, panlib_1d(nwg), PANLIB_BARRIER_JM_BARRIER,
+-                                ptr.gpu, scr.gpu, nwg, s0);
+-         if (mw == 5 || mw == 2)
+-            panlib_xfb_gs_scan(&ctx, panlib_1d(1), PANLIB_BARRIER_JM_BARRIER,
+-                               ptr.gpu, scr.gpu, nwg, s0);
+-         if (mw == 5 && late_dep) {
+-            /* rp4 6x: the capture is emitted after the generated draw,
+-             * which waited for the GS job with its barrier. The three
+-             * capture jobs only depend on the GS job and on each other, so
+-             * the draw's vertex/tiler work overlaps them; the next draw's
+-             * producer job is a barrier and waits for the capture. */
+-            struct pan_jc *jc = &cmdbuf->cur_batch->vtc_jc;
+-            panlib_xfb_gs_count(&ctx, panlib_1d_with_jm_deps(nwg, late_dep, 0),
+-                                PANLIB_BARRIER_NONE, ptr.gpu, scr.gpu, nwg,
+-                                s0);
+-            uint16_t d = jc->job_index;
+-            panlib_xfb_gs_scan(&ctx, panlib_1d_with_jm_deps(1, d, 0),
+-                               PANLIB_BARRIER_NONE, ptr.gpu, scr.gpu, nwg, s0);
+-            d = jc->job_index;
+-            panlib_xfb_gs_emit(&ctx, panlib_1d_with_jm_deps(nwg, d, 0),
+-                               PANLIB_BARRIER_NONE, ptr.gpu, scr.gpu, nwg, s0);
+-            return;
+-         }
+-         if (mw == 5)
+-            panlib_xfb_gs_emit(&ctx, panlib_1d(nwg), PANLIB_BARRIER_JM_BARRIER,
+-                               ptr.gpu, scr.gpu, nwg, s0);
+-         return;
+-      }
+-   }
+-
+-   rp4_xfb_slow++;
+    panlib_xfb_capture(&ctx, panlib_1d(1), PANLIB_BARRIER_JM_BARRIER, ptr.gpu);
+ }
+@@ -6152,9 +5943,4 @@ v9_prerast_draw_one(struct panvk_cmd_buffer *cmdbuf,
+       panvk_per_arch(device_gpu_prerast_arena)(dev, false));
+
+-   /* rp4 6y: see rp4_gsdep(). Taken here, before any job of this draw. */
+-   uint16_t prev_gs = cmdbuf->state.gfx.rp4_gs_idx;
+-   const uint16_t prev_end = cmdbuf->state.gfx.rp4_gs_end;
+-   cmdbuf->state.gfx.rp4_gs_idx = 0;
+-
+    if (!arena ||
+        !panvk_per_arch(gpu_prerast_can_lower)(cmdbuf, src,
+@@ -6164,8 +5950,6 @@ v9_prerast_draw_one(struct panvk_cmd_buffer *cmdbuf,
+    }
+
+-   if (!cmdbuf->cur_batch) {
++   if (!cmdbuf->cur_batch)
+       panvk_per_arch(cmd_open_batch)(cmdbuf);
+-      prev_gs = 0;
+-   }
+
+    /* Patch, producer, capture, draw patch and draw jobs. */
+@@ -6173,7 +5957,5 @@ v9_prerast_draw_one(struct panvk_cmd_buffer *cmdbuf,
+       panvk_per_arch(cmd_close_batch)(cmdbuf);
+       panvk_per_arch(cmd_open_batch)(cmdbuf);
+-      prev_gs = 0;
+    }
+-   const uint16_t start_idx = cmdbuf->cur_batch->vtc_jc.job_index;
+
+    if (panvk_per_arch(cmd_alloc_tls_desc)(cmdbuf, true) != VK_SUCCESS)
+@@ -6198,39 +5980,8 @@ v9_prerast_draw_one(struct panvk_cmd_buffer *cmdbuf,
+       return;
+    }
+-   /* Hardware draws since the previous GS draw do not touch the arena (the
+-    * batch was not closed: no Vulkan barrier either), but nothing may have
+-    * been added while this draw's VS was prepared (UBO gather copies). */
+-   const bool vs_dep = (rp4_gsdep() & 4) && prev_gs &&
+-                       !src->indirect.buffer_dev_addr &&
+-                       poly == PANVK_GPU_PRERAST_POLY_NONE &&
+-                       !cmdbuf->state.gfx.rp4_gather_barrier &&
+-                       cmdbuf->cur_batch->vtc_jc.job_index == start_idx &&
+-                       prev_end <= start_idx;
+-   {
+-      static int lg = -1;
+-      static uint64_t t0, nd, nt, r_prev, r_gather, r_idx, r_end, r_gs;
+-      if (lg < 0)
+-         lg = os_get_option("PANVK_RP4_XFBLOG") != NULL;
+-      if (lg) {
+-         nd += vs_dep; nt++; r_gs += has_gs;
+-         r_prev += !prev_gs;
+-         r_gather += cmdbuf->state.gfx.rp4_gather_barrier;
+-         r_idx += cmdbuf->cur_batch->vtc_jc.job_index != start_idx;
+-         r_end += prev_gs && prev_end > start_idx;
+-         uint64_t now = os_time_get_nano();
+-         if (!t0) t0 = now;
+-         if (now - t0 > 2000000000ull) {
+-            mesa_logi("rp4 gsdep: %" PRIu64 " of %" PRIu64 " lowered VS jobs without barrier; gs %" PRIu64 " no-prev %" PRIu64 " gather %" PRIu64 " prep-jobs %" PRIu64 " end %" PRIu64,
+-                      nd, nt, r_gs, r_prev, r_gather, r_idx, r_end);
+-            t0 = now; nd = nt = r_prev = r_gather = r_idx = r_end = r_gs = 0;
+-         }
+-      }
+-   }
+-   v9_prerast_add_job_dep(cmdbuf, &vs.job, vs_dep ? prev_gs : 0);
+-   uint16_t gs_job_idx = 0;
++   v9_prerast_add_job(cmdbuf, &vs.job);
+    if (has_gs) {
+       v9_prerast_gs_prologue(cmdbuf, src, arena, &gs);
+       v9_prerast_add_job(cmdbuf, &gs.job);
+-      gs_job_idx = cmdbuf->cur_batch->vtc_jc.job_index;
+       gen_draw = gs.draw;
+    }
+@@ -6242,42 +5993,6 @@ v9_prerast_draw_one(struct panvk_cmd_buffer *cmdbuf,
+    /* Captured once per draw: multiview and transform feedback are
+     * exclusive, a layered draw captures layer 0. */
+-   /* rp4 6x (PANVK_RP4_XFBLATE=1, default off: no gain in Metroid Prime
+-    * Remastered, 2026-12-11): a GS draw that is also
+-    * rasterized captures after its draw, see v9_prerast_xfb(). */
+-   static int xfb_late = -1;
+-   if (xfb_late < 0) {
+-      const char *e = os_get_option("PANVK_RP4_XFBLATE");
+-      xfb_late = e && e[0] == '1';
+-      mesa_logi("rp4: late GS xfb capture %d", xfb_late);
+-   }
+-   const bool late =
+-      xfb_late && has_gs && poly == PANVK_GPU_PRERAST_POLY_NONE &&
+-      !src->indirect.buffer_dev_addr &&
+-      !cmdbuf->vk.dynamic_graphics_state.rs.rasterizer_discard_enable &&
+-      !v9_multi_viewport(cmdbuf) && src->layer_id == 0 &&
+-      v9_prerast_xfb_active(cmdbuf);
+-   const uint16_t gs_idx = cmdbuf->cur_batch->vtc_jc.job_index;
+-   const struct panvk_batch *gs_batch = cmdbuf->cur_batch;
+-   {
+-      static int lg = -1;
+-      static uint64_t t0, nl, ne;
+-      if (lg < 0)
+-         lg = os_get_option("PANVK_RP4_XFBLOG") != NULL;
+-      if (lg && v9_prerast_xfb_active(cmdbuf) && src->layer_id == 0) {
+-         nl += late; ne++;
+-         uint64_t now = os_time_get_nano();
+-         if (!t0) t0 = now;
+-         if (now - t0 > 2000000000ull) {
+-            mesa_logi("rp4 xfblate: %" PRIu64 " of %" PRIu64 " captures late, discard %d gs %d",
+-                      nl, ne,
+-                      cmdbuf->vk.dynamic_graphics_state.rs.rasterizer_discard_enable,
+-                      has_gs);
+-            t0 = now; nl = ne = 0;
+-         }
+-      }
+-   }
+-
+-   if (!late && src->layer_id == 0 && v9_prerast_xfb_active(cmdbuf))
+-      v9_prerast_xfb(cmdbuf, src, arena, has_gs ? gs.params : vs.params, 0);
++   if (src->layer_id == 0 && v9_prerast_xfb_active(cmdbuf))
++      v9_prerast_xfb(cmdbuf, src, arena, has_gs ? gs.params : vs.params);
+
+    /* Capture-only draws (rasterizer discard) have nothing to tile. */
+@@ -6295,34 +6010,4 @@ v9_prerast_draw_one(struct panvk_cmd_buffer *cmdbuf,
+    else
+       v9_prerast_draw_generated(cmdbuf, src, arena, gen_draw, poly);
+-
+-   /* If the draw split the batch, the GS job is in the previous one: fall
+-    * back to barrier jobs, which wait for everything before them. */
+-   if (late && cmdbuf->cur_batch)
+-      v9_prerast_xfb(cmdbuf, src, arena, gs.params,
+-                     cmdbuf->cur_batch == gs_batch ? gs_idx : 0);
+-
+-   /* rp4 6y: a plain direct GS draw whose jobs all stayed in this batch. */
+-   {
+-      static int lg = -1;
+-      static uint64_t t0, n, nmv, nb, ngi;
+-      if (lg < 0)
+-         lg = os_get_option("PANVK_RP4_XFBLOG") != NULL;
+-      if (lg && has_gs) {
+-         n++; nmv += v9_multi_viewport(cmdbuf); nb += cmdbuf->cur_batch != gs_batch;
+-         ngi += !gs_job_idx;
+-         uint64_t now = os_time_get_nano();
+-         if (!t0) t0 = now;
+-         if (now - t0 > 2000000000ull) {
+-            mesa_logi("rp4 gsend: %" PRIu64 " gs draws, multivp %" PRIu64 " batch-split %" PRIu64 " noidx %" PRIu64, n, nmv, nb, ngi);
+-            t0 = now; n = nmv = nb = ngi = 0;
+-         }
+-      }
+-   }
+-   if (has_gs && gs_job_idx && poly == PANVK_GPU_PRERAST_POLY_NONE &&
+-       !src->indirect.buffer_dev_addr && !v9_multi_viewport(cmdbuf) &&
+-       cmdbuf->cur_batch == gs_batch) {
+-      cmdbuf->state.gfx.rp4_gs_idx = gs_job_idx;
+-      cmdbuf->state.gfx.rp4_gs_end = cmdbuf->cur_batch->vtc_jc.job_index;
+-   }
+ }
+
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+index 72643d94a..486c04e24 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -1,6 +1,3 @@
+ #include <dlfcn.h>
+-#include <inttypes.h>
+-#include <stdio.h>
+-#include "util/simple_mtx.h"
+ /*
+  * Copyright © 2021 Collabora Ltd.
+@@ -237,9 +234,9 @@ rp4_sched_stat(unsigned why)
+    if (!on)
+       return;
+-   static unsigned c[16], n;
++   static unsigned c[10], n;
+    c[why]++;
+    if (++n == 4096) {
+-      mesa_logi("rp4 sched: free %u serial: after_frag/other %u ts %u barrier %u sticky %u in_dep %u events %u; reset-deps %u; js2-wait-frag %u gfx-wait-cmp %u direct %u direct-nofrag %u",
+-                c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11]);
++      mesa_logi("rp4 sched: free %u serial: after_frag/other %u ts %u barrier %u sticky %u in_dep %u events %u; reset-deps %u; js2-wait-frag %u gfx-wait-cmp %u",
++                c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9]);
+       memset(c, 0, sizeof(c));
+       n = 0;
+@@ -375,51 +372,4 @@ rp4_reset_dep(struct panvk_device *dev, struct panvk_gpu_queue *queue,
+ }
+
+-
+-/* rp4pro 5y: while the atom tracer runs, log each submitted batch's job chain
+- * addresses with the call stack that opened it (PANVK_RP4_ATRACE_OUT + ".stk"),
+- * plus /proc/self/maps, for tools/atrace/stacks.py. */
+-int kbase_rp4_atrace_active(void);
+-static void
+-rp4_stk_log(const struct panvk_batch *batch)
+-{
+-   static FILE *f;
+-   static int state; /* 0 not yet, 1 open, 2 done */
+-   static simple_mtx_t mtx = SIMPLE_MTX_INITIALIZER;
+-   if (state == 2)
+-      return;
+-   const int active = kbase_rp4_atrace_active();
+-   if (!active && state == 0)
+-      return;
+-   simple_mtx_lock(&mtx);
+-   if (active && state == 0) {
+-      const char *v = os_get_option("PANVK_RP4_ATRACE_OUT");
+-      char path[512];
+-      snprintf(path, sizeof(path), "%s.stk", v && v[0] ? v :
+-               "/sdcard/Android/data/dev.eden.eden_emulator/files/panvk-atrace.txt");
+-      f = fopen(path, "w");
+-      state = f ? 1 : 2;
+-      if (f) {
+-         FILE *m = fopen("/proc/self/maps", "r");
+-         char line[1024];
+-         while (m && fgets(line, sizeof(line), m))
+-            fprintf(f, "M %s", line);
+-         if (m)
+-            fclose(m);
+-      }
+-   }
+-   if (state == 1 && !active) {
+-      fclose(f);
+-      f = NULL;
+-      state = 2;
+-   }
+-   if (state == 1 && active) {
+-      fprintf(f, "B %" PRIx64 " %" PRIx64, batch->vtc_jc.first_job >> 6,
+-              batch->frag_jc.first_job >> 6);
+-      for (unsigned k = 0; k < batch->rp4_nstk; k++)
+-         fprintf(f, " %" PRIx64, batch->rp4_stk[k]);
+-      fputc('\n', f);
+-   }
+-   simple_mtx_unlock(&mtx);
+-}
+ static uint64_t
+ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -428,10 +378,8 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                          unsigned nr_bos, uint64_t *out_frag_atom)
+ {
+-   rp4_stk_log(batch);
+    struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
+    struct panvk_physical_device *phys_dev =
+       to_panvk_physical_device(dev->vk.physical);
+    uint64_t vtc_atom = 0, frag_atom = 0;
+-   uint64_t rp4_cmp_frag = 0; /* 6f: compute dependency moved to the fragment atom */
+    (void)0;
+    /* PANVK_RP4_JS2: this batch must follow the compute chain. */
+@@ -439,5 +387,4 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+    const bool rp4_wcmp_gfx = batch->rp4_wait_cmp_gfx || queue->rp4_force_cmp;
+    bool rp4_cmp_joined = false;
+-   const bool rp4_forced_cmp = queue->rp4_force_cmp;
+    queue->rp4_force_cmp = false;
+    const uint64_t rp4_carry = queue->rp4_cmp_carry;
+@@ -488,21 +435,4 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                rp4_cmp_joined = rp4_cmp_need == queue->last_cmp_atom;
+             }
+-            /* 6f (PANVK_RP4_CMPFRAG, default on): a render pass whose only
+-             * compute wait comes from barriers with fragment-side second
+-             * scopes (e.g. Eden's image copies) lets its vertex/tiler job run
+-             * ahead; the fragment job waits for the compute atom instead. */
+-            static int cmpfrag = -1;
+-            if (cmpfrag < 0)
+-               cmpfrag = debug_get_bool_option("PANVK_RP4_CMPFRAG", true);
+-            if (cmpfrag && rp4_cmp_dep && batch->rp4_wait_cmp && batch->rp4_cmp_fo &&
+-                !batch->rp4_cmp_nfo && !rp4_forced_cmp && !rp4_carry &&
+-                batch->fb.desc.gpu && batch->frag_jc.first_job &&
+-                panvk_overlap_enabled() && !queue->in_dep && queue->frag_warmed_up &&
+-                !batch_has_timestamps(batch) && !batch->rp4_reset_only) {
+-               rp4_sched_stat(12);
+-               rp4_cmp_frag = rp4_cmp_dep;
+-               rp4_cmp_dep = 0;
+-               rp4_cmp_joined = false;
+-            }
+             /* Built below the compute chain path, which needs less of it. */
+             uint64_t rdep = 0;
+@@ -574,6 +504,4 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                                                    : rp4_carry;
+                queue->last_cmp_atom = vtc_atom;
+-               queue->rp4_cmp_fresh = true;
+-               queue->rp4_cmp_cov_frag = wf;
+                queue->rp4_cmp_ahead = true;
+                queue->rp4_free_used = true;
+@@ -582,21 +510,5 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                goto rp4_vtc_done;
+             }
+-            /* rp4 5s/5t (PANVK_RP4_CMPDIRECT, default on): a render batch
+-             * whose extra waits are the compute atom just submitted and, if
+-             * that atom follows every fragment atom, query-reset waits (which
+-             * are on fragment atoms) depends on that compute atom directly:
+-             * it already follows the vertex chain, so no join atom (a kernel
+-             * round trip) and no heap-reuse fragment dependency. */
+-            static int cmpdirect = -1;
+-            if (cmpdirect < 0)
+-               cmpdirect = debug_get_bool_option("PANVK_RP4_CMPDIRECT", true);
+-            const bool rp4_direct_pre = cmpdirect && rp4 && rp4_cmp_dep &&
+-               rp4_cmp_dep == queue->last_cmp_atom && queue->rp4_cmp_fresh &&
+-               !rp4_evf && !rp4_evc && (!rp4_rst || queue->rp4_cmp_cov_frag) &&
+-               batch->frag_jc.first_job && panvk_overlap_enabled() &&
+-               !queue->in_dep && queue->frag_warmed_up &&
+-               !batch_has_timestamps(batch);
+-            rdep = rp4_direct_pre ? rp4_cmp_dep :
+-                   rp4_join(dev, rp4_join(dev, rp4_rst, rp4_evf, true),
++            rdep = rp4_join(dev, rp4_join(dev, rp4_rst, rp4_evf, true),
+                             rp4_join(dev, rp4_evc, rp4_cmp_dep, true), true);
+             /* PANVK_RP4_SCHED: a vertex/compute-only batch with no barrier
+@@ -620,5 +532,4 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                note_submitted(queue, vtc_atom);
+                queue->last_vtc_atom = vtc_atom; queue->rp4_frag_covers_vtc = false;
+-               queue->rp4_cmp_fresh = false;
+                queue->rp4_vtc_ahead = true;
+                queue->rp4_free_used = true;
+@@ -636,19 +547,6 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                                 !queue->in_dep && queue->frag_warmed_up && /* v67b */
+                                 !batch_has_timestamps(batch);
+-            /* rp4 5s (PANVK_RP4_CMPDIRECT, default on): a render batch whose
+-             * only extra wait is the compute atom just submitted depends on
+-             * it directly: that atom already follows the vertex chain (and
+-             * after a fragment barrier every fragment atom), so no join atom
+-             * (a kernel round trip) and, when it covers the fragment atoms,
+-             * no heap-reuse dependency either. */
+-            const bool rp4_direct = rp4_direct_pre && v67_ov;
+-            if (rp4_direct) {
+-               rp4_sched_stat(10);
+-               if (queue->rp4_cmp_cov_frag)
+-                  rp4_sched_stat(11);
+-            }
+             const uint64_t dep0 =
+-                rp4_direct && queue->rp4_cmp_cov_frag ? 0 :
+-                v67_ov ? queue->half_frag_atom[batch->heap_half & 15] : /* v67b */
++                v67_ov ? queue->half_frag_atom[batch->heap_half & 3] : /* v67b */
+                 rp4 ? rp4_all_atom(dev, queue) :
+                 (queue->last_any_atom ? queue->last_any_atom : queue->last_frag_atom);
+@@ -656,9 +554,7 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+             vtc_atom = kbase_kmod_job_submit_dep(dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req, bos, nr_bos,
+                 dep0, dep_type(queue, dep0),
+-                rp4_direct ? rp4_cmp_dep :
+                 v67_ov ? (rdep ? rp4_join(dev, queue->last_vtc_atom, rdep, true)
+                                : (rp4_vtc_nodep() ? 0 : queue->last_vtc_atom))
+                        : queue->in_dep,
+-                rp4_direct ? dep_type(queue, rp4_cmp_dep) :
+                 v67_ov ? (rdep ? BASE_JD_DEP_TYPE_ORDER
+                                : dep_type(queue, queue->last_vtc_atom))
+@@ -668,5 +564,4 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+             note_submitted(queue, vtc_atom);
+             queue->last_vtc_atom = vtc_atom; queue->rp4_frag_covers_vtc = false; /* v67b */
+-            queue->rp4_cmp_fresh = false;
+             queue->in_dep = 0;
+             queue->last_any_atom = vtc_atom;
+@@ -744,11 +639,4 @@ rp4_vtc_done:;
+             panvk_overlap_enabled() && vtc_atom && !queue->in_dep; /* v67b */
+          RP4_SITE();
+-         uint64_t f2 = frag_ov ? (rp4_frag_nodep() ? 0 : queue->last_frag_atom) : queue->in_dep;
+-         int f2t = frag_ov ? dep_type(queue, queue->last_frag_atom) : BASE_JD_DEP_TYPE_ORDER;
+-         if (rp4_cmp_frag && vtc_atom) {
+-            /* 6f: join the deferred compute dependency into the second slot. */
+-            f2 = rp4_join(dev, f2, rp4_cmp_frag, true);
+-            f2t = BASE_JD_DEP_TYPE_ORDER;
+-         }
+          frag_atom = kbase_kmod_job_submit_dep(dev->kmod.dev, batch->frag_jc.first_job,
+                                              BASE_JD_REQ_FS, bos, nr_bos,
+@@ -756,11 +644,12 @@ rp4_vtc_done:;
+                                              vtc_atom ? BASE_JD_DEP_TYPE_DATA
+                                                       : dep_type(queue, queue->last_any_atom),
+-                                             f2, f2 ? f2t : 0,
++                                             frag_ov ? (rp4_frag_nodep() ? 0 : queue->last_frag_atom) : queue->in_dep,
++                                             frag_ov ? dep_type(queue, queue->last_frag_atom)
++                                                     : BASE_JD_DEP_TYPE_ORDER,
+                                              false);
+          assert(frag_atom);
+          note_submitted(queue, frag_atom);
+-         queue->half_frag_atom[batch->heap_half & 15] = frag_atom; /* v67b */
++         queue->half_frag_atom[batch->heap_half & 3] = frag_atom; /* v67b */
+          queue->last_frag_atom = frag_atom; queue->last_any_atom = frag_atom;
+-         queue->rp4_cmp_fresh = false;
+          queue->rp4_frag_covers_vtc =
+             vtc_atom && vtc_atom == queue->last_vtc_atom;
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index 2f9654362..5819c9d7c 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -190,7 +190,4 @@ struct panvk_cmd_graphics_state {
+    /* rp4pro: a UBO-push gather job was queued for the next vertex job. */
+    bool rp4_gather_barrier;
+-   /* rp4 6y: the GS job of the last lowered draw (0 = none or not a plain
+-    * direct GS draw) and the job index at the end of that draw. */
+-   uint16_t rp4_gs_idx, rp4_gs_end;
+ #if PAN_ARCH < 9
+    /* jm-v7 097: the sets changed since the last draw, valid only while
+diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
+index 801e29ccd..b19b214b0 100644
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -58,5 +58,5 @@ enum panvk_queue_family {
+
+ #include "util/os_misc.h"
+-/* rp4pro: number of v9 tiler heaps (2..16, default 4). */
++/* rp4pro: number of v9 tiler heaps (2..4, default 4). */
+ static inline unsigned
+ panvk_rp4_heaps(void)
+@@ -65,5 +65,5 @@ panvk_rp4_heaps(void)
+    if (v < 0) {
+       const char *e = os_get_option("PANVK_RP4_HEAPS");
+-      v = e ? CLAMP(atoi(e), 2, 16) : 16;
++      v = e ? CLAMP(atoi(e), 2, 4) : 4;
+    }
+    return v;
+@@ -92,8 +92,8 @@ struct panvk_device {
+     * heap grows from its own base (kbase commits up to the faulting page). */
+    struct panvk_priv_bo *tiler_heap2;
+-   /* rp4pro (v9, PANVK_RP4_HEAPS, default 16): more tiler heaps, so a render
++   /* rp4pro (v9, PANVK_RP4_HEAPS, default 4): more tiler heaps, so a render
+     * pass's vertex/tiler job waits for the fragment job of the pass
+     * PANVK_RP4_HEAPS earlier instead of two earlier. */
+-   struct panvk_priv_bo *tiler_heap_more[14];
++   struct panvk_priv_bo *tiler_heap_more[2];
+    struct panvk_priv_bo *indirect_varying_buffer;
+    /* v6/v7 tessellation (jm-v7 014), see panvk_gs.h. NULL elsewhere. */
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index a7a99491c..2ab1d29ea 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -195,8 +195,5 @@ panvk_afbc_storage_hack(void)
+    if (on < 0) {
+       const char *e = os_get_option("PANVK_AFBC_STORAGE");
+-      /* 6a: default off. With it on, a colour target the game really writes
+-       * as a storage image stays AFBC, which the G77 can't store to from a
+-       * shader (Paper Mario rendered its lit scene black). */
+-      on = !e || e[0] == '1';
++      on = !(e && e[0] == '0'); /* rp4 profile: default on */
+    }
+    return on;
+@@ -1102,7 +1099,5 @@ panvk_image_init(struct panvk_image *image,
+     * modifier selection. */
+    image->vk.drm_format_mod = panvk_image_get_mod(image, pCreateInfo);
+-   /* 6t: cube-compatible images are logged at any size. */
+-   if ((image->vk.extent.width >= 640 && image->vk.extent.height >= 360 ||
+-        (image->vk.create_flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT)) &&
++   if (image->vk.extent.width >= 640 && image->vk.extent.height >= 360 &&
+        rp4_image_log()) {
+       static uint64_t seen[256];
+@@ -1134,20 +1129,5 @@ panvk_image_init(struct panvk_image *image,
+    panvk_image_post_mod_select_meta_adjustments(image);
+
+-   VkResult rp4_res = panvk_image_init_layouts(image, pCreateInfo);
+-   if (rp4_res == VK_SUCCESS && rp4_bccube(image)) {
+-      const struct pan_image_layout *l = &image->planes[0].plane.layout;
+-      mesa_logi("rp4 bccube new %p fmt %d %ux%ux%u mips %u usage 0x%x mod 0x%" PRIx64,
+-                (void *)image, image->vk.format, image->vk.extent.width,
+-                image->vk.extent.height, image->vk.array_layers,
+-                image->vk.mip_levels, (unsigned)image->vk.usage,
+-                image->vk.drm_format_mod);
+-      for (unsigned i = 0; i < image->vk.mip_levels && vk_format_is_compressed(image->vk.format); i++)
+-         mesa_logi("rp4 bccube img %p fmt %d L%u off %" PRIu64 " row %u surf %" PRIu64 " size %" PRIu64 " emul %d",
+-                   (void *)image, image->vk.format, i, (uint64_t)l->slices[i].offset_B,
+-                   (unsigned)l->slices[i].tiled_or_linear.row_stride_B,
+-                   (uint64_t)l->slices[i].tiled_or_linear.surface_stride_B,
+-                   (uint64_t)l->slices[i].size_B, image->bc_emul);
+-   }
+-   return rp4_res;
++   return panvk_image_init_layouts(image, pCreateInfo);
+ }
+
+diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image.h
+index aec096d00..00114e43a 100644
+--- a/src/panfrost/vulkan/panvk_image.h
++++ b/src/panfrost/vulkan/panvk_image.h
+@@ -12,6 +12,4 @@
+ #include "vk_format.h"
+ #include "vk_image.h"
+-#include "util/os_misc.h"
+-#include "vk_format.h"
+
+ #include "pan_image.h"
+@@ -397,18 +395,3 @@ panvk_image_plane_crc_header_addr(const struct panvk_image *image)
+ }
+
+-
+-/* 6v: PANVK_IMAGE_LOG=1 also traces compressed cube images (layout, views,
+- * copies). */
+-static inline bool
+-rp4_bccube(const struct panvk_image *img)
+-{
+-   static int v = -1;
+-   if (v < 0) {
+-      const char *e = os_get_option("PANVK_IMAGE_LOG");
+-      v = e && e[0] == '1';
+-   }
+-   /* 6w: every cube-compatible image. */
+-   return v && (img->vk.create_flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT);
+-}
+-
+ #endif
+diff --git a/src/panfrost/vulkan/panvk_vX_blend.c b/src/panfrost/vulkan/panvk_vX_blend.c
+index 2ecab5dae..8a9316ca1 100644
+--- a/src/panfrost/vulkan/panvk_vX_blend.c
++++ b/src/panfrost/vulkan/panvk_vX_blend.c
+@@ -17,7 +17,4 @@
+
+ #include "panvk_blend.h"
+-#include "util/simple_mtx.h"
+-#include "util/log.h"
+-#include "util/u_debug.h"
+ #include "panvk_cmd_buffer.h"
+ #include "panvk_perf_knobs.h"
+@@ -251,61 +248,7 @@ logicop_reads_dest(enum pipe_logicop func)
+ }
+
+-/* rp4 5w: PANVK_RP4_BLENDLOG=1 (debug.mesa.panvk.rp4.blendlog) logs why a
+- * blend shader is used, once per distinct (reason, format, equation). */
+-static void
+-rp4_blendlog(int why, const struct pan_blend_state *state, unsigned rt_idx)
+-{
+-   static int on = -1;
+-   if (on < 0)
+-      on = debug_get_bool_option("PANVK_RP4_BLENDLOG", false);
+-   if (!on)
+-      return;
+-   const struct pan_blend_rt_state *rt = &state->rts[rt_idx];
+-   const struct pan_blend_equation e = rt->equation;
+-   uint64_t key = (uint64_t)why | ((uint64_t)rt->format << 4) |
+-                  ((uint64_t)e.rgb_func << 20) | ((uint64_t)e.rgb_src_factor << 24) |
+-                  ((uint64_t)e.rgb_dst_factor << 30) | ((uint64_t)e.alpha_func << 36) |
+-                  ((uint64_t)e.alpha_src_factor << 40) | ((uint64_t)e.alpha_dst_factor << 46) |
+-                  ((uint64_t)e.color_mask << 52) | ((uint64_t)rt_idx << 56);
+-   static uint64_t seen[128];
+-   static unsigned nseen;
+-   static simple_mtx_t mtx = SIMPLE_MTX_INITIALIZER;
+-   simple_mtx_lock(&mtx);
+-   for (unsigned i = 0; i < nseen; i++) {
+-      if (seen[i] == key) {
+-         simple_mtx_unlock(&mtx);
+-         return;
+-      }
+-   }
+-   if (nseen < 128)
+-      seen[nseen++] = key;
+-   simple_mtx_unlock(&mtx);
+-   static const char *whys[] = { "logicop", "alpha2one", "format", "equation",
+-                                 "v6const", "nonhomog-const", "rt-const-mismatch" };
+-   mesa_logi("rp4 blendlog: %s rt%u fmt %s blend %d rgb f%d s%d d%d a f%d s%d d%d mask 0x%x logicop %d",
+-             whys[why], rt_idx, util_format_name(rt->format), e.blend_enable,
+-             e.rgb_func, e.rgb_src_factor, e.rgb_dst_factor, e.alpha_func,
+-             e.alpha_src_factor, e.alpha_dst_factor, e.color_mask,
+-             state->logicop_enable ? (int)state->logicop_func : -1);
+-}
+-
+-static bool
+-blend_needs_shader_impl(const struct pan_blend_state *state, unsigned rt_idx,
+-                        unsigned *ff_blend_constant, int *why);
+-
+ static bool
+ blend_needs_shader(const struct pan_blend_state *state, unsigned rt_idx,
+                    unsigned *ff_blend_constant)
+-{
+-   int why = -1;
+-   bool r = blend_needs_shader_impl(state, rt_idx, ff_blend_constant, &why);
+-   if (r && why >= 0)
+-      rp4_blendlog(why, state, rt_idx);
+-   return r;
+-}
+-
+-static bool
+-blend_needs_shader_impl(const struct pan_blend_state *state, unsigned rt_idx,
+-                        unsigned *ff_blend_constant, int *why)
+ {
+    const struct pan_blend_rt_state *rt = &state->rts[rt_idx];
+@@ -313,9 +256,9 @@ blend_needs_shader_impl(const struct pan_blend_state *state, unsigned rt_idx,
+    /* LogicOp requires a blend shader */
+    if (state->logicop_enable)
+-      return (*why = 0), true;
++      return true;
+
+    /* alpha-to-one always requires a blend shader */
+    if (state->alpha_to_one)
+-      return (*why = 1), true;
++      return true;
+
+    /* If the output is opaque, we don't need a blend shader, no matter the
+@@ -327,9 +270,9 @@ blend_needs_shader_impl(const struct pan_blend_state *state, unsigned rt_idx,
+    /* Not all formats can be blended by fixed-function hardware */
+    if (!GENX(pan_format_supports_hw_blend)(rt->format))
+-      return (*why = 2), true;
++      return true;
+
+    bool supports_2src = pan_blend_supports_2src(PAN_ARCH);
+    if (!pan_blend_can_fixed_function(PAN_ARCH, rt->equation, supports_2src))
+-      return (*why = 3), true;
++      return true;
+
+    unsigned constant_mask = pan_blend_constant_mask(rt->equation);
+@@ -337,8 +280,8 @@ blend_needs_shader_impl(const struct pan_blend_state *state, unsigned rt_idx,
+    /* v6 doesn't support blend constants in FF blend equations. */
+    if (constant_mask && PAN_ARCH == 6)
+-      return (*why = 4), true;
++      return true;
+
+    if (!pan_blend_is_homogenous_constant(constant_mask, state->constants))
+-      return (*why = 5), true;
++      return true;
+
+    /* v7+ only uses the constant from RT 0. If we're not RT0, all previous
+@@ -353,5 +296,5 @@ blend_needs_shader_impl(const struct pan_blend_state *state, unsigned rt_idx,
+
+       if (*ff_blend_constant != ~0 && blend_const != *ff_blend_constant)
+-         return (*why = 6), true;
++         return true;
+    }
+
+@@ -457,23 +400,4 @@ panvk_per_arch(blend_emit_descs)(struct panvk_cmd_buffer *cmdbuf,
+       pan_blend_optimize_equation(&rt->equation, rt->format, bs.constants);
+
+-      /* rp4 5x diagnostic: PANVK_RP4_BLEND_HACK bitmask (wrong rendering on
+-       * purpose). 1: MIN/MAX -> ADD; 2: blending off when the equation would
+-       * need a blend shader. */
+-      {
+-         static int hack = -1;
+-         if (hack < 0)
+-            hack = (int)debug_get_num_option("PANVK_RP4_BLEND_HACK", 0);
+-         if (hack & 1) {
+-            if (rt->equation.rgb_func == PIPE_BLEND_MIN || rt->equation.rgb_func == PIPE_BLEND_MAX)
+-               rt->equation.rgb_func = PIPE_BLEND_ADD;
+-            if (rt->equation.alpha_func == PIPE_BLEND_MIN || rt->equation.alpha_func == PIPE_BLEND_MAX)
+-               rt->equation.alpha_func = PIPE_BLEND_ADD;
+-         }
+-         if ((hack & 2) && rt->equation.blend_enable &&
+-             !pan_blend_can_fixed_function(PAN_ARCH, rt->equation,
+-                                           pan_blend_supports_2src(PAN_ARCH)))
+-            rt->equation.blend_enable = false;
+-      }
+-
+       /* A logic op reads the destination (gallium's load_dest): forward
+        * pixel kill must not drop the fragments it combines with. A partial
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+index 2fe5510a1..701914066 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
+@@ -179,7 +179,4 @@ meta_gfx_start(struct panvk_cmd_buffer *cmdbuf,
+                struct panvk_cmd_meta_graphics_save_ctx *save_ctx)
+ {
+-#if PAN_ARCH < 10
+-   cmdbuf->rp4_xfer_gfx = true;
+-#endif
+    const struct panvk_descriptor_set *set0 =
+       cmdbuf->state.gfx.desc_state.sets[0];
+@@ -467,31 +464,4 @@ panvk_per_arch(CmdCopyMemoryKHR)(VkCommandBuffer commandBuffer,
+                           pCopyMemoryInfo->pRegions[r].dstRange.size);
+ #endif
+-   {
+-      /* rp4pro 6b debug: PANVK_RP4_COPYLOG=<min bytes> logs big buffer copies
+-       * (size, src/dst alignment) and a running total every 2 s. */
+-      static int64_t min_b = -2;
+-      static uint64_t tot_b, tot_n, big_n, t_last;
+-      if (min_b == -2)
+-         min_b = debug_get_num_option("PANVK_RP4_COPYLOG", -1);
+-      if (min_b >= 0) {
+-         for (uint32_t r = 0; r < pCopyMemoryInfo->regionCount; r++) {
+-            const VkDeviceMemoryCopyKHR *rg = &pCopyMemoryInfo->pRegions[r];
+-            const uint64_t sz = rg->srcRange.size;
+-            tot_b += sz;
+-            tot_n++;
+-            if ((int64_t)sz >= min_b && big_n++ < 200)
+-               mesa_logi("rp4 copy: %" PRIu64 " B src%%16=%u dst%%16=%u",
+-                         sz, (unsigned)(rg->srcRange.address & 15),
+-                         (unsigned)(rg->dstRange.address & 15));
+-         }
+-         const uint64_t now = os_time_get_nano();
+-         if (now - t_last > 2000000000ull) {
+-            mesa_logi("rp4 copy total: %" PRIu64 " copies %" PRIu64 " MB", tot_n,
+-                      tot_b >> 20);
+-            tot_b = tot_n = 0;
+-            t_last = now;
+-         }
+-      }
+-   }
+    meta_compute_start(cmdbuf, &save);
+    vk_meta_copy_memory(&cmdbuf->vk, &dev->meta, pCopyMemoryInfo);
+@@ -2153,15 +2123,4 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+    VK_FROM_HANDLE(panvk_image, bc_img, pCopyMemoryInfo->image);
+    const VkDeviceMemoryImageCopyKHR *r0 = &pCopyMemoryInfo->pRegions[0];
+-   if (rp4_bccube(bc_img)) {
+-      for (uint32_t i = 0; i < pCopyMemoryInfo->regionCount; i++) {
+-         const VkDeviceMemoryImageCopyKHR *r = &pCopyMemoryInfo->pRegions[i];
+-         mesa_logi("rp4 bccube m2i %p L%u layers %u+%u off %d,%d ext %ux%u rowlen %u imgh %u size %" PRIu64,
+-                   (void *)bc_img, r->imageSubresource.mipLevel,
+-                   r->imageSubresource.baseArrayLayer, r->imageSubresource.layerCount,
+-                   r->imageOffset.x, r->imageOffset.y, r->imageExtent.width,
+-                   r->imageExtent.height, r->addressRowLength, r->addressImageHeight,
+-                   (uint64_t)r->addressRange.size);
+-      }
+-   }
+
+    if (bc_img->bc_gfx) {
+@@ -2826,17 +2785,4 @@ panvk_per_arch(CmdCopyImage2)(VkCommandBuffer commandBuffer,
+ {
+    VK_FROM_HANDLE(panvk_image, dst, pCopyImageInfo->dstImage);
+-   VK_FROM_HANDLE(panvk_image, rp4_src, pCopyImageInfo->srcImage);
+-
+-   if (rp4_bccube(dst) || rp4_bccube(rp4_src)) {
+-      for (uint32_t i = 0; i < pCopyImageInfo->regionCount; i++) {
+-         const VkImageCopy2 *r = &pCopyImageInfo->pRegions[i];
+-         mesa_logi("rp4 bccube i2i %p(fmt %d) L%u l%u+%u -> %p(fmt %d) L%u l%u+%u ext %ux%ux%u",
+-                   (void *)rp4_src, rp4_src->vk.format, r->srcSubresource.mipLevel,
+-                   r->srcSubresource.baseArrayLayer, r->srcSubresource.layerCount,
+-                   (void *)dst, dst->vk.format, r->dstSubresource.mipLevel,
+-                   r->dstSubresource.baseArrayLayer, r->dstSubresource.layerCount,
+-                   r->extent.width, r->extent.height, r->extent.depth);
+-      }
+-   }
+
+    if (!dst->bc_emul || !PANVK_DEBUG(BC_TIMING)) {
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index b1107cd7f..431229f4e 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -1584,6 +1584,6 @@ err_free_priv_bos:
+    panvk_priv_bo_unref(device->tiler_heap);
+    panvk_priv_bo_unref(device->tiler_heap2);
+-   for (unsigned i = 0; i < ARRAY_SIZE(device->tiler_heap_more); i++)
+-      panvk_priv_bo_unref(device->tiler_heap_more[i]);
++   panvk_priv_bo_unref(device->tiler_heap_more[0]);
++   panvk_priv_bo_unref(device->tiler_heap_more[1]);
+    for (unsigned i = 0; i < PANVK_SLAB_CACHE_COUNT; i++)
+       panvk_slab_cache_finish(&device->slab_cache[i]);
+@@ -1650,6 +1650,6 @@ panvk_per_arch(destroy_device)(struct panvk_device *device,
+     panvk_priv_bo_unref(device->tiler_heap);
+     panvk_priv_bo_unref(device->tiler_heap2);
+-    for (unsigned i = 0; i < ARRAY_SIZE(device->tiler_heap_more); i++)
+-       panvk_priv_bo_unref(device->tiler_heap_more[i]);
++    panvk_priv_bo_unref(device->tiler_heap_more[0]);
++    panvk_priv_bo_unref(device->tiler_heap_more[1]);
+     panvk_priv_bo_unref(device->sample_positions);
+     panvk_device_cleanup_tls(device);
+diff --git a/src/panfrost/vulkan/panvk_vX_image_view.c b/src/panfrost/vulkan/panvk_vX_image_view.c
+index 09d91e96c..2073cc23f 100644
+--- a/src/panfrost/vulkan/panvk_vX_image_view.c
++++ b/src/panfrost/vulkan/panvk_vX_image_view.c
+@@ -351,11 +351,4 @@ panvk_per_arch(CreateImageView)(VkDevice _device,
+    }
+
+-   if (rp4_bccube(image))
+-      mesa_logi("rp4 bccube view %p fmt %d type %d L%u+%u layers %u+%u usage 0x%x internal %d",
+-                (void *)image, view->vk.view_format, view->vk.view_type,
+-                view->vk.base_mip_level, view->vk.level_count,
+-                view->vk.base_array_layer, view->vk.layer_count,
+-                (unsigned)view->vk.usage,
+-                !!(view->vk.create_flags & VK_IMAGE_VIEW_CREATE_DRIVER_INTERNAL_BIT_MESA));
+    enum pipe_format pfmt = vk_format_to_pipe_format(view->vk.view_format);
+    const VkImageViewASTCDecodeModeEXT *astc_decode =
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index fe1ead8af..11d1e45f7 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -725,15 +725,5 @@ panvk_preprocess_nir(struct vk_physical_device *vk_pdev,
+       NIR_PASS(_, nir, nir_opt_vectorize_io_vars, nir_var_shader_out);
+
+-   /* rp4 5o: PAN_VS_OUT_TEMPS=0 (debug.mesa.pan.vs.out.temps) keeps vertex
+-    * output stores where the shader writes them on Valhall instead of
+-    * deferring them all to the end, which keeps every output live across
+-    * the shader (Kirby: ~2,700 spills in IDVS varying shaders). */
+-   static int vs_out_temps = -1;
+-   if (vs_out_temps < 0) {
+-      const char *v = os_get_option("PAN_VS_OUT_TEMPS");
+-      vs_out_temps = v ? atoi(v) : 1;
+-   }
+-   if (nir->info.stage != MESA_SHADER_TESS_CTRL &&
+-       !(PAN_ARCH >= 9 && nir->info.stage == MESA_SHADER_VERTEX && !vs_out_temps))
++   if (nir->info.stage != MESA_SHADER_TESS_CTRL)
+       NIR_PASS(_, nir, nir_lower_io_vars_to_temporaries,
+                nir_shader_get_entrypoint(nir), nir_var_shader_out);
+@@ -3592,376 +3582,4 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
+ }
+
+-/* rp4pro 5v: PANVK_RP4_MPVARY (debug.mesa.panvk.rp4.mpvary). Interpolate
+- * fragment-shader float varyings at fp16 (mediump): on Valhall LD_VAR with a
+- * 16-bit register format costs half the varying-unit cycles. The in-memory
+- * format still comes from the vertex shader (fp32), see emit_varying_attrs.
+- * 1: only locations whose values never reach a texture coordinate, offset,
+- *    derivative, LOD/bias, comparator or a memory address; 2: every generic
+- *    float varying (upper bound; precision loss is visible). */
+-static int
+-rp4_mpvary_mode(void)
+-{
+-   static int mode = -1;
+-   if (mode < 0)
+-      mode = (int)debug_get_num_option("PANVK_RP4_MPVARY", 0);
+-   return mode;
+-}
+-
+-static bool
+-rp4_mp_def_unsafe(nir_def *def, BITSET_WORD *seen, unsigned depth)
+-{
+-   if (BITSET_TEST(seen, def->index))
+-      return false;
+-   BITSET_SET(seen, def->index);
+-   if (depth > 64)
+-      return true;
+-   nir_foreach_use_including_if(src, def) {
+-      if (nir_src_is_if(src))
+-         continue;
+-      nir_instr *u = nir_src_use_instr(src);
+-      switch (u->type) {
+-      case nir_instr_type_alu:
+-         if (rp4_mp_def_unsafe(&nir_instr_as_alu(u)->def, seen, depth + 1))
+-            return true;
+-         break;
+-      case nir_instr_type_phi:
+-         if (rp4_mp_def_unsafe(&nir_instr_as_phi(u)->def, seen, depth + 1))
+-            return true;
+-         break;
+-      case nir_instr_type_tex: {
+-         nir_tex_instr *tex = nir_instr_as_tex(u);
+-         nir_tex_src *ts = container_of(src, nir_tex_src, src);
+-         switch (ts->src_type) {
+-         case nir_tex_src_texture_deref:
+-         case nir_tex_src_sampler_deref:
+-         case nir_tex_src_texture_offset:
+-         case nir_tex_src_sampler_offset:
+-         case nir_tex_src_texture_handle:
+-         case nir_tex_src_sampler_handle:
+-            return true;
+-         default:
+-            /* coord, offset, lod, bias, ddx/ddy, comparator, ms_index... */
+-            (void)tex;
+-            return true;
+-         }
+-      }
+-      case nir_instr_type_intrinsic: {
+-         nir_intrinsic_instr *in = nir_instr_as_intrinsic(u);
+-         switch (in->intrinsic) {
+-         case nir_intrinsic_store_output:
+-            break; /* colour output: fine */
+-         case nir_intrinsic_ddx:
+-         case nir_intrinsic_ddy:
+-         case nir_intrinsic_ddx_fine:
+-         case nir_intrinsic_ddy_fine:
+-         case nir_intrinsic_ddx_coarse:
+-         case nir_intrinsic_ddy_coarse:
+-            if (rp4_mp_def_unsafe(&in->def, seen, depth + 1))
+-               return true;
+-            break;
+-         default:
+-            return true; /* addresses, atomics, anything else */
+-         }
+-         break;
+-      }
+-      default:
+-         return true;
+-      }
+-   }
+-   return false;
+-}
+-
+-static void
+-rp4_mark_mediump_varyings(nir_shader *nir)
+-{
+-   const int mode = rp4_mpvary_mode();
+-   if (!mode || nir->info.stage != MESA_SHADER_FRAGMENT)
+-      return;
+-   nir_function_impl *impl = nir_shader_get_entrypoint(nir);
+-   nir_index_ssa_defs(impl);
+-   BITSET_WORD *seen = calloc(BITSET_WORDS(impl->ssa_alloc), sizeof(BITSET_WORD));
+-   if (!seen)
+-      return;
+-   uint64_t unsafe = 0, any = 0;
+-   nir_foreach_block(block, impl) {
+-      nir_foreach_instr(instr, block) {
+-         if (instr->type != nir_instr_type_intrinsic)
+-            continue;
+-         nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
+-         if (in->intrinsic != nir_intrinsic_load_interpolated_input)
+-            continue;
+-         nir_io_semantics sem = nir_intrinsic_io_semantics(in);
+-         if (sem.location < VARYING_SLOT_VAR0 || sem.location > VARYING_SLOT_VAR31)
+-            continue;
+-         const uint64_t bits = BITFIELD64_RANGE(sem.location, sem.num_slots);
+-         any |= bits;
+-         if (in->def.bit_size != 32 ||
+-             nir_alu_type_get_base_type(nir_intrinsic_dest_type(in)) != nir_type_float) {
+-            unsafe |= bits;
+-            continue;
+-         }
+-         if (mode == 1) {
+-            memset(seen, 0, BITSET_WORDS(impl->ssa_alloc) * sizeof(BITSET_WORD));
+-            if (rp4_mp_def_unsafe(&in->def, seen, 0))
+-               unsafe |= bits;
+-         }
+-      }
+-   }
+-   free(seen);
+-   const uint64_t mp = any & ~unsafe;
+-   if (!mp)
+-      return;
+-   nir_foreach_block(block, impl) {
+-      nir_foreach_instr(instr, block) {
+-         if (instr->type != nir_instr_type_intrinsic)
+-            continue;
+-         nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
+-         if (in->intrinsic != nir_intrinsic_load_interpolated_input)
+-            continue;
+-         nir_io_semantics sem = nir_intrinsic_io_semantics(in);
+-         if (sem.location < VARYING_SLOT_VAR0 || sem.location > VARYING_SLOT_VAR31)
+-            continue;
+-         if (mp & BITFIELD64_RANGE(sem.location, sem.num_slots)) {
+-            sem.medium_precision = 1;
+-            nir_intrinsic_set_io_semantics(in, sem);
+-         }
+-      }
+-   }
+-   static uint32_t nsh, nloc;
+-   nsh++;
+-   nloc += util_bitcount64(mp);
+-   if ((nsh % 64) == 1)
+-      mesa_logi("rp4 mpvary: %u fs, %u locations fp16 so far (this: 0x%llx of 0x%llx)",
+-                nsh, nloc, (unsigned long long)mp, (unsigned long long)any);
+-}
+-
+-/* rp4pro 6j: PANVK_RP4_RTCLAMP (debug.mesa.panvk.rp4.rtclamp). Clamp fp32
+- * colour outputs of fragment shaders to the fp16 range before they are
+- * converted for the render target: 1 = clamp to +-65504, 2 = also NaN -> 0.
+- * Experiment for white speckle / glare (Inf or NaN reaching fp16 targets and
+- * spread by bloom), off by default. */
+-static int
+-rp4_rtclamp_mode(void)
+-{
+-   static int mode = -1;
+-   if (mode < 0)
+-      mode = (int)debug_get_num_option("PANVK_RP4_RTCLAMP", 0);
+-   return mode;
+-}
+-
+-static bool
+-rp4_rtclamp_instr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+-{
+-   if (intr->intrinsic != nir_intrinsic_store_output)
+-      return false;
+-   nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
+-   if (sem.location < FRAG_RESULT_DATA0)
+-      return false;
+-   nir_alu_type t = nir_intrinsic_src_type(intr);
+-   if (nir_alu_type_get_base_type(t) != nir_type_float ||
+-       nir_alu_type_get_type_size(t) != 32)
+-      return false;
+-   b->cursor = nir_before_instr(&intr->instr);
+-   nir_def *v = intr->src[0].ssa;
+-   unsigned n = v->num_components;
+-   nir_def *c = nir_fmin(b, nir_fmax(b, v, nir_replicate(b, nir_imm_float(b, -65504.0f), n)),
+-                         nir_replicate(b, nir_imm_float(b, 65504.0f), n));
+-   if (*(int *)data >= 2)
+-      c = nir_bcsel(b, nir_fneu(b, v, v), nir_replicate(b, nir_imm_float(b, 0.0f), n), c);
+-   nir_src_rewrite(&intr->src[0], c);
+-   return true;
+-}
+-
+-/* rp4pro 6m: PANVK_RP4_FSMARK_N / _K (debug.mesa.panvk.rp4.fsmark.n / .k),
+- * diagnostic, off by default. Fragment shaders whose SPIR-V blake3 (first 4
+- * bytes, little endian) mod N == K write magenta to every 32-bit float colour
+- * output, and their hash is logged ("rp4 fsmark"). Used to bisect which shader
+- * draws an artifact (MK8D specular sparkle). Disable the shader caches. */
+-static bool
+-rp4_fsmark_instr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+-{
+-   if (intr->intrinsic != nir_intrinsic_store_output)
+-      return false;
+-   nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
+-   if (sem.location < FRAG_RESULT_DATA0)
+-      return false;
+-   nir_alu_type t = nir_intrinsic_src_type(intr);
+-   if (nir_alu_type_get_base_type(t) != nir_type_float ||
+-       nir_alu_type_get_type_size(t) != 32)
+-      return false;
+-   b->cursor = nir_before_instr(&intr->instr);
+-   const unsigned n = intr->src[0].ssa->num_components;
+-   const float m[4] = {1.0f, 0.0f, 1.0f, 1.0f};
+-   nir_def *comps[4];
+-   const unsigned first = nir_intrinsic_component(intr);
+-   for (unsigned i = 0; i < n; i++)
+-      comps[i] = nir_imm_float(b, m[(first + i) & 3]);
+-   nir_src_rewrite(&intr->src[0], nir_vec(b, comps, n));
+-   return true;
+-}
+-
+-/* Copied (not pointed to) at panvk_compile_shader entry: other compile paths
+- * would otherwise see a stale pointer. */
+-static __thread struct {
+-   bool valid;
+-   unsigned n;
+-   int fmt[8];
+-   int blend[8];
+-} rp4_fsmark_state;
+-
+-/* 6q: PANVK_RP4_FSMARK_MODE=2: in listed shaders, turn implicit-LOD texture
+- * samples (tex/txb) into explicit LOD 0 instead of painting magenta. */
+-static bool
+-rp4_fsmark_lod0(nir_builder *b, nir_instr *instr, void *data)
+-{
+-   if (instr->type != nir_instr_type_tex)
+-      return false;
+-   nir_tex_instr *tex = nir_instr_as_tex(instr);
+-   if (tex->op == nir_texop_txl) {
+-      /* 6s: explicit LOD too (environment-map mips check). */
+-      int l = nir_tex_instr_src_index(tex, nir_tex_src_lod);
+-      if (l < 0)
+-         return false;
+-      b->cursor = nir_before_instr(instr);
+-      nir_src_rewrite(&tex->src[l].src, nir_imm_float(b, 0.0f));
+-      return true;
+-   }
+-   if (tex->op != nir_texop_tex && tex->op != nir_texop_txb)
+-      return false;
+-   b->cursor = nir_before_instr(instr);
+-   int bias = nir_tex_instr_src_index(tex, nir_tex_src_bias);
+-   if (bias >= 0)
+-      nir_tex_instr_remove_src(tex, bias);
+-   tex->op = nir_texop_txl;
+-   nir_tex_instr_add_src(tex, nir_tex_src_lod, nir_imm_float(b, 0.0f));
+-   return true;
+-}
+-
+-
+-/* 6u: PANVK_RP4_FSMARK_MODE=3: cube txl LOD = min(lod, LODMAX);
+- * MODE=4: cube txl LOD = LODMAX (view one mip). */
+-static bool
+-rp4_fsmark_cubelod(nir_builder *b, nir_instr *instr, void *data)
+-{
+-   const int *m = data;
+-   if (instr->type != nir_instr_type_tex)
+-      return false;
+-   nir_tex_instr *tex = nir_instr_as_tex(instr);
+-   if (tex->sampler_dim != GLSL_SAMPLER_DIM_CUBE)
+-      return false;
+-   b->cursor = nir_before_instr(instr);
+-   nir_def *mx = nir_imm_float(b, (float)m[1]);
+-   if (tex->op == nir_texop_txl) {
+-      int l = nir_tex_instr_src_index(tex, nir_tex_src_lod);
+-      if (l < 0)
+-         return false;
+-      nir_def *lod = tex->src[l].src.ssa;
+-      nir_src_rewrite(&tex->src[l].src, m[0] == 3 ? nir_fmin(b, lod, mx) : mx);
+-      return true;
+-   }
+-   if (m[0] == 4 && (tex->op == nir_texop_tex || tex->op == nir_texop_txb)) {
+-      int bias = nir_tex_instr_src_index(tex, nir_tex_src_bias);
+-      if (bias >= 0)
+-         nir_tex_instr_remove_src(tex, bias);
+-      tex->op = nir_texop_txl;
+-      nir_tex_instr_add_src(tex, nir_tex_src_lod, mx);
+-      return true;
+-   }
+-   return false;
+-}
+-
+-
+-static void
+-rp4_fsmark(nir_shader *nir)
+-{
+-   static int fs_n = -1, fs_k = 0;
+-   if (fs_n < 0) {
+-      fs_n = (int)debug_get_num_option("PANVK_RP4_FSMARK_N", 0);
+-      fs_k = (int)debug_get_num_option("PANVK_RP4_FSMARK_K", 0);
+-   }
+-   if (fs_n <= 0 || nir->info.stage != MESA_SHADER_FRAGMENT)
+-      return;
+-   const uint8_t *h = (const uint8_t *)nir->info.source_blake3;
+-   const uint32_t v = h[0] | (h[1] << 8) | (h[2] << 16) | ((uint32_t)h[3] << 24);
+-   char str[BLAKE3_HEX_LEN];
+-   _mesa_blake3_format(str, nir->info.source_blake3);
+-   /* 6n: every FS is logged ("rp4 fsall") so sets can be built from the log.
+-    * N = 1 and PANVK_RP4_FSMARK_FILE set: mark only shaders whose first 8 hex
+-    * digits are listed in that file (one per line). */
+-   mesa_logi("rp4 fsall: %s", str);
+-   static int list_loaded;
+-   static char (*list)[9];
+-   static unsigned list_n;
+-   if (!list_loaded) {
+-      list_loaded = 1;
+-      const char *path = os_get_option("PANVK_RP4_FSMARK_FILE");
+-      FILE *f = path ? fopen(path, "r") : NULL;
+-      if (f) {
+-         list = calloc(8192, sizeof(*list));
+-         char line[128];
+-         while (list && list_n < 8192 && fgets(line, sizeof(line), f)) {
+-            if (strlen(line) >= 8) {
+-               memcpy(list[list_n], line, 8);
+-               list[list_n][8] = 0;
+-               list_n++;
+-            }
+-         }
+-         fclose(f);
+-         mesa_logi("rp4 fsmark: %u hashes from %s", list_n, path);
+-      }
+-   }
+-   if (list) {
+-      bool hit = false;
+-      for (unsigned i = 0; i < list_n && !hit; i++)
+-         hit = !strncmp(list[i], str, 8);
+-      if (!hit)
+-         return;
+-   } else if ((int)(v % (uint32_t)fs_n) != fs_k) {
+-      return;
+-   }
+-   mesa_logi("rp4 fsmark: %s", str);
+-   /* 6o: PANVK_RP4_FSMARK_DUMP=<dir>: write the listed shaders' NIR to
+-    * <dir>/fs-<hash>.nir and leave them unmarked. */
+-   const char *dump = os_get_option("PANVK_RP4_FSMARK_DUMP");
+-   if (dump && dump[0]) {
+-      char path[512];
+-      snprintf(path, sizeof(path), "%s/fs-%.8s.nir", dump, str);
+-      FILE *df = fopen(path, "w");
+-      if (df) {
+-         /* 6p: the pipeline's colour formats and attachment-0 blend state. */
+-         if (rp4_fsmark_state.valid) {
+-            fprintf(df, "// rp4 colour formats:");
+-            for (unsigned a = 0; a < rp4_fsmark_state.n; a++)
+-               fprintf(df, " %d", rp4_fsmark_state.fmt[a]);
+-            fprintf(df, "\n// rp4 blend0: enable %d color %d*src %d %d*dst alpha %d*src %d %d*dst wmask 0x%x\n",
+-                    rp4_fsmark_state.blend[0], rp4_fsmark_state.blend[1], rp4_fsmark_state.blend[2],
+-                    rp4_fsmark_state.blend[3], rp4_fsmark_state.blend[4], rp4_fsmark_state.blend[5],
+-                    rp4_fsmark_state.blend[6], rp4_fsmark_state.blend[7]);
+-         }
+-         nir_print_shader(nir, df);
+-         fclose(df);
+-      }
+-      return;
+-   }
+-   static int fs_mode = -1;
+-   if (fs_mode < 0)
+-      fs_mode = (int)debug_get_num_option("PANVK_RP4_FSMARK_MODE", 1);
+-   if (fs_mode == 2) {
+-      NIR_PASS(_, nir, nir_shader_instructions_pass, rp4_fsmark_lod0,
+-               nir_metadata_control_flow, NULL);
+-      return;
+-   }
+-   if (fs_mode == 3 || fs_mode == 4) {
+-      int m[2] = {fs_mode,
+-                  (int)debug_get_num_option("PANVK_RP4_FSMARK_LODMAX", 4)};
+-      mesa_logi("rp4 fsmark cubelod: %s mode %d lod %d", str, m[0], m[1]);
+-      NIR_PASS(_, nir, nir_shader_instructions_pass, rp4_fsmark_cubelod,
+-               nir_metadata_control_flow, m);
+-      return;
+-   }
+-   NIR_PASS(_, nir, nir_shader_intrinsics_pass, rp4_fsmark_instr,
+-            nir_metadata_control_flow, NULL);
+-}
+-
+ static void
+ panvk_lower_nir_io(nir_shader *nir)
+@@ -3980,11 +3598,4 @@ panvk_lower_nir_io(nir_shader *nir)
+    NIR_PASS(_, nir, nir_opt_constant_folding);
+
+-   if (nir->info.stage == MESA_SHADER_FRAGMENT && rp4_rtclamp_mode() > 0) {
+-      int m = rp4_rtclamp_mode();
+-      NIR_PASS(_, nir, nir_shader_intrinsics_pass, rp4_rtclamp_instr,
+-               nir_metadata_control_flow, &m);
+-   }
+-   rp4_fsmark(nir);
+-   rp4_mark_mediump_varyings(nir);
+    pan_nir_lower_mediump_io(nir);
+ }
+@@ -4200,12 +3811,4 @@ shader_ftz_mode(struct panvk_shader_variant *shader)
+        */
+       assert(!shader->info.ftz_fp16 && !shader->info.ftz_fp32);
+-      /* rp4pro 6k: PANVK_RP4_FTZ (debug.mesa.panvk.rp4.ftz): shaders that
+-       * don't ask for FTZ run with FP32 flushed anyway (DX11 mode),
+-       * like the stock Arm driver. Experiment for MK8D's white speckle. */
+-      static int rp4_ftz = -1;
+-      if (rp4_ftz < 0)
+-         rp4_ftz = (int)debug_get_num_option("PANVK_RP4_FTZ", 0);
+-      if (rp4_ftz == 1)
+-         return MALI_FLUSH_TO_ZERO_MODE_DX11;
+       return MALI_FLUSH_TO_ZERO_MODE_PRESERVE_SUBNORMALS;
+    }
+@@ -5105,23 +4708,4 @@ panvk_compile_shader(struct panvk_device *dev,
+                      struct vk_shader **shader_out)
+ {
+-   rp4_fsmark_state.valid = false;
+-   if (state && state->rp) {
+-      rp4_fsmark_state.n = MIN2(state->rp->color_attachment_count, 8);
+-      for (unsigned a = 0; a < rp4_fsmark_state.n; a++)
+-         rp4_fsmark_state.fmt[a] = (int)state->rp->color_attachment_formats[a];
+-      memset(rp4_fsmark_state.blend, 0, sizeof(rp4_fsmark_state.blend));
+-      if (state->cb && state->cb->attachment_count) {
+-         const struct vk_color_blend_attachment_state *ba = &state->cb->attachments[0];
+-         rp4_fsmark_state.blend[0] = ba->blend_enable;
+-         rp4_fsmark_state.blend[1] = ba->src_color_blend_factor;
+-         rp4_fsmark_state.blend[2] = ba->color_blend_op;
+-         rp4_fsmark_state.blend[3] = ba->dst_color_blend_factor;
+-         rp4_fsmark_state.blend[4] = ba->src_alpha_blend_factor;
+-         rp4_fsmark_state.blend[5] = ba->alpha_blend_op;
+-         rp4_fsmark_state.blend[6] = ba->dst_alpha_blend_factor;
+-         rp4_fsmark_state.blend[7] = ba->write_mask;
+-      }
+-      rp4_fsmark_state.valid = true;
+-   }
+    struct panvk_physical_device *phys_dev =
+       to_panvk_physical_device(dev->vk.physical);

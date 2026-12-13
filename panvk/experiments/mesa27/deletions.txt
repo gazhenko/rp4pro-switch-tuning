@@ -1,0 +1,4 @@
+src/panfrost/lib/kmod/panfrost_kmod.h
+src/panfrost/lib/kmod/virtio/panfrost_proto.h
+src/panfrost/libpan/geometry.cl
+src/panfrost/vulkan/panvk_vX_descriptor_buffer.c

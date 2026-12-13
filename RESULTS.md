@@ -6446,3 +6446,32 @@ sampling box next to Mario. It accounts for the 83 white pixels in
 that box. The start and [end](shots/mkgp-np95-daily-a-end.png) boxes
 had no pure white pixels. Both games kept their HUD and the guard saw
 no thermal stop. I verified the restored saves and shader caches.
+
+## Nightly settings and cache changes 2026-12-13
+
+The [first nightly build](eden/experiments/np96.md) reached
+[Kakariko Village](shots/botw-np96-shops-daily-c-loaded.png). A 20-second
+[walk](results/bench-botw-np96-shops-daily-c-r1-005109.json) averaged
+**19.99 fps**, with 16.0% of frames lasting two refreshes. The 99th
+percentile was 99.96 ms and the longest frame was 133.29 ms. I excluded
+this run from the direct comparison. The camera stopped
+[short of the reference](shots/botw-np96-shops-daily-c-r1-pre.png),
+and shader compilation was still visible.
+
+Three things changed with the same saved settings.
+
+* The saved anisotropy value of 8 meant disabled on the release.
+  Upstream dropped that choice, so the value was clamped to 16×.
+  Scaling went from bilinear to nearest-neighbor and video decoding
+  switched from the GPU to the CPU. The [np98 compatibility patch](eden/experiments/np98.patch)
+  restores the old numeric filtering choices and both defaults.
+* The Vulkan cache version rose from 17 to 19 and the directory moved.
+  The release loaded 6,044 pipelines. The first nightly boot loaded
+  zero, and the first walk loaded only 15. Both caches stay separate.
+* Eden now assigned the CPU game threads a nice value of −16 in
+  the title screen, compared with 0 on the release. The RP4 priority
+  override was off for both BotW runs. Frame generation was off.
+
+The [Mesa 27.0 development builds](panvk/experiments/mesa27/) are
+separate from these emulator changes. Both source trees have been
+reproduced from the saved patches and checked against the builds.

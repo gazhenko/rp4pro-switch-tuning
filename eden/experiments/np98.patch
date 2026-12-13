@@ -1,0 +1,89 @@
+diff --git a/src/android/app/src/main/res/values/arrays.xml b/src/android/app/src/main/res/values/arrays.xml
+index be367a2fc..801d3a468 100644
+--- a/src/android/app/src/main/res/values/arrays.xml
++++ b/src/android/app/src/main/res/values/arrays.xml
+@@ -510,6 +510,9 @@
+         <item>@string/multiplier_x4</item>
+         <item>@string/multiplier_x8</item>
+         <item>@string/multiplier_x16</item>
++        <item>@string/multiplier_x32</item>
++        <item>@string/multiplier_x64</item>
++        <item>@string/multiplier_none</item>
+     </string-array>
+     <integer-array name="anisoValues">
+         <item>0</item>
+@@ -518,6 +521,9 @@
+         <item>3</item>
+         <item>4</item>
+         <item>5</item>
++        <item>6</item>
++        <item>7</item>
++        <item>8</item>
+     </integer-array>
+
+     <string-array name="verticalAlignmentEntries">
+diff --git a/src/android/app/src/main/res/values/strings.xml b/src/android/app/src/main/res/values/strings.xml
+index 9a2aeb0b2..2d9e3444a 100644
+--- a/src/android/app/src/main/res/values/strings.xml
++++ b/src/android/app/src/main/res/values/strings.xml
+@@ -1322,6 +1322,9 @@
+     <string name="multiplier_x4" translatable="false">x4</string>
+     <string name="multiplier_x8" translatable="false">x8</string>
+     <string name="multiplier_x16" translatable="false">x16</string>
++    <string name="multiplier_x32" translatable="false">x32</string>
++    <string name="multiplier_x64" translatable="false">x64</string>
++    <string name="multiplier_none">None</string>
+
+     <!-- Black backgrounds theme -->
+     <string name="use_black_backgrounds">Black backgrounds</string>
+diff --git a/src/common/settings.h b/src/common/settings.h
+index 06f99b46e..fb150a454 100644
+--- a/src/common/settings.h
++++ b/src/common/settings.h
+@@ -425,7 +425,7 @@ struct Values {
+                                                   true};
+
+     SwitchableSetting<ScalingFilter> scaling_filter{linkage,
+-                                                    ScalingFilter::NearestNeighbor,
++                                                    ScalingFilter::Bilinear,
+                                                     "scaling_filter",
+                                                     Category::Renderer,
+                                                     Specialization::Default,
+@@ -644,7 +644,7 @@ struct Values {
+                                                            "vram_usage_mode",
+                                                            Category::RendererAdvanced};
+
+-    SwitchableSetting<NvdecEmulation> nvdec_emulation{linkage, NvdecEmulation::Cpu,
++    SwitchableSetting<NvdecEmulation> nvdec_emulation{linkage, NvdecEmulation::Gpu,
+                                                       "nvdec_emulation", Category::RendererAdvanced};
+
+     SwitchableSetting<AnisotropyMode, true> max_anisotropy{linkage,
+diff --git a/src/common/settings_enums.h b/src/common/settings_enums.h
+index aba53e918..7b6945644 100644
+--- a/src/common/settings_enums.h
++++ b/src/common/settings_enums.h
+@@ -128,7 +128,8 @@ ENUM(TimeZone, Auto, Default, Cet, Cst6Cdt, Cuba, Eet, Egypt, Eire, Est, Est5Edt
+     GmtPlusZero, GmtMinusZero, GmtZero, Greenwich, Hongkong, Hst, Iceland, Iran, Israel, Jamaica,
+     Japan, Kwajalein, Libya, Met, Mst, Mst7Mdt, Navajo, Nz, NzChat, Poland, Portugal, Prc, Pst8Pdt,
+     Roc, Rok, Singapore, Turkey, Uct, Universal, Utc, WSu, Wet, Zulu);
+-ENUM(AnisotropyMode, Automatic, Default, X2, X4, X8, X16);
++// Retain the numeric IDs used by existing RP4 profiles (8 disables anisotropy).
++ENUM(AnisotropyMode, Automatic, Default, X2, X4, X8, X16, X32, X64, None);
+ ENUM(AstcDecodeMode, Cpu, Gpu, CpuAsynchronous);
+ ENUM(AstcRecompression, Uncompressed, Bc1, Bc3);
+ ENUM(FramePacingMode, Target_Auto, Target_30, Target_60, Target_90, Target_120);
+diff --git a/src/video_core/textures/texture.cpp b/src/video_core/textures/texture.cpp
+index dc3b0b824..a51c7d961 100644
+--- a/src/video_core/textures/texture.cpp
++++ b/src/video_core/textures/texture.cpp
+@@ -52,6 +52,10 @@ float TSCEntry::MaxAnisotropy() const noexcept {
+     case Settings::AnisotropyMode::X2:
+     case Settings::AnisotropyMode::X4:
+     case Settings::AnisotropyMode::X8:
++    case Settings::AnisotropyMode::None:
++        return 1.0f;
++    case Settings::AnisotropyMode::X32:
++    case Settings::AnisotropyMode::X64:
+     case Settings::AnisotropyMode::X16:
+         added_anisotropic = s32(anisotropic_settings) - 1;
+         break;
