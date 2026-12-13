@@ -1,0 +1,248 @@
+diff --git a/src/common/rp4_trace.cpp b/src/common/rp4_trace.cpp
+--- a/src/common/rp4_trace.cpp
++++ b/src/common/rp4_trace.cpp
+@@ -3,6 +3,10 @@
+
+ #ifdef __ANDROID__
+ #include <atomic>
++#include <cerrno>
++#include <signal.h>
++#include <sys/syscall.h>
++#include <ucontext.h>
+ #include <chrono>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -39,6 +43,130 @@
+     return uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec);
+ }
+
++} // Anonymous namespace
++
++// Diagnostic build only. Poll away from the rendering and game threads.
++// Sample the process's three emulation threads after 48 ms without a guest
++// frame, recording a code region and relative offset, never guest memory.
++#if defined(__ANDROID__) && defined(__aarch64__)
++namespace {
++struct alignas(64) SampleSlot {
++    std::atomic<pid_t> tid{};
++    std::atomic<uintptr_t> jit{};
++    std::atomic<size_t> prelude{};
++    // 0 idle, 1 requested, 2 delivered. Only the poller reads the result.
++    std::atomic<int> state{};
++    uint64_t ns{};
++    uintptr_t pc{};
++};
++static_assert(std::atomic<int>::is_always_lock_free);
++SampleSlot slots[3];
++std::atomic<uintptr_t> spin_base{};
++std::atomic<uint64_t> last_frame{};
++
++void Snapshot(int, siginfo_t*, void* context) {
++    const int saved_errno = errno;
++    const auto tid = gettid();
++    for (auto& slot : slots) {
++        if (slot.tid.load(std::memory_order_relaxed) != tid ||
++            slot.state.load(std::memory_order_acquire) != 1) {
++            continue;
++        }
++        slot.pc = static_cast<ucontext_t*>(context)->uc_mcontext.pc;
++        slot.ns = NowNs();
++        slot.state.store(2, std::memory_order_release);
++        break;
++    }
++    errno = saved_errno;
++}
++
++bool EnableSnapshots() {
++    static const bool installed = [] {
++        struct sigaction action{};
++        if (sigaction(SIGPROF, nullptr, &action) != 0 || action.sa_handler != SIG_DFL) {
++            return false;
++        }
++        action = {};
++        action.sa_flags = SA_SIGINFO | SA_RESTART;
++        sigemptyset(&action.sa_mask);
++        action.sa_sigaction = Snapshot;
++        return sigaction(SIGPROF, &action, nullptr) == 0;
++    }();
++    // Keep the handler for this diagnostic process in case a signal is pending.
++    return installed;
++}
++
++void WriteSample(uint64_t time, pid_t tid, uint16_t kind, uint32_t value) {
++    const size_t i = g_index.fetch_add(1, std::memory_order_relaxed);
++    if (i < Capacity) {
++        g_buf[i] = Rec{time, static_cast<uint32_t>(tid), kind, 2, value, 0};
++    }
++}
++
++void Collect(SampleSlot& slot, uint64_t start) {
++    if (slot.state.load(std::memory_order_acquire) != 2) {
++        return;
++    }
++    const uintptr_t pc = slot.pc;
++    const auto ns = slot.ns;
++    slot.state.store(0, std::memory_order_release);
++    if (ns < start) return;
++    const auto tid = slot.tid.load();
++    const auto code = slot.jit.load();
++    const auto lock = spin_base.load();
++    const auto emit = reinterpret_cast<uintptr_t>(&Emit);
++    if (code && pc - code < (128u << 20)) {
++        WriteSample(ns, tid, pc - code < slot.prelude.load() ? 186 : 185, pc - code);
++    } else if (lock && pc - lock < 4096) {
++        WriteSample(ns, tid, 187, pc - lock);
++    } else if (pc - emit + (64u << 20) < (128u << 20)) {
++        WriteSample(ns, tid, 188, static_cast<uint32_t>(pc - emit));
++    } else {
++        WriteSample(ns, tid, 189, 0);
++    }
++}
++
++void WatchStalls(int seconds) {
++    const bool enabled = EnableSnapshots();
++    const auto start = NowNs();
++    WriteSample(start, gettid(), 184, enabled);
++    const uint64_t stop = start + uint64_t(seconds) * 1'000'000'000ULL;
++    while (NowNs() < stop) {
++        const auto frame = last_frame.load(std::memory_order_acquire);
++        const auto now = NowNs();
++        const bool late = enabled && frame >= start && now > frame + 48'000'000ULL;
++        for (auto& slot : slots) {
++            Collect(slot, start);
++            const auto tid = slot.tid.load();
++            if (!late || tid <= 0 || slot.state.load() != 0) continue;
++            slot.state.store(1, std::memory_order_release);
++            if (syscall(SYS_tgkill, getpid(), tid, SIGPROF) != 0) {
++                slot.state.store(0, std::memory_order_release);
++            }
++        }
++        std::this_thread::sleep_for(std::chrono::milliseconds(late ? 2 : 8));
++    }
++    for (auto& slot : slots) Collect(slot, start);
++}
++} // Anonymous namespace
++
++void WatchGameCore(unsigned core) {
++    if (core < 3) slots[core].tid.store(gettid());
++}
++
++void WatchA32(unsigned core, uintptr_t address, size_t bytes) {
++    if (core < 3) {
++        slots[core].prelude.store(bytes);
++        slots[core].jit.store(address);
++    }
++}
++
++void WatchSpin(uintptr_t address) {
++    spin_base.store(address);
++}
++#endif
++
++namespace {
+ int PropInt(const char* name, int def) {
+     char v[PROP_VALUE_MAX] = {};
+     if (__system_property_get(name, v) > 0) {
+@@ -90,7 +218,11 @@
+         const int secs = PropInt("debug.eden.trace.secs", 10);
+         g_index.store(0);
+         g_recording.store(true, std::memory_order_release);
++#if defined(__aarch64__)
++        WatchStalls(secs);
++#else
+         std::this_thread::sleep_for(std::chrono::seconds(secs));
++#endif
+         g_recording.store(false, std::memory_order_release);
+         std::this_thread::sleep_for(std::chrono::milliseconds(100));
+         size_t n = g_index.load();
+@@ -105,6 +237,7 @@
+
+ void Emit(Ev ev, uint16_t phase, uint32_t arg) {
+     std::call_once(g_once, [] { std::thread(PollThread).detach(); });
++    if (ev != Ev::Queue && ev != Ev::Dequeue && ev != Ev::QueuePresent) return;
+     if (!g_recording.load(std::memory_order_acquire)) {
+         return;
+     }
+@@ -112,7 +245,11 @@
+     if (i >= Capacity) {
+         return;
+     }
+-    g_buf[i] = Rec{NowNs(), static_cast<uint32_t>(gettid()), static_cast<uint16_t>(ev), phase, arg, 0};
++    const auto now = NowNs();
++#if defined(__aarch64__)
++    if (ev == Ev::Queue && phase == 2) last_frame.store(now, std::memory_order_release);
++#endif
++    g_buf[i] = Rec{now, static_cast<uint32_t>(gettid()), static_cast<uint16_t>(ev), phase, arg, 0};
+ }
+ #else
+ void Emit(Ev, uint16_t, uint32_t) {}
+diff --git a/src/core/cpu_manager.cpp b/src/core/cpu_manager.cpp
+--- a/src/core/cpu_manager.cpp
++++ b/src/core/cpu_manager.cpp
+@@ -6,6 +6,7 @@
+
+ #if defined(__ANDROID__) && defined(__aarch64__)
+ #include <sys/resource.h>
++namespace Common::Rp4Trace { void WatchGameCore(unsigned); }
+ #endif
+
+ #include "common/fiber.h"
+@@ -202,6 +203,7 @@
+     // Android applies nice to the calling host thread. Leave the system
+     // core, graphics workers and other titles at their existing priority.
+     if (is_multicore && core < 3 && Settings::values.rp4_guest_priority.GetValue()) {
++        Common::Rp4Trace::WatchGameCore(static_cast<unsigned>(core));
+         const int current = getpriority(PRIO_PROCESS, 0);
+         // Retain the previous boost on devices that reject the higher priority.
+         if (current > -16 && setpriority(PRIO_PROCESS, 0, -16) != 0 &&
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
+--- a/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/src/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -21,6 +21,10 @@
+ #include "dynarmic/interface/A32/config.h"
+ #include "dynarmic/interface/exclusive_monitor.h"
+ #include "dynarmic/ir/opt_passes.h"
++
++#if defined(__ANDROID__) && defined(__aarch64__)
++namespace Common::Rp4Trace { void WatchA32(unsigned, uintptr_t, size_t); }
++#endif
+
+ namespace Dynarmic::Backend::Arm64 {
+
+@@ -405,6 +409,12 @@
+     code.dx(std::bit_cast<u64>(prelude_info.return_to_dispatcher));
+
+     prelude_info.end_of_prelude = code.offset();
++#if defined(__ANDROID__) && defined(__aarch64__)
++    if (code_cache_size == (128u << 20)) {
++        ::Common::Rp4Trace::WatchA32(conf.processor_id, reinterpret_cast<uintptr_t>(mem.ptr()),
++                                    prelude_info.end_of_prelude);
++    }
++#endif
+
+     mem.invalidate_all();
+     ProtectCodeMemory();
+diff --git a/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp b/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
+--- a/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
++++ b/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
+@@ -4,6 +4,10 @@
+  */
+
+ #include <mutex>
++#if defined(__ANDROID__) && defined(__aarch64__)
++#include <cstdint>
++namespace Common::Rp4Trace { void WatchSpin(uintptr_t); }
++#endif
+
+ #include <oaknut/code_block.hpp>
+ #include <oaknut/oaknut.hpp>
+@@ -69,6 +73,9 @@
+
+     mem.protect();
+     mem.invalidate_all();
++#if defined(__ANDROID__) && defined(__aarch64__)
++    ::Common::Rp4Trace::WatchSpin(reinterpret_cast<uintptr_t>(lock));
++#endif
+ }
+
+ }  // namespace

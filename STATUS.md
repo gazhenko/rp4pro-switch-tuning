@@ -14,7 +14,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 10:24 EST)** 30 of 36 games meet their targets. The original lock delivered 402 more frames over 90 seconds of Mario Kart. In the [repeat](RESULTS.md#mario-kart-release-repeat-after-direct-locking-2026-12-13), the longest pause fell from 2.22 s to 233 ms. I am checking which code is active during a stall on a temporary diagnostic build. The [Kakariko results](RESULTS.md#kakariko-vertex-shader-tests-on-np130-2026-12-13) are unchanged.
+**Right now (2026-12-13, 10:44 EST)** 30 of 36 games meet their targets. The second Mario Kart game thread was in the shared lock routine in 883 of 970 samples during delayed frames. The [diagnostic](RESULTS.md#sampling-mario-kart-stalls-on-np134-2026-12-13) points to testing first-come, first-served locking. The five-minute Grand Prix average remains 59.45 fps. The [Kakariko results](RESULTS.md#kakariko-vertex-shader-tests-on-np130-2026-12-13) are unchanged.
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 

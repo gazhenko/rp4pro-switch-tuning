@@ -1,0 +1,306 @@
+{
+  "guest_intervals": 5251,
+  "gpu_mhz": 836.0,
+  "window": {
+    "sampled_ms": 89994.627,
+    "game_cpu_pct": [
+      73.88,
+      56.77,
+      50.48
+    ],
+    "gpu_pct": 54.84
+  },
+  "gaps": [
+    {
+      "start_ms": 4907.447,
+      "guest_ms": 294.232,
+      "compile_ms": null,
+      "sampled_ms": 290.002,
+      "game_cpu_pct": [
+        99.74,
+        98.33,
+        99.18
+      ],
+      "gpu_pct": 4.16,
+      "samples": {
+        "CPUCore_0": {
+          "monitor": 81,
+          "translated": 21,
+          "native": 11,
+          "other": 3,
+          "prelude": 1,
+          "most_repeated_translated": 17,
+          "monitor_load_or_test": 10
+        },
+        "CPUCore_1": {
+          "monitor": 82,
+          "translated": 29,
+          "native": 2,
+          "prelude": 2,
+          "other": 2,
+          "most_repeated_translated": 1,
+          "monitor_load_or_test": 80
+        },
+        "CPUCore_2": {
+          "translated": 114,
+          "native": 1,
+          "other": 2,
+          "most_repeated_translated": 40,
+          "monitor_load_or_test": 0
+        }
+      }
+    },
+    {
+      "start_ms": 39424.392,
+      "guest_ms": 153.975,
+      "compile_ms": null,
+      "sampled_ms": 149.45,
+      "game_cpu_pct": [
+        98.97,
+        96.5,
+        4.17
+      ],
+      "gpu_pct": 6.98,
+      "samples": {
+        "CPUCore_0": {
+          "monitor": 32,
+          "translated": 10,
+          "native": 5,
+          "other": 1,
+          "most_repeated_translated": 9,
+          "monitor_load_or_test": 4
+        },
+        "CPUCore_1": {
+          "monitor": 32,
+          "translated": 9,
+          "prelude": 4,
+          "native": 2,
+          "other": 1,
+          "most_repeated_translated": 1,
+          "monitor_load_or_test": 32
+        },
+        "CPUCore_2": {
+          "other": 46,
+          "translated": 1,
+          "prelude": 1,
+          "most_repeated_translated": 1,
+          "monitor_load_or_test": 0
+        }
+      }
+    },
+    {
+      "start_ms": 40658.121,
+      "guest_ms": 333.692,
+      "compile_ms": null,
+      "sampled_ms": 329.935,
+      "game_cpu_pct": [
+        98.69,
+        98.68,
+        98.74
+      ],
+      "gpu_pct": 3.75,
+      "samples": {
+        "CPUCore_0": {
+          "translated": 130,
+          "native": 2,
+          "other": 2,
+          "most_repeated_translated": 56,
+          "monitor_load_or_test": 0
+        },
+        "CPUCore_1": {
+          "monitor": 124,
+          "translated": 6,
+          "native": 2,
+          "prelude": 1,
+          "other": 1,
+          "most_repeated_translated": 1,
+          "monitor_load_or_test": 120
+        },
+        "CPUCore_2": {
+          "monitor": 53,
+          "native": 56,
+          "translated": 23,
+          "other": 2,
+          "most_repeated_translated": 11,
+          "monitor_load_or_test": 24
+        }
+      }
+    },
+    {
+      "start_ms": 49757.967,
+      "guest_ms": 677.416,
+      "compile_ms": null,
+      "sampled_ms": 675.012,
+      "game_cpu_pct": [
+        99.35,
+        99.39,
+        99.09
+      ],
+      "gpu_pct": 1.58,
+      "samples": {
+        "CPUCore_0": {
+          "translated": 300,
+          "native": 2,
+          "prelude": 1,
+          "most_repeated_translated": 128,
+          "monitor_load_or_test": 0
+        },
+        "CPUCore_1": {
+          "monitor": 291,
+          "translated": 8,
+          "other": 4,
+          "most_repeated_translated": 1,
+          "monitor_load_or_test": 289
+        },
+        "CPUCore_2": {
+          "native": 118,
+          "monitor": 132,
+          "translated": 47,
+          "prelude": 2,
+          "other": 4,
+          "most_repeated_translated": 25,
+          "monitor_load_or_test": 51
+        }
+      }
+    },
+    {
+      "start_ms": 51790.689,
+      "guest_ms": 82.768,
+      "compile_ms": null,
+      "sampled_ms": 75.001,
+      "game_cpu_pct": [
+        90.21,
+        90.44,
+        86.52
+      ],
+      "gpu_pct": 13.62,
+      "samples": {
+        "CPUCore_0": {
+          "translated": 13,
+          "most_repeated_translated": 7,
+          "monitor_load_or_test": 0
+        },
+        "CPUCore_1": {
+          "monitor": 13,
+          "most_repeated_translated": 0,
+          "monitor_load_or_test": 13
+        },
+        "CPUCore_2": {
+          "monitor": 5,
+          "native": 7,
+          "translated": 1,
+          "most_repeated_translated": 1,
+          "monitor_load_or_test": 3
+        }
+      }
+    },
+    {
+      "start_ms": 78215.443,
+      "guest_ms": 211.367,
+      "compile_ms": null,
+      "sampled_ms": 195.484,
+      "game_cpu_pct": [
+        99.62,
+        97.03,
+        99.26
+      ],
+      "gpu_pct": 5.72,
+      "samples": {
+        "CPUCore_0": {
+          "translated": 75,
+          "most_repeated_translated": 32,
+          "monitor_load_or_test": 0
+        },
+        "CPUCore_1": {
+          "monitor": 75,
+          "most_repeated_translated": 0,
+          "monitor_load_or_test": 73
+        },
+        "CPUCore_2": {
+          "monitor": 22,
+          "native": 34,
+          "translated": 19,
+          "most_repeated_translated": 9,
+          "monitor_load_or_test": 8
+        }
+      }
+    },
+    {
+      "start_ms": 80202.356,
+      "guest_ms": 375.527,
+      "compile_ms": null,
+      "sampled_ms": 370.012,
+      "game_cpu_pct": [
+        97.23,
+        97.58,
+        97.77
+      ],
+      "gpu_pct": 3.14,
+      "samples": {
+        "CPUCore_0": {
+          "translated": 154,
+          "monitor": 1,
+          "most_repeated_translated": 64,
+          "monitor_load_or_test": 1
+        },
+        "CPUCore_1": {
+          "monitor": 149,
+          "native": 2,
+          "translated": 4,
+          "most_repeated_translated": 1,
+          "monitor_load_or_test": 146
+        },
+        "CPUCore_2": {
+          "translated": 34,
+          "monitor": 60,
+          "native": 60,
+          "other": 1,
+          "most_repeated_translated": 16,
+          "monitor_load_or_test": 25
+        }
+      }
+    },
+    {
+      "start_ms": 87391.41,
+      "guest_ms": 309.9,
+      "compile_ms": null,
+      "sampled_ms": 304.997,
+      "game_cpu_pct": [
+        99.34,
+        98.34,
+        98.7
+      ],
+      "gpu_pct": 3.79,
+      "samples": {
+        "CPUCore_0": {
+          "translated": 122,
+          "native": 1,
+          "monitor": 1,
+          "other": 1,
+          "most_repeated_translated": 46,
+          "monitor_load_or_test": 1
+        },
+        "CPUCore_1": {
+          "monitor": 117,
+          "prelude": 2,
+          "native": 2,
+          "other": 2,
+          "translated": 2,
+          "most_repeated_translated": 1,
+          "monitor_load_or_test": 113
+        },
+        "CPUCore_2": {
+          "native": 50,
+          "monitor": 50,
+          "translated": 20,
+          "prelude": 1,
+          "other": 4,
+          "most_repeated_translated": 7,
+          "monitor_load_or_test": 27
+        }
+      }
+    }
+  ],
+  "samples_in_gaps": 2910,
+  "samples_outside_gaps": 0
+}

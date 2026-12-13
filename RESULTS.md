@@ -7552,3 +7552,67 @@ at least 89% of a core. These samples show when a thread was running.
 They cannot distinguish a busy wait from useful work. The two release
 diagnostics together averaged 58.91 fps. They remain separate from
 the [score without sampling](#grand-prix-on-eden-rp4-np130-2026-12-13).
+
+## Sampling Mario Kart stalls on np134 2026-12-13
+
+During eight gaps over 50 ms between game submissions, **883 of 970
+samples on the second game thread were in the shared lock routine**.
+Of these, 866 were at the load or test of the lock word. This is
+consistent with a thread struggling to acquire the lock. Samples alone
+cannot distinguish a single long wait from many short attempts.
+
+| Start (s) | Guest gap (ms) | Samples per thread | Thread 0 lock | Thread 1 lock | Thread 1 load or test | Thread 2 lock |
+|---|---|---|---|---|---|---|
+| 4.907 | 294.23 | 117 | 81 | 82 | 80 | 0 |
+| 39.424 | 153.97 | 48 | 32 | 32 | 32 | 0 |
+| 40.658 | 333.69 | 134 | 0 | 124 | 120 | 53 |
+| 49.758 | 677.42 | 303 | 0 | 291 | 289 | 132 |
+| 51.791 | 82.77 | 13 | 0 | 13 | 13 | 5 |
+| 78.215 | 211.37 | 75 | 0 | 75 | 73 | 22 |
+| 80.202 | 375.53 | 155 | 1 | 149 | 146 | 60 |
+| 87.391 | 309.90 | 125 | 1 | 117 | 113 | 50 |
+
+### The longest freeze
+
+The [633.13 ms display interval](results/trace/mkgp-np134-sample-a-r1/display-activity.json)
+began 49.834 seconds into the drive. A 677.42 ms gap between guest
+submissions began at 49.758 seconds. These measurements overlap but
+describe different parts of the pipeline. During the guest gap the
+three threads used 99.35%, 99.39% and 99.09% of a CPU core. The GPU
+was 1.58% busy.
+
+- The first game thread was running translated code in 300 of 303
+  samples. One instruction accounted for 128 of them.
+- The second was in the monitor lock routine in 291 samples, including
+  289 on its load or test.
+- The third had 132 samples in the lock routine, 118 near emulator code
+  and 47 in translated code. The native samples across all eight gaps
+  included memory reads. The signal can arrive after the sampled
+  instruction, and the count does not measure successful acquisitions.
+
+### Reproduction and limits
+
+[The diagnostic patch](eden/experiments/np134.patch) applies to np130,
+including its [trace source](eden/rp4_trace.cpp). It keeps the original
+lock. I used the standard three game thread priorities from the saved
+Mario Kart profile. When tracing, a poller checks for a guest frame
+every 8 ms. After a gap reaches 48 ms it requests a sample from each
+game thread approximately every 2 ms until submissions resume.
+A sample classifies the interrupted instruction. The lock counts
+include the short generated acquisition, return and release code.
+The [analysis](tools/edentrace/stall_samples.py) counts samples from
+48 ms into each qualifying gap up to the next submission. The
+[summary](results/trace/mkgp-np134-sample-a-r1/stall-samples.json) contains
+no addresses. Keep all raw traces private.
+
+The [90-second drive](results/bench-mkgp-np134-sample-a-r1-104052.json) averaged 58.33 fps. Both this
+launch and the [release repeat](#mario-kart-release-repeat-after-direct-locking-2026-12-13)
+began at 33.86 °C case temperature. The 121 logged settings, 9,034
+cached pipelines, PanVK 5m driver and 1× handheld output matched.
+The guard saw 88.18 °C CPU and 49.48 °C case. The
+[start](shots/mkgp-np134-sample-a-driving.png) shows the opening straight.
+Ink obscures part of the [second lap](shots/mkgp-np134-sample-a-end.png).
+One counter step reached 89.60 ms during a different display stall,
+at 78.24 seconds. Signal delivery and tracing can affect the result.
+This drive is excluded from the release score. I verified that np135
+restores the original np130 native library.

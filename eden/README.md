@@ -489,3 +489,15 @@ resulting `lock_bench` on the awake Retroid. It requires access to cores
 4–6 and stops if thread placement fails. On an ARM64 host run
 `python3 -I eden/experiments/test_np132.py` with `EDEN_SRC` set as above.
 Set `BOOST_INCLUDE` if Boost is installed outside Eden's dependency cache.
+
+For [np134](experiments/np134.patch), apply the patch to the np130
+source with `src/common/rp4_trace.cpp` already present. Keep the driver
+profiler off. This Android ARM64 diagnostic only registers the three
+game cores when the per-game priority setting is active. It checks
+that SIGPROF is unused before installing its process-local handler.
+Arm the existing Eden trace for 93 seconds alongside GTL and a
+90-second benchmark. The trace is limited to frame events and samples
+from late guest frames. Run
+`python3 -I tools/edentrace/stall_samples.py BENCH.json rp4-trace.bin usage.bin`
+to obtain [aggregate results](../RESULTS.md#sampling-mario-kart-stalls-on-np134-2026-12-13).
+The instruction categories and offsets are specific to the np134 build.
