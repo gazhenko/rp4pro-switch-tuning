@@ -12,7 +12,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 00:28 EST)** 30 of 36 games meet their targets. I’m building the RP4 patches on Eden `e6bedeeef` and Mesa `cad5ef555`. The Android PanVK fork is still at `cf70e02`. Both [longer Kakariko tests](RESULTS.md#kakariko-temperature-limits-and-nightly-builds-2026-12-13) stopped for temperature. The release still averages **27.47 fps** on the main road and **56.74 fps** in Mario Kart Grand Prix.
+**Right now (2026-12-13, 00:41 EST)** 30 of 36 games meet their targets. The [Eden nightly rebase](eden/experiments/np96.md) is installed for testing. The [fresh release controls](RESULTS.md#nightly-rebase-controls-2026-12-13) measured **27.19 fps** in Kakariko and **55.69 fps** in Grand Prix. The release scores below cover more runs. I’m testing the newer Mesa core separately.
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 

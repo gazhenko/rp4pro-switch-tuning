@@ -6424,3 +6424,25 @@ The next comparison uses Eden master `e6bedeeef` and Mesa main
 The Mesa build retains Android's kbase Vulkan backend and parts of
 its G77 compiler where the new interfaces differ. The tests will
 compare each change separately at 1× handheld output.
+
+## Nightly rebase controls 2026-12-13
+
+I pinned the [Eden test build](eden/experiments/np96.md) and repeated
+both scenes first with release np95. The Kakariko checkpoint uses a
+temporary copy. The Grand Prix test runs the first race of Mushroom Cup
+at 50cc on Mario Kart Stadium with 12 racers and Smart Steering enabled.
+Both use 1× handheld output and native CPU execution. The tests measure
+the frames Android presented. A single pass gives a comparison point
+within the session. It does not replace the multi-run scores above.
+
+| Game and driver | Measured fps | Combined fps | On time | p99 ms | Longest ms | GPU load |
+|---|---|---|---|---|---|---|
+| [Kakariko road](shots/botw-np95-shops-daily-a-r1-pre.png), 6g | [27.19](results/bench-botw-np95-shops-daily-a-r1-003310.json) | 27.19 | 77.39% | 66.64 | 66.64 | 92.7% |
+| [Grand Prix](shots/mkgp-np95-daily-a-driving.png), 5m | [56.42](results/bench-mkgp-np95-daily-a-r1-003831.json) / [54.95](results/bench-mkgp-np95-daily-a-r2-003909.json) | 55.69 | 92.73% | 33.33 | 216.60 | 53.3% |
+
+Kakariko ran for 20 seconds. Each Grand Prix window ran for 30 seconds.
+A [bright track light](shots/mkgp-np95-daily-a-r1.png) crossed the
+sampling box next to Mario. It accounts for the 83 white pixels in
+that box. The start and [end](shots/mkgp-np95-daily-a-end.png) boxes
+had no pure white pixels. Both games kept their HUD and the guard saw
+no thermal stop. I verified the restored saves and shader caches.
