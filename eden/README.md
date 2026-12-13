@@ -430,3 +430,12 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     disables both. The [device comparison](../RESULTS.md#kakariko-command-processing-2026-12-12)
     used 3 and 0. Run `python3 -I eden/experiments/test_command_batch.py`
     for the host checks. Eden RP4 np95 restores the np81 native library.
+68. **December 13 nightly comparison.** The [Eden rebase](experiments/np96.md)
+    uses master e6bedeeef. Apply np96 and then np98
+    to the pinned source. The second patch restores the saved filtering
+    choices. The [profile notes](experiments/np96.md#matching-the-timing-values-games-see)
+    cover the change to GPU timing. [Grand Prix](../RESULTS.md#grand-prix-with-matching-gpu-timing-2026-12-13)
+    improved with the two nightly builds. [Kakariko](../RESULTS.md#kakariko-with-matching-gpu-timing-2026-12-13)
+    slowed on both drivers. The installed np99 uses the same code as
+    np95 and the same native library as np81. Only the Android version
+    code changed from np95 to allow an in-place restore.

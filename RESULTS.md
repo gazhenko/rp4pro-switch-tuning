@@ -6589,3 +6589,38 @@ GPU error and save checks. The larger shader caches and different actors
 make it difficult to isolate the 0.70 fps difference between drivers.
 The release delivered 421 frames on cadence, compared with 266 and 292
 on nightly Eden. These results favor keeping BotW on the release.
+
+## Grand Prix with matching GPU timing 2026-12-13
+
+The nightly used the same emulated GPU tick divisor of 512 as the
+release. All 120 shared settings matched. Each race has two 30-second
+windows at Mario Kart Stadium in the 12-kart, 50cc Grand Prix. The
+sequence was Mesa 27, original driver, then Mesa 27 again.
+
+| Emulator and 5m driver | Pipelines | Measured fps | Pooled fps | On time | p99 ms | Longest ms | Over 100 ms | GPU |
+|---|---|---|---|---|---|---|---|---|
+| [Release](shots/mkgp-np95-daily-a-driving.png) | 9,034 | [56.42](results/bench-mkgp-np95-daily-a-r1-003831.json) / [54.95](results/bench-mkgp-np95-daily-a-r2-003909.json) | 55.69 | 92.73% | 33.33 | 216.60 | 1 | 53.3% |
+| [Nightly, Mesa 27](shots/mkgp-np98-time-mesa-a-driving.png) | 2,394 | [58.82](results/bench-mkgp-np98-time-mesa-a-r1-020043.json) / [58.15](results/bench-mkgp-np98-time-mesa-a-r2-020121.json) | 58.49 | 97.83% | 33.33 | 99.97 | 0 | 61.0% |
+| [Nightly, original driver](shots/mkgp-np98-time-base-a-driving.png) | 2,513 | [58.05](results/bench-mkgp-np98-time-base-a-r1-020850.json) / [57.22](results/bench-mkgp-np98-time-base-a-r2-020927.json) | 57.64 | 96.21% | 33.33 | 66.65 | 0 | 63.2% |
+| [Nightly, Mesa 27 again](shots/mkgp-np98-time-mesa-b-driving.png) | 2,619 | [57.92](results/bench-mkgp-np98-time-mesa-b-r1-021722.json) / [58.62](results/bench-mkgp-np98-time-mesa-b-r2-021759.json) | 58.27 | 97.51% | 33.32 | 133.30 | 1 | 60.2% |
+
+The two Mesa 27 races averaged **58.38 fps** over 7,007 frames and
+97.67% arrived in one refresh. That is 1.62 fps shy of 60. The original
+driver on nightly Eden averaged 0.74 fps less and had the shortest
+worst frame. The result is promising for Mario Kart. A single control
+race included a 217 ms stall, so I would not assume the full 2.69 fps
+difference will persist.
+
+The [first night section](shots/mkgp-np98-time-mesa-a-r1.png) showed
+small highlights at the right wheel. There were 17 pure white pixels
+in the sampled area. I saw no broad white patch on the kart in the
+[repeat](shots/mkgp-np98-time-mesa-b-r1.png) or its [daylight
+section](shots/mkgp-np98-time-mesa-b-end.png). None of these runs
+triggered a thermal stop or a detected GPU fault.
+
+I restored the release as np99. All 1,261 APK entries outside the
+manifest matched np95 byte for byte. Only the version code changed
+in the decoded manifest. The 170 original configuration, shader and
+user save files matched their SHA-256 digests. I backed up the five
+files created by the nightly cache and verified each copy before
+removing those files from the device.
