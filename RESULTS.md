@@ -5248,3 +5248,110 @@ to convert all eight slots while preparing shaders. The decoder
 reported an unimplemented format and used a normalized color format,
 which selected a float output. This points to unnecessary work at
 startup. It does not establish the cause of the pauses while driving.
+
+## Empty graphics slots in Kakariko and Mario Kart (2026-12-12)
+
+I kept the [buffer range fix](#kakariko-village-with-improved-buffer-tracking-2026-12-12)
+and made two changes to Eden RP4 in np79. The shader builder now treats
+a missing target as a float output without requesting a nonexistent
+pixel format. The [reflection fix](eden/README.md) still selects integer
+types for signed and unsigned attachments. During draws, the vertex
+buffer loop skips a slot only if it has no buffer, has zero size and
+needs no binding update. These changes apply across the Vulkan backend.
+The [host tests](eden/test_empty_slots.py) compile both loops. They check
+mixed output types, persistent bindings and removal of an old binding.
+
+### Kakariko road
+
+| Build | 20 s windows in fps | Pooled fps | Two refreshes | p99 ms | Longest ms | Over 100 ms | GPU load |
+|---|---|---|---|---|---|---|---|
+| [np78 A](shots/botw-np78-shops-ranges-a-r1-pre.png) | 26.89 / 26.76 | **26.83** | 75.7% | 50.08 | 66.65 | 0 | 90.1% |
+| [np78 B](shots/botw-np78-shops-ranges-b-r1-pre.png) | 26.94 / 26.79 | **26.86** | 75.9% | 66.63 | 66.66 | 0 | 92.4% |
+| np78 combined | 26.89 / 26.76 / 26.94 / 26.79 | **26.85** | 75.8% | 50.13 | 66.66 | 0 | 91.2% |
+| [np79 A](shots/botw-np79-shops-slots-a-r1-pre.png) | 27.09 / 27.56 | **27.32** | 79.5% | 66.64 | 99.97 | 0 | 92.9% |
+| [np79 B](shots/botw-np79-shops-slots-b-r1-pre.png) | 27.49 / 27.36 | **27.43** | 80.2% | 66.64 | 83.32 | 0 | 93.4% |
+| np79 combined | 27.09 / 27.56 / 27.49 / 27.36 | **27.38** | 79.9% | 66.64 | 99.97 | 0 | 93.2% |
+
+**The four new walks averaged 27.38 fps.** The average frame in this
+view took 36.53 ms, about 3.20 ms over the 30 fps budget. Frames on time rose from 75.8% to 79.9% and the mean
+absolute error fell from 4.18 to 3.68 ms. However, the 99th percentile
+went from 50.13 to 66.64 ms. Frames lasting at least four refreshes
+took up 2.72 seconds of the 80 seconds measured, compared with 1.27
+seconds on np78.
+
+| Duration in display refreshes | [np77](#kakariko-main-road-with-direct-rendering-2026-12-12) | np78 | np79 |
+|---|---|---|---|
+| 1 | 17 | 16 | 31 |
+| 2, on time | 1,354 | 1,631 | 1,752 |
+| 3 | 643 | 485 | 370 |
+| 4 or more | 37 | 19 | 40 |
+
+I counted intervals in each capture by rounding the duration in ms
+divided by 16.661. Of the 40 long intervals, 38 lasted four refreshes,
+one lasted five and one lasted six. Ten were immediately followed by a
+one-refresh interval within the same walk. None exceeded 100 ms.
+The [first view](shots/botw-np79-shops-slots-a-r1-pre.png) turned a
+little farther right. The [second](shots/botw-np79-shops-slots-b-r2-end.png)
+was closer to the earlier views. NPCs, fire, flags, shadows, terrain and
+the HUD were visible in both. Light and positions varied. The
+[route](harness/bench_botw_kakariko.sh) uses short lateral walks with a
+copied early-story autosave. The result covers that view of the
+village. During the second launch, one CPU sample reached thermal
+status 4 and returned to 0 at the next check.
+
+### Mario Kart Stadium
+
+| Build | 30 s windows in fps | Pooled fps | One refresh | p99 ms | Longest ms | Over 100 ms | GPU load |
+|---|---|---|---|---|---|---|---|
+| [np78 A](shots/mkgp-np78-ranges-a-r1.png) | 54.09 / 54.89 | **54.49** | 92.2% | 33.33 | 349.90 | 5 | 55.2% |
+| [np78 B](shots/mkgp-np78-ranges-b-r1.png) | 57.45 / 55.85 | **56.65** | 95.5% | 33.33 | 616.47 | 2 | 58.1% |
+| np78 combined | 54.09 / 54.89 / 57.45 / 55.85 | **55.57** | 93.9% | 33.33 | 616.47 | 7 | 56.6% |
+| [np79 A](shots/mkgp-np79-slots-a-r1.png) | 56.45 / 55.92 | **56.19** | 93.7% | 33.33 | 99.97 | 0 | 55.2% |
+| [np79 B](shots/mkgp-np79-slots-b-r1.png) | 57.82 / 56.75 | **57.29** | 95.5% | 33.33 | 116.62 | 1 | 57.6% |
+| np79 combined | 56.45 / 55.92 / 57.82 / 56.75 | **56.74** | 94.6% | 33.33 | 116.62 | 1 | 56.4% |
+
+**56.74 fps in Grand Prix.** The two np79 races had one pause over
+100 ms, down from seven on np78. The longest pause was 116.62 ms.
+Race traffic and individual stalls vary. The result is close to the
+[earlier 56.80 fps](#mario-kart-game-thread-priority-2026-12-12).
+The evidence does not show a sustained speedup against those races.
+
+I checked three images per np79 race. The [kart](shots/mkgp-np79-slots-a-driving.png)
+and [road](shots/mkgp-np79-slots-b-end.png) retained shading.
+In each 800-pixel-wide screenshot I sampled columns 340–459 and
+rows 280–380 inclusive, a rectangle around the driver and rear wheels.
+Across these six rectangles, none of the 72,720 pixels had all three
+channels at 255. Two pixels in [race B](shots/mkgp-np79-slots-b-r1.png)
+had all three channels at least 250. These are resized screenshots
+from different points on the course. The sample can catch a large
+white patch around the kart but cannot validate every highlight.
+
+### Startup messages and temperature samples
+
+| Launch | Format zero errors | Graphics pipeline log entries before 40 s | First to last entry in s | Peak CPU during timed windows in °C |
+|---|---|---|---|---|
+| botw-np78-shops-ranges-a | 31,461 | 5,898 | 2.317 | 91.3 |
+| botw-np78-shops-ranges-b | 31,477 | 5,904 | 2.260 | 89.5 |
+| botw-np79-shops-slots-a | 0 | 5,908 | 2.047 | 91.5 |
+| botw-np79-shops-slots-b | 0 | 5,916 | 2.111 | 90.0 |
+| mkgp-np78-ranges-a | 61,302 | 9,019 | 4.123 | 87.1 |
+| mkgp-np78-ranges-b | 61,344 | 9,019 | 3.867 | 88.4 |
+| mkgp-np79-slots-a | 0 | 9,025 | 3.517 | 84.0 |
+| mkgp-np79-slots-b | 0 | 9,025 | 3.468 | 85.5 |
+
+The error count covers the saved Eden log from each launch. The time
+column is the span of the initial graphics pipeline messages in the
+first 40 seconds of that log. It excludes later work during play.
+It does not measure time to gameplay. Shader caches can change between
+runs. Both edits went into the same build, so their individual effects
+on frame time are unknown. No log filter changed.
+
+Each launch used the same settings as the [previous tests](#kakariko-village-with-improved-buffer-tracking-2026-12-12).
+The device cooled between launches. The guard remained active. I
+restored and verified the original save folders and profiles each time.
+Both games used 1× handheld output. BotW 1.9.0 ran on NCE, with
+smaller internal render targets visible in earlier traces. Mario Kart
+1.0.0 ran a 12-kart 50cc Grand Prix with the saved thread priorities
+and no added idle polling. Its loader reports that NCE is unavailable.
+Both sets of np78 results precede np79. These are short samples and
+do not rule out regressions elsewhere.

@@ -1273,7 +1273,7 @@ index be53b7139..39428f2a8 100644
  target_link_libraries(video_core PRIVATE ${FFmpeg_LIBRARIES})
  target_link_options(video_core PRIVATE ${FFmpeg_LDFLAGS})
 diff --git a/src/video_core/buffer_cache/buffer_cache.h b/src/video_core/buffer_cache/buffer_cache.h
-index b36dd4617..bde919bce 100644
+index b36dd4617..6b1aeef90 100644
 --- a/src/video_core/buffer_cache/buffer_cache.h
 +++ b/src/video_core/buffer_cache/buffer_cache.h
 @@ -11,11 +11,47 @@
@@ -1400,8 +1400,18 @@ index b36dd4617..bde919bce 100644
              if (!bindings.buffers.empty() && index != last_index + 1) {
                  flush_bindings();
              }
-@@ -857,8 +915,13 @@ void BufferCache<P>::BindHostVertexBuffers() {
+@@ -855,10 +913,23 @@ void BufferCache<P>::BindHostVertexBuffers() {
+         auto& flags = maxwell3d->dirty.flags;
+         for (u32 index = 0; index < NUM_VERTEX_BUFFERS; ++index) {
              const Binding& binding = channel_state->vertex_buffers[index];
++            if constexpr (!IS_OPENGL) {
++                // Skip only clean, unbound slots. A dirty null slot must still unbind
++                // the old buffer, and a live slot always needs synchronization.
++                if (binding.buffer_id == NULL_BUFFER_ID && binding.size == 0 &&
++                    !flags[Dirty::VertexBuffer0 + index]) {
++                    continue;
++                }
++            }
              Buffer& buffer = slot_buffers[binding.buffer_id];
              TouchBuffer(buffer, binding.buffer_id);
 +            Common::Rp4Trace::up_site = 5;
@@ -1414,7 +1424,7 @@ index b36dd4617..bde919bce 100644
                  continue;
              }
              flags[Dirty::VertexBuffer0 + index] = false;
-@@ -878,7 +941,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
+@@ -878,7 +949,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
  
                  const u32 stride = maxwell3d->regs.vertex_streams[index].stride;
                  const u32 offset = buffer.Offset(binding.device_addr);
@@ -1423,7 +1433,7 @@ index b36dd4617..bde919bce 100644
  
                  host_bindings.buffers.push_back(&buffer);
                  host_bindings.offsets.push_back(offset);
-@@ -895,7 +958,11 @@ void BufferCache<P>::BindHostDrawIndirectBuffers() {
+@@ -895,7 +966,11 @@ void BufferCache<P>::BindHostDrawIndirectBuffers() {
      const auto bind_buffer = [this](const Binding& binding) {
          Buffer& buffer = slot_buffers[binding.buffer_id];
          TouchBuffer(buffer, binding.buffer_id);
@@ -1435,7 +1445,7 @@ index b36dd4617..bde919bce 100644
      };
      if (current_draw_indirect->include_count) {
          bind_buffer(channel_state->count_buffer_binding);
-@@ -969,6 +1036,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
+@@ -969,6 +1044,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
          return;
      }
      // Classic cached path
@@ -1443,7 +1453,7 @@ index b36dd4617..bde919bce 100644
      if (SynchronizeBuffer(buffer, device_addr, size)) {
          ++channel_state->uniform_cache_hits[0];
      }
-@@ -989,7 +1057,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
+@@ -989,7 +1065,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
      if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
          channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
      }
@@ -1456,7 +1466,7 @@ index b36dd4617..bde919bce 100644
      if constexpr (NEEDS_BIND_UNIFORM_INDEX) {
          runtime.BindUniformBuffer(stage, binding_index, buffer, offset, size);
      } else {
-@@ -1006,6 +1078,7 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
+@@ -1006,6 +1086,7 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
          Buffer& buffer = slot_buffers[binding.buffer_id];
          TouchBuffer(buffer, binding.buffer_id);
          const u32 size = binding.size;
@@ -1464,7 +1474,7 @@ index b36dd4617..bde919bce 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const u32 offset = buffer.Offset(binding.device_addr);
-@@ -1031,6 +1104,7 @@ void BufferCache<P>::BindHostGraphicsTextureBuffers(size_t stage) {
+@@ -1031,6 +1112,7 @@ void BufferCache<P>::BindHostGraphicsTextureBuffers(size_t stage) {
          const TextureBufferBinding& binding = channel_state->texture_buffers[stage][index];
          Buffer& buffer = slot_buffers[binding.buffer_id];
          const u32 size = binding.size;
@@ -1472,7 +1482,7 @@ index b36dd4617..bde919bce 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const bool is_written = ((channel_state->written_texture_buffers[stage] >> index) & 1) != 0;
-@@ -1072,6 +1146,7 @@ void BufferCache<P>::BindHostTransformFeedbackBuffers() {
+@@ -1072,6 +1154,7 @@ void BufferCache<P>::BindHostTransformFeedbackBuffers() {
              Buffer& buffer = slot_buffers[binding.buffer_id];
              TouchBuffer(buffer, binding.buffer_id);
              size = binding.size;
@@ -1480,7 +1490,7 @@ index b36dd4617..bde919bce 100644
              SynchronizeBuffer(buffer, binding.device_addr, size);
              MarkWrittenBuffer(binding.buffer_id, binding.device_addr, size);
              offset = buffer.Offset(binding.device_addr);
-@@ -1113,8 +1188,15 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
+@@ -1113,8 +1196,15 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
                  return alignment > 1 && (offset % alignment) != 0;
              }
          }();
@@ -1497,7 +1507,7 @@ index b36dd4617..bde919bce 100644
                  const std::span<u8> span =
                      runtime.BindMappedUniformBuffer(0, binding_index, size);
                  device_memory.ReadBlockUnsafe(binding.device_addr, span.data(), size);
-@@ -1122,6 +1204,7 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
+@@ -1122,6 +1212,7 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
              }
          }
  
@@ -1505,7 +1515,7 @@ index b36dd4617..bde919bce 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          buffer.MarkUsage(offset, size);
-@@ -1142,6 +1225,23 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
+@@ -1142,6 +1233,23 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
          Buffer& buffer = slot_buffers[binding.buffer_id];
          TouchBuffer(buffer, binding.buffer_id);
          const u32 size = binding.size;
@@ -1529,7 +1539,7 @@ index b36dd4617..bde919bce 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const u32 offset = buffer.Offset(binding.device_addr);
-@@ -1168,6 +1268,7 @@ void BufferCache<P>::BindHostComputeTextureBuffers() {
+@@ -1168,6 +1276,7 @@ void BufferCache<P>::BindHostComputeTextureBuffers() {
          const TextureBufferBinding& binding = channel_state->compute_texture_buffers[index];
          Buffer& buffer = slot_buffers[binding.buffer_id];
          const u32 size = binding.size;
@@ -1537,7 +1547,7 @@ index b36dd4617..bde919bce 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const bool is_written =
-@@ -1379,12 +1480,31 @@ template <class P>
+@@ -1379,12 +1488,31 @@ template <class P>
  void BufferCache<P>::UpdateTransformFeedbackBuffer(u32 index) {
      const auto& binding = maxwell3d->regs.transform_feedback.buffers[index];
      const GPUVAddr gpu_addr = binding.Address() + binding.start_offset;
@@ -1570,7 +1580,7 @@ index b36dd4617..bde919bce 100644
      const BufferId buffer_id = FindBuffer(*device_addr, size);
      channel_state->transform_feedback_buffers[index] = Binding{
          .device_addr = *device_addr,
-@@ -1635,7 +1755,7 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
+@@ -1635,7 +1763,7 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
          staging_offset += sz;
          largest_copy = (std::max)(largest_copy, sz);
      };
@@ -1579,7 +1589,7 @@ index b36dd4617..bde919bce 100644
          u64 start = addr;
          u64 end = addr + range_size;
          gpu_modified_ranges.ForEachInRange(start, range_size, [&](u64 gstart, u64 gsize) {
-@@ -1646,10 +1766,48 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
+@@ -1646,10 +1774,48 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
          push(start, end);
          ClearDownload(addr, range_size);
          gpu_modified_ranges.Subtract(addr, range_size);
@@ -1629,7 +1639,7 @@ index b36dd4617..bde919bce 100644
      UploadMemory(buffer, staging_offset, largest_copy, std::span(upload_copies));
      return false;
  }
-@@ -1706,6 +1864,12 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
+@@ -1706,6 +1872,12 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
              copy.src_offset += upload_staging.offset;
          }
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
@@ -1642,7 +1652,7 @@ index b36dd4617..bde919bce 100644
          runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
      }
  }
-@@ -1736,6 +1900,7 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+@@ -1736,6 +1908,7 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
  
      BufferId buffer_id = FindBuffer(dest_address, static_cast<u32>(copy_size));
      auto& buffer = slot_buffers[buffer_id];
@@ -1650,7 +1660,7 @@ index b36dd4617..bde919bce 100644
      SynchronizeBuffer(buffer, dest_address, static_cast<u32>(copy_size));
  
      if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
-@@ -1748,6 +1913,12 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+@@ -1748,6 +1921,12 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
          u8* const src_pointer = upload_staging.mapped_span.data();
          std::memcpy(src_pointer, inlined_buffer.data(), copy_size);
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
@@ -2576,7 +2586,7 @@ index b535097b3..25c1b2fd7 100644
          return SubmitQueueTimeline(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore,
                                     host_tick);
 diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
-index d0f98091c..12d17f814 100644
+index d0f98091c..4912f7f23 100644
 --- a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 @@ -5,6 +5,7 @@
@@ -2587,7 +2597,7 @@ index d0f98091c..12d17f814 100644
  #include <cstddef>
  #include <fstream>
  #include <iostream>
-@@ -272,8 +273,20 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
+@@ -272,10 +273,28 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
                  dst_a == F::Source1Color_GL || dst_a == F::OneMinusSource1Color_GL ||
                  dst_a == F::Source1Alpha_GL || dst_a == F::OneMinusSource1Alpha_GL;
          }
@@ -2608,8 +2618,16 @@ index d0f98091c..12d17f814 100644
 +        if (device.IsMoltenVK() || rp4_typed_outputs) {
              for (size_t i = 0; i < 8; ++i) {
                  const auto format = static_cast<Tegra::RenderTargetFormat>(key.state.color_formats[i]);
++                // Unbound and masked-out targets have no pixel format. Keep the float
++                // output that the surface decoder's fallback would have produced.
++                if (format == Tegra::RenderTargetFormat::NONE) {
++                    info.color_output_types[i] = Shader::AttributeType::Float;
++                    continue;
++                }
                  const auto pixel_format = VideoCore::Surface::PixelFormatFromRenderTargetFormat(format);
-@@ -441,6 +454,25 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
+                 if (VideoCore::Surface::IsPixelFormatInteger(pixel_format)) {
+                     if (VideoCore::Surface::IsPixelFormatSignedInteger(pixel_format)) {
+@@ -441,6 +460,25 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
          .min_ssbo_alignment = device.GetStorageBufferAlignment(),
          .max_user_clip_distances = device.GetMaxUserClipDistances(),
      };

@@ -330,3 +330,13 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     `EDEN_SRC=/path/to/eden python3 -I eden/test_usage.py` with a C++20
     compiler and the undefined behavior sanitizer. See the
     [Kakariko upload diagnostics](../RESULTS.md#kakariko-upload-diagnostics).
+62. **np79, unbound graphics slots.** Leave absent or masked output
+    slots as float when selecting shader output types. Decode the real
+    target formats as before, including the signed and unsigned integer
+    outputs for PanVK. In the Android vertex-buffer loop skip a slot
+    only if its binding is null, its size is zero and it is clean. A
+    dirty null slot still participates in rebinding. A clean live slot
+    still synchronizes and updates the usage mask. Run
+    `EDEN_SRC=/path/to/eden python3 -I eden/test_empty_slots.py` to
+    compile the affected loops with a recording backend and check
+    the decisions. See [the two device tests](../RESULTS.md#empty-graphics-slots-in-kakariko-and-mario-kart-2026-12-12).
