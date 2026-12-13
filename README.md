@@ -12,9 +12,9 @@ We check each game against three requirements.
 - **60 fps average** for games that run at 60 on a real Switch. Games built for 30 fps need a steady 30.
 - **Check timing and visuals.** Measure frame times in gameplay and inspect screenshots for rendering errors.
 
-*Last updated 2026-12-13, 06:31 EST. The snapshot below is from 06:31 EST. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
+*Last updated 2026-12-13, 09:24 EST. The snapshot below is from 09:24 EST. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
 
-![Benchmark snapshot from 06:31 EST on 2026-12-13](shots/status-table.png)
+![Benchmark snapshot from 09:24 EST on 2026-12-13](shots/status-table.png)
 
 ## Where things stand
 
@@ -65,7 +65,7 @@ better here, at full 720p.
 | Mario Kart 8 Deluxe | **59.45** in Grand Prix, **58.62** in a staff ghost replay on previous settings | 60 | [Five minutes of driving](RESULTS.md#grand-prix-on-eden-rp4-np130-2026-12-13) on Mario Kart Stadium with 12 karts. Precomputing 32-bit instruction masks and changing the link table helped cut late frames from 184 to 70. 99.61% arrived on time, but one freeze lasted 633 ms. The reflection fix remains enabled. |
 | Paper Mario: The Origami King | **29.88** on the castle approach | 30 | The [castle route](RESULTS.md#paper-mario-courtyard-and-native-stores-2026-12-12) on np66 averaged 29.88 fps. The stationary text box measured 29.98 fps separately. The native CPU interpreter now handles two store instructions that failed on this route. |
 | LEGO Horizon Adventures | **28.21** in the prologue | 30 | The [saved profile](RESULTS.md#lego-prologue-on-the-saved-driver-2026-12-12) averaged 28.21 fps in the snow on np66. The pacing trial averaged 28.36 fps. The faster compressed render targets lost highlight detail, so this game stays on PanVK 5m. |
-| Zelda: Breath of the Wild | **29.96** in the forest, **26.40** at Impa’s gate, **27.47** on Kakariko’s main road | 30 | Version 1.9.0 runs with native CPU execution (NCE). [Four walks on np81](RESULTS.md#kakariko-frame-waits-2026-12-12) put 79.2% of frames on time. Frames lasting at least four refreshes fell from 40 to 10 over 80 seconds. The [gate](RESULTS.md#botw-in-kakariko-village-2026-12-12) and [forest](RESULTS.md#botw-on-the-restored-release-2026-12-12) measurements predate the change. [More Kakariko tests](RESULTS.md#kakariko-graphics-uniforms-2026-12-12) measured 27.39 fps with uniform reuse and 27.36 without it. [Scene and depth passes](RESULTS.md#kakariko-gpu-time-by-render-area-2026-12-12) lead the measured vertex workload. [Batching the commands](RESULTS.md#kakariko-command-processing-2026-12-12) showed no gain. [A driver test](RESULTS.md#kakariko-shader-constant-writes-2026-12-12) showed 79.9% on time with either method of writing shader constants. A [vertex shader trial](RESULTS.md#kakariko-vertex-shader-constants-2026-12-12) reached 28.52 fps on the road. [Longer tests](RESULTS.md#kakariko-temperature-limits-and-nightly-builds-2026-12-13) hit the temperature limit. [A check on np112](RESULTS.md#kakariko-check-on-eden-rp4-np112-2026-12-13) measured 27.64 fps on the same road with NCE and the original 6g driver. The [np130 check](RESULTS.md#kakariko-on-eden-rp4-np130-2026-12-13) measured 27.16 fps. |
+| Zelda: Breath of the Wild | **29.96** in the forest, **26.40** at Impa’s gate, **27.47** on Kakariko’s main road | 30 | Version 1.9.0 runs with native CPU execution (NCE). [Four walks on np81](RESULTS.md#kakariko-frame-waits-2026-12-12) put 79.2% of frames on time. Frames lasting at least four refreshes fell from 40 to 10 over 80 seconds. The [gate](RESULTS.md#botw-in-kakariko-village-2026-12-12) and [forest](RESULTS.md#botw-on-the-restored-release-2026-12-12) measurements predate the change. [More Kakariko tests](RESULTS.md#kakariko-graphics-uniforms-2026-12-12) measured 27.39 fps with uniform reuse and 27.36 without it. [Scene and depth passes](RESULTS.md#kakariko-gpu-time-by-render-area-2026-12-12) lead the measured vertex workload. [Batching the commands](RESULTS.md#kakariko-command-processing-2026-12-12) showed no gain. [A driver test](RESULTS.md#kakariko-shader-constant-writes-2026-12-12) showed 79.9% on time with either method of writing shader constants. A [vertex shader trial](RESULTS.md#kakariko-vertex-shader-constants-2026-12-12) reached 28.52 fps on the road. [Longer tests](RESULTS.md#kakariko-temperature-limits-and-nightly-builds-2026-12-13) hit the temperature limit. [A check on np112](RESULTS.md#kakariko-check-on-eden-rp4-np112-2026-12-13) measured 27.64 fps on the same road with NCE and the original 6g driver. The [np130 check](RESULTS.md#kakariko-on-eden-rp4-np130-2026-12-13) measured 27.16 fps. In [four vertex shader driver tests on np130](RESULTS.md#kakariko-vertex-shader-tests-on-np130-2026-12-13), the best reached 28.41 fps in front of the shops, but the temperature limit stopped its longer test. The current driver averaged 27.60 fps there and stays in place. |
 
 ## Demo videos
 
@@ -126,6 +126,7 @@ CPU spinner threads, and lowering resolution. That last one is off the table by 
 | Path | What it is |
 |---|---|
 | [STATUS.md](STATUS.md) | Per-game status with exact numbers, current driver build, and a dated log |
+| [OPTIMIZATIONS.md](OPTIMIZATIONS.md) | Shared emulator and driver changes, rollout, measured gains and tradeoffs across games. [Filter by game or layer](https://rp4p.gazhenko.dev/#optimizations) |
 | [RESULTS.md](RESULTS.md) | Every experiment, one entry per run, with the change and the result |
 | [LIBRARY.md](LIBRARY.md) | Which games and updates are on the device and where they came from |
 | [demos/](demos/) | Shareable gameplay clips |
