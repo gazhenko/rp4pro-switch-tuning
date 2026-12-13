@@ -3,7 +3,7 @@ import { chromium } from 'playwright'
 import { preview } from 'vite'
 import { project } from '../scripts/project.js'
 
-const { games, demos } = project()
+const { games, demos, optimizations } = project()
 const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
 const url = server.resolvedUrls.local[0]
 let browser
@@ -97,13 +97,60 @@ try {
   await p.click('.pagination .prev')
   await p.getByRole('button', { name: /In progress/ }).click()
   assert.equal(await p.locator('.game.passed').count(), 0)
-  await p.fill('input', 'impossible query X123456')
+  await p.fill('#benchmarks input', 'impossible query X123456')
   await p.click('.empty button')
-  await p.fill('input', 'pokemon')
+  await p.fill('#benchmarks input', 'pokemon')
   assert.equal(await p.locator('.game').count(), 2)
-  await p.fill('input', 'Mario Kart')
+  await p.fill('#benchmarks input', 'Mario Kart')
   await p.click('.game summary.row')
   assert.ok(await p.locator('.game .plot').isVisible())
+  await p.click('.game [data-tuning]')
+  assert.equal(await p.inputValue('#tune-game'), 'Mario Kart 8 Deluxe')
+  const kart = games.find((g) => g.name === 'Mario Kart 8 Deluxe')
+  const profile = await p.textContent('.tune-profile')
+  assert.ok(profile.includes(kart.driver))
+  for (const [key, value] of Object.entries(kart.settings)) {
+    assert.ok(profile.includes(key + (value === 'true' ? '' : '=' + value)))
+  }
+  await p.click('#tune-reset')
+  await p.click('nav a[href="#optimizations"]')
+  const tuning = p.locator('#optimizations')
+  assert.ok(await tuning.locator('.component.driver').count() > 0)
+  assert.ok(await tuning.locator('.component.emulator').count() > 0)
+  await tuning.locator('.change summary').first().click()
+  await p.click('#tune-more')
+  assert.ok(await tuning.locator('.change[open]').first().isVisible())
+  assert.ok(await tuning.locator('.change').count() > 6)
+  await tuning.getByRole('button', { name: /^Driver/ }).click()
+  await p.selectOption('#tune-scope', 'Trial')
+  await tuning.getByRole('searchbox').fill('kakariko')
+  assert.ok(await tuning.locator('.change').count() > 0)
+  assert.equal(await tuning.locator('.component.emulator').count(), 0)
+  assert.equal(await tuning.locator('.scope:not([data-scope="Trial"])').count(), 0)
+  await p.click('#tune-reset')
+  const untested = games.find((g) =>
+    !Object.keys(g.settings).length && !optimizations.some((c) => c.tested.includes(g.name)),
+  )
+  if (untested) {
+    await p.selectOption('#tune-game', { label: untested.name })
+    assert.ok((await p.textContent('.tune-profile')).includes(untested.driver))
+    assert.match(await p.textContent('.tune-list'), /No change/)
+    await p.click('#tune-reset')
+  }
+  await tuning.getByRole('searchbox').fill('rp4_wfi_noevent')
+  await tuning.locator('.change summary').first().click()
+  assert.match(await tuning.locator('.switch').first().textContent(), /Super Mario Bros\. Wonder/)
+  assert.ok(await tuning.locator('.change-body a').first().isVisible())
+  const events = optimizations.find((c) => c.settings.some((s) => s.key === 'rp4_wfi_noevent'))
+  const savedOnly = games.find((g) => g.settings.rp4_wfi_noevent && !events.tested.includes(g.name))
+  if (savedOnly) {
+    await p.selectOption('#tune-game', { label: savedOnly.name })
+    assert.match(await p.textContent('.tune-list .build'), /Saved only/)
+    await tuning.locator('.change summary').first().click()
+    assert.match(await p.textContent('.change-body'), /effect is unverified/)
+  }
+  await p.click('#tune-reset')
+  await tuning.locator('.change summary').first().click()
   await p.click('nav a[href="#demos"]')
   assert.equal(await p.locator('.clip').count(), demos.length)
   for (const clip of await p.locator('.clip').all()) {
@@ -130,6 +177,17 @@ try {
     )
     assert.ok(button.x > 0 && button.y + button.height < footer.y, 'controls at ' + width)
     assert.ok(device.width > 200)
+    if (width > 840) {
+      const [brand, nav, actions] = await Promise.all(
+        ['header .wordmark', 'nav', '.header-actions'].map((s) => p.locator(s).boundingBox()),
+      )
+      assert.ok(brand.x + brand.width < nav.x && nav.x + nav.width < actions.x, 'header at ' + width)
+    }
+    assert.ok(await tuning.locator('.change[open]').first().isVisible())
+    if (process.env.TUNING_SHOTS && (width === 390 || width === 1536)) {
+      await tuning.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+      await p.screenshot({ path: process.env.TUNING_SHOTS + '/tuning-' + width + '.png' })
+    }
     if (width === 390) {
       await p.click('.menu')
       await p.click('nav a[href="#devlog"]')

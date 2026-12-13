@@ -1,0 +1,85 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { project, root } from '../scripts/project.js'
+import { optimizationsFrom, profileSettings } from '../scripts/optimizations.js'
+import { driverName, snapshot } from '../scripts/profile-snapshot.js'
+import { matchesChange } from '../src/optimizations.js'
+
+const { games, profiles, optimizations } = project()
+const read = (file) => readFileSync(join(root, file), 'utf8')
+
+test('the snapshot covers each library entry once, including shared title IDs', () => {
+  const names = read('configs/OPTIMIZATION_PROFILES.md').split('\n')
+    .filter((line) => line.startsWith('| ')).slice(1).map((line) => line.split('|')[1].trim())
+  assert.deepEqual(names.sort(), games.map((g) => g.name).sort())
+  const flags = new Set(optimizations.flatMap((change) => change.settings.map((s) => s.key)))
+  for (const g of games) {
+    assert.ok(g.driver && g.settings, g.name)
+    if (g.settings.rp4_fence_only) assert.equal(g.settings.rp4_present_wait, 'true', g.name)
+    for (const key of Object.keys(g.settings)) assert.ok(flags.has(key), 'Untracked switch ' + key)
+    if (g.config?.startsWith('configs/per-game-rp4/')) {
+      const config = read(g.config)
+      assert.deepEqual(g.settings, profileSettings(config), g.name)
+      assert.equal(g.driver, driverName(config, profiles.driver), g.name)
+    }
+  }
+})
+
+test('the shared change log distinguishes enabled settings, tested games, and trials', () => {
+  for (const area of ['Emulator', 'Driver']) {
+    assert.ok(optimizations.some((c) => c.area === area && c.scope === 'Default'))
+    assert.ok(optimizations.some((c) => c.area === area && c.scope === 'Trial'))
+  }
+  const event = optimizations.find((c) => c.settings.some((s) => s.key === 'rp4_wfi_noevent'))
+  const match = (c, g, s = '', q = '') => matchesChange(c, g, s, q, (v) => v.toLowerCase())
+  assert.ok(match(event, 'Super Mario Bros. Wonder', 'Opt-in', 'RP4_WFI_NOEVENT'))
+  const botw = 'The Legend of Zelda: Breath of the Wild'
+  const sample = { ...event, tested: ['Control'], settings: [{ key: 'rp4_test', profiles: [{ name: 'Enabled' }] }] }
+  assert.ok(match(sample, 'Control'))
+  assert.ok(match(sample, 'Enabled'))
+  assert.ok(!match(sample, 'Untested'))
+  assert.ok(!match(event, '', 'Trial'))
+  assert.ok(optimizations.some((c) => c.area === 'Driver' && match(c, botw, 'Trial', 'Kakariko')))
+})
+
+test('broken evidence, duplicate changes, missing games and unknown rollout values fail validation', () => {
+  const log = read('OPTIMIZATIONS.md')
+  const rows = log.split('\n').filter((line) => line.startsWith('| ') && !line.startsWith('| Change'))
+  assert.equal(optimizations.length, rows.length)
+  const results = read('RESULTS.md')
+  for (const broken of [
+    log.replace('RESULTS.md#', 'RESULTS.md#missing-'),
+    log.replace('Mario Kart 8 Deluxe', 'unknown title'),
+    log.replace('| Default |', '| Maybe |'),
+    log.replace(rows[0], rows[0] + '\n' + rows[0]),
+    log.replace('RESULTS.md#', 'https://invalid.example/#'),
+  ]) {
+    assert.throws(() => optimizationsFrom(broken, games, results), /OPTIMIZATIONS/)
+  }
+})
+
+test('the profile export keeps only active switches and known driver labels', (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'rp4-inventory-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  mkdirSync(join(folder, 'custom'))
+  const id = '0100000000000001'
+  const titles = '| Alpha | ' + id + ' |\n| Beta | ' + id + ' |\n| Gamma | 0100000000000002 |'
+  writeFileSync(join(folder, 'config.ini'), 'driver_path=/private/Mesa-PanVK-26.3.1-rp4-g77-5m.zip\n')
+  writeFileSync(join(folder, 'custom', id + '.ini'), [
+    'driver_path\\use_global=false', 'driver_path=/private/Stock-Mali-bigcore-pin-4.zip',
+    'user=private', 'rp4_ubo_stream\\use_global=false', 'rp4_ubo_stream=true',
+    'rp4_idle_us\\use_global=true', 'rp4_idle_us=72', 'rp4_ignored\\default=true',
+    'rp4_ignored\\use_global=false', 'rp4_ignored=true', 'rp4_bad\\use_global=false', 'rp4_bad=private',
+  ].join('\r\n'))
+  const data = snapshot(titles, folder, 'np130', '2026-12-13')
+  assert.equal((data.match(/Arm \+ stockpin 4 \| rp4_ubo_stream=true/g) || []).length, 2)
+  assert.match(data, /Gamma \| PanVK 5m \| —/)
+  assert.doesNotMatch(data, /private|010000|ignored|bad|idle_us|\.zip/)
+  const stale = 'driver_path=/private/Stock-Mali-bigcore-pin-4.zip\ndriver_path\\default=true'
+  assert.equal(driverName(stale, 'PanVK 5m'), 'PanVK 5m')
+  assert.equal(driverName(stale + '\ndriver_path\\use_global=false', 'PanVK 5m'), 'Arm')
+  assert.throws(() => driverName('driver_path=/private/not-recognized.zip'), /Unrecognized/)
+})

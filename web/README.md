@@ -40,6 +40,23 @@ The browser test uses Playwright. Set `CHROMIUM` to the installed Chromium execu
 - [scripts/project.js](scripts/project.js) selects representative runs from [results](../results/) for charts. Each bar retains the slowest frame in a short interval. A sample run can differ from a rounded or multi-run headline. Add a verified label to `samples` for new charts. A title without a selected run still appears in the table.
 - [demos/README.md](../demos/README.md) supplies the capture metadata. Add each MP4 to that table and put its matching JPG in [demos/thumbs](../demos/thumbs/). The development log links to project commits in local Git history.
 
+## Maintaining the tuning tracker
+
+The [Tuning view](https://rp4p.gazhenko.dev/#optimizations) reads [OPTIMIZATIONS.md](../OPTIMIZATIONS.md).
+When a code change could affect other games, add or update its row alongside the results. Record the build, the affected code path, any tradeoffs and a link to a heading in [RESULTS.md](../RESULTS.md) or to the relevant build notes. Mark the scope as **Default**, **Opt-in**, **Variant** or **Trial**. Put each RP4 setting name in backticks in the fourth column. Use the exact game names in [STATUS.md](../STATUS.md) separated by ` · `. List a game only when there is a recorded check. Keep negative results and unchanged controls.
+
+The [library settings](../configs/OPTIMIZATION_PROFILES.md) are a dated snapshot. The game filter combines recorded checks with enabled overrides and labels where the setting alone connects a game to a change. A saved setting provides no evidence about a speedup. A checked game can also have the setting turned off after a regression.
+
+After changing a driver or a saved setting, regenerate the snapshot from a verified, complete offline copy of Eden's `config` directory, including `config.ini` and `custom/`. Missing per-game files inherit the global driver. Keep the input outside the repository. From `web/`, substitute the actual backup location, build and date.
+
+```sh
+node scripts/profile-snapshot.js /path/to/verified/config np130 2026-12-13
+npm test
+npm run build
+```
+
+Review the snapshot diff before committing. The export includes only title names, known driver labels and active per-game RP4 switches. The tests check title coverage, evidence links, saved switches and consistency with the checked-in RP4 configs. Run the browser check above after changes to the controls.
+
 ## GitHub Pages
 
 The [Pages workflow](../.github/workflows/site.yml) builds this directory on pushes to main, on manual dispatch and daily at 10:17 UTC. The deploy job only runs on main. It uploads `web/dist` directly to Pages. The earlier website source remains in the separate `site` directory.

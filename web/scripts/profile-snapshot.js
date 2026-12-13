@@ -1,0 +1,56 @@
+// Read an offline copy of Eden RP4's config directory. Never copy the INIs,
+// paths, account data or arbitrary values into the public snapshot.
+import { readFileSync, existsSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { profileSettings } from './optimizations.js'
+
+export function driverName(text, fallback) {
+  if (fallback && !/^driver_path\\use_global=false\r?$/m.test(text)) return fallback
+  const path = text.match(/^driver_path=(.*)$/m)?.[1].trim().split('/').pop()
+  if (path === '' || /^driver_path\\default=true\r?$/m.test(text)) return 'Arm'
+  const panvk = path?.match(/^Mesa-PanVK-[\d.]+-rp4-g77-(\d+[a-z](?:-(?:afbc|sc\d+|h\d+))*)\.zip$/)
+  if (panvk) return 'PanVK ' + panvk[1]
+  const stock = path?.match(/^Stock-Mali-bigcore-pin-(\d+)\.zip$/)
+  if (stock) return 'Arm + stockpin ' + stock[1]
+  throw Error('Unrecognized driver selection. Add a public label before generating the snapshot.')
+}
+
+export function snapshot(status, folder, build, date) {
+  if (!/^np\d+$/.test(build) || !/^\d{4}-\d\d-\d\d$/.test(date))
+    throw Error('Supply the verified build and snapshot date')
+  const global = readFileSync(resolve(folder, 'config.ini'), 'utf8')
+  const driver = driverName(global)
+  if (/^rp4_\w+=(?:true|[1-9]\d*)\r?$/m.test(global))
+    throw Error('Global RP4 overrides need to be included in the inventory')
+  const lines = [
+    '# Library settings',
+    '',
+    'Eden RP4 ' + build + ' · ' + date + ' · Global driver ' + driver,
+    '',
+    'These are the saved settings at the time of the snapshot. A dash means no active per-game RP4 switches.',
+    'Built-in defaults still apply. The driver used for an older benchmark may differ.',
+    'See the [shared optimization tracker](../OPTIMIZATIONS.md) for evidence and limitations.',
+    '',
+    '| Game | Driver | Enabled RP4 overrides |',
+    '|---|---|---|',
+  ]
+  const titles = [...status.matchAll(/^\|\s*([^|]+?)\s*\|\s*([0-9A-F]{16})\s*\|/gmi)]
+  if (!titles.length || !existsSync(resolve(folder, 'custom'))) throw Error('Missing games or custom profiles')
+  for (const [, name, id] of titles) {
+    const file = resolve(folder, 'custom', id + '.ini')
+    const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+    const flags = Object.entries(profileSettings(text)).sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, value]) => key + '=' + value)
+    lines.push('| ' + name + ' | ' + driverName(text, driver) + ' | ' + (flags.join(' · ') || '—') + ' |')
+  }
+  return lines.join('\n') + '\n'
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  const [folder, build, date] = process.argv.slice(2)
+  if (!folder || !build || !date) throw Error('Usage: node scripts/profile-snapshot.js CONFIG_DIR BUILD YYYY-MM-DD')
+  const status = readFileSync(new URL('../../STATUS.md', import.meta.url), 'utf8')
+  const data = snapshot(status, folder, build, date)
+  writeFileSync(new URL('../../configs/OPTIMIZATION_PROFILES.md', import.meta.url), data)
+}

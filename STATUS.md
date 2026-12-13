@@ -6,13 +6,15 @@ The 720p figures describe handheld output. Some games vary their internal resolu
 with other native rates. Check frame pacing and rendering before keeping a change. See
 [the experiment log](RESULTS.md) and [raw captures](results/) for details.
 
+The [shared optimization tracker](OPTIMIZATIONS.md) shows what changed in the emulator and driver, where each change applies and which games we checked.
+
 Most games use the tuned PanVK driver `rp4-g77-5m`
 ([patch](panvk/0003-rp4-g77-perf-cumulative.patch)). Games that run faster on the stock Arm driver
 use it through `tools/stockpin`. The table identifies the driver for each result.
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 09:24 EST)** 30 of 36 games meet their targets. Eden RP4 np130 and the original drivers remain installed. In [Kakariko](RESULTS.md#kakariko-vertex-shader-tests-on-np130-2026-12-13), a driver test reached 28.41 fps but the thermal guard stopped its longer test. The release averaged 27.60 fps on two walks. [Mario Kart](RESULTS.md#grand-prix-on-eden-rp4-np130-2026-12-13) averaged 59.45 fps across five minutes of Grand Prix with a 633 ms pause.
+**Right now (2026-12-13, 09:34 EST)** 30 of 36 games meet their targets. The tracker covers 26 emulator changes, 21 driver changes and the saved settings for all 36 games. Eden RP4 np130 and the original drivers remain installed. In [Kakariko](RESULTS.md#kakariko-vertex-shader-tests-on-np130-2026-12-13), a driver test reached 28.41 fps but the thermal guard stopped its longer test. The release averaged 27.60 fps on two walks. [Mario Kart](RESULTS.md#grand-prix-on-eden-rp4-np130-2026-12-13) averaged 59.45 fps across five minutes of Grand Prix with a 633 ms pause.
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 

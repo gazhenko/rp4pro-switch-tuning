@@ -29,7 +29,8 @@ export default defineConfig({
       },
       load(id) {
         if (id !== projectId) return
-        for (const file of ['README.md', 'STATUS.md', 'demos/README.md']) {
+        for (const file of ['README.md', 'STATUS.md', 'RESULTS.md', 'OPTIMIZATIONS.md',
+          'configs/OPTIMIZATION_PROFILES.md', 'demos/README.md']) {
           this.addWatchFile(root + file)
         }
         return 'export default ' + JSON.stringify(project())

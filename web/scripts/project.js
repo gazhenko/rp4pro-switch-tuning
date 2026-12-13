@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
+import { optimizationsFrom } from './optimizations.js'
 
 export const root = fileURLToPath(new URL('../../', import.meta.url))
 const read = (path) => readFileSync(resolve(root, path), 'utf8')
@@ -163,6 +164,19 @@ export function project() {
   const status = read('STATUS.md')
   const games = gamesFrom(status, read('README.md'), readdirSync(resolve(root, 'results')).sort())
   const demos = demosFrom(read('demos/README.md'))
+  const inventory = read('configs/OPTIMIZATION_PROFILES.md')
+  const snapshot = inventory.match(/^Eden RP4 (np\d+) · (\d{4}-\d\d-\d\d) · Global driver (.+)$/m)
+  if (!snapshot) throw Error('Missing library settings header')
+  const profiles = { build: snapshot[1], date: snapshot[2], driver: snapshot[3] }
+  const saved = new Map(rows(inventory).slice(2).map(([name, driver, switches]) => [
+    name, { driver, settings: switches === '—' ? {} :
+      Object.fromEntries(switches.split(' · ').map((setting) => {
+        if (!/^rp4_\w+=(?:true|[1-9]\d*)$/.test(setting)) throw Error('Invalid RP4 setting for ' + name)
+        return setting.split('=')
+      })) },
+  ]))
+  for (const game of games) Object.assign(game, saved.get(game.name))
+  const optimizations = optimizationsFrom(read('OPTIMIZATIONS.md'), games, read('RESULTS.md'))
   let commits = []
   if (existsSync(resolve(root, '.git'))) {
     const history = execFileSync(
@@ -175,6 +189,7 @@ export function project() {
         'README.md',
         'STATUS.md',
         'RESULTS.md',
+        'OPTIMIZATIONS.md',
         'demos',
         'configs',
         'eden',
@@ -203,5 +218,5 @@ export function project() {
       .slice(0, 2)
       .join(' ')
   const date = commits[0]?.date ?? status.match(/Right now \((\d{4}-\d\d-\d\d)/)?.[1]
-  return { games, demos, commits, date, latest }
+  return { games, demos, commits, date, latest, optimizations, profiles }
 }

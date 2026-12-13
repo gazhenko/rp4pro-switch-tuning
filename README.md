@@ -4,7 +4,8 @@ This project tries to get Nintendo Switch games running at full speed on a
 **Retroid Pocket 4 Pro**, a ~$200 Android handheld (MediaTek Dimensity 1100, Mali-G77 GPU, 8 GB RAM), using the
 **Eden** emulator, without lowering the resolution.
 
-Explore the [interactive benchmarks and gameplay demos](https://rp4p.gazhenko.dev) on a 3D Retroid Pocket 4 Pro. The [website](web/README.md) rebuilds daily and on every push to main.
+Explore the [interactive benchmarks and gameplay demos](https://rp4p.gazhenko.dev) on a 3D Retroid Pocket 4 Pro.
+The [shared optimization tracker](https://rp4p.gazhenko.dev/#optimizations) shows where each emulator or driver change helped, where it hurt and which settings each game uses. The [website](web/README.md) rebuilds daily and on every push to main.
 
 We check each game against three requirements.
 
@@ -111,10 +112,10 @@ the benchmark numbers above.
    Eden's speed limit to 200% for those games makes them draw 60 frames a second while gameplay still runs at
    normal speed. We checked this against dialog and walking timing.
 5. **Our own Eden build ("Eden RP4").** Once settings and the driver were tapped out, we built a modified Eden that
-   installs next to the official app. Its fixes are switched on per game. The biggest one skips GPU
-   synchronization the emulator did every time a game waited on the GPU, and that's what took Mario Wonder,
-   Pokémon BD, Hades and Kirby over the line. Another streams small uniform buffers to the GPU instead of copying
-   them one at a time, which took BotW from 15.6 to 20.
+   installs next to the official app. Some changes apply by default. Others need a per-game setting.
+   Skipping redundant GPU events helped Mario Wonder, Pokémon Brilliant Diamond and Kirby reach their
+   targets. Keeping render passes open helped Hades but slowed Link’s Awakening. Streaming small uniform
+   buffers took an early BotW test from 15.6 to 20 fps.
 6. **Game patches** where the game itself is the limit, such as Bowser's Fury's handheld 30 fps cap.
 
 Things we tried that **didn't** help, so nobody needs to retry them: VSync modes, DMA accuracy, ASTC modes, GPU

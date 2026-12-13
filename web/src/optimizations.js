@@ -1,0 +1,152 @@
+const pageSize = 6
+const labels = {
+  Default: 'Enabled on the relevant code path in builds that include the change.',
+  'Opt-in': 'Enabled by a game setting. Each switch below has its own list of saved overrides.',
+  Variant: 'Requires a specific driver build or wrapper.',
+  Trial: 'Tested but left out of the recommended setup.',
+}
+
+export function matchesChange(change, game, scope, query, normalize) {
+  if (scope && change.scope !== scope) return false
+  if (game && !change.tested.includes(game) &&
+      !change.settings.some((s) => s.profiles.some((p) => p.name === game))) return false
+  if (!query) return true
+  const fields = [change.name, change.build, change.applies, change.result,
+    ...change.tested, ...change.settings.flatMap((s) => [s.key, ...s.profiles.map((p) => p.name)])]
+  return normalize(fields.join(' ')).includes(normalize(query))
+}
+
+export function tuning(data, { escape, icon, source, norm, fmtDate }) {
+  const { games, profiles } = data
+  // Show examples from both components before the first page break.
+  const emulator = data.optimizations.filter((c) => c.area === 'Emulator')
+  const driver = data.optimizations.filter((c) => c.area === 'Driver')
+  const optimizations = []
+  for (let i = 0; i < Math.max(emulator.length, driver.length); i++) {
+    if (emulator[i]) optimizations.push(emulator[i])
+    if (driver[i]) optimizations.push(driver[i])
+  }
+  const root = document.querySelector('#optimizations')
+  const all = ['', 'Emulator', 'Driver']
+  const measured = new Set(optimizations.flatMap((change) => change.tested))
+  const selectGame = games.slice().sort((a, b) => a.name.localeCompare(b.name))
+  root.innerHTML = `
+    <h2>Shared optimizations</h2>
+    <p><strong>${optimizations.length} changes</strong> with recorded checks in ${measured.size} games.
+      See where each change helped or caused problems. Choose a game to see its saved driver and settings.</p>
+    <div class="tune-controls">
+      <div class="filters tune-tabs" role="group" aria-label="Component">
+        ${all.map((name) => `<button aria-pressed="${!name}">${name || 'All'} <span></span></button>`).join('')}
+      </div>
+      <label class="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input type="search" placeholder="Search changes" aria-label="Search changes" autocomplete="off">
+      </label>
+      <select aria-label="Change scope" id="tune-scope">
+        <option value="">All scopes</option>
+        ${Object.keys(labels).map((s) => `<option>${s}</option>`).join('')}
+      </select>
+      <select aria-label="Game settings and checks" id="tune-game">
+        <option value="">All games</option>
+        ${selectGame.map((g) => `<option>${escape(g.name)}</option>`).join('')}
+      </select>
+    </div>
+    <div class="tune-profile" hidden></div>
+    <div class="tune-caption"><span role="status" id="tune-count"></span>
+      <button type="button" id="tune-reset">Clear filters</button></div>
+    <div class="tune-list"></div>
+    <button type="button" id="tune-more">Show more</button>
+    <div class="links">${source('OPTIMIZATIONS.md', 'Full change log')}${source('configs/OPTIMIZATION_PROFILES.md', 'Library settings')}</div>`
+
+  const input = root.querySelector('input')
+  const scope = root.querySelector('#tune-scope')
+  const game = root.querySelector('#tune-game')
+  const tabs = [...root.querySelectorAll('.tune-tabs button')]
+  const profile = root.querySelector('.tune-profile')
+  const list = root.querySelector('.tune-list')
+  const more = root.querySelector('#tune-more')
+  const reset = root.querySelector('#tune-reset')
+  let area = ''
+  let limit = pageSize
+
+  function row(c) {
+    const onlySaved = game.value && !c.tested.includes(game.value)
+    return `<details class="change">
+      <summary>
+        <span class="component ${c.area.toLowerCase()}">${c.area}</span>
+        <strong>${escape(c.name)}</strong>
+        <span class="build">${escape(c.build)}${game.value ? (onlySaved ? ' · Saved only' : ' · Checked') : ''}</span>
+        <span class="scope" data-scope="${c.scope}">${c.scope}</span>${icon('down')}
+      </summary>
+      <div class="change-body">
+        <div><h3>How it works</h3><p>${escape(c.applies)}</p><p class="scope-note">${labels[c.scope]}</p>
+          ${c.settings.map((s) => `<div class="switch"><code>${s.key}</code>
+            <span>${s.profiles.length} saved</span>
+            <p>${s.profiles.map((p) => escape(p.name) + (p.value === 'true' ? '' : ' (' + p.value + ')')).join(' · ') || 'No enabled overrides in this snapshot.'}</p></div>`).join('')}
+        </div>
+        <div><h3>What we saw</h3><p>${escape(c.result)}</p>
+          <p class="checked"><b>Checked in</b> ${escape(c.tested.join(' · '))}</p>
+          ${onlySaved ? '<p class="scope-note">The selected game uses a listed switch. Its individual performance effect is unverified.</p>' : ''}
+          <div class="links">${c.evidence.map((path, i) =>
+            source(path, path.endsWith('/README.md') ? 'Build notes' : i ? 'Check ' + (i + 1) : 'Results')).join('')}</div>
+        </div>
+      </div></details>`
+  }
+
+  function render() {
+    const current = games.find((g) => g.name === game.value)
+    profile.hidden = !current
+    if (current) {
+      const checks = optimizations.filter((c) => c.tested.includes(current.name)).length
+      const saved = Object.entries(current.settings || {})
+      profile.innerHTML = `<strong>${escape(current.name)}</strong>
+        <span>${profiles.build} · ${fmtDate(profiles.date)}</span>
+        <p>${escape(current.driver || 'Driver unverified')} · ${checks} recorded ${checks === 1 ? 'check' : 'checks'} · ${saved.length} active RP4 ${saved.length === 1 ? 'switch' : 'switches'}</p>
+        ${saved.length ? '<div>' + saved.map(([k, v]) => '<code>' + k + (v === 'true' ? '' : '=' + v) + '</code>').join('') + '</div>' : ''}
+        <small>Rows below include recorded checks and saved switches. Enabling a switch alone does not establish an FPS gain.</small>`
+    }
+    const found = optimizations.filter((c) => matchesChange(c, game.value, scope.value, input.value.trim(), norm))
+    tabs.forEach((tab, i) => {
+      tab.setAttribute('aria-pressed', area === all[i])
+      tab.querySelector('span').textContent = found.filter((c) => !i || c.area === all[i]).length
+    })
+    const filtered = found.filter((c) => !area || c.area === area)
+    const shown = filtered.slice(0, limit)
+    list.innerHTML = shown.map(row).join('') ||
+      '<p class="empty">' + (game.value && !found.length && !input.value && !scope.value
+        ? 'No change has a recorded check or saved switch for this title yet. Shared defaults can still apply.'
+        : 'No changes match these filters.') + '</p>'
+    root.querySelector('#tune-count').textContent = shown.length + ' of ' + filtered.length + ' changes'
+    reset.hidden = !area && !game.value && !scope.value && !input.value
+    more.hidden = shown.length >= filtered.length
+    more.textContent = 'Show ' + Math.min(pageSize, filtered.length - shown.length) + ' more'
+  }
+
+  function refresh() {
+    limit = pageSize
+    render()
+  }
+  function choose(title) {
+    area = ''
+    input.value = scope.value = ''
+    game.value = title
+    refresh()
+  }
+  tabs.forEach((tab, i) => { tab.onclick = () => { area = all[i]; refresh() } })
+  input.oninput = scope.onchange = game.onchange = refresh
+  reset.onclick = () => { choose(''); input.focus() }
+  more.onclick = () => {
+    const first = limit
+    const expanded = [...list.children].map((el) => el.open)
+    limit += pageSize
+    render()
+    expanded.forEach((open, i) => { list.children[i].open = open })
+    list.children[first].querySelector('summary').focus({ preventScroll: true })
+  }
+  refresh()
+  return (title) => {
+    choose(title)
+    game.focus({ preventScroll: true })
+    root.scrollIntoView()
+  }
+}

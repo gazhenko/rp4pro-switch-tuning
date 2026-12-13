@@ -1,4 +1,5 @@
 import data from 'virtual:project'
+import { tuning } from './optimizations.js'
 import { start } from './world.js'
 import { soundtrack } from './audio.js'
 
@@ -117,6 +118,7 @@ function notes(game) {
         <p>${escape(!note || note === 'Nothing' ? detail : note)}</p>
         ${note && note !== 'Nothing' && detail ? '<details><summary>Measurement details</summary><p>' + escape(detail) + '</p></details>' : ''}
         <div class="links">
+          <button data-tuning="${games.indexOf(game)}">Settings &amp; changes</button>
           ${source('STATUS.md', 'Full status')}
           ${config ? source(config, 'Game config') : ''}
           ${demo >= 0 ? '<button data-demo="' + demo + '">' + icon('play') + 'Play demo</button>' : ''}
@@ -159,11 +161,11 @@ function benchmarks() {
       <p>We measure the frames Android presents during about 30 seconds of gameplay, repeat the scene and check for rendering errors. The current timer excludes frames from before the test and counts long pauses. Older results use the previous timer. A game passes when the tested scene runs at its Switch frame rate, including 30 FPS for games capped at 30.</p>
       <div class="links">${source('harness/bench.py', 'Benchmark script')}${source('eden/README.md', 'Eden changes')}${source('panvk/README.md', 'PanVK driver')}</div>
     </details>`
-  const input = $('.search input')
+  const input = $('#benchmarks .search input')
   const list = $('#results')
   const prev = $('.pagination .prev'),
     next = $('.pagination .next')
-  const tabs = $$('.filters button')
+  const tabs = $$('#benchmarks .filters button')
   let filter = 0,
     page = 0
   const limit = 9
@@ -202,6 +204,8 @@ function benchmarks() {
   list.onclick = (e) => {
     const btn = e.target.closest('[data-demo]')
     if (btn) play(demos[Number(btn.dataset.demo)])
+    const history = e.target.closest('[data-tuning]')
+    if (history) openTuning(games[Number(history.dataset.tuning)].name)
   }
   tabs.forEach(
     (button, i) =>
@@ -279,6 +283,7 @@ function header() {
   update()
 }
 benchmarks()
+const openTuning = tuning(data, { escape, icon, source, norm, fmtDate })
 gallery()
 log()
 header()
