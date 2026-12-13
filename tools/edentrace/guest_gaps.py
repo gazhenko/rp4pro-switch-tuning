@@ -19,13 +19,17 @@ QUEUE = 13
 TRANSLATE = 160  # Diagnostic builds only. Spans include emitting and registering a new block.
 
 
-def counters(threads, samples, mhz):
+def counters(threads, samples, mhz, compilers):
     times = [row[0] for row in samples]
     if len(times) < 2 or any(a >= b for a, b in zip(times, times[1:])):
         raise ValueError('Counter timestamps must increase')
     roles = []
     for core in range(3):
         found = [i for i, (_, role) in enumerate(threads) if role == f'CPUCore_{core}']
+        # A child thread may inherit its creator's name. A translation event
+        # identifies the actual JIT thread without guessing from CPU usage.
+        if len(found) > 1:
+            found = [i for i in found if threads[i][0] in compilers]
         if len(found) != 1:
             raise ValueError('Need exactly one of each game thread')
         roles.append(found[0])
@@ -57,10 +61,13 @@ def report(bench, raw, threads, samples):
     mhz = bench['gpu_mhz_min']
     if not mhz or mhz <= 0 or mhz != bench['gpu_mhz_avg']:
         raise ValueError('Need matching minimum and mean GPU clock samples')
-    ticks, tids, measure = counters(threads, samples, mhz)
     if not raw or len(raw) % EVENT.size or len(raw) >= (1 << 20) * EVENT.size:
         raise ValueError('Empty, truncated or saturated Eden trace')
-    events = sorted(EVENT.iter_unpack(raw))
+    # Preserve emission order when a new block starts in the same clock tick
+    # as the previous block's end.
+    events = sorted(EVENT.iter_unpack(raw), key=lambda event: event[0])
+    compilers = {tid for _, tid, kind, phase, _, _ in events if kind == TRANSLATE and phase == 0}
+    ticks, tids, measure = counters(threads, samples, mhz, compilers)
     if max(events[0][0], ticks[0]) > start or min(events[-1][0], ticks[-1]) < end:
         raise ValueError('Both captures must cover the full display window')
 

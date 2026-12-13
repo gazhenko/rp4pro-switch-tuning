@@ -7027,3 +7027,39 @@ or unmapped read appeared. I restored the original traces, saves
 and caches. To reproduce the summary locally,
 run `python3 -I tools/edentrace/guest_gaps.py BENCH.json rp4-trace.bin usage.bin`.
 Keep the raw traces private.
+
+## Mario Kart link table growth 2026-12-13
+
+In two Grand Prix launches the first game thread spent about **42 ms**
+linking a single new block when the number of reference sets reached
+262,145. That is more than two frames at 60 fps. The reference sets
+track which pieces of translated code jump to each target. A host test
+using Eden’s container showed that adding entry 262,145 relocated the
+first set. I’m testing a segmented table that keeps existing sets in place.
+
+| np114 race | Display fps | Longest display frame | New blocks in trace | Link time at 262,145 | Guest interval containing that link |
+|---|---|---|---|---|---|
+| [A](shots/mkgp-np114-jit-a-driving.png) | [58.92](results/bench-mkgp-np114-jit-a-r1-053748.json) | 149.96 ms | 30,114 | [42.49 ms](results/trace/mkgp-np114-jit-a-r1/jit-blocks.json) | [92.58 ms](results/trace/mkgp-np114-jit-a-r1/guest-gaps.json) |
+| [B](shots/mkgp-np114-jit-b-driving.png) | [59.35](results/bench-mkgp-np114-jit-b-r1-054455.json) | 49.99 ms | 28,634 | [41.86 ms](results/trace/mkgp-np114-jit-b-r1/jit-blocks.json) | [64.09 ms](results/trace/mkgp-np114-jit-b-r1/guest-gaps.json) |
+
+The 33-second traces include the 30-second display windows. The
+[diagnostic patch](eden/experiments/np114.patch) adds a timer for each
+Dynarmic cache miss, with markers for the stages of compilation. Both
+races used the same 121 settings as np112, 1× handheld output, PanVK 5m
+and 9,034 pipelines. Neither trace recorded a full JIT cache clear.
+
+**There are separate causes for the remaining pauses.** During the
+longest gap between guest submissions in A, all three game threads
+used more than 96% of a core for about 210 ms. None compiled a new
+block and GPU activity averaged 4.69%. Other intervals involved many
+new blocks. One 90.87 ms gap included 74.73 ms of compilation on the
+third game thread. None of these guest intervals maps directly to one
+display frame.
+
+To reproduce the [block summary](tools/edentrace/jit_blocks.py), run
+`python3 -I tools/edentrace/jit_blocks.py rp4-trace.bin usage.bin`.
+Run the [gap analysis](tools/edentrace/guest_gaps.py) separately for
+the display window. Both preserve the order of events with equal
+timestamps. With duplicate thread names the gap analysis requires a
+unique thread that actually compiled code. Only the summaries,
+display measurements and gameplay frames are included here.

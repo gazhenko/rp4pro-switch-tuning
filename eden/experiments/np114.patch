@@ -1,0 +1,78 @@
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp b/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+--- a/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
++++ b/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+@@ -9,6 +9,8 @@
+ #include <cstdio>
+
+ #include <bit>
++
++#include "common/rp4_trace.h"
+
+ #include "dynarmic/backend/arm64/a64_address_space.h"
+ #include "dynarmic/backend/arm64/a64_jitstate.h"
+@@ -24,6 +26,12 @@
+
+ namespace Dynarmic::Backend::Arm64 {
+
++namespace Rp4JitTrace = ::Common::Rp4Trace;
++
++static void Rp4Stage(unsigned id, size_t size = 0) {
++    Rp4JitTrace::Instant(static_cast<Rp4JitTrace::Ev>(id), static_cast<u32>(size));
++}
++
+ AddressSpace::AddressSpace(std::size_t code_cache_size)
+     : ir_block{IR::LocationDescriptor{0}}
+     , code_cache_size(code_cache_size)
+@@ -73,7 +81,9 @@
+     if (CodePtr block_entry = Get(descriptor)) {
+         return block_entry;
+     }
++    Rp4JitTrace::Scope miss{static_cast<Rp4JitTrace::Ev>(160), static_cast<u32>(block_entries.size())};
+     GenerateIR(ir_block, descriptor);
++    Rp4Stage(161);
+     const EmittedBlockInfo block_info = Emit(std::move(ir_block));
+     return block_info.entry_point;
+ }
+@@ -91,6 +101,7 @@
+ }
+
+ void AddressSpace::InvalidateBasicBlocks(const ankerl::unordered_dense::set<IR::LocationDescriptor>& descriptors) {
++    Rp4JitTrace::Scope invalidate{static_cast<Rp4JitTrace::Ev>(171), static_cast<u32>(descriptors.size())};
+     UnprotectCodeMemory();
+
+     for (const auto& descriptor : descriptors) {
+@@ -115,6 +126,7 @@
+ }
+
+ void AddressSpace::ClearCache() {
++    Rp4JitTrace::Scope clear{static_cast<Rp4JitTrace::Ev>(170), static_cast<u32>(block_infos.size())};
+     FastDispatchClear();
+     block_entries.clear();
+     reverse_block_entries.clear();
+@@ -135,18 +147,26 @@
+     UnprotectCodeMemory();
+
+     EmittedBlockInfo block_info = EmitArm64(code, std::move(block), GetEmitConfig(), fastmem_manager);
++    Rp4Stage(162, block_info.size);
+
+     ASSERT(block_entries.insert({block.Location(), block_info.entry_point}).second);
++    Rp4Stage(163, block_entries.size());
+     ASSERT(reverse_block_entries.insert({block_info.entry_point, block.Location()}).second);
++    Rp4Stage(164, reverse_block_entries.size());
+     ASSERT(block_infos.insert({block_info.entry_point, block_info}).second);
++    Rp4Stage(165, block_infos.size());
+
+     Link(block_info);
++    Rp4Stage(166, block_references.size());
+     RelinkForDescriptor(block.Location(), block_info.entry_point);
++    Rp4Stage(167, block_references.size());
+
+     mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
+     ProtectCodeMemory();
++    Rp4Stage(168, GetRemainingSize());
+
+     RegisterNewBasicBlock(block, block_info);
++    Rp4Stage(169);
+
+     return block_info;
+ }

@@ -1,0 +1,79 @@
+{
+  "guest_intervals": 1783,
+  "gpu_mhz": 836.0,
+  "window": {
+    "sampled_ms": 30004.997,
+    "game_cpu_pct": [
+      70.49,
+      54.74,
+      48.06
+    ],
+    "gpu_pct": 56.01
+  },
+  "gaps": [
+    {
+      "start_ms": 797.317,
+      "guest_ms": 63.631,
+      "compile_ms": [
+        50.528,
+        0.162,
+        0.91
+      ],
+      "sampled_ms": 54.758,
+      "game_cpu_pct": [
+        92.32,
+        17.78,
+        8.6
+      ],
+      "gpu_pct": 18.66
+    },
+    {
+      "start_ms": 1019.281,
+      "guest_ms": 52.058,
+      "compile_ms": [
+        0.76,
+        19.813,
+        18.317
+      ],
+      "sampled_ms": 45.0,
+      "game_cpu_pct": [
+        22.97,
+        54.68,
+        51.8
+      ],
+      "gpu_pct": 24.21
+    },
+    {
+      "start_ms": 2002.486,
+      "guest_ms": 53.696,
+      "compile_ms": [
+        20.767,
+        0.0,
+        21.777
+      ],
+      "sampled_ms": 44.939,
+      "game_cpu_pct": [
+        56.22,
+        16.56,
+        45.89
+      ],
+      "gpu_pct": 15.13
+    },
+    {
+      "start_ms": 11346.962,
+      "guest_ms": 64.087,
+      "compile_ms": [
+        50.957,
+        0.0,
+        0.0
+      ],
+      "sampled_ms": 54.939,
+      "game_cpu_pct": [
+        96.35,
+        16.61,
+        2.48
+      ],
+      "gpu_pct": 14.85
+    }
+  ]
+}

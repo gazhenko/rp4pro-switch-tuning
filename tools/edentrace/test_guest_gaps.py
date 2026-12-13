@@ -21,7 +21,7 @@ class GuestGaps(unittest.TestCase):
 
     def read(self, extra=()):
         raw = b''.join(struct.pack('<QIHHII', t * MS, tid, ev, phase, 0, 0)
-                       for t, tid, ev, phase in sorted(self.calls + list(extra)))
+                       for t, tid, ev, phase in sorted(self.calls + list(extra), key=lambda e: e[0]))
         return report(self.bench, raw, self.cpu, self.samples)
 
     def test_full_intervals_and_inner_counter_samples(self):
@@ -38,6 +38,13 @@ class GuestGaps(unittest.TestCase):
         g = self.read([(8, 6, 160, 0), (19, 6, 160, 1),
                        (15, 4, 160, 0), (89, 4, 160, 1)])['gaps'][0]
         self.assertEqual(g['compile_ms'], [57, 7, 0])
+
+    def test_tied_boundary_and_inherited_name(self):
+        self.cpu[-1] = (7, 'CPUCore_0')
+        pair = [(15, 4, 160, 0), (20, 4, 160, 1), (20, 4, 160, 0), (21, 4, 160, 1)]
+        self.assertEqual(self.read(pair)['gaps'][0]['compile_ms'], [6, 0, 0])
+        with self.assertRaises(ValueError):
+            self.read(pair + [(16, 7, 160, 0), (19, 7, 160, 1)])
 
     def test_reject_bad_clock_or_duplicate_roles(self):
         self.bench['gpu_mhz_min'] = 500
