@@ -7524,3 +7524,31 @@ versus 32.98 °C for that earlier run. The guard saw peaks of 87.02 °C
 CPU and 49.33 °C case. The game reached lap two without a thermal stop.
 The races had different traffic. A single drive cannot establish the
 size of a regression or the cause of the stalls.
+
+## Mario Kart release repeat after direct locking 2026-12-13
+
+The [release repeat](results/bench-mkgp-np133-control-b-r1-102317.json) delivered 402 more frames over 90 seconds
+compared with [direct ARM64 locking](#mario-kart-with-direct-arm64-locking-2026-12-13).
+The release missed more individual frame deadlines, but the stalls were
+shorter and cost far fewer refreshes overall.
+
+| Build | Start case °C | FPS | Late frames | Missed refreshes | Over 100 ms | Longest ms |
+|---|---|---|---|---|---|---|
+| np132 direct lock | 33.72 | 54.90 | 31 | 461 | 6 | 2,215.95 |
+| np133 original lock | 33.86 | 59.36 | 36 | 59 | 2 | 233.26 |
+
+I ran the same external CPU and GPU sampler in both races. All 121 settings
+matched and the starting Vulkan caches were identical. The game used
+1× handheld output, the 5m driver and 9,034 pipelines. The
+[start](shots/mkgp-np133-control-b-driving.png) and [lap two](shots/mkgp-np133-control-b-end.png)
+show the track, shadows and kart lighting. The nearby racers varied.
+The guard recorded peaks of 88.09 °C CPU and 49.62 °C case.
+Both races completed with no guard stop or reported GPU fault.
+
+The [233 ms interval](results/trace/mkgp-np133-control-b-r1/display-activity.json)
+had 96.85%, 92.97% and 8.20% game thread activity with 6.68% GPU
+activity. During the other long pause, 133 ms, all three threads used
+at least 89% of a core. These samples show when a thread was running.
+They cannot distinguish a busy wait from useful work. The two release
+diagnostics together averaged 58.91 fps. They remain separate from
+the [score without sampling](#grand-prix-on-eden-rp4-np130-2026-12-13).
