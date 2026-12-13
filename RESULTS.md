@@ -6788,3 +6788,32 @@ The [curved track](shots/mkgp-np100-game-a-r1.png), [reflections](shots/mkgp-np1
 and [lap two](shots/mkgp-np100-game-b-end.png) were visible.
 I excluded the broader priority change from release consideration
 because of the lower average and the half-second hitch.
+
+## Combining game thread priority with an 8 microsecond wait 2026-12-13
+
+I used the [np100 game setting](#separating-mario-kart-game-and-graphics-priorities-2026-12-13)
+and set `[Cpu] rp4_idle_us=8` only for Mario Kart. At both ends of each
+race, the three game threads ran at nice −16. The other tracked threads
+ran at nice 0. Of 121 settings checked against the original release,
+only the idle wait differed. Both launches used PanVK 5m, 1× handheld
+output and the original cache with 9,034 pipelines.
+
+| Mario Kart Stadium, 50cc | Two 30 s samples | Pooled fps | One refresh | p99 ms | Longest ms | Over 100 ms | GPU |
+|---|---|---|---|---|---|---|---|
+| [A](shots/mkgp-np100-game-idle8-a-driving.png) | [59.25](results/bench-mkgp-np100-game-idle8-a-r1-033522.json) / [59.52](results/bench-mkgp-np100-game-idle8-a-r2-033600.json) | 59.39 | 99.19% | 16.70 | 116.62 | 1 | 60.5% |
+| [B](shots/mkgp-np100-game-idle8-b-driving.png) | [59.35](results/bench-mkgp-np100-game-idle8-b-r1-034332.json) / [59.89](results/bench-mkgp-np100-game-idle8-b-r2-034410.json) | 59.62 | 99.50% | 16.69 | 99.97 | 0 | 58.3% |
+
+The four driving windows averaged **59.50 fps**. Only 47 of 7,142 frames
+missed a refresh. The late frames cost 62 extra refreshes, down from 185
+at the same priority with no wait. Against the [release controls](#release-repeat-and-driver-only-tests-2026-12-13)
+at 56.52 fps and 94.25% on time, this is a gain of 2.98 fps and 5.09
+percentage points. These are short, separate launches. Traffic varies
+between races. The four windows include every recorded hitch.
+
+The [first race](shots/mkgp-np100-game-idle8-a-r1.png) caught bright sparks
+during a collision. The [repeat](shots/mkgp-np100-game-idle8-b-r1.png)
+shows the illuminated curb and shading on the kart. Color gradients are
+visible on [lap two](shots/mkgp-np100-game-idle8-b-end.png). The samples
+cannot rule out clipping elsewhere. Neither run hit a thermal stop or a
+logged GPU fault. I restored the original saves, cache and profile after
+each run.
