@@ -6565,3 +6565,27 @@ identified this difference on all six np98 captures above. The physical
 GPU sampled at 836 MHz. The two-driver comparisons within np98 used
 the same timing setting. The release-to-nightly comparisons above
 include this change. I’m repeating those with [matched timing](eden/experiments/np96.md#matching-the-timing-values-games-see).
+
+## Kakariko with matching GPU timing 2026-12-13
+
+I set System.fast_gpu_time to Normal in the temporary BotW profiles
+and verified the applied setting. [All 120 shared settings](harness/compare_settings.py)
+matched the release. The physical GPU stayed at 836 MHz. All three
+measurements used the same 20-second road walk and 1× handheld output.
+BotW can change the scene resolution internally.
+
+| Emulator and 6g driver | Pipelines loaded | Measured fps | On time | p99 ms | Longest ms | Frames ≥4 refreshes | GPU |
+|---|---|---|---|---|---|---|---|
+| [Release](shots/botw-np95-shops-daily-a-r1-pre.png) | 6,044 | [27.19](results/bench-botw-np95-shops-daily-a-r1-003310.json) | 77.39% | 66.64 | 66.64 | 6 | 92.7% |
+| [Nightly Eden, original driver](shots/botw-np98-shops-time-base-a-r1-pre.png) | 2,657 | [24.14](results/bench-botw-np98-shops-time-base-a-r1-014757.json) | 55.07% | 83.31 | 99.96 | 34 | 83.7% |
+| [Nightly Eden, Mesa 27](shots/botw-np98-shops-time-mesa-a-r1-pre.png) | 2,875 | [24.84](results/bench-botw-np98-shops-time-mesa-a-r1-015414.json) | 58.75% | 66.65 | 99.94 | 21 | 87.0% |
+
+The camera differed from the release by at most 3.88% of the width
+across the four new samples. The [original driver](shots/botw-np98-shops-time-base-a-r1-end.png)
+and [Mesa 27](shots/botw-np98-shops-time-mesa-a-r1-end.png) both showed
+the village and HUD. A villager crossed the first walk and the overlay
+still showed compilation near its end. Both captures passed the temperature,
+GPU error and save checks. The larger shader caches and different actors
+make it difficult to isolate the 0.70 fps difference between drivers.
+The release delivered 421 frames on cadence, compared with 266 and 292
+on nightly Eden. These results favor keeping BotW on the release.
