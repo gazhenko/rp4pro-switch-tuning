@@ -1,0 +1,67 @@
+115992 render passes over 524 guest frames: 221.4 per frame; 331 distinct framebuffers
+
+Render pass ends by reason (per frame):
+  116.12  CallMethod @ maxwell_3d.cpp:411:5
+   57.36  framebuffer switch
+   19.93  RecordShaderReadBarrier @ blit_image.cpp:446:15
+   16.21  DispatchCompute @ vk_rasterizer.cpp:892:15
+    7.54  other (submit / flush / end of frame)
+    1.88  CopyBuffer @ vk_buffer_cache.cpp:460:15
+    1.26  UploadMemory @ vk_texture_cache.cpp:1893:16
+    1.02  DownloadMemory @ vk_texture_cache.cpp:2039:20
+    0.03  RenderAppletCaptureLayer @ renderer_vulkan.cpp:354:15
+    0.02  ClearBuffer @ vk_buffer_cache.cpp:525:15
+
+Attachment area at pass begin (does not imply a load): 84.9 M per frame (full-screen 1280x720 = 0.92 M); passes >= 1280x720: 7.3 per frame
+Consecutive passes with matching framebuffer ID and area per frame: 32.97
+Most common pass sizes (w, h, images): per frame, of which consecutive matches
+  (8, 8, 1): 18.11, 0.00
+  (512, 288, 2): 17.88, 9.88
+  (64, 36, 1): 14.00, 0.00
+  (1024, 576, 5): 12.39, 11.39
+  (24, 24, 1): 10.00, 0.00
+  (1024, 576, 2): 9.62, 2.56
+  (128, 72, 1): 9.00, 0.00
+  (16, 8, 1): 7.56, 0.00
+Next pass by previous end reason on the same thread (per frame)
+  14.00  CallMethod @ maxwell_3d.cpp:411:5 -> (64, 36, 1)
+  9.66  DispatchCompute @ vk_rasterizer.cpp:892:15 -> (512, 288, 2)
+  8.08  framebuffer switch -> (8, 8, 1)
+  8.00  CallMethod @ maxwell_3d.cpp:411:5 -> (128, 72, 1)
+  6.15  RecordShaderReadBarrier @ blit_image.cpp:446:15 -> (8, 8, 1)
+  6.00  CallMethod @ maxwell_3d.cpp:411:5 -> (512, 288, 2)
+  5.69  DispatchCompute @ vk_rasterizer.cpp:892:15 -> (1024, 576, 5)
+  5.44  RecordShaderReadBarrier @ blit_image.cpp:446:15 -> (16, 8, 1)
+  5.43  framebuffer switch -> (8, 8, 6)
+  5.06  CallMethod @ maxwell_3d.cpp:411:5 -> (1024, 576, 2)
+  5.00  CallMethod @ maxwell_3d.cpp:411:5 -> (256, 144, 1)
+  4.87  framebuffer switch -> (16, 16, 6)
+  4.00  CallMethod @ maxwell_3d.cpp:411:5 -> (512, 288, 1)
+  4.00  CallMethod @ maxwell_3d.cpp:411:5 -> (32, 18, 1)
+  4.00  CallMethod @ maxwell_3d.cpp:411:5 -> (1280, 720, 1)
+  4.00  CallMethod @ maxwell_3d.cpp:411:5 -> (24, 24, 1)
+  4.00  CallMethod @ maxwell_3d.cpp:411:5 -> (110, 720, 1)
+  3.67  CallMethod @ maxwell_3d.cpp:411:5 -> (256, 256, 1)
+  3.39  other (submit / flush / end of frame) -> (1024, 576, 5)
+  3.00  CallMethod @ maxwell_3d.cpp:411:5 -> (1024, 576, 6)
+  3.00  CallMethod @ maxwell_3d.cpp:411:5 -> (720, 720, 1)
+  3.00  other (submit / flush / end of frame) -> (720, 720, 1)
+  3.00  CallMethod @ maxwell_3d.cpp:411:5 -> (16, 9, 1)
+  3.00  RecordShaderReadBarrier @ blit_image.cpp:446:15 -> (24, 24, 1)
+Pass ends followed by a matching framebuffer on the same thread (per frame)
+  (512, 288, 2): 9.66  DispatchCompute @ vk_rasterizer.cpp:892:15
+  (1024, 576, 5): 5.69  DispatchCompute @ vk_rasterizer.cpp:892:15
+  (1024, 576, 5): 3.39  other (submit / flush / end of frame)
+  (720, 720, 1): 3.00  other (submit / flush / end of frame)
+  (110, 720, 1): 2.00  CallMethod @ maxwell_3d.cpp:411:5
+  (1024, 576, 5): 1.00  CallMethod @ maxwell_3d.cpp:411:5
+  (1024, 576, 6): 1.00  CallMethod @ maxwell_3d.cpp:411:5
+  (512, 288, 7): 1.00  CallMethod @ maxwell_3d.cpp:411:5
+  (1024, 576, 2): 1.00  CallMethod @ maxwell_3d.cpp:411:5
+  (64, 36, 2): 0.87  other (submit / flush / end of frame)
+  (1024, 576, 2): 0.86  DispatchCompute @ vk_rasterizer.cpp:892:15
+  (1024, 576, 5): 0.75  CopyBuffer @ vk_buffer_cache.cpp:460:15
+
+Clears per frame: 9.0; first op in pass AND full area: 9.0
+   6.00  first+full+rgba
+   3.00  first+full+depth

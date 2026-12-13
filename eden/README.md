@@ -340,3 +340,20 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     `EDEN_SRC=/path/to/eden python3 -I eden/test_empty_slots.py` to
     compile the affected loops with a recording backend and check
     the decisions. See [the two device tests](../RESULTS.md#empty-graphics-slots-in-kakariko-and-mario-kart-2026-12-12).
+63. **np80 and np81, frame submissions in Kakariko.** Apply the
+    [np80 experiment](experiments/np80.patch) to np79 for timing data.
+    Set `debug.eden.blit_tick` to 1 before launch to use the frame’s
+    submission number or 0 for the control. Compare an Eden trace with
+    simultaneous SurfaceFlinger timestamps using
+    `python3 -I tools/edentrace/copy_timing.py TRACE LATENCY`. This probe
+    assumes the BotW profile with both presentation waits enabled.
+    The np81 release removes the probe and property. When
+    `rp4_present_wait` and `rp4_fence_only` are enabled, the copy waits
+    for both image acquisition and the frame’s render semaphore. After
+    the host checks the copy fence, Eden can safely use the frame’s
+    own render submission for the next wait on that image. A zero or
+    later number leaves the original value in place. No other profile
+    enables this path. Run
+    `EDEN_SRC=/path/to/eden python3 -I eden/test_present_tick.py` to
+    check the release logic against a mock fence. See the
+    [Kakariko measurements](../RESULTS.md#kakariko-frame-waits-2026-12-12).

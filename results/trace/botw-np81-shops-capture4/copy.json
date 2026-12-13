@@ -1,0 +1,111 @@
+{
+  "matched_calls": 522,
+  "complete_copies": 522,
+  "all_copies": {
+    "intervals": 522,
+    "acquire": {
+      "mean_ms": 0.095,
+      "p99_ms": 0.131,
+      "max_ms": 0.14,
+      "over_5ms": 0
+    },
+    "to_present": {
+      "mean_ms": 10.356,
+      "p99_ms": 33.092,
+      "max_ms": 40.506,
+      "over_5ms": 501
+    },
+    "present": {
+      "mean_ms": 1.16,
+      "p99_ms": 12.584,
+      "max_ms": 18.818,
+      "over_5ms": 47
+    }
+  },
+  "by_refreshes": {
+    "1": {
+      "intervals": 5,
+      "acquire": {
+        "mean_ms": 0.085,
+        "p99_ms": 0.107,
+        "max_ms": 0.107,
+        "over_5ms": 0
+      },
+      "to_present": {
+        "mean_ms": 13.986,
+        "p99_ms": 20.199,
+        "max_ms": 20.199,
+        "over_5ms": 5
+      },
+      "present": {
+        "mean_ms": 0.257,
+        "p99_ms": 0.288,
+        "max_ms": 0.288,
+        "over_5ms": 0
+      }
+    },
+    "2": {
+      "intervals": 419,
+      "acquire": {
+        "mean_ms": 0.096,
+        "p99_ms": 0.132,
+        "max_ms": 0.14,
+        "over_5ms": 0
+      },
+      "to_present": {
+        "mean_ms": 10.179,
+        "p99_ms": 31.488,
+        "max_ms": 33.164,
+        "over_5ms": 405
+      },
+      "present": {
+        "mean_ms": 0.538,
+        "p99_ms": 11.15,
+        "max_ms": 16.401,
+        "over_5ms": 11
+      }
+    },
+    "3": {
+      "intervals": 92,
+      "acquire": {
+        "mean_ms": 0.093,
+        "p99_ms": 0.129,
+        "max_ms": 0.129,
+        "over_5ms": 0
+      },
+      "to_present": {
+        "mean_ms": 10.296,
+        "p99_ms": 33.092,
+        "max_ms": 33.092,
+        "over_5ms": 85
+      },
+      "present": {
+        "mean_ms": 3.846,
+        "p99_ms": 18.818,
+        "max_ms": 18.818,
+        "over_5ms": 34
+      }
+    },
+    "4+": {
+      "intervals": 5,
+      "acquire": {
+        "mean_ms": 0.086,
+        "p99_ms": 0.121,
+        "max_ms": 0.121,
+        "over_5ms": 0
+      },
+      "to_present": {
+        "mean_ms": 23.089,
+        "p99_ms": 40.506,
+        "max_ms": 40.506,
+        "over_5ms": 5
+      },
+      "present": {
+        "mean_ms": 4.9,
+        "p99_ms": 12.611,
+        "max_ms": 12.611,
+        "over_5ms": 2
+      }
+    }
+  }
+}

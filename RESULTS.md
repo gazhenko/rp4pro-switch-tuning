@@ -5355,3 +5355,150 @@ smaller internal render targets visible in earlier traces. Mario Kart
 and no added idle polling. Its loader reports that NCE is unavailable.
 Both sets of np78 results precede np79. These are short samples and
 do not rule out regressions elsewhere.
+
+## Kakariko frame waits (2026-12-12)
+
+### Why some frames took four refreshes
+
+The [previous four walks](#empty-graphics-slots-in-kakariko-and-mario-kart-2026-12-12)
+had 40 frames lasting at least four display refreshes. I recorded an
+Eden trace alongside Android’s display timestamps on the same route.
+In the [np79 trace](results/trace/botw-np79-shops-timing/copy.json),
+four of seven such frames spent 17–45 ms acquiring an image.
+That stage includes both Vulkan image acquisition and Eden’s wait for
+a previously recorded GPU submission.
+
+Eden recorded the GPU scheduler’s current submission number as it
+acquired each image. By that time the GPU thread had already advanced
+to work on later submissions. The next use of the same image could
+then wait for unrelated work. The [np80 experiment](eden/experiments/np80.patch)
+compared that number with the submission that signals this frame’s
+render semaphore. Every complete copy in both traces had a later
+number at acquisition. The median difference was six submissions
+with the change on and nine with it off. Each frame can span
+several GPU submissions.
+
+| Trace | Complete copies | Mean acquisition ms | Longest acquisition ms | Acquisitions over 5 ms | Four or more refreshes | Of those, acquisition over 5 ms |
+|---|---|---|---|---|---|---|
+| [np79](results/trace/botw-np79-shops-timing/copy.json) | 524 | 0.470 | 45.447 | 9 | 7 | 4 |
+| [np80 frame submission](results/trace/botw-np80-shops-ready/copy.json) | 520 | 0.096 | 0.152 | 0 | 1 | 0 |
+| [np80 original behavior](results/trace/botw-np80-shops-sampled/copy.json) | 521 | 0.197 | 22.157 | 5 | 4 | 3 |
+
+The [trace reader](tools/edentrace/copy_timing.py) matches consecutive
+present calls to the display timestamps. The first four numeric columns
+use all complete copies. The last two use consecutive matched intervals.
+The np80 build recorded the earlier submission number in 520 of 520 copies
+when enabled and zero of 521 when disabled. A short trace per setting
+helps locate the wait. Only the walks below count toward the score.
+
+### Main road past the shops
+
+The np81 build carries the render submission number with the frame.
+Only the BotW profile enables the path that waits for the copy and checks
+its fence before presentation. After that check succeeds, Eden uses
+the frame’s own submission number if it is earlier and nonzero.
+The image acquisition, semaphore waits and copy fence remain in place.
+The [host test](eden/test_present_tick.py) exercises the release code
+with 48 combinations of flags, wait results and submission numbers.
+
+I used the [same route](#botw-facing-down-the-kakariko-road-2026-12-12)
+with a copy of the early story save. Each launch includes two 20 s
+walks with no tracing or temporary graphics settings. I pooled the
+display intervals for each build. A 30 fps frame should last two
+refreshes on this display.
+
+| Build | Walks in fps | Pooled fps | Two refreshes | p99 ms | Longest ms | Over 100 ms | GPU load |
+|---|---|---|---|---|---|---|---|
+| np79 combined | 27.09 / 27.56 / 27.49 / 27.36 | **27.38** | 79.9% | 66.64 | 99.97 | 0 | 93.2% |
+| [np81 A](shots/botw-np81-shops-frame-a-r1-pre.png) | 27.64 / 27.79 | **27.71** | 80.9% | 50.01 | 66.65 | 0 | 92.8% |
+| [np81 C](shots/botw-np81-shops-frame-c-r1-pre.png) | 27.39 / 27.09 | **27.24** | 77.4% | 50.01 | 66.65 | 0 | 91.0% |
+| np81 combined | 27.64 / 27.79 / 27.39 / 27.09 | **27.47** | 79.2% | 50.01 | 66.65 | 0 | 91.8% |
+
+| Build | Intervals | One refresh | Two | Three | Four or more | Mean absolute error in ms |
+|---|---|---|---|---|---|---|
+| np79 | 2193 | 31 | 1752 | 370 | 40 | 3.682 |
+| np81 | 2199 | 31 | 1741 | 417 | 10 | 3.551 |
+
+The number of frames lasting at least four refreshes fell from
+40 to 10 over 80 seconds. The average changed from 27.38 to
+**27.47 fps**. The common remaining miss lasts three refreshes,
+about 50 ms. This still falls short of a steady 30 fps.
+
+The share on cadence slipped from 79.9% to 79.2% as the count of three-refresh intervals
+rose from 370 to 417. The p99 interval fell from 66.64 to 50.01 ms.
+I kept the change for the reduction in the longest stalls and the
+lower mean absolute timing error. The 0.09 fps difference is smaller
+than the variation between launches.
+
+Both scored np79 launches preceded the np81 trials. Short samples,
+weather and small changes in camera position limit the comparison.
+
+The GPU averaged 836 MHz during the four np81 walks. The highest
+CPU sample in those windows was 89.1 °C. The temperature guard stayed
+active. BotW 1.9.0 still uses NCE and 1× handheld
+output. The game uses [smaller internal render targets](#where-kakariko-loses-frames-2026-12-12)
+alongside the 1280×720 output.
+
+I excluded launch B from scoring. Its first walk measured 27.44 fps. During
+the second, [Cado stopped Link](shots/botw-np81-shops-frame-b-r2-end.png)
+and the average reached 29.01 fps. The dialogue was still visible
+after sleep. I repeated the whole launch on a fresh copy.
+The [route script](harness/bench_botw_kakariko.sh) can now check all
+four screenshots for the three hearts and minimap. Set
+`BOTW_HUD_PYTHON` to a Python interpreter with Pillow installed or
+run `python3 -I harness/botw_kakariko_hud.py` followed by the image
+paths. The [check](harness/botw_kakariko_hud.py) uses the HUD
+on this save at the screenshot size of 800×449. It cannot catch a
+prompt that opens and closes between screenshots.
+
+### Waking the Retroid
+
+After the second walk of launch C, I sent the app to the background and put the device to
+sleep for 58 seconds. The same process was present at the
+[pause screen](shots/botw-np81-shops-frame-c-sleep-paused.png) and after the
+[return to gameplay](shots/botw-np81-shops-frame-c-sleep-after-8.png).
+The [additional 20 s walk](shots/botw-np81-shops-frame-c-resume-end.png) averaged
+**28.51 fps** with 82.5% of frames on time. Its longest interval
+was 83.31 ms. I excluded that walk from the score.
+
+### Applet capture resources on np81
+
+The [np80 trace](results/trace/botw-np80-shops-ready/summary.txt)
+also showed about 55 ms per second of waiting in the applet capture
+layer. The emulator keeps a copy of each frame for system applets.
+I tested four rotating sets of capture resources, then the usual
+three, using `debug.eden.capture_images`. Both launches kept the copy
+on every frame. A 19 s trace overlapped the first 20 s walk of each
+launch. A second 20 s walk ran with tracing off. Neither launch
+contributes to the main score.
+
+| Slots | Captures | Total slot wait ms | Max wait ms | Matched stalls | Median time to submission ms | Traced fps | Following walk fps | On time | Request to display ms |
+|---|---|---|---|---|---|---|---|---|---|
+| [4](results/trace/botw-np81-shops-capture4/capture_slots.json) | 523 | 1073.8 | 81.82 | 35 | 49.77 | 27.39 | [27.24](shots/botw-np81-shops-capture4-walk-end.png) | 78.5% | 24.55 |
+| [3](results/trace/botw-np81-shops-capture3/capture_slots.json) | 524 | 1135.8 | 70.95 | 47 | 32.13 | 27.56 | [27.21](shots/botw-np81-shops-capture3-walk-end.png) | 77.1% | 24.43 |
+
+The [reader](tools/edentrace/capture_slots.py) checks the order of
+the resource slots. When the capture layer waits on a semaphore,
+its submission number identifies the work from the previous use of
+that slot. For those cases only, I measured from the end of the prior
+slot wait to the start of that submission on the Vulkan worker.
+The last three columns cover the second walk. The last column gives the [median time](tools/edentrace/refresh.py)
+from Android’s presentation request to display.
+Neither measure includes the full path from the controller to the
+screen.
+
+Four slots reduced the total slot wait by 62 ms over 19 s. The
+longest wait rose by 11 ms. The next walks were within 0.03 fps
+of each other. With just one launch per setting there is no clear
+case for adding a slot. I kept the usual three and verified that
+the temporary properties were clear.
+
+The [road](shots/botw-np81-shops-frame-a-r2-end.png), [villagers](shots/botw-np81-shops-frame-c-r1-pre.png),
+shops, smoke, shadows and HUD were visible at the checkpoints. I saw
+no missing terrain or persistent corruption after wake. The logs for
+these launches contained no guest faults, unmapped accesses or Vulkan
+device loss. These short walks do not cover the full village or later
+story events. I restored the original save and game profile after
+each launch and verified the file hashes. The installed Eden RP4 np81
+package and the [release patch](eden/rp4-tuning.diff) matched the tested
+build. Other games were not benchmarked in this experiment.

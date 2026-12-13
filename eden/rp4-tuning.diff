@@ -2242,7 +2242,7 @@ index b462c672c..40fee6543 100644
          resource_ticks[image_index] = scheduler.CurrentTick();
      };
 diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
-index 2deec13ac..10358e565 100644
+index 2deec13ac..6a7dcc2fb 100644
 --- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
 +++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
 @@ -4,6 +4,11 @@
@@ -2305,7 +2305,7 @@ index 2deec13ac..10358e565 100644
 -    scheduler.Flush(*frame->render_ready);
 +    {
 +        Common::Rp4Trace::Scope rp4_s3{Common::Rp4Trace::Ev::CompFlush};
-+        scheduler.Flush(*frame->render_ready);
++        frame->render_tick = scheduler.Flush(*frame->render_ready);
 +    }
  
      present_manager.Present(frame);
@@ -2654,7 +2654,7 @@ index d0f98091c..4912f7f23 100644
      host_info = Shader::HostTranslateInfo{
          .support_float64 = device.IsFloat64Supported(),
 diff --git a/src/video_core/renderer_vulkan/vk_present_manager.cpp b/src/video_core/renderer_vulkan/vk_present_manager.cpp
-index de854554c..b04de6160 100644
+index de854554c..a9a721592 100644
 --- a/src/video_core/renderer_vulkan/vk_present_manager.cpp
 +++ b/src/video_core/renderer_vulkan/vk_present_manager.cpp
 @@ -4,6 +4,7 @@
@@ -2708,10 +2708,12 @@ index de854554c..b04de6160 100644
      };
 
      // Submit the image copy/blit to the swapchain
-@@ -485,6 +495,18 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
+@@ -485,8 +495,20 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
          }
      }
  
+-    // Present
+-    swapchain.Present(render_semaphore);
 +    // rp4-tuning: debug.eden.present_wait=1 / per-game rp4_present_wait waits for the blit, and with it for the frame's
 +    // rendering, here on the present thread without the submit mutex. A driver that cannot give the compositor a
 +    // fence for unfinished GPU work (PanVK on kbase job-manager GPUs) blocks in vkQueuePresentKHR until the image is
@@ -2724,9 +2726,23 @@ index de854554c..b04de6160 100644
 +        }
 +    }
 +
-     // Present
-     swapchain.Present(render_semaphore);
++    // Only the fence-only path above checks completion before presentation.
++    swapchain.Present(render_semaphore, fence_only ? frame->render_tick : 0);
  }
+
+ } // namespace Vulkan
+diff --git a/src/video_core/renderer_vulkan/vk_present_manager.h b/src/video_core/renderer_vulkan/vk_present_manager.h
+index c51f8ed77..a7bfbce50 100644
+--- a/src/video_core/renderer_vulkan/vk_present_manager.h
++++ b/src/video_core/renderer_vulkan/vk_present_manager.h
+@@ -34,6 +34,7 @@ struct Frame {
+     vk::CommandBuffer cmdbuf;
+     vk::Semaphore render_ready;
+     vk::Fence present_done;
++    u64 render_tick{}; // Scheduler submission that signals render_ready for this frame.
+ };
+
+ class PresentManager {
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 index 3c3367cfd..6b7c1913f 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
@@ -4055,7 +4071,7 @@ index 0709c3a37..0b264643e 100644
          VkRenderPass renderpass{};
          VkFramebuffer framebuffer{};
 diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
-index 7e31f9cf6..ed0782a56 100644
+index 7e31f9cf6..5c7e97534 100644
 --- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
 +++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
 @@ -4,6 +4,7 @@
@@ -4115,10 +4131,19 @@ index 7e31f9cf6..ed0782a56 100644
      const VkResult result = device.GetLogical().AcquireNextImageKHR(
          *swapchain, (std::numeric_limits<u64>::max)(), *present_semaphores[frame_index],
          VK_NULL_HANDLE, &image_index);
-@@ -212,6 +234,21 @@ bool Swapchain::AcquireNextImage() {
+@@ -211,7 +233,29 @@ bool Swapchain::AcquireNextImage() {
+     return is_suboptimal || is_outdated;
  }
  
- void Swapchain::Present(VkSemaphore render_semaphore) {
+-void Swapchain::Present(VkSemaphore render_semaphore) {
++void Swapchain::Present(VkSemaphore render_semaphore, u64 completed_frame_tick) {
++    // With a checked copy fence the render_ready wait has finished. Bind the
++    // next acquisition to this frame's submission. The tick sampled during
++    // acquisition can already belong to a later frame on the GPU thread.
++    if (completed_frame_tick != 0 && completed_frame_tick < resource_ticks[image_index]) {
++        resource_ticks[image_index] = completed_frame_tick;
++    }
++
 +#ifdef __ANDROID__
 +    if (android_get_device_api_level() >= 30 &&
 +        Settings::values.frame_pacing_mode.GetValue() == Settings::FramePacingMode::Target_30) {
@@ -4138,7 +4163,7 @@ index 7e31f9cf6..ed0782a56 100644
      const VkPresentInfoKHR present_info{
          .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
 diff --git a/src/video_core/renderer_vulkan/vk_swapchain.h b/src/video_core/renderer_vulkan/vk_swapchain.h
-index d926cc118..6aa893e9c 100644
+index d926cc118..e1918537c 100644
 --- a/src/video_core/renderer_vulkan/vk_swapchain.h
 +++ b/src/video_core/renderer_vulkan/vk_swapchain.h
 @@ -6,6 +6,7 @@
@@ -4149,6 +4174,15 @@ index d926cc118..6aa893e9c 100644
  #include <vector>
 
  #include "common/common_types.h"
+@@ -40,7 +41,7 @@ public:
+     bool AcquireNextImage();
+
+     /// Presents the rendered image to the swapchain.
+-    void Present(VkSemaphore render_semaphore);
++    void Present(VkSemaphore render_semaphore, u64 completed_frame_tick);
+
+     /// Returns true when the swapchain needs to be recreated.
+     bool NeedsRecreation() const {
 @@ -136,6 +137,9 @@ private:
 
      u32 image_index{};

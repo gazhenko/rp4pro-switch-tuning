@@ -3,6 +3,7 @@
 # Face the gate of Impa's house. Run with the normal device lock held.
 # Usage: bash harness/bench_botw_kakariko.sh <new-label> gate|road
 # Check the before and after shots. Turning speed can vary with frame rate.
+# Set BOTW_HUD_PYTHON to a Python with Pillow to flag a missing HUD after both walks.
 set -eu
 H=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$H")
@@ -48,3 +49,6 @@ for r in 1 2; do
     check_game
     bash "$H/bench_botw_plateau.sh" "$label-r$r"
 done
+if [ -n "${BOTW_HUD_PYTHON:-}" ]; then
+    "$BOTW_HUD_PYTHON" -I "$H/botw_kakariko_hud.py" "$root/shots/$label"-r{1,2}-{pre,end}.png
+fi

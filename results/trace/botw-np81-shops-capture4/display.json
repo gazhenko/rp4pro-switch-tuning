@@ -1,0 +1,45 @@
+{
+  "calls": 522,
+  "matched": 522,
+  "refresh_ns": 16661000,
+  "adjacent_intervals": 521,
+  "by_refreshes": {
+    "1": {
+      "intervals": 5,
+      "display_ms": 16.657,
+      "between_calls_ms": 32.464,
+      "call_ms": 0.257,
+      "start_to_display_ms": 18.692
+    },
+    "2": {
+      "intervals": 419,
+      "display_ms": 33.322,
+      "between_calls_ms": 35.685,
+      "call_ms": 0.538,
+      "start_to_display_ms": 23.746
+    },
+    "3+": {
+      "intervals": 97,
+      "display_ms": 50.844,
+      "between_calls_ms": 39.634,
+      "call_ms": 3.9,
+      "start_to_display_ms": 31.792
+    }
+  },
+  "trace_halves": [
+    {
+      "seconds": 9.4994,
+      "guest_frames": 264,
+      "guest_fps": 27.79,
+      "display_frames": 262,
+      "display_fps": 27.58
+    },
+    {
+      "seconds": 9.4994,
+      "guest_frames": 259,
+      "guest_fps": 27.26,
+      "display_frames": 260,
+      "display_fps": 27.37
+    }
+  ]
+}

@@ -1,0 +1,100 @@
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+@@ -226,7 +226,7 @@
+                                swapchain.GetImageViewFormat());
+     {
+         Common::Rp4Trace::Scope rp4_s3{Common::Rp4Trace::Ev::CompFlush};
+-        scheduler.Flush(*frame->render_ready);
++        frame->render_tick = scheduler.Flush(*frame->render_ready);
+     }
+
+     present_manager.Present(frame);
+diff --git a/src/video_core/renderer_vulkan/vk_present_manager.cpp b/src/video_core/renderer_vulkan/vk_present_manager.cpp
+--- a/src/video_core/renderer_vulkan/vk_present_manager.cpp
++++ b/src/video_core/renderer_vulkan/vk_present_manager.cpp
+@@ -479,9 +479,12 @@
+         .pSignalSemaphores = fence_only ? nullptr : &render_semaphore,
+     };
+
++    using namespace Common::Rp4Trace;
++    Instant(static_cast<Ev>(96), static_cast<u32>(frame->render_tick));
+     // Submit the image copy/blit to the swapchain
+     {
+         std::scoped_lock submit_lock{scheduler.submit_mutex};
++        Instant(static_cast<Ev>(97), static_cast<u32>(frame->render_tick));
+         switch (const VkResult result =
+                     device.GetGraphicsQueue().Submit(submit_info, *frame->present_done)) {
+         case VK_SUCCESS:
+@@ -495,6 +498,7 @@
+         }
+     }
+
++    Instant(static_cast<Ev>(98), static_cast<u32>(frame->render_tick));
+     // rp4-tuning: debug.eden.present_wait=1 / per-game rp4_present_wait waits for the blit, and with it for the frame's
+     // rendering, here on the present thread without the submit mutex. A driver that cannot give the compositor a
+     // fence for unfinished GPU work (PanVK on kbase job-manager GPUs) blocks in vkQueuePresentKHR until the image is
+@@ -508,7 +512,8 @@
+     }
+
+     // Present
+-    swapchain.Present(render_semaphore);
++    // Only a checked, completed copy may replace the acquisition-time tick.
++    swapchain.Present(render_semaphore, fence_only ? frame->render_tick : 0);
+ }
+
+ } // namespace Vulkan
+diff --git a/src/video_core/renderer_vulkan/vk_present_manager.h b/src/video_core/renderer_vulkan/vk_present_manager.h
+--- a/src/video_core/renderer_vulkan/vk_present_manager.h
++++ b/src/video_core/renderer_vulkan/vk_present_manager.h
+@@ -34,6 +34,7 @@
+     vk::CommandBuffer cmdbuf;
+     vk::Semaphore render_ready;
+     vk::Fence present_done;
++    u64 render_tick{}; // Scheduler submission that signals render_ready for this frame.
+ };
+
+ class PresentManager {
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+--- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
++++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+@@ -198,6 +198,8 @@
+         break;
+     }
+
++    Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(93),
++                             static_cast<u32>(resource_ticks[image_index]));
+     const auto wait_with_frame_pacing = [this] {
+     switch (Settings::values.frame_pacing_mode.GetValue()) {
+     case Settings::FramePacingMode::Target_Auto:
+@@ -233,7 +235,17 @@
+     return is_suboptimal || is_outdated;
+ }
+
+-void Swapchain::Present(VkSemaphore render_semaphore) {
++void Swapchain::Present(VkSemaphore render_semaphore, u64 completed_frame_tick) {
++    // The copy fence has signaled after waiting on render_ready and the image
++    // semaphore. Track this frame's submitted tick, not a future recording tick.
++    auto& sampled_tick = resource_ticks[image_index];
++    static const bool use_frame_tick = Common::Rp4Trace::PropFlag("debug.eden.blit_tick", false);
++    Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(94), static_cast<u32>(sampled_tick));
++    Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(95), static_cast<u32>(completed_frame_tick));
++    if (use_frame_tick && completed_frame_tick != 0 && completed_frame_tick < sampled_tick) {
++        sampled_tick = completed_frame_tick;
++    }
++    Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(99), static_cast<u32>(sampled_tick));
+ #ifdef __ANDROID__
+     if (android_get_device_api_level() >= 30 &&
+         Settings::values.frame_pacing_mode.GetValue() == Settings::FramePacingMode::Target_30) {
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.h b/src/video_core/renderer_vulkan/vk_swapchain.h
+--- a/src/video_core/renderer_vulkan/vk_swapchain.h
++++ b/src/video_core/renderer_vulkan/vk_swapchain.h
+@@ -41,7 +41,7 @@
+     bool AcquireNextImage();
+
+     /// Presents the rendered image to the swapchain.
+-    void Present(VkSemaphore render_semaphore);
++    void Present(VkSemaphore render_semaphore, u64 completed_frame_tick);
+
+     /// Returns true when the swapchain needs to be recreated.
+     bool NeedsRecreation() const {

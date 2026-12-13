@@ -1,0 +1,10 @@
+{
+  "slots": 3,
+  "captures": 524,
+  "total_wait_ms": 1135.761,
+  "longest_wait_ms": 70.955,
+  "over_5ms": 41,
+  "semaphore_waits": 47,
+  "matched_prior_uses": 47,
+  "median_prior_ready_to_submit_ms": 32.135
+}

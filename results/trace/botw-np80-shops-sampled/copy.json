@@ -1,0 +1,236 @@
+{
+  "matched_calls": 522,
+  "complete_copies": 521,
+  "all_copies": {
+    "intervals": 521,
+    "acquire": {
+      "mean_ms": 0.197,
+      "p99_ms": 0.165,
+      "max_ms": 22.157,
+      "over_5ms": 5
+    },
+    "to_present": {
+      "mean_ms": 10.241,
+      "p99_ms": 33.062,
+      "max_ms": 41.095,
+      "over_5ms": 498
+    },
+    "present": {
+      "mean_ms": 1.08,
+      "p99_ms": 11.757,
+      "max_ms": 16.674,
+      "over_5ms": 44
+    },
+    "mutex": {
+      "mean_ms": 0.003,
+      "p99_ms": 0.034,
+      "max_ms": 0.86,
+      "over_5ms": 0
+    },
+    "submit": {
+      "mean_ms": 0.038,
+      "p99_ms": 0.65,
+      "max_ms": 1.127,
+      "over_5ms": 0
+    },
+    "fence_and_wakeup": {
+      "mean_ms": 9.292,
+      "p99_ms": 16.144,
+      "max_ms": 37.209,
+      "over_5ms": 491
+    },
+    "pacing": {
+      "mean_ms": 0.665,
+      "p99_ms": 20.755,
+      "max_ms": 29.685,
+      "over_5ms": 19
+    }
+  },
+  "by_refreshes": {
+    "1": {
+      "intervals": 7,
+      "acquire": {
+        "mean_ms": 0.087,
+        "p99_ms": 0.119,
+        "max_ms": 0.119,
+        "over_5ms": 0
+      },
+      "to_present": {
+        "mean_ms": 11.049,
+        "p99_ms": 16.008,
+        "max_ms": 16.008,
+        "over_5ms": 7
+      },
+      "present": {
+        "mean_ms": 0.266,
+        "p99_ms": 0.312,
+        "max_ms": 0.312,
+        "over_5ms": 0
+      },
+      "mutex": {
+        "mean_ms": 0.004,
+        "p99_ms": 0.023,
+        "max_ms": 0.023,
+        "over_5ms": 0
+      },
+      "submit": {
+        "mean_ms": 0.029,
+        "p99_ms": 0.052,
+        "max_ms": 0.052,
+        "over_5ms": 0
+      },
+      "fence_and_wakeup": {
+        "mean_ms": 8.12,
+        "p99_ms": 10.039,
+        "max_ms": 10.039,
+        "over_5ms": 6
+      },
+      "pacing": {
+        "mean_ms": 2.763,
+        "p99_ms": 12.849,
+        "max_ms": 12.849,
+        "over_5ms": 2
+      }
+    },
+    "2": {
+      "intervals": 415,
+      "acquire": {
+        "mean_ms": 0.092,
+        "p99_ms": 0.128,
+        "max_ms": 0.165,
+        "over_5ms": 0
+      },
+      "to_present": {
+        "mean_ms": 9.962,
+        "p99_ms": 28.208,
+        "max_ms": 34.262,
+        "over_5ms": 396
+      },
+      "present": {
+        "mean_ms": 0.452,
+        "p99_ms": 7.378,
+        "max_ms": 14.717,
+        "over_5ms": 9
+      },
+      "mutex": {
+        "mean_ms": 0.003,
+        "p99_ms": 0.034,
+        "max_ms": 0.86,
+        "over_5ms": 0
+      },
+      "submit": {
+        "mean_ms": 0.038,
+        "p99_ms": 0.65,
+        "max_ms": 1.127,
+        "over_5ms": 0
+      },
+      "fence_and_wakeup": {
+        "mean_ms": 9.025,
+        "p99_ms": 13.069,
+        "max_ms": 34.02,
+        "over_5ms": 391
+      },
+      "pacing": {
+        "mean_ms": 0.758,
+        "p99_ms": 22.363,
+        "max_ms": 29.685,
+        "over_5ms": 16
+      }
+    },
+    "3": {
+      "intervals": 95,
+      "acquire": {
+        "mean_ms": 0.439,
+        "p99_ms": 22.157,
+        "max_ms": 22.157,
+        "over_5ms": 2
+      },
+      "to_present": {
+        "mean_ms": 10.339,
+        "p99_ms": 41.095,
+        "max_ms": 41.095,
+        "over_5ms": 91
+      },
+      "present": {
+        "mean_ms": 3.819,
+        "p99_ms": 16.674,
+        "max_ms": 16.674,
+        "over_5ms": 34
+      },
+      "mutex": {
+        "mean_ms": 0.001,
+        "p99_ms": 0.033,
+        "max_ms": 0.033,
+        "over_5ms": 0
+      },
+      "submit": {
+        "mean_ms": 0.038,
+        "p99_ms": 0.799,
+        "max_ms": 0.799,
+        "over_5ms": 0
+      },
+      "fence_and_wakeup": {
+        "mean_ms": 9.678,
+        "p99_ms": 30.295,
+        "max_ms": 30.295,
+        "over_5ms": 90
+      },
+      "pacing": {
+        "mean_ms": 0.133,
+        "p99_ms": 7.091,
+        "max_ms": 7.091,
+        "over_5ms": 1
+      }
+    },
+    "4+": {
+      "intervals": 4,
+      "acquire": {
+        "mean_ms": 5.508,
+        "p99_ms": 8.017,
+        "max_ms": 8.017,
+        "over_5ms": 3
+      },
+      "to_present": {
+        "mean_ms": 35.434,
+        "p99_ms": 40.59,
+        "max_ms": 40.59,
+        "over_5ms": 4
+      },
+      "present": {
+        "mean_ms": 2.595,
+        "p99_ms": 9.577,
+        "max_ms": 9.577,
+        "over_5ms": 1
+      },
+      "mutex": {
+        "mean_ms": 0.003,
+        "p99_ms": 0.012,
+        "max_ms": 0.012,
+        "over_5ms": 0
+      },
+      "submit": {
+        "mean_ms": 0.028,
+        "p99_ms": 0.038,
+        "max_ms": 0.038,
+        "over_5ms": 0
+      },
+      "fence_and_wakeup": {
+        "mean_ms": 29.839,
+        "p99_ms": 37.209,
+        "max_ms": 37.209,
+        "over_5ms": 4
+      },
+      "pacing": {
+        "mean_ms": 0.012,
+        "p99_ms": 0.02,
+        "max_ms": 0.02,
+        "over_5ms": 0
+      }
+    }
+  },
+  "replaced": 0,
+  "prior_tick_seen": 517,
+  "later_sampled": 521,
+  "median_ticks_ahead": 9,
+  "max_ticks_ahead": 40
+}
