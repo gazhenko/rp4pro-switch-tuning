@@ -512,3 +512,10 @@ C++ monitor using four workers, including a queue across counter wrap.
 The [first unprofiled drive](../RESULTS.md#queued-locking-without-profiling-on-np136-2026-12-13)
 missed six refreshes, but the second launch hit the temperature
 cutoff. The np137 recovery build has the same native library as np130.
+
+[The event wait experiment](experiments/np138.patch) includes the queue
+from np136. Apply just this patch to np130. The same
+[monitor test](experiments/test_np136.py) works on either queued lock.
+The Android implementation checks ownership after every wake, including
+spurious events. See the [Grand Prix samples](../RESULTS.md#grand-prix-with-queued-event-waits-on-np138-2026-12-13)
+for timing, temperature and graphics checks.

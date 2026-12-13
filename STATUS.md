@@ -14,7 +14,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 11:44 EST)** 30 of 36 games meet their targets. Mario Kart reached 59.95 fps for 90 seconds, then a separate launch hit the CPU temperature limit. I restored the np130 code in np137. The [queued lock trial](RESULTS.md#queued-locking-without-profiling-on-np136-2026-12-13) stays separate from the 59.45 fps release score. The [Kakariko results](RESULTS.md#kakariko-vertex-shader-tests-on-np130-2026-12-13) are unchanged.
+**Right now (2026-12-13, 12:11 EST)** 30 of 36 games meet their targets. In four short Mario Kart samples, both versions delivered 7,176 frames and 59.79 fps. [Queued event waits](RESULTS.md#grand-prix-with-queued-event-waits-on-np138-2026-12-13) reduced the longest delay, with higher peak temperatures. The 90-second test waits for the device to cool. The [release score](RESULTS.md#grand-prix-on-eden-rp4-np130-2026-12-13) stays at 59.45 fps.
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 

@@ -7787,3 +7787,55 @@ on all three channels. Near white includes all pixels with each
 channel at least 250. The scene percentage excludes the top 25
 rows. Road lights, items and flashes can enter the box. Compare
 the images before drawing conclusions from the counts.
+
+## Grand Prix with queued event waits on np138 2026-12-13
+
+Four 30-second Grand Prix samples delivered **7,176 frames and 59.79 fps**
+on each version. The [release](#grand-prix-on-eden-rp4-np130-2026-12-13)
+missed 28 refreshes across 24 late frames. The new code missed the
+same number across 28 late frames. Its longest frame took 33.34 ms,
+down from 99.98 ms. The shorter windows on both versions had zero
+stalls over 100 ms. They leave the long-race question open.
+
+| Build | First window fps | Second window fps | One refresh | Late | Longest ms | Peak CPU / case °C |
+|---|---|---|---|---|---|---|
+| np122 A | [60.02](results/bench-mkgp-np122-mask-a-r1-063111.json) | [59.52](results/bench-mkgp-np122-mask-a-r2-063149.json) | 99.58% | 15 | 33.37 | 86.51 / 48.35 |
+| np122 B | [59.75](results/bench-mkgp-np122-mask-b-r1-063915.json) | [59.85](results/bench-mkgp-np122-mask-b-r2-063951.json) | 99.75% | 9 | 99.98 | 84.48 / 48.63 |
+| np138 A | [59.92](results/bench-mkgp-np138-event-split-a-r1-115336.json) | [59.59](results/bench-mkgp-np138-event-split-a-r2-115414.json) | 99.55% | 16 | 33.34 | 87.99 / 49.41 |
+| np138 B | [59.65](results/bench-mkgp-np138-event-split-b-r1-120955.json) | [59.99](results/bench-mkgp-np138-event-split-b-r2-121033.json) | 99.67% | 12 | 33.34 | 88.41 / 49.26 |
+
+Both new races began cooler, at 35.23 and 34.29 °C case temperature
+versus 35.46 and 35.58 °C. Both peaked higher. These runs provide
+no evidence that the event wait lowers device temperature. All four
+launches used 1× handheld, 50cc Mario Kart Stadium with 12 karts,
+Smart Steering and PanVK 5m. The new runs matched all 121 settings
+and the same 9,034 pipelines. I verified every new interval against
+SurfaceFlinger. No extra sampler ran and neither launch hit the guard.
+
+### Visual check
+
+In A, the [opening](shots/mkgp-np138-event-split-a-driving.png) and
+[banked turn](shots/mkgp-np138-event-split-a-r1.png) had zero and one pure-white pixel
+in the [kart box](#integer-output-checks-in-mario-kart-and-links-awakening-2026-12-13).
+The [final shot](shots/mkgp-np138-event-split-a-end.png) caught an overturned kart and
+flying coins. Near-white pixels covered 46.57% of the scene. This
+isolated image cannot tell us whether the flash lasted too long.
+In B, the [grid](shots/mkgp-np138-event-split-b-driving.png),
+[turn](shots/mkgp-np138-event-split-b-r1.png) and [second lap](shots/mkgp-np138-event-split-b-end.png)
+each had zero pure-white pixels in the box. None of the six
+screenshots establishes correctness throughout the full race.
+
+### Emulator change and verification
+
+The [np138 patch](eden/experiments/np138.patch) keeps the queue from
+[np136](#queued-locking-without-profiling-on-np136-2026-12-13)
+and changes the wait when another core has the lock. A waiter monitors the counter address and
+uses ARM64 WFE when its turn is still pending. A wakeup always leads
+to another acquire check. I verified this sequence in the Android
+library. This changes no guest settings or driver code.
+
+The [queue and reservation test](eden/experiments/test_np136.py)
+passed five consecutive times on the ARM64 host. A standalone NDK
+build of its C++ test also passed on the Retroid. Each run included
+200,000 successful updates and a counter wraparound check. The np139
+recovery APK contains the same native library as np130.
