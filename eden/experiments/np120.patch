@@ -1,0 +1,156 @@
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp b/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+--- a/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
++++ b/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+@@ -9,6 +9,8 @@
+ #include <cstdio>
+
+ #include <bit>
++
++#include "common/rp4_trace.h"
+
+ #include "dynarmic/backend/arm64/a64_address_space.h"
+ #include "dynarmic/backend/arm64/a64_jitstate.h"
+@@ -24,6 +26,12 @@
+
+ namespace Dynarmic::Backend::Arm64 {
+
++namespace Rp4JitTrace = ::Common::Rp4Trace;
++
++static void Rp4Stage(unsigned id, size_t size = 0) {
++    Rp4JitTrace::Instant(static_cast<Rp4JitTrace::Ev>(id), static_cast<u32>(size));
++}
++
+ AddressSpace::AddressSpace(std::size_t code_cache_size)
+     : ir_block{IR::LocationDescriptor{0}}
+     , code_cache_size(code_cache_size)
+@@ -73,7 +81,9 @@
+     if (CodePtr block_entry = Get(descriptor)) {
+         return block_entry;
+     }
++    Rp4JitTrace::Scope miss{static_cast<Rp4JitTrace::Ev>(160), static_cast<u32>(block_entries.size())};
+     GenerateIR(ir_block, descriptor);
++    Rp4Stage(161);
+     const EmittedBlockInfo block_info = Emit(std::move(ir_block));
+     return block_info.entry_point;
+ }
+@@ -91,6 +101,7 @@
+ }
+
+ void AddressSpace::InvalidateBasicBlocks(const ankerl::unordered_dense::set<IR::LocationDescriptor>& descriptors) {
++    Rp4JitTrace::Scope invalidate{static_cast<Rp4JitTrace::Ev>(171), static_cast<u32>(descriptors.size())};
+     UnprotectCodeMemory();
+
+     for (const auto& descriptor : descriptors) {
+@@ -115,6 +126,7 @@
+ }
+
+ void AddressSpace::ClearCache() {
++    Rp4JitTrace::Scope clear{static_cast<Rp4JitTrace::Ev>(170), static_cast<u32>(block_infos.size())};
+     FastDispatchClear();
+     block_entries.clear();
+     reverse_block_entries.clear();
+@@ -135,18 +147,26 @@
+     UnprotectCodeMemory();
+
+     EmittedBlockInfo block_info = EmitArm64(code, std::move(block), GetEmitConfig(), fastmem_manager);
++    Rp4Stage(162, block_info.size);
+
+     ASSERT(block_entries.insert({block.Location(), block_info.entry_point}).second);
++    Rp4Stage(163, block_entries.size());
+     ASSERT(reverse_block_entries.insert({block_info.entry_point, block.Location()}).second);
++    Rp4Stage(164, reverse_block_entries.size());
+     ASSERT(block_infos.insert({block_info.entry_point, block_info}).second);
++    Rp4Stage(165, block_infos.size());
+
+     Link(block_info);
++    Rp4Stage(166, block_references.size());
+     RelinkForDescriptor(block.Location(), block_info.entry_point);
++    Rp4Stage(167, block_references.size());
+
+     mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
+     ProtectCodeMemory();
++    Rp4Stage(168, GetRemainingSize());
+
+     RegisterNewBasicBlock(block, block_info);
++    Rp4Stage(169);
+
+     return block_info;
+ }
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/address_space.h b/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
+--- a/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
++++ b/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
+@@ -95,7 +95,8 @@
+     std::map<CodePtr, IR::LocationDescriptor> reverse_block_entries;
+     ankerl::unordered_dense::map<IR::LocationDescriptor, CodePtr> block_entries;
+     ankerl::unordered_dense::map<CodePtr, EmittedBlockInfo> block_infos;
+-    ankerl::unordered_dense::map<IR::LocationDescriptor, ankerl::unordered_dense::set<CodePtr>> block_references;
++    // Keep existing reference sets in place when compiling more blocks.
++    ankerl::unordered_dense::segmented_map<IR::LocationDescriptor, ankerl::unordered_dense::set<CodePtr>> block_references;
+
+     ExceptionHandler exception_handler;
+     FastmemManager fastmem_manager;
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h
+@@ -41,7 +41,8 @@
+         for (size_t i = 0; i < t.size(); ++i) {
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(ArmMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(ArmMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         if ((i & make_fast_index(mask)) == make_fast_index(expect)) { \
+             t[i].emplace_back([](V& visitor, u32 instruction) -> bool { \
+                 return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(ArmMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/asimd.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/asimd.h
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/asimd.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/asimd.h
+@@ -30,7 +30,8 @@
+ static std::optional<ReturnType> DecodeASIMD(V& visitor, u32 instruction) noexcept {
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(ASIMDMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(ASIMDMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         if ((instruction & mask) == expect) return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(ASIMDMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
+     } while (0);
+ #include "./asimd.inc"
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb16.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb16.h
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb16.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb16.h
+@@ -27,7 +27,8 @@
+ static std::optional<ReturnType> DecodeThumb16(V& visitor, u16 instruction) {
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(Thumb16Matcher, fn, name, Decoder::detail::StringToArray<16>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(Thumb16Matcher, fn, name, Decoder::detail::StringToArray<16>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         if ((instruction & mask) == expect) return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(Thumb16Matcher, fn, name, Decoder::detail::StringToArray<16>(bitstring)); \
+     } while (0);
+ #include "./thumb16.inc"
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb32.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb32.h
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb32.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/thumb32.h
+@@ -26,7 +26,8 @@
+ static std::optional<ReturnType> DecodeThumb32(V& visitor, u32 instruction) {
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(Thumb32Matcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(Thumb32Matcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         if ((instruction & mask) == expect) return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(Thumb32Matcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
+     } while (0);
+ #include "./thumb32.inc"
+diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/vfp.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/vfp.h
+--- a/src/dynarmic/src/dynarmic/frontend/A32/decoder/vfp.h
++++ b/src/dynarmic/src/dynarmic/frontend/A32/decoder/vfp.h
+@@ -28,7 +28,8 @@
+     bool const i_uncond = (instruction & 0xF0000000) == 0xF0000000;
+ #define INST(fn, name, bitstring) \
+     do { \
+-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(VFPMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        constexpr auto pattern = DYNARMIC_DECODER_GET_MATCHER(VFPMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
++        auto const [mask, expect] = pattern; \
+         bool const m_uncond = (mask & 0xF0000000) == 0xF0000000; \
+         if ((instruction & mask) == expect && m_uncond == i_uncond) return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(VFPMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
+     } while (0);

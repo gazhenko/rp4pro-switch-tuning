@@ -7105,3 +7105,51 @@ fault appeared. One race at 58.75 fps gives no evidence of an overall
 improvement on the [59.19 fps release average](#grand-prix-on-eden-rp4-np112-2026-12-13).
 I kept the release score while testing how much work the 32-bit
 decoder can move to build time.
+
+## Mario Kart with precomputed instruction masks 2026-12-13
+
+Two 30-second Grand Prix captures on [np120](eden/experiments/np120.patch)
+averaged **60.00 fps** with **one late frame out of 3,601**.
+Both used the same 121 settings, the original 5m driver, 9,034
+pipelines and 1× handheld output. Neither [A](results/trace/mkgp-np120-mask-a-r1/guest-gaps.json) nor
+[B](results/trace/mkgp-np120-mask-b-r1/guest-gaps.json) had a guest
+submission gap of 50 ms or longer. These short diagnostic runs are
+separate from the release checks.
+
+| Traced build | New blocks | Generate IR per block | Total per block | Display fps | One refresh | Longest display frame |
+|---|---|---|---|---|---|---|
+| [Original np114](#mario-kart-link-table-growth-2026-12-13) | 58,748 | 47.33 µs | 76.47 µs | 59.14 | 98.93% | 149.96 ms |
+| [Segmented table np116](#a-segmented-link-table-in-mario-kart-2026-12-13) | 55,049 | 47.17 µs | 75.21 µs | 57.79 | 98.36% | 483.18 ms |
+| [Table and masks np120 A](shots/mkgp-np120-mask-a-driving.png) | [25,173](results/trace/mkgp-np120-mask-a-r1/jit-blocks.json) | 8.36 µs | 36.01 µs | [60.02](results/bench-mkgp-np120-mask-a-r1-061653.json) | 100% | 16.71 ms |
+| [Table and masks np120 B](shots/mkgp-np120-mask-b-driving.png) | [28,133](results/trace/mkgp-np120-mask-b-r1/jit-blocks.json) | 8.18 µs | 35.00 µs | [59.99](results/bench-mkgp-np120-mask-b-r1-062413.json) | 99.94% | 33.27 ms |
+| np120 combined | 53,306 | **8.27 µs** | **35.48 µs** | **60.00** | **99.97%** | **33.27 ms** |
+
+**What changed.** Mario Kart 1.0.0 uses the 32-bit Dynarmic decoder.
+The patterns that identify each instruction are fixed at build time.
+Clang was still generating calls to calculate the mask and expected
+value from those patterns. Putting the result in a `constexpr` variable
+before unpacking it forces that work to happen when building Eden.
+Pattern order, handler choice and the generated code path are unchanged.
+The other change from np112 is the segmented table.
+
+The release build’s ARM and Thumb translation objects originally had
+197 and 503 call sites for `GetMaskAndExpect` according to
+`llvm-objdump -drC`. Both have zero with the change. The rollback
+reproduced all 700 calls. The [host check](eden/experiments/test_a32_masks.py)
+independently computes the mask and expected value for all 788 patterns
+in five decoder headers and checks them against the C++ calculation.
+
+**Measurement.** Each row weights block timing by complete blocks during
+the 33-second traces. IR is the intermediate representation produced by
+translation and optimization. Total time includes IR, machine code
+emission, linking and registration. The mean time per block includes
+preemption and should not be interpreted as frame latency. The
+[analyzer](tools/edentrace/jit_blocks.py) accepts `--bench BENCH.json`
+to handle a capture that starts during compilation. B started with
+the final nine records of one block 1.75 seconds before measurement.
+Only those nine records were excluded. Both display windows are intact.
+The [first](shots/mkgp-np120-mask-a-end.png) and
+[second](shots/mkgp-np120-mask-b-end.png) launches reached the banked
+turn. Neither had a thermal stop or logged fault. The large stalls in
+np116 B did not recur in these two runs. The traces cannot establish
+that these stalls are gone.

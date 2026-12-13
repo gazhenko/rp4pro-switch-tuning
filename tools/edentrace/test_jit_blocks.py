@@ -22,10 +22,10 @@ def block(start, count, *, split=False, delay=0, tid=34):
     return events
 
 
-def read(rows, threads=((34, 'CPUCore_0'), (75, 'private-name'))):
+def read(rows, threads=((34, 'CPUCore_0'), (75, 'private-name')), **options):
     raw = b''.join(struct.pack('<QIHHII', ns * MS, tid, kind, phase, arg, 0)
                    for ns, tid, kind, phase, arg in rows)
-    return report(raw, threads)
+    return report(raw, threads, **options)
 
 
 class JitBlocks(unittest.TestCase):
@@ -59,6 +59,16 @@ class JitBlocks(unittest.TestCase):
         rows = block(0, 262144) + block(12, 262145)
         rows[-5] = (*rows[-5][:-1], 262144)
         self.assertEqual(read(rows)['growth'][0]['stage'], 'relink')
+
+    def test_leading_fragment_before_measured_window(self):
+        fragment = block(0, 10)[2:]
+        complete = block(12, 11)
+        r = read(fragment + complete, display_start=13 * MS)
+        self.assertEqual((r['blocks'], r['skipped_initial_records']), (1, 9))
+        for rows, start in [(fragment + complete, 10), (fragment[0:1] + fragment[2:] + complete, 13),
+                            (block(0, 1) + fragment + complete, 13), (complete + fragment, 13)]:
+            with self.assertRaises(ValueError):
+                read(rows, display_start=start * MS)
 
     def test_reset_breaks_sequence(self):
         r = read(block(0, 262144) + [(11, 34, 170, 0, 0)] + block(12, 262145))

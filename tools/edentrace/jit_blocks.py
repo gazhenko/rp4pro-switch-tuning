@@ -24,9 +24,29 @@ def ms(ns):
     return round(ns / 1_000_000, 6)
 
 
-def report(raw, threads):
+def initial_fragment(raw, start):
+    # A trace can start partway through an active compilation. Only
+    # allow a contiguous, ordered suffix at the start of the file,
+    # ending strictly before the first measured display interval.
+    ns, tid, kind, phase, _, _ = EVENT.unpack_from(raw)
+    if start is None or phase != 2 or not 161 <= kind <= 169:
+        return 0
+    suffix = [(k, 2) for k in range(kind, 170)] + [(160, 1)]
+    if len(raw) < len(suffix) * EVENT.size:
+        raise ValueError('Unfinished leading fragment')
+    for i, (expected, p) in enumerate(suffix):
+        t, thread, k, ph, _, _ = EVENT.unpack_from(raw, i * EVENT.size)
+        if (thread, k, ph) != (tid, expected, p) or not ns <= t < start:
+            raise ValueError('Invalid or overlapping initial JIT fragment')
+        ns = t
+    return len(suffix)
+
+
+def report(raw, threads, display_start=None):
     if not raw or len(raw) % EVENT.size or len(raw) >= (1 << 20) * EVENT.size:
         raise ValueError('Empty, truncated or saturated Eden trace')
+    skipped = initial_fragment(raw, display_start)
+    raw = memoryview(raw)[skipped * EVENT.size:]
     names = dict(threads)
     active, refs, owners = {}, {}, {}
     counts, runs = Counter(), Counter()
@@ -95,15 +115,21 @@ def report(raw, threads):
                            sum_ms={k: ms(v) for k, v in total[role].items()},
                            max_ms={k: ms(v) for k, v in peak[role].items()},
                            longest_run_ms=runs[role] / 1000 if role in runs else None)
-    return dict(blocks=sum(counts.values()), clears=clears,
-                invalidations=invalidations, growth=growth, cores=cores)
+    result = dict(blocks=sum(counts.values()), clears=clears,
+                  invalidations=invalidations, growth=growth, cores=cores)
+    if skipped:
+        result['skipped_initial_records'] = skipped
+    return result
 
 
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('trace', type=Path)
     cli.add_argument('usage', type=Path)
+    cli.add_argument('--bench', type=Path,
+                     help='Permit an initial partial block ending before this display window')
     args = cli.parse_args()
     gtl = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'gtl/gtl.py'))
     roles, _ = gtl['load_samples'](args.usage)
-    print(json.dumps(report(args.trace.read_bytes(), roles), indent=2))
+    start = json.loads(args.bench.read_text())['t0_ns'] if args.bench else None
+    print(json.dumps(report(args.trace.read_bytes(), roles, start), indent=2))

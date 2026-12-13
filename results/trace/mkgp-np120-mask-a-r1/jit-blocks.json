@@ -1,0 +1,101 @@
+{
+  "blocks": 25173,
+  "clears": 0,
+  "invalidations": 289,
+  "growth": [
+    {
+      "core": "CPUCore_0",
+      "before": 262143,
+      "after": 262145,
+      "stage": "link",
+      "ms": 0.072,
+      "guest_ms": 29.808307
+    }
+  ],
+  "cores": {
+    "CPUCore_0": {
+      "blocks": 10953,
+      "sum_ms": {
+        "ir": 86.513648,
+        "emit": 194.589113,
+        "entries": 2.332149,
+        "reverse": 8.887989,
+        "info": 16.29226,
+        "link": 21.014889,
+        "relink": 12.37378,
+        "icache": 5.86316,
+        "range": 27.043464,
+        "tail": 3.796633
+      },
+      "max_ms": {
+        "ir": 0.300615,
+        "emit": 3.140308,
+        "entries": 0.025308,
+        "reverse": 0.047384,
+        "info": 0.041615,
+        "link": 0.072,
+        "relink": 0.059077,
+        "icache": 0.080539,
+        "range": 0.068923,
+        "tail": 0.033923
+      },
+      "longest_run_ms": null
+    },
+    "CPUCore_1": {
+      "blocks": 6925,
+      "sum_ms": {
+        "ir": 61.13562,
+        "emit": 132.685634,
+        "entries": 1.676723,
+        "reverse": 6.443406,
+        "info": 11.156984,
+        "link": 13.25863,
+        "relink": 8.795608,
+        "icache": 3.702776,
+        "range": 19.160916,
+        "tail": 2.503598
+      },
+      "max_ms": {
+        "ir": 0.477461,
+        "emit": 1.209154,
+        "entries": 0.021538,
+        "reverse": 0.096538,
+        "info": 0.088846,
+        "link": 0.084077,
+        "relink": 0.039923,
+        "icache": 0.031692,
+        "range": 0.309461,
+        "tail": 0.038461
+      },
+      "longest_run_ms": null
+    },
+    "CPUCore_2": {
+      "blocks": 7295,
+      "sum_ms": {
+        "ir": 62.706587,
+        "emit": 137.684222,
+        "entries": 1.88385,
+        "reverse": 5.547022,
+        "info": 10.781679,
+        "link": 15.199778,
+        "relink": 8.603635,
+        "icache": 3.802203,
+        "range": 18.480856,
+        "tail": 2.576769
+      },
+      "max_ms": {
+        "ir": 0.227,
+        "emit": 0.500615,
+        "entries": 0.044615,
+        "reverse": 0.044847,
+        "info": 0.037154,
+        "link": 2.634462,
+        "relink": 0.043692,
+        "icache": 0.024077,
+        "range": 0.084,
+        "tail": 0.034538
+      },
+      "longest_run_ms": null
+    }
+  }
+}
