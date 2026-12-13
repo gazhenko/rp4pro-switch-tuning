@@ -7063,3 +7063,45 @@ the display window. Both preserve the order of events with equal
 timestamps. With duplicate thread names the gap analysis requires a
 unique thread that actually compiled code. Only the summaries,
 display measurements and gameplay frames are included here.
+
+## A segmented link table in Mario Kart 2026-12-13
+
+Using a [segmented table](eden/experiments/np118.patch) brought the
+[42 ms growth event](#mario-kart-link-table-growth-2026-12-13) below
+**0.07 ms** in both races. End-to-end performance still fell short.
+
+| With tracing | Display fps | Longest display frame | New blocks in trace | Time to cross 262,144 entries | Guest interval containing that event |
+|---|---|---|---|---|---|
+| [np116 A](shots/mkgp-np116-jit-a-driving.png) | [58.79](results/bench-mkgp-np116-jit-a-r1-055219.json) | 66.64 ms | 29,913 | [0.0585 ms](results/trace/mkgp-np116-jit-a-r1/jit-blocks.json) | [56.32 ms](results/trace/mkgp-np116-jit-a-r1/guest-gaps.json) |
+| [np116 B](shots/mkgp-np116-jit-b-driving.png) | [56.79](results/bench-mkgp-np116-jit-b-r1-060005.json) | 483.18 ms | 25,136 | [0.0689 ms](results/trace/mkgp-np116-jit-b-r1/jit-blocks.json) | [40.70 ms](results/trace/mkgp-np116-jit-b-r1/guest-gaps.json) |
+
+The crossing occurred during relinking in A and linking in B. The
+[host test](eden/experiments/test_segmented_refs.py) fills 262,144
+entries, checks the first set’s address after one more insertion,
+checks all old entries and exercises inserting duplicate values,
+clearing and reuse. The original map moved the first
+set and the segmented map passed. Only the outer map changed.
+
+The first lap of B had six guest gaps over 100 ms. During the 530.25 ms
+gap, all three game threads used over 97% of a core while the GPU
+averaged 1.97% busy. Only 0.37 ms was spent compiling new code.
+The [np116 diagnostic patch](eden/experiments/np116.patch) also timed
+64-bit guest translation. Mario Kart 1.0.0 runs as a 32-bit guest.
+Only the common backend markers fired, so the trace cannot separate
+instruction decoding from optimization or measure total time executing
+translated code. It did measure the combined time to generate the
+intermediate representation, 47.60 µs per new block in A and 46.66 µs
+in B, including any time off the CPU.
+
+| Without tracing | Driving windows | Combined fps | One refresh | p99 ms | Longest ms | Over 100 ms |
+|---|---|---|---|---|---|---|
+| [np118](shots/mkgp-np118-refs-a-driving.png) | [58.85](results/bench-mkgp-np118-refs-a-r1-060805.json) / [58.65](results/bench-mkgp-np118-refs-a-r2-060844.json) | **58.75** | 98.10% | 33.32 | 116.63 | 1 |
+
+The untraced run used 1× handheld output, the original PanVK 5m,
+9,034 pipelines and the same 121 settings as np112. The kart reached
+[the turn](shots/mkgp-np118-refs-a-r1.png) and
+[lap two](shots/mkgp-np118-refs-a-end.png). No thermal stop or memory
+fault appeared. One race at 58.75 fps gives no evidence of an overall
+improvement on the [59.19 fps release average](#grand-prix-on-eden-rp4-np112-2026-12-13).
+I kept the release score while testing how much work the 32-bit
+decoder can move to build time.

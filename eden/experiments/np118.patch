@@ -1,0 +1,13 @@
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/address_space.h b/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
+--- a/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
++++ b/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
+@@ -95,7 +95,8 @@
+     std::map<CodePtr, IR::LocationDescriptor> reverse_block_entries;
+     ankerl::unordered_dense::map<IR::LocationDescriptor, CodePtr> block_entries;
+     ankerl::unordered_dense::map<CodePtr, EmittedBlockInfo> block_infos;
+-    ankerl::unordered_dense::map<IR::LocationDescriptor, ankerl::unordered_dense::set<CodePtr>> block_references;
++    // Keep existing reference sets in place when compiling more blocks.
++    ankerl::unordered_dense::segmented_map<IR::LocationDescriptor, ankerl::unordered_dense::set<CodePtr>> block_references;
+
+     ExceptionHandler exception_handler;
+     FastmemManager fastmem_manager;

@@ -1,0 +1,156 @@
+diff --git a/src/core/arm/dynarmic/arm_dynarmic_64.cpp b/src/core/arm/dynarmic/arm_dynarmic_64.cpp
+--- a/src/core/arm/dynarmic/arm_dynarmic_64.cpp
++++ b/src/core/arm/dynarmic/arm_dynarmic_64.cpp
+@@ -6,6 +6,7 @@
+
+ #include "common/settings.h"
+ #include "common/rp4_trace.h"
++#include <chrono>
+ #include "core/arm/dynarmic/arm_dynarmic.h"
+ #include "core/arm/dynarmic/arm_dynarmic_64.h"
+ #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
+@@ -365,7 +366,14 @@
+
+ HaltReason ArmDynarmic64::RunThread(Kernel::KThread* thread) {
+     m_jit->ClearExclusiveState();
+-    return TranslateHaltReason(m_jit->Run());
++    const auto t0 = std::chrono::steady_clock::now();
++    const auto hr = m_jit->Run();
++    const auto elapsed = std::chrono::steady_clock::now() - t0;
++    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
++    if (us >= 5000) {
++        Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(174), static_cast<u32>(us));
++    }
++    return TranslateHaltReason(hr);
+ }
+
+ HaltReason ArmDynarmic64::StepThread(Kernel::KThread* thread) {
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/a64_address_space.cpp b/src/dynarmic/src/dynarmic/backend/arm64/a64_address_space.cpp
+--- a/src/dynarmic/src/dynarmic/backend/arm64/a64_address_space.cpp
++++ b/src/dynarmic/src/dynarmic/backend/arm64/a64_address_space.cpp
+@@ -20,6 +20,7 @@
+ #include "dynarmic/interface/A64/config.h"
+ #include "dynarmic/interface/exclusive_monitor.h"
+ #include "dynarmic/ir/opt_passes.h"
++#include "common/rp4_trace.h"
+
+ namespace Dynarmic::Backend::Arm64 {
+
+@@ -382,6 +383,7 @@
+     ir_block.Reset(descriptor);
+     const auto get_code = [this](u64 vaddr) { return conf.callbacks->MemoryReadCode(vaddr); };
+     A64::Translate(ir_block, A64::LocationDescriptor{descriptor}, get_code, {conf.define_unpredictable_behaviour, conf.wall_clock_cntpct});
++    ::Common::Rp4Trace::Instant(static_cast<::Common::Rp4Trace::Ev>(172));
+     Optimization::Optimize(ir_block, conf, {});
+ }
+
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp b/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+--- a/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
++++ b/src/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+@@ -9,6 +9,8 @@
+ #include <cstdio>
+
+ #include <bit>
++
++#include "common/rp4_trace.h"
+
+ #include "dynarmic/backend/arm64/a64_address_space.h"
+ #include "dynarmic/backend/arm64/a64_jitstate.h"
+@@ -24,6 +26,12 @@
+
+ namespace Dynarmic::Backend::Arm64 {
+
++namespace Rp4JitTrace = ::Common::Rp4Trace;
++
++static void Rp4Stage(unsigned id, size_t size = 0) {
++    Rp4JitTrace::Instant(static_cast<Rp4JitTrace::Ev>(id), static_cast<u32>(size));
++}
++
+ AddressSpace::AddressSpace(std::size_t code_cache_size)
+     : ir_block{IR::LocationDescriptor{0}}
+     , code_cache_size(code_cache_size)
+@@ -73,7 +81,9 @@
+     if (CodePtr block_entry = Get(descriptor)) {
+         return block_entry;
+     }
++    Rp4JitTrace::Scope miss{static_cast<Rp4JitTrace::Ev>(160), static_cast<u32>(block_entries.size())};
+     GenerateIR(ir_block, descriptor);
++    Rp4Stage(161);
+     const EmittedBlockInfo block_info = Emit(std::move(ir_block));
+     return block_info.entry_point;
+ }
+@@ -91,6 +101,7 @@
+ }
+
+ void AddressSpace::InvalidateBasicBlocks(const ankerl::unordered_dense::set<IR::LocationDescriptor>& descriptors) {
++    Rp4JitTrace::Scope invalidate{static_cast<Rp4JitTrace::Ev>(171), static_cast<u32>(descriptors.size())};
+     UnprotectCodeMemory();
+
+     for (const auto& descriptor : descriptors) {
+@@ -115,6 +126,7 @@
+ }
+
+ void AddressSpace::ClearCache() {
++    Rp4JitTrace::Scope clear{static_cast<Rp4JitTrace::Ev>(170), static_cast<u32>(block_infos.size())};
+     FastDispatchClear();
+     block_entries.clear();
+     reverse_block_entries.clear();
+@@ -135,18 +147,26 @@
+     UnprotectCodeMemory();
+
+     EmittedBlockInfo block_info = EmitArm64(code, std::move(block), GetEmitConfig(), fastmem_manager);
++    Rp4Stage(162, block_info.size);
+
+     ASSERT(block_entries.insert({block.Location(), block_info.entry_point}).second);
++    Rp4Stage(163, block_entries.size());
+     ASSERT(reverse_block_entries.insert({block_info.entry_point, block.Location()}).second);
++    Rp4Stage(164, reverse_block_entries.size());
+     ASSERT(block_infos.insert({block_info.entry_point, block_info}).second);
++    Rp4Stage(165, block_infos.size());
+
+     Link(block_info);
++    Rp4Stage(166, block_references.size());
+     RelinkForDescriptor(block.Location(), block_info.entry_point);
++    Rp4Stage(167, block_references.size());
+
+     mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
+     ProtectCodeMemory();
++    Rp4Stage(168, GetRemainingSize());
+
+     RegisterNewBasicBlock(block, block_info);
++    Rp4Stage(169);
+
+     return block_info;
+ }
+diff --git a/src/dynarmic/src/dynarmic/backend/arm64/address_space.h b/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
+--- a/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
++++ b/src/dynarmic/src/dynarmic/backend/arm64/address_space.h
+@@ -95,7 +95,8 @@
+     std::map<CodePtr, IR::LocationDescriptor> reverse_block_entries;
+     ankerl::unordered_dense::map<IR::LocationDescriptor, CodePtr> block_entries;
+     ankerl::unordered_dense::map<CodePtr, EmittedBlockInfo> block_infos;
+-    ankerl::unordered_dense::map<IR::LocationDescriptor, ankerl::unordered_dense::set<CodePtr>> block_references;
++    // Keep existing reference sets in place when compiling more blocks.
++    ankerl::unordered_dense::segmented_map<IR::LocationDescriptor, ankerl::unordered_dense::set<CodePtr>> block_references;
+
+     ExceptionHandler exception_handler;
+     FastmemManager fastmem_manager;
+diff --git a/src/dynarmic/src/dynarmic/ir/opt_passes.cpp b/src/dynarmic/src/dynarmic/ir/opt_passes.cpp
+--- a/src/dynarmic/src/dynarmic/ir/opt_passes.cpp
++++ b/src/dynarmic/src/dynarmic/ir/opt_passes.cpp
+@@ -26,6 +26,7 @@
+ #include "dynarmic/ir/microinstruction.h"
+ #include "dynarmic/ir/opcodes.h"
+ #include "dynarmic/ir/opt_passes.h"
++#include "common/rp4_trace.h"
+ #include "dynarmic/ir/type.h"
+ #include "dynarmic/mcl/bit.hpp"
+ #include "dynarmic/mcl/bit.hpp"
+@@ -1468,6 +1469,7 @@
+     if (conf.HasOptimization(OptimizationFlag::GetSetElimination) && !conf.check_halt_on_memory_access) {
+         Optimization::A64GetSetElimination(block);
+         Optimization::DeadCodeElimination(block);
++        ::Common::Rp4Trace::Instant(static_cast<::Common::Rp4Trace::Ev>(173));
+     }
+     if (conf.HasOptimization(OptimizationFlag::ConstProp)) {
+         Optimization::ConstantPropagation(block);

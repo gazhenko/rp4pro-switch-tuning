@@ -12,7 +12,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 05:48 EST)** 30 of 36 games meet their targets. Two races showed a [42 ms pause](RESULTS.md#mario-kart-link-table-growth-2026-12-13) at the same point in Mario Kart’s code cache. I’m testing a change to how Dynarmic grows that table. Another 212 ms gap occurred with no compilation. The untraced Grand Prix score remains 59.19 fps.
+**Right now (2026-12-13, 06:09 EST)** 30 of 36 games meet their targets. The [segmented table](RESULTS.md#a-segmented-link-table-in-mario-kart-2026-12-13) cut the 42 ms growth pause below 0.07 ms. One untraced race averaged 58.75 fps. Longer stalls remain. I’m testing precomputed instruction masks in Mario Kart’s 32-bit decoder. The retained score is 59.19 fps.
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 
