@@ -1,0 +1,69 @@
+diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+--- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1383,6 +1383,18 @@
+         }
+         return static_cast<u32>((v + CHECK_MASK) & ~static_cast<long>(CHECK_MASK));
+     }();
++    // np85: move periodic submits out of large square depth passes. Leave explicit
++    // flushes, resource transitions and the worker dispatch cadence alone.
++    static const u32 depth_cap = [] {
++        const long cap = Common::Rp4Trace::PropInt("debug.eden.depth_cap", 0L);
++        return cap >= 512 && cap <= 1536 ? static_cast<u32>(cap) : 0u;
++    }();
++    if (depth_cap && draw_counter >= 128 && scheduler.rp4_square_depth &&
++        !scheduler.IsRenderPassActive()) {
++        Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(110), draw_counter);
++        scheduler.Flush();
++        draw_counter = 0;
++    }
+     if ((++draw_counter & CHECK_MASK) != CHECK_MASK) {
+         return;
+     }
+@@ -1390,6 +1402,16 @@
+         scheduler.DispatchWork();
+         return;
+     }
++    const bool depth = scheduler.rp4_square_depth && scheduler.IsRenderPassActive();
++    if (depth && draw_counter < depth_cap) {
++        if (draw_counter < DRAWS_TO_DISPATCH + CHECK_MASK + 1) {
++            Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(109), draw_counter);
++        }
++        scheduler.DispatchWork();
++        return;
++    }
++    Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(111),
++                              draw_counter | (depth ? 1u << 30 : 0));
+     scheduler.Flush();
+     draw_counter = 0;
+ }
+diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+--- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -173,6 +173,13 @@
+     num_renderpass_images = framebuffer->NumImages();
+     renderpass_images = framebuffer->Images();
+     renderpass_image_ranges = framebuffer->ImageRanges();
++    const bool square = num_renderpass_images == 1 && render_area.width >= 512 &&
++                        render_area.width == render_area.height;
++    rp4_square_depth = square && framebuffer->HasAspectDepthBit();
++    if (square) {
++        Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(108),
++                                  renderpass_image_ranges[0].aspectMask);
++    }
+ }
+
+ namespace {
+diff --git a/src/video_core/renderer_vulkan/vk_scheduler.h b/src/video_core/renderer_vulkan/vk_scheduler.h
+--- a/src/video_core/renderer_vulkan/vk_scheduler.h
++++ b/src/video_core/renderer_vulkan/vk_scheduler.h
+@@ -171,6 +171,9 @@
+     std::array<Rp4BoundsStat, 24> rp4_bounds_stats{};
+     bool rp4_bounds_enabled = false;
+     bool rp4_bounds_helper = false; ///< something other than a guest draw rendered into the pass
++
++    // np85: retained until the next pass starts, including the interval after its end.
++    bool rp4_square_depth = false;
+
+     /// Returns true when a render pass is currently active in the scheduler state.
+     bool IsRenderPassActive() const {

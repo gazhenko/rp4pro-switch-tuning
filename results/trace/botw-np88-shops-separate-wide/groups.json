@@ -1,0 +1,20 @@
+{
+  "aligned_bytes": 0,
+  "barrier_calls_avoided": 0,
+  "candidates": {
+    "2": 352,
+    "3": 77,
+    "4": 518,
+    "5": 17,
+    "6": 18,
+    "7": 15
+  },
+  "checks": {
+    "121": {
+      "1": 997
+    }
+  },
+  "composite_intervals": 524,
+  "grouped": {},
+  "images": 0
+}

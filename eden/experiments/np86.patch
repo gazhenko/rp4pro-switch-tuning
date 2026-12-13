@@ -1,0 +1,48 @@
+diff --git a/src/video_core/renderer_vulkan/vk_scheduler.h b/src/video_core/renderer_vulkan/vk_scheduler.h
+--- a/src/video_core/renderer_vulkan/vk_scheduler.h
++++ b/src/video_core/renderer_vulkan/vk_scheduler.h
+@@ -171,6 +171,16 @@
+     std::array<Rp4BoundsStat, 24> rp4_bounds_stats{};
+     bool rp4_bounds_enabled = false;
+     bool rp4_bounds_helper = false; ///< something other than a guest draw rendered into the pass
++
++    // np86: compare live image handles on the recording thread without logging addresses.
++    [[nodiscard]] bool Rp4CurrentAttachment(VkImage image) const {
++        for (u32 i = 0; i < num_renderpass_images; ++i) {
++            if (renderpass_images[i] == image) {
++                return true;
++            }
++        }
++        return false;
++    }
+
+     /// Returns true when a render pass is currently active in the scheduler state.
+     bool IsRenderPassActive() const {
+diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.cpp b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
+--- a/src/video_core/renderer_vulkan/vk_texture_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
+@@ -2036,6 +2036,24 @@
+             vk_copies.emplace_back(
+                 TransformBufferImageCopies(copies, offsets_span[index], aspect_mask));
+         }
++        // np86: report transfers just before the pass ends. Buffer size includes padding.
++        if (!copies.empty()) {
++            using namespace Common::Rp4Trace;
++            const auto& first = copies.front();
++            const u32 area = info.size.width | (info.size.height << 16);
++            const u32 extent = first.image_extent.width | (first.image_extent.height << 16);
++            const u32 targets = static_cast<u32>(buffers_span.size());
++            const u32 flags = (std::min)(static_cast<u32>(copies.size()), 255u) | ((std::min)(targets, 255u) << 8) |
++                              (scheduler->IsRenderPassActive() ? 1u << 16 : 0) |
++                              (scheduler->Rp4CurrentAttachment(*original_image) ? 1u << 17 : 0) |
++                              (static_cast<u32>(aspect_mask) << 20);
++            Instant(static_cast<Ev>(112), area);
++            Instant(static_cast<Ev>(113), extent);
++            Instant(static_cast<Ev>(114), static_cast<u32>(first.buffer_size));
++            Instant(static_cast<Ev>(115), flags);
++            Instant(static_cast<Ev>(116), static_cast<u32>(info.format));
++            Instant(static_cast<Ev>(117), CodeOffset(__builtin_return_address(0)));
++        }
+         scheduler->RequestOutsideRenderPassOperationContext();
+         scheduler->Record([buffers = std::move(buffers_vector), image = *original_image,
+                            aspect_mask_ = aspect_mask, vk_copies](vk::CommandBuffer cmdbuf) {

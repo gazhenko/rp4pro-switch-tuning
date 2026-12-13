@@ -5678,3 +5678,190 @@ the experimental walks. Original saves and profiles for BotW, Mario
 Kart, Link’s Awakening, Paper Mario and LEGO Horizon matched their
 backups or tracked settings. The test properties were clear, both
 emulators were closed and the Retroid was asleep with thermal status 0.
+
+## Kakariko depth passes and image downloads (2026-12-12)
+
+### Three square depth targets
+
+The [timed run at the shops](#kakariko-gpu-timing-and-submission-boundaries-2026-12-12)
+showed six 720×720 render passes per frame. The [np85 probe](eden/experiments/np85.patch)
+recorded the image aspect at the start of each large square pass with one
+attachment. The 720×720 images used only depth. The 512×512 and 1024×1024
+images used color. Three full depth clears occurred per frame.
+
+On Android, Eden periodically submits commands after about 512 draws
+or dispatches. A submission closes the open pass. With
+`debug.eden.depth_cap=1280`, I let the large square depth passes run past
+the normal limit, up to the next counter check at 1,283. I also submitted
+at the next draw or dispatch after a depth pass ended if at least 128
+commands had accumulated and no new pass was active. Explicit flushes
+and synchronization stayed in place. Zero selects the regular schedule.
+
+I used the same copy of the Kakariko save, camera turns, 1× handheld
+setting, NCE and PanVK driver as in the release tests. Each launch had
+two 20 s walks. The first included a 19 s Eden trace without GPU
+timestamps. The second ran without tracing. A guard interrupted one
+control during the second walk. I excluded that launch and repeated it.
+
+The [reader](tools/edentrace/depth_passes.py) counts complete intervals
+between starts of Vulkan composition. Counts after the interval column
+are per interval. Reopens require the same render area, attachment count
+and low 32 bits of the framebuffer handle immediately after a cut.
+
+| Setting | Intervals | Depth passes | Cuts | Reopens | Submits after depth | All passes |
+|---|---|---|---|---|---|---|
+| [1280](results/trace/botw-np85-shops-depth1280/depth.json) | 518 | 3.15 | 0.00 | 0.00 | 3.00 | 216.37 |
+| [0](results/trace/botw-np85-shops-control/depth.json) | 526 | 6.16 | 3.00 | 3.00 | 0.00 | 221.36 |
+
+The 1,280 setting avoided the periodic cuts. The largest counter at
+a submission after a depth pass was 1,246. Other commands, including
+buffer transfers, can still split a pass. Both traces had 1024×576
+targets with five and six attachments alongside 1280×720 passes in
+every interval.
+
+Both fps columns below use Android presentation times. The remaining
+columns cover the second walk. On time means two display refreshes.
+
+| Setting | Traced fps | Second walk fps | On time | p99 ms | Longest ms | Four or more refreshes | GPU load | Peak CPU °C |
+|---|---|---|---|---|---|---|---|---|
+| [1280](shots/botw-np85-shops-depth1280-walk-end.png) | 27.41 | 27.41 | 79.2% | 50.00 | 66.65 | 2 | 94.2% | 87.2 |
+| [0](shots/botw-np85-shops-control-walk-end.png) | 27.76 | 27.46 | 79.3% | 50.00 | 66.67 | 2 | 92.4% | 90.8 |
+
+The difference was 0.05 fps in favor of the control. Each walk had
+two frames lasting four refreshes. The views showed the shops, fire
+and villagers, with small differences in camera angle and shadows.
+One clean launch per setting shows no reason to keep the change.
+I removed it. The [four release walks](#kakariko-frame-waits-2026-12-12)
+remain the reference.
+
+### What ended the 1920×1080 pass
+
+The [np86 probe](eden/experiments/np86.patch) compares the actual source
+image handle of a download with the active attachments just before
+Eden ends a render pass. In 526 complete intervals on the main road
+there were [3,715 calls](results/trace/botw-np86-shops-transfers/downloads.json)
+to copy an image to a buffer. All had one region and one destination.
+Of these, 543 ended an active render pass. **None of the 543 read an
+attachment of that pass.**
+
+| Active area | Source region | Buffer range | Calls |
+|---|---|---|---|
+| 1920×1080 | 8×8 | 1,024 bytes | 509 |
+| 1920×1080 | 16×1 | 128 bytes | 17 |
+| 512×288 | 8×8 | 1,024 bytes | 17 |
+
+The [1280×720 output and 1024×576 scene passes](results/trace/botw-np86-shops-transfers/scene.json)
+were still present. The largest regular download was a 512×512 color
+image, once per interval with no open render pass. Its buffer range
+was 1 MiB. All downloads together averaged 1.11 MiB of buffer ranges
+per interval, including any padding. These ranges do not measure bus
+traffic. The [reader](tools/edentrace/downloads.py) counts calls and
+reports the first copy region of each.
+
+The [four-second PanVK trace](results/trace/botw-np86-shops-transfers/queues.txt)
+fell entirely within the first walk, from 8.50 to 12.50 s of Eden’s trace.
+It covered 111 composition starts and 55,693 completed GPU jobs. The
+fragment slot spent an estimated 1,834 ms waiting for dependencies and
+52 ms waiting for new submissions. The [dependency chains](results/trace/botw-np86-shops-transfers/stacks.txt)
+led back to image downloads for 162.6 ms of those gaps. Some of that
+time overlaps other work. The reader uses driver completion events,
+so the figures include time before a completion was observed.
+
+The [first walk](shots/botw-np86-shops-transfers-trace-end.png) stayed
+in gameplay. Guard dialogue appeared by the end of the next walk.
+I excluded the second walk and its CPU profile. Both walks were
+diagnostics and neither contributes to the score.
+
+### Grouping the image downloads
+
+Eden already allocates one staging buffer when it commits several
+pending image downloads together. The original path puts a pair of
+Vulkan barriers around each image transfer. I tested using one pair
+around the whole group. Every destination copy is still issued in
+order. The layout changes cover each source image and the final
+memory barrier keeps the original access and stage masks.
+
+The [first attempt](eden/experiments/np87.patch) only accepted distinct
+tiled 2D images. The [counters](results/trace/botw-np87-shops-together/groups.json)
+showed 947 candidate groups but zero accepted in 517 intervals.
+The display reader also flagged an ambiguous presentation match in that
+trace. I kept only the group counts.
+
+The [np88 patch](eden/experiments/np88.patch) adds linear sources and
+can transition a repeated source once while retaining all its copies.
+It checks all images and destination ranges before recording anything.
+The group must contain 2–16 single-layer, single-level, single-sampled
+color images at their original scale. Mixed DMA and regular downloads,
+unexpected staging sizes and unsupported images keep the individual
+path. The [recording test](eden/experiments/test_staging_copies.py)
+exercises the function from the patch with simulated images and a
+mock command buffer. It compares destination bytes and offsets,
+checks transitions and verifies that rejected groups leave the
+staging cursor and queue untouched. This test does not read back
+or compare live game memory.
+
+I ran np88 with grouping on, then off. For the second pair I
+reversed the order. The gate guard interrupted the second walk on
+two attempts to start that pair. Both launches were excluded.
+I shortened the last camera turn from 0.47 to 0.37 seconds on both
+sides of the second pair. The earlier turns and walking inputs stayed
+the same. Compare within each pair because the angle changes how much
+of the road is visible.
+
+The first walk included a trace. Every complete interval had
+1280×720 output and both five- and six-attachment 1024×576 passes.
+The [reader](tools/edentrace/readback_groups.py) counts the groups
+and the individual image copies within them. Each accepted group
+saves two barrier calls per image after the first. The counts describe
+the submitted commands. GPU time can vary independently.
+
+| Grouping and last turn | Intervals | Candidates | Grouped | Images copied in groups | Barrier calls saved per interval |
+|---|---|---|---|---|---|
+| [On · 0.47 s](results/trace/botw-np88-shops-shared/groups.json) | 524 | 976 | 976 | 3269 | 8.75 |
+| [Off · 0.47 s](results/trace/botw-np88-shops-separate/groups.json) | 521 | 984 | 0 | 0 | 0.00 |
+| [Off · 0.37 s](results/trace/botw-np88-shops-separate-wide/groups.json) | 524 | 997 | 0 | 0 | 0.00 |
+| [On · 0.37 s](results/trace/botw-np88-shops-shared-wide/groups.json) | 523 | 1008 | 1008 | 3347 | 8.94 |
+
+With grouping enabled, all 1,984 eligible groups used the new path.
+The 6,616 copies were from linear images. Across 1,047 intervals
+Eden issued 9,264 fewer barrier calls than the individual path
+would require. Both controls used individual transfers throughout.
+
+The first fps column covers the traced walk. All other columns
+describe the 20 s walk with tracing off.
+
+| Grouping and last turn | Traced fps | Second walk fps | On time | p99 ms | Longest ms | Four or more refreshes | GPU load | Peak CPU °C |
+|---|---|---|---|---|---|---|---|---|
+| [On · 0.47 s](shots/botw-np88-shops-shared-walk-end.png) | 27.69 | 27.84 | 81.2% | 50.01 | 66.65 | 4 | 92.7% | 89.5 |
+| [Off · 0.47 s](shots/botw-np88-shops-separate-walk-end.png) | 27.59 | 27.19 | 77.4% | 50.01 | 66.65 | 4 | 90.8% | 91.0 |
+| [Off · 0.37 s](shots/botw-np88-shops-separate-wide-walk-end.png) | 27.49 | 27.39 | 78.8% | 50.01 | 66.64 | 3 | 92.4% | 89.7 |
+| [On · 0.37 s](shots/botw-np88-shops-shared-wide-walk-end.png) | 27.51 | 27.19 | 76.1% | 50.00 | 66.64 | 1 | 91.5% | 91.0 |
+
+Grouping gained 0.65 fps in the first pair and lost 0.20 fps in
+the second. The pooled second walks averaged 27.51 fps with
+grouping and 27.29 fps without it. The share of frames on time
+was 78.7% and 78.1% respectively. Five frames lasted at least four
+refreshes with grouping and seven without it. Each figure covers
+only 40 seconds. The traced walks differed by 0.10 and 0.02 fps.
+
+The separate thermal monitor recorded two isolated CPU status 4
+samples in the last launch, peaking at 91.9 °C. The guard did
+not pause either walk. The table reports the peak within each
+untraced benchmark. Small differences in view and temperature
+could account for differences this size. The change in direction
+between pairs gives too little evidence to enable grouping.
+
+### Build left on the Retroid
+
+I removed the probes and both experimental changes. Eden RP4 np89
+matches the np81 native library byte for byte. The saved profiles,
+including the one for BotW, and the original game saves passed
+their checks. The private Kakariko copy is separate. Its [early story
+state](#how-to-repeat-the-village-walk) can affect which villagers
+are present.
+
+The [four np81 walks](#kakariko-frame-waits-2026-12-12) remain the
+reference at **27.47 fps** and **79.2%** on time. The game is still
+short of steady 30 fps. At 1× handheld output the smaller scene
+passes persist. These results do not establish full 720p internal
+rendering.

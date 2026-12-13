@@ -1,0 +1,20 @@
+{
+  "aspect_masks": {
+    "1024x1024 mask 1": 124,
+    "512x512 mask 1": 779,
+    "720x720 mask 2": 1634
+  },
+  "composite_intervals": 518,
+  "cuts_in_depth": {},
+  "depth_cap": 1280,
+  "depth_clears": 1554,
+  "depth_passes": {
+    "720": 1634
+  },
+  "matching_depth_reopens": 0,
+  "max_count_after_depth": 1246,
+  "passes": 112081,
+  "periodic_submits": 1873,
+  "postponed": 518,
+  "submits_after_depth": 1554
+}

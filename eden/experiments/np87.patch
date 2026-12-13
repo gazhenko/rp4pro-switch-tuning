@@ -1,0 +1,148 @@
+diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.cpp b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
+--- a/src/video_core/renderer_vulkan/vk_texture_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
+@@ -1911,6 +1911,93 @@
+     UploadMemory(map.buffer, map.offset, copies);
+ }
+
++// np87: group layout transitions around independent downloads to one staging allocation.
++// Validate the entire group before altering scheduler state or the staging cursor.
++bool Image::Rp4BatchDownloads(StagingBufferRef& map, std::span<Image* const> sources) {
++    using namespace Common::Rp4Trace;
++    static const bool group = PropFlag("debug.eden.read_group", false);
++    Instant(static_cast<Ev>(118), static_cast<u32>(sources.size()));
++    if (!group || sources.size() < 2 || sources.size() > 16 || map.usage != MemoryUsage::Download) {
++        return false;
++    }
++    auto* const queue = sources.front()->scheduler;
++    if (!queue) {
++        return false;
++    }
++    struct Read {
++        VkImage image;
++        VkBufferImageCopy copy;
++    };
++    std::vector<Read> reads;
++    reads.reserve(sources.size());
++    VkDeviceSize offset = map.offset;
++    for (Image* src : sources) {
++        if (src->scheduler != queue || !src->original_image || src->IsRescaled() ||
++            src->info.num_samples != 1 || src->aspect_mask != VK_IMAGE_ASPECT_COLOR_BIT ||
++            src->info.resources.levels != 1 || src->info.resources.layers != 1 ||
++            src->info.type != ImageType::e2D) {
++            return false;
++        }
++        const VkImage image = *src->original_image;
++        if (std::ranges::any_of(reads, [image](const Read& r) { return r.image == image; })) {
++            return false;
++        }
++        const auto parts = VideoCommon::FullDownloadCopies(src->info);
++        const auto size = Common::AlignUp(src->unswizzled_size_bytes, 64);
++        if (parts.size() != 1 || parts.front().buffer_offset != 0 ||
++            parts.front().buffer_size != src->unswizzled_size_bytes || size == 0 ||
++            offset > map.mapped_span.size() || size > map.mapped_span.size() - offset) {
++            return false;
++        }
++        const auto copies = TransformBufferImageCopies({parts.data(), parts.size()}, offset,
++                                                        VK_IMAGE_ASPECT_COLOR_BIT);
++        reads.push_back({image, copies.front()});
++        offset += size;
++    }
++    for (Image* src : sources) {
++        src->Rp4FlushDeferredClear();
++    }
++    queue->RequestOutsideRenderPassOperationContext();
++    Instant(static_cast<Ev>(119), static_cast<u32>(reads.size()));
++    Instant(static_cast<Ev>(120), static_cast<u32>(offset - map.offset));
++    queue->Record([reads = std::move(reads), dst = map.buffer](vk::CommandBuffer cmdbuf) {
++        std::array<VkImageMemoryBarrier, 16> barriers;
++        for (size_t i = 0; i < reads.size(); ++i) {
++            barriers[i] = VkImageMemoryBarrier{
++                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
++                .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
++                .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
++                .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
++                .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
++                .image = reads[i].image,
++                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS,
++                                     0, VK_REMAINING_ARRAY_LAYERS},
++            };
++        }
++        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
++                               0, nullptr, nullptr, {barriers.data(), reads.size()});
++        for (size_t i = 0; i < reads.size(); ++i) {
++            cmdbuf.CopyImageToBuffer(reads[i].image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst,
++                                     reads[i].copy);
++            barriers[i].srcAccessMask = 0;
++            barriers[i].dstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
++            barriers[i].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
++            barriers[i].newLayout = VK_IMAGE_LAYOUT_GENERAL;
++        }
++        const VkMemoryBarrier write{
++            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
++            .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
++            .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
++        };
++        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
++                               0, write, nullptr, {barriers.data(), reads.size()});
++    });
++    map.offset = offset;
++    return true;
++}
++
+ void Image::DownloadMemory(VkBuffer buffer, size_t offset,
+                            std::span<const VideoCommon::BufferImageCopy> copies) {
+     std::array buffer_handles{
+diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.h b/src/video_core/renderer_vulkan/vk_texture_cache.h
+--- a/src/video_core/renderer_vulkan/vk_texture_cache.h
++++ b/src/video_core/renderer_vulkan/vk_texture_cache.h
+@@ -297,6 +297,8 @@
+     void DownloadMemory(const StagingBufferRef& map,
+                         std::span<const VideoCommon::BufferImageCopy> copies);
+
++    static bool Rp4BatchDownloads(StagingBufferRef& map, std::span<Image* const> sources);
++
+     void AllocateComputeUnswizzleImage();
+
+     [[nodiscard]] VkImage Handle() const noexcept {
+diff --git a/src/video_core/texture_cache/texture_cache.h b/src/video_core/texture_cache/texture_cache.h
+--- a/src/video_core/texture_cache/texture_cache.h
++++ b/src/video_core/texture_cache/texture_cache.h
+@@ -1064,12 +1064,29 @@
+
+         if (any_none_dma) {
+             auto download_map = runtime.DownloadStagingBuffer(total_size_bytes, true);
+-            for (const PendingDownload& download_info : download_ids) {
+-                if (download_info.is_swizzle) {
+-                    Image& image = slot_images[download_info.object_id];
+-                    const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
+-                    image.DownloadMemory(download_map, copies);
+-                    download_map.offset += Common::AlignUp(image.unswizzled_size_bytes, 64);
++            bool grouped = false;
++            if constexpr (requires { Image::Rp4BatchDownloads(download_map, std::span<Image* const>{}); }) {
++                if (download_ids.size() >= 2 && download_ids.size() <= 16) {
++                    std::array<Image*, 16> sources;
++                    size_t count = 0;
++                    for (const auto& item : download_ids) {
++                        if (item.is_swizzle) {
++                            sources[count++] = &slot_images[item.object_id];
++                        }
++                    }
++                    if (count == download_ids.size()) {
++                        grouped = Image::Rp4BatchDownloads(download_map, {sources.data(), count});
++                    }
++                }
++            }
++            if (!grouped) {
++                for (const PendingDownload& download_info : download_ids) {
++                    if (download_info.is_swizzle) {
++                        Image& image = slot_images[download_info.object_id];
++                        const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
++                        image.DownloadMemory(download_map, copies);
++                        download_map.offset += Common::AlignUp(image.unswizzled_size_bytes, 64);
++                    }
+                 }
+             }
+             uncommitted_async_buffers.emplace_back(download_map);

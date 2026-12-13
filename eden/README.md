@@ -375,3 +375,28 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     the properties after testing. The [device comparisons](../RESULTS.md#kakariko-gpu-timing-and-submission-boundaries-2026-12-12)
     showed no reliable performance improvement. The installed np84
     restores np81 with an identical native library.
+65. **Kakariko depth passes and image downloads.** Apply each patch to
+    np81 or np84 separately. Set the properties before launch and clear
+    them after testing. TRACE is the binary Eden trace file.
+    * [np85](experiments/np85.patch) records depth passes and changes the
+      draw limit with `debug.eden.depth_cap=1280`. Set it to 0 for the
+      control. Run `python3 -I tools/edentrace/depth_passes.py TRACE CAP`
+      with the value you used.
+    * [np86](experiments/np86.patch) tracks image downloads and reports
+      whether a download reads an active attachment. Run
+      `python3 -I tools/edentrace/downloads.py TRACE`.
+    * [np87](experiments/np87.patch) and [np88](experiments/np88.patch)
+      group downloads with `debug.eden.read_group=1`. Set it to 0 for
+      individual transfers. Run
+      `python3 -I tools/edentrace/readback_groups.py TRACE`. On the
+      host, `python3 -I eden/experiments/test_staging_copies.py` checks
+      the np88 command sequence against simulated copies.
+    * The [village harness](../harness/bench_botw_kakariko.sh) accepts
+      `BOTW_ROAD_TURN_SECONDS=0.37` to turn a little less on the road
+      and reduce interruptions by the gate guard. The default is 0.47.
+      Match the turn for each pair and check all four gameplay shots.
+      Run `bash harness/test_botw_kakariko_route.sh` to check the input
+      sequence and safety checks offline.
+    * The [two comparisons](../RESULTS.md#kakariko-depth-passes-and-image-downloads-2026-12-12)
+      showed no consistent improvement. Eden RP4 np89 restores the
+      np81 native library and leaves the game profiles unchanged.

@@ -2,6 +2,8 @@
 # Start just after loading the village road autosave on a test copy.
 # Face the gate of Impa's house. Run with the normal device lock held.
 # Usage: bash harness/bench_botw_kakariko.sh <new-label> gate|road
+# For the shorter final turn on the road, set BOTW_ROAD_TURN_SECONDS=0.37.
+# Use the same turn for both sides of a comparison. The original uses 0.47 s.
 # Check the before and after shots. Turning speed can vary with frame rate.
 # Set BOTW_HUD_PYTHON to a Python with Pillow to flag a missing HUD after both walks.
 set -eu
@@ -36,9 +38,14 @@ turn() {
 
 check_game
 if [ "$view" = road ]; then
+    final_turn=${BOTW_ROAD_TURN_SECONDS:-0.47}
+    case "$final_turn" in
+        0.47|0.37) ;;
+        *) echo "Choose a road turn of 0.47 or 0.37 seconds" >&2; exit 2 ;;
+    esac
     turn 6 1.35 turn
     turn 9 1.17 turn2
-    turn 3 0.47 turn3
+    turn 3 "$final_turn" turn3
     sleep 9
 else
     sleep 10
