@@ -1,0 +1,376 @@
+--- a/src/common/settings.h
++++ b/src/common/settings.h
+@@ -414,6 +414,9 @@
+     SwitchableSetting<bool> rp4_fence_only{linkage, false, "rp4_fence_only", Category::Renderer};
+     // RP4. Maximum adjacent CPU-dirty pages to upload with a single page.
+     SwitchableSetting<u32> rp4_upload_pages{linkage, 0, "rp4_upload_pages", Category::Renderer};
++    // rp4-tuning: write synced guest memory straight into a mapped cache buffer when the GPU
++    // has finished every job that used the buffer and the range is unused this frame.
++    SwitchableSetting<bool> rp4_direct_upload{linkage, false, "rp4_direct_upload", Category::Renderer};
+     SwitchableSetting<bool> rp4_lazy_dontcare{linkage, false, "rp4_lazy_dontcare", Category::Renderer};
+     SwitchableSetting<bool> rp4_hdr11{linkage, false, "rp4_hdr11", Category::Renderer};
+     SwitchableSetting<bool> rp4_drawcopy{linkage, false, "rp4_drawcopy", Category::Renderer};
+--- a/src/video_core/renderer_vulkan/vk_scheduler.h
++++ b/src/video_core/renderer_vulkan/vk_scheduler.h
+@@ -223,6 +223,12 @@
+ 
+     /// Returns true when a tick has been triggered by the GPU.
+     [[nodiscard]] bool IsFree(u64 tick) const noexcept {
++        return master_semaphore->IsFree(tick);
++    }
++
++    /// rp4-tuning: read the completed tick from the driver, then test it.
++    [[nodiscard]] bool Rp4RefreshIsFree(u64 tick) {
++        master_semaphore->Refresh();
+         return master_semaphore->IsFree(tick);
+     }
+ 
+--- a/src/video_core/renderer_vulkan/vk_buffer_cache.h
++++ b/src/video_core/renderer_vulkan/vk_buffer_cache.h
+@@ -6,6 +6,7 @@
+ 
+ #pragma once
+ 
++#include <array>
+ #include <limits>
+ 
+ #include "video_core/buffer_cache/buffer_cache_base.h"
+@@ -46,11 +47,17 @@
+     void MarkUsage(u64 offset, u64 size) noexcept {
+         tracker.Track(offset, size);
+         tracker_nv.Track(offset, size);
++        if (rp4_scheduler) {
++            Rp4Track(offset, size);
++        }
+     }
+ 
+     /// rp4-tuning: a read by vertex-input / pre-rasterization stages only.
+     void MarkVertexUsage(u64 offset, u64 size) noexcept {
+         tracker.Track(offset, size);
++        if (rp4_scheduler) {
++            Rp4Track(offset, size);
++        }
+     }
+ 
+     /// rp4-tuning: used this frame by anything other than pre-rasterization reads
+@@ -66,8 +73,47 @@
+     void ResetUsageTracking() noexcept {
+         tracker.Reset();
+         tracker_nv.Reset();
++        if (rp4_scheduler && rp4_frame_tick != 0) {
++            Rp4EndFrame();
++        }
+     }
+ 
++    /// rp4-tuning (rp4_direct_upload). rp4_touched holds every range that a command recorded
++    /// this frame reads or writes, and rp4_frame_tick the scheduler tick of the newest such
++    /// command. Rp4EndFrame keeps the last RP4_HISTORY touched frames as (ranges, tick) and
++    /// folds anything older into rp4_old_tick. The CPU may write a range once every tick
++    /// that touched it has finished on the GPU.
++    void Rp4Track(u64 offset, u64 size) noexcept {
++        rp4_touched.Track(offset, size);
++        Rp4Touch();
++    }
++    void Rp4Touch() noexcept;
++    void Rp4EndFrame() noexcept;
++    [[nodiscard]] bool Rp4DirectEnabled() const noexcept {
++        return rp4_scheduler != nullptr;
++    }
++    [[nodiscard]] bool Rp4TouchedThisFrame(u64 offset, u64 size) const noexcept {
++        return rp4_touched.IsUsed(offset, size);
++    }
++    /// Newest tick that must finish before the CPU may write this range. `recent` is set
++    /// when that tick comes from the kept frames and not from the folded older ones.
++    [[nodiscard]] u64 Rp4PendingTick(u64 offset, u64 size, bool& recent) const noexcept {
++        u64 tick = rp4_old_tick;
++        for (const Rp4Frame& frame : rp4_history) {
++            if (frame.tick > tick && frame.touched.IsUsed(offset, size)) {
++                tick = frame.tick;
++                recent = true;
++            }
++        }
++        return tick;
++    }
++    [[nodiscard]] std::span<u8> Rp4Mapped() noexcept {
++        return buffer.Mapped();
++    }
++    void Rp4FlushMapped() const {
++        buffer.Flush();
++    }
++
+     operator VkBuffer() const noexcept {
+         return *buffer;
+     }
+@@ -85,6 +131,16 @@
+     std::vector<BufferView> views;
+     VideoCommon::UsageTracker tracker;
+     VideoCommon::UsageTracker tracker_nv;
++    static constexpr size_t RP4_HISTORY = 3;
++    struct Rp4Frame {
++        VideoCommon::UsageTracker touched{0};
++        u64 tick{};
++    };
++    VideoCommon::UsageTracker rp4_touched{0};
++    std::array<Rp4Frame, RP4_HISTORY> rp4_history;
++    Scheduler* rp4_scheduler{};
++    u64 rp4_frame_tick{};
++    u64 rp4_old_tick{};
+     bool is_null{};
+ };
+ 
+@@ -128,6 +184,13 @@
+     /// only read by pre-rasterization stages this frame; the next CopyBuffer then narrows its pre-copy
+     /// barrier's first scope to those stages. Marks the destination so a later copy orders after it.
+     void Rp4PrepareUpload(Buffer& buffer, std::span<const VideoCommon::BufferCopy> copies);
++    /// rp4-tuning (rp4_direct_upload): returns the buffer's mapped base when the CPU may write
++    /// these ranges now. That needs a mapped buffer, ranges with no use and no queued GPU write
++    /// this frame, and every tick that used the buffer in earlier frames finished on the GPU.
++    [[nodiscard]] u8* Rp4DirectUpload(Buffer& buffer, std::span<const VideoCommon::BufferCopy> copies);
++    void Rp4FinishDirectUpload(Buffer& buffer);
++    /// The upload falls back to a GPU copy. Later direct writes to these ranges wait for it.
++    void Rp4NoteGpuUpload(Buffer& buffer, std::span<const VideoCommon::BufferCopy> copies);
+ 
+     void FreeDeferredStagingBuffer(StagingBufferRef& ref);
+ 
+--- a/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
+@@ -6,10 +6,16 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <chrono>
++#include <cstdio>
+ #include <cstring>
+ #include <span>
+ #include <vector>
+ 
++#ifdef __ANDROID__
++#include <android/log.h>
++#endif
++
+ #include "common/rp4_trace.h"
+ #include "common/settings.h"
+ #include "video_core/buffer_cache/buffer_cache_base.h"
+@@ -58,6 +64,11 @@
+     }
+ }
+ 
++bool Rp4DirectUploadOn() {
++    static const bool prop = Common::Rp4Trace::PropFlag("debug.eden.direct_upload", false);
++    return prop || Settings::values.rp4_direct_upload.GetValue();
++}
++
+ vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allocator, u64 size) {
+     VkBufferUsageFlags flags =
+         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+@@ -81,7 +92,9 @@
+         .queueFamilyIndexCount = 0,
+         .pQueueFamilyIndices = nullptr,
+     };
+-    return memory_allocator.CreateBuffer(buffer_ci, MemoryUsage::DeviceLocal);
++    // rp4-tuning (rp4_direct_upload): keep the cache buffer mapped so the CPU can write it.
++    return memory_allocator.CreateBuffer(
++        buffer_ci, Rp4DirectUploadOn() ? MemoryUsage::Stream : MemoryUsage::DeviceLocal);
+ }
+ } // Anonymous namespace
+ 
+@@ -101,8 +114,30 @@
+     if (runtime.device.HasDebuggingToolAttached()) {
+         buffer.SetObjectNameEXT(fmt::format("Buffer 0x{:x}", CpuAddr()).c_str());
+     }
++    if (Rp4DirectUploadOn() && buffer.IsHostVisible() && SizeBytes() != 0) {
++        rp4_touched = VideoCommon::UsageTracker{SizeBytes()};
++        for (Rp4Frame& frame : rp4_history) {
++            frame.touched = VideoCommon::UsageTracker{SizeBytes()};
++        }
++        rp4_scheduler = &runtime.scheduler;
++        // The join and clear that fill a new buffer are recorded right after this.
++        Rp4Track(0, SizeBytes());
++    }
+ }
+ 
++void Buffer::Rp4Touch() noexcept {
++    rp4_frame_tick = rp4_scheduler->CurrentTick();
++}
++
++void Buffer::Rp4EndFrame() noexcept {
++    rp4_old_tick = (std::max)(rp4_old_tick, rp4_history.back().tick);
++    std::rotate(rp4_history.begin(), rp4_history.end() - 1, rp4_history.end());
++    std::swap(rp4_history.front().touched, rp4_touched);
++    rp4_history.front().tick = rp4_frame_tick;
++    rp4_touched.Reset();
++    rp4_frame_tick = 0;
++}
++
+ VkBufferView Buffer::View(u32 offset, u32 size, VideoCore::Surface::PixelFormat format) {
+     if (!device) {
+         // Null buffer supported, return a null descriptor
+@@ -421,6 +456,126 @@
+     }
+ }
+ 
++namespace {
++// rp4: debug.eden.direct_log=1 logs every 2 s how uploads were routed (logcat tag eden-rp4).
++enum : int {
++    DirectDone,
++    DirectUnmapped,
++    DirectUsed,
++    DirectQueued,
++    DirectBusy,
++    DirectBusyOld,
++    DirectKinds
++};
++void Rp4DirectCount(int kind, u64 bytes) {
++    static const bool on = Common::Rp4Trace::PropFlag("debug.eden.direct_log", false);
++    if (!on) {
++        return;
++    }
++    static long n[DirectKinds], b[DirectKinds];
++    static long by_site[16][DirectKinds];
++    static auto t0 = std::chrono::steady_clock::now();
++    n[kind]++;
++    b[kind] += static_cast<long>(bytes);
++    by_site[Common::Rp4Trace::up_site & 15][kind]++;
++    const auto now = std::chrono::steady_clock::now();
++    if (now - t0 < std::chrono::seconds(2)) {
++        return;
++    }
++#ifdef __ANDROID__
++    __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                        "direct uploads/2s: direct %ld (%ld KB) unmapped %ld used-this-frame %ld "
++                        "(%ld KB) queued-write %ld (%ld KB) busy-recent %ld (%ld KB) busy-old %ld "
++                        "(%ld KB)",
++                        n[DirectDone], b[DirectDone] >> 10, n[DirectUnmapped], n[DirectUsed],
++                        b[DirectUsed] >> 10, n[DirectQueued], b[DirectQueued] >> 10, n[DirectBusy],
++                        b[DirectBusy] >> 10, n[DirectBusyOld], b[DirectBusyOld] >> 10);
++    // Sites: 1 dma 2 cpu 3 idx 4,5 vtx 6 ind 7 gUBO 8 gSSBO 9 gTex 10 xfb 11 cUBO 12 cSSBO
++    // 13 cTex 14 inline. Each entry is direct/used-this-frame/queued-write/busy.
++    char text[512];
++    int at = 0;
++    for (int site = 0; site < 16; ++site) {
++        const long* const c = by_site[site];
++        const long busy = c[DirectBusy] + c[DirectBusyOld];
++        if (c[DirectDone] + c[DirectUsed] + c[DirectQueued] + busy + c[DirectUnmapped] == 0) {
++            continue;
++        }
++        at += std::snprintf(text + at, sizeof(text) - static_cast<size_t>(at),
++                            " s%d %ld/%ld/%ld/%ld", site, c[DirectDone], c[DirectUsed],
++                            c[DirectQueued], busy);
++        if (at >= static_cast<int>(sizeof(text)) - 40) {
++            break;
++        }
++    }
++    __android_log_print(ANDROID_LOG_INFO, "eden-rp4", "direct by site/2s:%s", text);
++#endif
++    t0 = now;
++    std::memset(n, 0, sizeof(n));
++    std::memset(b, 0, sizeof(b));
++    std::memset(by_site, 0, sizeof(by_site));
++}
++} // Anonymous namespace
++
++u8* BufferCacheRuntime::Rp4DirectUpload(Buffer& buffer,
++                                        std::span<const VideoCommon::BufferCopy> copies) {
++    if (!buffer.Rp4DirectEnabled()) {
++        return nullptr;
++    }
++    u64 bytes = 0;
++    for (const VideoCommon::BufferCopy& copy : copies) {
++        bytes += copy.size;
++    }
++    const std::span<u8> mapped = buffer.Rp4Mapped();
++    if (mapped.empty()) {
++        Rp4DirectCount(DirectUnmapped, bytes);
++        return nullptr;
++    }
++    for (const VideoCommon::BufferCopy& copy : copies) {
++        if (copy.dst_offset > mapped.size() || copy.size > mapped.size() - copy.dst_offset) {
++            Rp4DirectCount(DirectUnmapped, bytes);
++            return nullptr;
++        }
++        if (buffer.IsRegionUsed(copy.dst_offset, copy.size)) {
++            Rp4DirectCount(DirectUsed, bytes);
++            return nullptr;
++        }
++        if (buffer.Rp4TouchedThisFrame(copy.dst_offset, copy.size)) {
++            Rp4DirectCount(DirectQueued, bytes);
++            return nullptr;
++        }
++    }
++    u64 tick = 0;
++    bool recent = false;
++    for (const VideoCommon::BufferCopy& copy : copies) {
++        bool copy_recent = false;
++        const u64 copy_tick = buffer.Rp4PendingTick(copy.dst_offset, copy.size, copy_recent);
++        if (copy_tick > tick) {
++            tick = copy_tick;
++            recent = copy_recent;
++        }
++    }
++    if (!scheduler.IsFree(tick) && !scheduler.Rp4RefreshIsFree(tick)) {
++        Rp4DirectCount(recent ? DirectBusy : DirectBusyOld, bytes);
++        return nullptr;
++    }
++    Rp4DirectCount(DirectDone, bytes);
++    return mapped.data();
++}
++
++void BufferCacheRuntime::Rp4FinishDirectUpload(Buffer& buffer) {
++    buffer.Rp4FlushMapped();
++}
++
++void BufferCacheRuntime::Rp4NoteGpuUpload(Buffer& buffer,
++                                          std::span<const VideoCommon::BufferCopy> copies) {
++    if (!buffer.Rp4DirectEnabled()) {
++        return;
++    }
++    for (const VideoCommon::BufferCopy& copy : copies) {
++        buffer.Rp4Track(copy.dst_offset, copy.size);
++    }
++}
++
+ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
+                                     std::span<const VideoCommon::BufferCopy> copies, bool barrier,
+                                     bool can_reorder_upload) {
+--- a/src/video_core/buffer_cache/buffer_cache.h
++++ b/src/video_core/buffer_cache/buffer_cache.h
+@@ -801,6 +801,9 @@
+             auto upload_staging = runtime.UploadStagingBuffer(size);
+             std::array<BufferCopy, 1> copies{{BufferCopy{.src_offset = upload_staging.offset, .dst_offset = 0, .size = size}}};
+             std::memcpy(upload_staging.mapped_span.data(), draw_state.inline_index_draw_indexes.data(), size);
++            if constexpr (requires { runtime.Rp4NoteGpuUpload(buffer, copies); }) {
++                runtime.Rp4NoteGpuUpload(buffer, copies);
++            }
+             runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true);
+         } else {
+             buffer.ImmediateUpload(0, draw_state.inline_index_draw_indexes);
+@@ -1861,6 +1864,19 @@
+                                         [[maybe_unused]] u64 total_size_bytes,
+                                         [[maybe_unused]] std::span<BufferCopy> copies) {
+     if constexpr (USE_MEMORY_MAPS) {
++        // rp4-tuning (rp4_direct_upload): skip the staging copy job when the CPU may write
++        // the destination now.
++        if constexpr (requires { runtime.Rp4DirectUpload(buffer, copies); }) {
++            if (u8* const base = runtime.Rp4DirectUpload(buffer, copies)) {
++                for (const BufferCopy& copy : copies) {
++                    device_memory.ReadBlockUnsafe(buffer.CpuAddr() + copy.dst_offset,
++                                                  base + copy.dst_offset, copy.size);
++                }
++                runtime.Rp4FinishDirectUpload(buffer);
++                return;
++            }
++            runtime.Rp4NoteGpuUpload(buffer, copies);
++        }
+         auto upload_staging = runtime.UploadStagingBuffer(total_size_bytes);
+         const std::span<u8> staging_pointer = upload_staging.mapped_span;
+         for (BufferCopy& copy : copies) {
+@@ -1920,6 +1936,9 @@
+         }};
+         u8* const src_pointer = upload_staging.mapped_span.data();
+         std::memcpy(src_pointer, inlined_buffer.data(), copy_size);
++        if constexpr (requires { runtime.Rp4NoteGpuUpload(buffer, copies); }) {
++            runtime.Rp4NoteGpuUpload(buffer, copies);
++        }
+         const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
+         if constexpr (requires { runtime.Rp4PrepareUpload(buffer, copies); }) {
+             if (!can_reorder) {

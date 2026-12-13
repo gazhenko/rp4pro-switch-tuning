@@ -8465,3 +8465,99 @@ after it wait for it, and it waits for earlier work. These are
 estimates from completion events and overlap with fragment slot time,
 so removing a wait does not return all of it. The next test writes
 eligible uploads into the buffer from the CPU and skips the copy job.
+
+## Writing buffer uploads from the CPU 2026-12-13
+
+The [wait analysis](#what-the-vertex-and-tiler-slot-waits-for) blamed
+buffer uploads for about 5 ms of vertex and tiler waiting per frame
+in Kakariko. Each upload is a GPU copy from staging memory into one
+of Eden's cached buffers. The [np141 experiment](eden/experiments/np141.patch)
+keeps those buffers mapped and adds `rp4_direct_upload`, off by
+default. With it on, Eden writes an update into the buffer from the
+CPU and queues no copy when all of these hold:
+
+- no command recorded this frame reads or writes that part of the
+  buffer, including an earlier queued upload;
+- the GPU has finished every submission that touched it in the last
+  three frames that used the buffer, tracked in 64-byte blocks;
+- the GPU has finished everything older that touched the buffer.
+
+Any other upload takes the existing copy path. `debug.eden.direct_log`
+reports how uploads were routed and which binding asked for them.
+
+### Kakariko road
+
+All launches used BotW 1.9.0, NCE, 1× handheld output, the saved
+profile, the 6g AFBC h16 driver and its release pipeline cache. Each
+walk lasted 20 seconds past the shops on a fresh copy of the village
+save, after cooling to a 33.6 °C case reading. On time means two
+display refreshes. The GPU stayed at 836 MHz. np140 has the same
+upload code as np141 without the per-binding report.
+
+| Launch | Build | Setting | Walks in fps | Pooled fps | On time | Three refreshes | Four or more | Longest ms | GPU busy |
+|---|---|---|---|---|---|---|---|---|---|
+| [B](shots/botw-np140-shops-direct-b-r1-end.png) | np140 | Direct uploads, counters | [27.44](results/bench-botw-np140-shops-direct-b-r1-171808.json) / [27.11](results/bench-botw-np140-shops-direct-b-r2-171832.json) | 27.27 | 78.94% | 211 | 9 | 66.66 | 90.2% |
+| [C](shots/botw-np141-shops-direct-c-r1-end.png) | np141 | Direct uploads, counters | [27.39](results/bench-botw-np141-shops-direct-c-r1-173142.json) | 27.39 | 78.83% | 106 | 3 | 66.64 | 92.8% |
+| [E](shots/botw-np141-shops-control-e-r1-end.png) | np141 | Off | [27.21](results/bench-botw-np141-shops-control-e-r1-175226.json) / [27.11](results/bench-botw-np141-shops-control-e-r2-175250.json) | 27.16 | 77.76% | 229 | 4 | 66.65 | 92.4% |
+| [D](shots/botw-np141-shops-direct-cssbo-d-r1-end.png) | np141 | Direct uploads and streamed compute storage | [16.16](results/bench-botw-np141-shops-direct-cssbo-d-r1-174314.json) / [15.98](results/bench-botw-np141-shops-direct-cssbo-d-r2-174338.json) | 16.07 | 2.48% | 178 | 421 | 199.92 | 94.4% |
+
+The village HUD, shops, fire and villagers were visible at the start
+and end of B, C and E, and I saw no rendering difference between
+them. The [routing counters](results/trace/botw-np141-shops-direct/routes.json)
+for C averaged 905 uploads per second, about 33 per frame:
+
+| Binding that asked for the upload | Share of uploads | Written by the CPU | Used earlier this frame | GPU still using it |
+|---|---|---|---|---|
+| Compute storage buffer | 72.6% | 276.6/s | 48.1/s | 331.4/s |
+| Vertex buffer | 24.3% | 79.3/s | 82.5/s | 57.6/s |
+| Graphics storage buffer | 3.0% | 22.9/s | 0 | 4.6/s |
+| Index buffer | 0.1% | 0.8/s | 0.3/s | 0.1/s |
+
+42% of uploads went straight to the buffer. 43% were blocked because
+a submission from the last three frames had not finished, and 14%
+because the same bytes were already used earlier in the frame. The
+GPU runs about a frame behind Eden here, so data rewritten every
+frame qualifies about half the time.
+
+**No gain.** Direct uploads measured 27.27 and 27.39 fps against
+27.16 without them. That is inside the spread of walks on this road.
+Eden records reorderable uploads into one command buffer per
+submission, so removing 42% of the copies probably still leaves a copy
+job in most submissions for the render passes to wait on. I did not
+trace the GPU jobs on this build.
+
+Launch D added the old `debug.eden.cssbo_stream` experiment, which
+copies every read-only compute storage buffer of up to 64 KiB into
+staging memory at each dispatch. It cut uploads to 372 per second and
+the frame rate to **16.07 fps** with 421 intervals of four refreshes
+or more. BotW binds these buffers far more often than it changes
+them. Streaming them is not an option here.
+
+### LEGO Horizon prologue
+
+Both launches used the [matched prologue walk](#lego-prologue-on-the-saved-driver-2026-12-12)
+on np141 with the saved profile, NCE, PanVK 5m and a copy of the save.
+
+| Launch | Setting | fps | On time | Three refreshes | Longest ms | GPU busy |
+|---|---|---|---|---|---|---|
+| [Start](shots/lego-np141-direct-a-pre.png) / [End](shots/lego-np141-direct-a-end.png) | Direct uploads | [27.16](results/bench-lego-np141-direct-a-175724.json) | 77.39% | 117 | 66.65 | 80.8% |
+| [Start](shots/lego-np141-control-a-pre.png) / [End](shots/lego-np141-control-a-end.png) | Off | [27.59](results/bench-lego-np141-control-a-180223.json) | 81.16% | 93 | 66.66 | 76.2% |
+
+LEGO was slower with direct uploads, and its start view differs from
+the control. The ground next to Aloy shows a second pale square and
+black squares where the control has one pale square and a textured
+pool. One launch per setting cannot rule out a timing difference in
+the scene, so I treat it as a likely rendering fault.
+
+A probable cause is in the driver. The G77 PanVK builds read uniform
+values on the CPU when a draw is recorded, from any buffer that is
+mapped. Eden's cached buffers were not mapped before this change. Once
+they are, the driver can read a uniform while the copy that fills it
+is still queued. I did not test that with the driver's CPU read
+turned off.
+
+**Not adopted.** The option stays out of the release. Eden RP4 np138
+is reinstalled and matches the release APK. The Eden source tree
+matches the [release patch](eden/rp4-tuning.diff) again. The BotW
+and LEGO profiles, saves and shader caches were verified after each
+launch, and the test properties are clear.

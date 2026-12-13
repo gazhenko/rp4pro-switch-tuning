@@ -534,3 +534,20 @@ change alone. The cumulative release patch already includes it. The same
 The Android implementation checks ownership after every wake, including
 spurious events. See the [Grand Prix samples](../RESULTS.md#grand-prix-with-queued-event-waits-on-np138-2026-12-13)
 for timing, temperature and graphics checks.
+
+### Direct buffer uploads
+
+[The np141 patch](experiments/np141.patch) applies to the np138 release
+source. It keeps the Vulkan buffer cache's buffers mapped and adds
+`rp4_direct_upload` (or `debug.eden.direct_upload=1`), off by default.
+With it on, a synchronized upload is written into the buffer from the
+CPU when no command this frame touches those bytes and the GPU has
+finished every earlier submission that did. Each buffer keeps the
+64-byte blocks touched in its last three used frames with the
+scheduler tick of each. `debug.eden.direct_log=1` logs the routing
+every two seconds under the `eden-rp4` tag, in total and per binding
+site. The [Kakariko and LEGO runs](../RESULTS.md#writing-buffer-uploads-from-the-cpu-2026-12-13)
+showed no gain and a changed picture in LEGO. The G77 PanVK builds
+read uniforms on the CPU from mapped buffers, so a mapped cache buffer
+can be read before a queued copy fills it. Do not ship this option
+without settling that.

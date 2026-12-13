@@ -1,0 +1,124 @@
+{
+ "note": "rp4_direct_upload routing counters, logcat tag eden-rp4, averaged over the last two-second reports of each launch (the timed walks). Raw logs stay local.",
+ "botw-np140-shops-direct-b": {
+  "reports": 12,
+  "seconds": 24,
+  "per_second": {
+   "direct": 385.8,
+   "direct_kb": 3229.3,
+   "unmapped": 0.0,
+   "used_this_frame": 130.2,
+   "used_kb": 1152.2,
+   "queued_write": 0.2,
+   "queued_kb": 1.8,
+   "busy_recent": 356.9,
+   "busy_recent_kb": 2902.5,
+   "busy_old": 0.0,
+   "busy_old_kb": 0.0
+  }
+ },
+ "botw-np141-shops-direct-c": {
+  "totals": {
+   "reports": 10,
+   "seconds": 20,
+   "per_second": {
+    "direct": 379.6,
+    "direct_kb": 3270.4,
+    "unmapped": 0.0,
+    "used_this_frame": 131.1,
+    "used_kb": 1234.2,
+    "queued_write": 0.5,
+    "queued_kb": 4.4,
+    "busy_recent": 393.7,
+    "busy_recent_kb": 3170.8,
+    "busy_old": 0.0,
+    "busy_old_kb": 0.0
+   }
+  },
+  "by_source": {
+   "reports": 10,
+   "seconds": 20,
+   "per_second": {
+    "compute storage": {
+     "direct": 276.6,
+     "used_this_frame": 48.1,
+     "queued_write": 0.5,
+     "gpu_busy": 331.4
+    },
+    "cpu": {
+     "direct": 0.0,
+     "used_this_frame": 0.1,
+     "queued_write": 0.0,
+     "gpu_busy": 0.0
+    },
+    "graphics storage": {
+     "direct": 22.9,
+     "used_this_frame": 0.0,
+     "queued_write": 0.0,
+     "gpu_busy": 4.6
+    },
+    "index": {
+     "direct": 0.8,
+     "used_this_frame": 0.3,
+     "queued_write": 0.0,
+     "gpu_busy": 0.1
+    },
+    "vertex": {
+     "direct": 79.3,
+     "used_this_frame": 82.5,
+     "queued_write": 0.0,
+     "gpu_busy": 57.6
+    }
+   }
+  }
+ },
+ "botw-np141-shops-direct-cssbo-d": {
+  "totals": {
+   "reports": 12,
+   "seconds": 24,
+   "per_second": {
+    "direct": 58.2,
+    "direct_kb": 405.7,
+    "unmapped": 0.0,
+    "used_this_frame": 47.8,
+    "used_kb": 447.2,
+    "queued_write": 0.4,
+    "queued_kb": 1.5,
+    "busy_recent": 266.0,
+    "busy_recent_kb": 1851.7,
+    "busy_old": 0.0,
+    "busy_old_kb": 0.0
+   }
+  },
+  "by_source": {
+   "reports": 12,
+   "seconds": 24,
+   "per_second": {
+    "compute storage": {
+     "direct": 24.9,
+     "used_this_frame": 16.6,
+     "queued_write": 0.4,
+     "gpu_busy": 138.9
+    },
+    "graphics storage": {
+     "direct": 7.0,
+     "used_this_frame": 0.0,
+     "queued_write": 0.0,
+     "gpu_busy": 10.1
+    },
+    "index": {
+     "direct": 0.1,
+     "used_this_frame": 0.0,
+     "queued_write": 0.0,
+     "gpu_busy": 0.1
+    },
+    "vertex": {
+     "direct": 26.2,
+     "used_this_frame": 31.1,
+     "queued_write": 0.0,
+     "gpu_busy": 117.0
+    }
+   }
+  }
+ }
+}
