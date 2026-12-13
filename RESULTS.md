@@ -6564,7 +6564,7 @@ Normal for BotW and High for Mario Kart. The [comparison tool](harness/compare_s
 identified this difference on all six np98 captures above. The physical
 GPU sampled at 836 MHz. The two-driver comparisons within np98 used
 the same timing setting. The release-to-nightly comparisons above
-include this change. I’m repeating those with [matched timing](eden/experiments/np96.md#matching-the-timing-values-games-see).
+include this change. The following tests use [matched timing](eden/experiments/np96.md#matching-the-timing-values-games-see).
 
 ## Kakariko with matching GPU timing 2026-12-13
 
@@ -6657,3 +6657,58 @@ after restoring the same code, the release averaged **56.52 fps** with
 points. Their longest frame was 133.30 ms against 216.60 ms on the
 release. These are four 30-second windows per combination. Shader
 cache sizes and traffic differ between builds and races.
+
+## Nightly comparison and release decision 2026-12-13
+
+**Keep the release on the device.** The Eden rebase and the two Mesa 27
+driver builds are available for further testing. The clearest gain is in
+Mario Kart with both updates. BotW is faster and smoother on the release.
+Neither game reached its target.
+
+| Emulator | Driver | Grand Prix fps | At 60 fps cadence | Kakariko fps | At 30 fps cadence |
+|---|---|---|---|---|---|
+| Release | Original | 56.52 | 94.25% | 27.19 | 77.39% |
+| Release | Mesa 27 | 57.40¹ | 95.86% | 27.46 | 79.45% |
+| Nightly | Original | 57.64 | 96.21% | 24.14 | 55.07% |
+| Nightly | Mesa 27 | **58.38** | **97.67%** | 24.84 | 58.75% |
+
+¹ **Mario Kart with the release and Mesa 27 failed at startup with
+the established cache.** The average uses the two successful attempts
+with an empty cache and the 911 pipelines created during that race.
+The original driver on the release loaded 9,034 pipelines. This
+difference limits what we can attribute to the driver.
+
+Mario Kart samples are two 30-second windows per race, pooled by frame
+time across two races per combination except nightly Eden on the original
+driver, which ran once at matched timing. Kakariko is one 20-second
+walk per combination. Use the [race](#grand-prix-with-matching-gpu-timing-2026-12-13),
+[village](#kakariko-with-matching-gpu-timing-2026-12-13) and
+[release](#release-repeat-and-driver-only-tests-2026-12-13) notes for
+the individual measurements. The early Boost runs are excluded. All
+rows use 1× handheld output, the original game timing and no generated
+frames. BotW can vary its internal resolution. The 36-game table retains
+the release results.
+
+### Mario Kart with an isolated cache on np99
+
+| Original emulator and Mesa 27 5m | Measured fps | Pooled fps | On time | p99 ms | Longest ms | Over 100 ms | GPU |
+|---|---|---|---|---|---|---|---|
+| [Empty](shots/mkgp-np99-mesa-cold-b-driving.png) | [56.82](results/bench-mkgp-np99-mesa-cold-b-r1-024358.json) / [57.45](results/bench-mkgp-np99-mesa-cold-b-r2-024436.json) | 57.14 | 95.45% | 33.33 | 99.98 | 0 | 57.0% |
+| [911 pipelines](shots/mkgp-np99-mesa-warm-c-driving.png) | [58.19](results/bench-mkgp-np99-mesa-warm-c-r1-025211.json) / [57.12](results/bench-mkgp-np99-mesa-warm-c-r2-025249.json) | 57.65 | 96.27% | 33.33 | 166.62 | 1 | 56.9% |
+
+I moved the original cache aside for each launch. The second launch
+used a verified copy from the first race. Startup CPU peaks fell to
+65.66 and 66.56 °C. Both races finished the timed windows below the
+guard limit. The [first](shots/mkgp-np99-mesa-cold-b-r1.png) and
+[second](shots/mkgp-np99-mesa-warm-c-r1.png) night samples show track
+lights and reflections, and the [daylight sample](shots/mkgp-np99-mesa-warm-c-end.png)
+retains shading on the kart. The cameras and items differ. These checks
+cannot establish that every bright highlight is correct.
+
+The installed release APK, the 170 original files and the game profiles
+passed the final checks. I removed the temporary driver archives and
+restored both original caches. The Retroid was asleep with thermal
+status zero. The [Eden patches](eden/experiments/np96.md) and [Mesa
+build recipe](panvk/experiments/mesa27/) reproduce the test sources.
+The Android kbase fork had not advanced, so the driver combines Mesa
+main with the retained Android kbase and G77 code.

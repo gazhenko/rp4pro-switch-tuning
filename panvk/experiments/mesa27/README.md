@@ -81,3 +81,11 @@ ninja -C "$OUT" src/panfrost/vulkan/libvulkan_panfrost.so
 The unique package names keep Eden’s extraction cache separate. The tests
 check the live driver version in the game log. The system driver and
 the global RP4 driver selection stay unchanged.
+
+## Results on the Retroid
+
+[The comparison](../../../RESULTS.md#nightly-comparison-and-release-decision-2026-12-13)
+uses both the release and nightly Eden. The release with the new 5m
+driver triggered the temperature guard loading the existing 9,034
+Mario Kart pipelines. Both races with a separate, smaller cache worked.
+Keep the original cache and driver together for normal play.
