@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Analyze a PanVK atom trace (debug.mesa.panvk.rp4.atrace): analyze.py <panvk-atrace.txt>
+"""Analyze a PanVK atom trace (debug.mesa.panvk.rp4.atrace): analyze.py <panvk-atrace.txt> [frag|vtc|cmp]
+The optional slot (default frag) selects whose dependency waits are broken down by chain.
 Lines: t_ns kind atom core_req d0 t0 d1 t1 js. Q = queued, F = queued atoms sent (atom field = count), C = completion read.
 Reconstructs per-atom submit/ready/complete times and reports where job-slot idle time goes."""
 import sys, collections
@@ -57,7 +58,9 @@ for kname in ('frag', 'vtc', 'cmp'):
 # small fragment atoms: distribution of ready->complete
 
 # Attribute fragment-slot dependency waits to the critical (last-completing) dependency, two levels deep.
-L = sorted([r for r in atoms if r['k'] == 'frag'], key=lambda r: r['c'])
+SLOT = sys.argv[2] if len(sys.argv) > 2 else 'frag'
+NAME = {'frag': 'fragment', 'vtc': 'vertex/tiler', 'cmp': 'compute'}[SLOT]
+L = sorted([r for r in atoms if r['k'] == SLOT], key=lambda r: r['c'])
 attr = collections.Counter(); prev = L[0]['ready']
 def crit(r):
     ds = [d for d in r['dep_recs'] if d and d['c'] is not None]
@@ -74,7 +77,7 @@ for r in L:
     g = max(0, st - max(prev, r['f']))
     if g > 0: attr[chain(r)] += g
     prev = r['c']
-print("fragment-slot dep waits by critical chain (ms):")
+print(f"{NAME}-slot dep waits by critical chain (ms):")
 for k, v in attr.most_common(12): print(f"  {v/1e6:7.1f}  {k}")
 # Per-occurrence size of fragment-slot dependency gaps, by first two links of the chain.
 occ = collections.defaultdict(list); prev = L[0]['ready']

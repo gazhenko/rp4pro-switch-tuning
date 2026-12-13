@@ -1,0 +1,14 @@
+{
+  "draws": 8716,
+  "eligible_draws": 8508,
+  "eligible_inputs": 7390901,
+  "eligible_words": 245339,
+  "inputs": 7391896,
+  "position_fewer_ls_inputs": 6446826,
+  "position_to_full_inputs": 334962,
+  "selected_draws": 3384,
+  "selected_inputs": 6446826,
+  "selected_words": 93836,
+  "varying_fewer_ls_inputs": 2532234,
+  "varying_to_full_inputs": 857007
+}

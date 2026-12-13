@@ -1,0 +1,79 @@
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -7128,20 +7128,64 @@
+    }
+    return threshold;
+ }
+
++/* Diagnostic build. Sample direct draws before rejecting a vertex
++ * variant with no saved loads. Stats describe the compiled programs,
++ * not measured GPU instruction counts. No object addresses are logged.
++ */
++static void
++rp4_sample_vertex(const struct panvk_shader_variant *base,
++                  const struct panvk_shader_variant *alt,
++                  const struct panvk_draw_info *info, unsigned rts)
++{
++   static __thread uint32_t state = 0x46753a71u;
++   static __thread uint64_t calls, samples;
++   calls++;
++   state = state * 1664525u + 1013904223u;
++   if (likely(state >> 24))
++      return;
++
++   const struct pan_shader_info *a = &base->info;
++   const struct pan_shader_info *b = &alt->info;
++   const bool ready = alt->bin_size && alt->rp4_plan.count &&
++                      panvk_priv_mem_check_alloc(alt->spds.pos_triangles);
++
++   if (!ready)
++      b = a;
++
++#define RP4_FMT " %u/%u/%u/%u/%u/%u"
++#define RP4_DATA(p, s, reg) (unsigned)(p)->reg, (unsigned)(p)->s.valhall.instrs, \
++   (unsigned)(p)->s.valhall.spills, (unsigned)(p)->s.valhall.fills, \
++   (unsigned)((p)->s.valhall.ls * 16), (unsigned)((p)->s.valhall.cycles * 16)
++
++   mesa_logi("rp4: vs sample %" PRIu64 "/%" PRIu64 " %u %u %u %u"
++             RP4_FMT RP4_FMT RP4_FMT RP4_FMT,
++             ++samples, calls, rts, (unsigned)info->vertex.count,
++             (unsigned)info->instance.count,
++             ready ? (unsigned)alt->rp4_plan.count : 0u,
++             RP4_DATA(a, stats, work_reg_count),
++             RP4_DATA(b, stats, work_reg_count),
++             RP4_DATA(a, stats_idvs_varying, vs.secondary_work_reg_count),
++             RP4_DATA(b, stats_idvs_varying, vs.secondary_work_reg_count));
++#undef RP4_FMT
++#undef RP4_DATA
++}
++
+ static const struct panvk_shader_variant *
+ rp4_vertex_variant(const struct panvk_shader *shader,
+                    const struct panvk_shader_variant *vs,
+-                   const struct panvk_draw_info *info, unsigned cutoff)
++                   const struct panvk_draw_info *info, unsigned cutoff,
++                   unsigned rts)
+ {
+    if (!shader || shader->vk.stage != MESA_SHADER_VERTEX ||
+        vs != &shader->variants[PANVK_VS_VARIANT_HW] ||
+        info->gpu_prerast_generated || info->indirect.buffer_dev_addr)
+       return vs;
+
+    const struct panvk_shader_variant *push =
+       &shader->variants[PANVK_VS_VARIANT_RP4_PUSH];
++   rp4_sample_vertex(vs, push, info, rts);
+    if (!push->rp4_plan.count || !push->bin_size ||
+        !panvk_priv_mem_check_alloc(push->spds.pos_triangles))
+       return vs;
+
+@@ -7191,8 +7235,9 @@
+    if (!vs || !panvk_priv_mem_check_alloc(vs->spds.pos_triangles))
+       return;
+
+    vs = rp4_vertex_variant(cmdbuf->state.gfx.vs.shader, vs, info,
+-                           rp4_vertex_cutoff());
++                           rp4_vertex_cutoff(),
++                           cmdbuf->state.gfx.render.fb.layout.rt_count);
+
+
+    const struct panvk_shader_variant *fs = panvk_shader_only_variant(get_fs(cmdbuf));

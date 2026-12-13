@@ -275,6 +275,35 @@ python3 -I panvk/experiments/test_prof_intervals.py
 python3 -I panvk/experiments/prof_intervals.py LOG START STOP 20 America/New_York
 ```
 
+### Sample vertex shaders per draw
+
+[The sampling patch](experiments/6g-vs-sample.patch) applies after Dual
+and is for diagnosis only. Each worker thread logs about one in 256
+direct draws as an `rp4: vs sample` line in the process MESA log. A line
+gives the number of colour targets, the vertex and instance counts, the
+words the promoted version would take from the fast uniform table and
+the compiler's statistics for both versions of the position and varying
+shaders. The statistics describe compiled programs. They do not measure
+executed GPU instructions. No addresses are logged. The SHA-256 of the
+tested Android library is
+`3061b140a48ca7103007a144a7e96fddc420fcefdedf21ddd13ee47bef47ad1c`.
+
+Capture the log and the walk's start and stop times as for the draw
+counts above. The [reader](experiments/vs_samples.py) summarizes the
+samples inside the timed walk. `--check` compares them with the exact
+per-worker counters from the same log and reports samples that came
+from another worker. `--study` estimates cycles per input for each
+cutoff and the fewest table words that could reach the same saving.
+
+```sh
+python3 -I panvk/experiments/test_vs_samples.py
+python3 -I panvk/experiments/vs_samples.py LOG START STOP 20 America/New_York
+python3 -I panvk/experiments/vs_samples.py LOG START STOP 20 America/New_York --check
+python3 -I panvk/experiments/vs_samples.py LOG START STOP 20 America/New_York --study
+```
+
+See the [Kakariko samples](../RESULTS.md#kakariko-vertex-shader-samples-and-tiler-waits-2026-12-13).
+
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).

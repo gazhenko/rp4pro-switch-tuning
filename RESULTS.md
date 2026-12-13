@@ -8360,3 +8360,108 @@ No trial met the steady 30 fps target. The emulator and driver logs had
 no new error messages or failed GPU jobs. After each launch I verified
 the original profile, save and shader caches. The test driver archives
 and property overrides were removed.
+
+## Kakariko vertex shader samples and tiler waits 2026-12-13
+
+The [Dual driver](#kakariko-vertex-constants-by-draw-size-2026-12-13)
+gained about half a frame per second in the village. I measured how
+much vertex shader work its 512-input cutoff covers and whether a
+different selection rule could save more. The [sampling patch](panvk/README.md#sample-vertex-shaders-per-draw)
+applies on top of Dual. It logs one in 256 direct draws with the
+draw's input count and the compiler's statistics for both versions of
+its vertex shader.
+
+Launch P was one 20-second walk past the shops on Eden RP4 np138,
+BotW 1.9.0, NCE and 1× handheld output, with the 512 cutoff and a
+cold pipeline cache. It averaged [27.61 fps](results/bench-botw-np138-shops-dual-512-vs-sample-p-r1-165346.json)
+over 553 frames with a 50.00 ms 99th percentile and a 66.65 ms longest
+frame. The GPU was 90.5% busy at 836 MHz. The village HUD was visible
+at the [start](shots/botw-np138-shops-dual-512-vs-sample-p-r1-pre.png)
+and [end](shots/botw-np138-shops-dual-512-vs-sample-p-r1-end.png).
+The build logs every sample, so its fps does not compare with release
+walks. The profile, save, shader caches and driver were verified after
+the launch.
+
+### What the samples show
+
+The [20-second window](results/trace/botw-np138-shops-vs-sample/summary.json)
+holds 8,716 sampled draws with 7,391,896 inputs, 848 per draw. 8,508
+draws had a second shader version. Load and store instructions set
+the compiler's cost estimate for every sampled shader. Weighted by
+inputs, the [estimate](results/trace/botw-np138-shops-vs-sample/study.json)
+is 28.76 cycles per input with ordinary loads and 20.18 if every
+eligible draw used the promoted version, 29.84% less. No promoted
+version had more spills, a higher cost or a fuller uniform table than
+its ordinary version. An eligible draw asks for 28.84 table words on
+average.
+
+Each row promotes the draws at or above the cutoff. Words are the
+uniform table entries the CPU must supply. The last column is the
+smallest share of words any rule could use to reach the same saving,
+choosing draws by saving per word.
+
+| Cutoff, inputs | Draws promoted | Words supplied | Share of the full saving | Fewest words for that saving |
+|---|---|---|---|---|
+| 128 | 70.93% | 68.45% | 98.29% | 67.41% |
+| 256 | 60.48% | 58.32% | 95.79% | 57.59% |
+| 512 | 39.77% | 38.25% | 84.91% | 35.45% |
+| 1,024 | 24.96% | 24.28% | 73.22% | 23.10% |
+| 2,048 | 8.78% | 8.53% | 46.25% | 7.86% |
+| 4,096 | 4.10% | 3.98% | 31.11% | 3.82% |
+
+The pair of shaders with the most inputs covers 26.5% of them. It is
+a depth-only pass with no varying shader, and promotion takes its
+position shader from 62 instructions and 13 loads and stores to 55
+and 6. Passes with one colour target hold 55.8% of sampled inputs,
+six targets 38.7%, eight 4.1% and two 1.4%.
+
+The driver's exact counters cover 14.028 seconds of the same walk.
+The [samples agree with them](results/trace/botw-np138-shops-vs-sample/check.json):
+39.80% of sampled eligible draws met the cutoff against 39.47% exact,
+87.28% of inputs against 87.07% and 38.29% of words against 37.93%.
+One sample from a second worker thread was excluded.
+
+**The size cutoff is already close to the best rule.** At 512 it
+captures 84.91% of the available saving, an estimated quarter of all
+vertex shader cycles, and uses 38.25% of the words where the best
+possible rule needs 35.45%. That cut produced
+[0.44 to 0.67 fps](#kakariko-vertex-constants-by-draw-size-2026-12-13).
+Vertex shader cost does not set the frame rate here.
+
+### What the vertex and tiler slot waits for
+
+The [np89 trace](#cpu-and-gpu-queues-on-np89) recorded 57,619 GPU jobs
+in four seconds of this road. Its tools attributed only the fragment
+slot's waits. [`analyze.py`](tools/atrace/analyze.py) now takes a slot
+name and [`stacks.py`](tools/atrace/stacks.py) reads `RP4_SLOT`. With
+`vtc` they attribute the vertex and tiler slot's waits and add what
+the blamed job itself waited for. The default output is unchanged.
+
+| Slot | Jobs | Running ms | Waiting for submissions ms | Waiting for dependencies ms |
+|---|---|---|---|---|
+| Fragment | 25,053 | 2,168 | 23 | 1,808 |
+| [Vertex and tiler](results/trace/botw-np89-shops-samples/queues-vtc.txt) | 25,162 | 2,878 | 34 | 1,078 |
+| Compute and copies | 5,135 | 728 | 449 | 2,812 |
+
+The vertex and tiler slot ran for 72% of the four seconds and waited
+on other jobs for 27%. At about 27.5 fps that is 9.8 ms of waiting
+per frame. Reaching 30 fps needs about 3 ms per frame. The
+[call sites](results/trace/botw-np89-shops-samples/stacks-vtc.txt)
+of the jobs it waited on:
+
+| Job the slot waited on | ms in 4 s | Of which the job waited on fragment work |
+|---|---|---|
+| Buffer cache upload that interrupts a pass | 323.3 | 78.4 |
+| Buffer cache upload at the start of a submission | 253.7 | 123.4 |
+| Image download | 157.5 | 157.5 |
+| Query result copy | 158.5 | 60.9 |
+| Compute dispatch | 66.2 | 57.3 |
+| Buffer to image copy | 30.1 | 27.2 |
+| Render passes | 88.8 | 31.8 |
+
+Buffer cache uploads account for 577 ms, about 5.2 ms per frame. Each
+upload is a copy job on the compute slot. Render passes recorded
+after it wait for it, and it waits for earlier work. These are
+estimates from completion events and overlap with fragment slot time,
+so removing a wait does not return all of it. The next test writes
+eligible uploads into the buffer from the CPU and skips the copy job.

@@ -1,0 +1,48 @@
+{
+  "cutoffs": {
+    "1024": {
+      "best_words_pct": 23.1,
+      "draws_pct": 24.96,
+      "saving_pct": 73.22,
+      "words_pct": 24.28
+    },
+    "128": {
+      "best_words_pct": 67.41,
+      "draws_pct": 70.93,
+      "saving_pct": 98.29,
+      "words_pct": 68.45
+    },
+    "2048": {
+      "best_words_pct": 7.86,
+      "draws_pct": 8.78,
+      "saving_pct": 46.25,
+      "words_pct": 8.53
+    },
+    "256": {
+      "best_words_pct": 57.59,
+      "draws_pct": 60.48,
+      "saving_pct": 95.79,
+      "words_pct": 58.32
+    },
+    "4096": {
+      "best_words_pct": 3.82,
+      "draws_pct": 4.1,
+      "saving_pct": 31.11,
+      "words_pct": 3.98
+    },
+    "512": {
+      "best_words_pct": 35.45,
+      "draws_pct": 39.77,
+      "saving_pct": 84.91,
+      "words_pct": 38.25
+    }
+  },
+  "cycles_per_input": 28.76,
+  "draws": 8716,
+  "inputs_per_draw": 848.1,
+  "load_store_per_input": 28.76,
+  "promoted_cycles_per_input": 20.18,
+  "promoted_load_store_per_input": 20.18,
+  "saved_pct_if_all_promoted": 29.84,
+  "words_per_eligible_draw": 28.84
+}

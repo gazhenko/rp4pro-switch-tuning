@@ -1,0 +1,29 @@
+{
+  "draws": {
+    "eligible": 1835008,
+    "pct": 39.47,
+    "sample_eligible": 7271,
+    "sample_pct": 39.8,
+    "sample_selected": 2894,
+    "selected": 724202
+  },
+  "inputs": {
+    "eligible": 1582203701,
+    "pct": 87.07,
+    "sample_eligible": 6288506,
+    "sample_pct": 87.28,
+    "sample_selected": 5488551,
+    "selected": 1377662797
+  },
+  "intervals": 7,
+  "other_worker_samples": 1,
+  "seconds": 14.028,
+  "words": {
+    "eligible": 52904492,
+    "pct": 37.93,
+    "sample_eligible": 209582,
+    "sample_pct": 38.29,
+    "sample_selected": 80251,
+    "selected": 20067406
+  }
+}

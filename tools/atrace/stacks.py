@@ -2,7 +2,8 @@
 """stacks.py <panvk-atrace.txt> <unstripped libyuzu-android.so> [top N]
 Joins an atom trace (PanVK 5y+, debug.mesa.panvk.rp4.atrace) with its <out>.stk file (each submitted batch's
 job-chain addresses + the call stack that opened it) and attributes the fragment slot's dependency waits to the
-Eden call sites of the compute/vertex atoms on the critical chain. Needs llvm-readelf / llvm-symbolizer on PATH."""
+Eden call sites of the compute/vertex atoms on the critical chain. Needs llvm-readelf / llvm-symbolizer on PATH.
+RP4_SLOT=vtc attributes the vertex/tiler slot's waits instead and adds what the blamed atom itself waited for."""
 import collections
 import os
 from pathlib import Path
@@ -19,7 +20,8 @@ atoms, _, _ = runpy.run_path(str(Path(__file__).with_name('jobs.py')))['read'](t
 def crit(r):
     ds = [d for d in r['dep_recs'] if d and d['c'] is not None]
     return max(ds, key=lambda d: d['c']) if ds else None
-L = sorted([r for r in atoms if r['k'] == 'frag'], key=lambda r: r['c'])
+SLOT = os.environ.get('RP4_SLOT', 'frag')
+L = sorted([r for r in atoms if r['k'] == SLOT], key=lambda r: r['c'])
 gap_by = collections.Counter(); n_by = collections.Counter(); prev = L[0]['ready']
 for r in L:
     st = max(r['ready'], prev)
@@ -33,6 +35,10 @@ for r in L:
             c = crit(c)
         blame = next((x for x in path if x['k'] == 'cmp'), None) or (path[-1] if path else None)
         key = (blame['k'] if blame else 'cpu', blame['site'] if blame else None if blame else None)
+        if SLOT != 'frag':
+            held = crit(blame) if blame else None
+            late = held is not None and held['c'] > blame['f']
+            key += (held['k'] if late else 'cpu or slot',)
         gap_by[key] += g; n_by[key] += 1
     prev = r['c']
 addrs = sorted({k[1] for k in gap_by if k[1]})
@@ -45,9 +51,11 @@ if addrs:
         fr = [ls[i].split('(')[0][:60] + ' @' + ls[i + 1].split('/')[-1] for i in range(0, len(ls) - 1, 2)]
         names[a] = ' <- '.join(fr[:3])
 span = (atoms[-1]['c'] - atoms[0]['q']) / 1e9
-print(f"fragment-slot dependency waits by blamed atom kind + Eden call site ({span:.1f} s):")
-for (k, a), v in gap_by.most_common(top):
-    print(f"  {v/1e6:7.1f} ms  n={n_by[(k, a)]:5d}  {k:4s} {names.get(a, '(no stack)' if a is None else hex(a))}")
+print(f"{ {'frag': 'fragment', 'vtc': 'vertex/tiler', 'cmp': 'compute'}[SLOT]}-slot dependency waits by blamed atom kind + Eden call site ({span:.1f} s):")
+for key, v in gap_by.most_common(top):
+    k, a = key[:2]
+    after = f"  [after {key[2]}]" if len(key) > 2 else ''
+    print(f"  {v/1e6:7.1f} ms  n={n_by[key]:5d}  {k:4s} {names.get(a, '(no stack)' if a is None else hex(a))}{after}")
 
 # --- RP4_BUSY=1: GPU busy time per job slot, by the Eden call site that opened each atom's batch ---
 if os.environ.get('RP4_BUSY'):
