@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { project, root } from '../scripts/project.js'
 import { optimizationsFrom, profileSettings } from '../scripts/optimizations.js'
 import { driverName, snapshot } from '../scripts/profile-snapshot.js'
-import { matchesChange } from '../src/optimizations.js'
+import { connection, matchesChange } from '../src/optimizations.js'
 
 const { games, profiles, optimizations } = project()
 const read = (file) => readFileSync(join(root, file), 'utf8')
@@ -43,6 +43,29 @@ test('the shared change log distinguishes enabled settings, tested games, and tr
   assert.ok(!match(sample, 'Untested'))
   assert.ok(!match(event, '', 'Trial'))
   assert.ok(optimizations.some((c) => c.area === 'Driver' && match(c, botw, 'Trial', 'Kakariko')))
+})
+
+test('shared defaults are optional for every game and keep their evidence separate', () => {
+  for (const g of games) {
+    const related = optimizations.filter((c) => connection(c, g.name, g.driver) === 'Shared only')
+    assert.ok(related.some((c) => c.area === 'Emulator'), g.name)
+    for (const c of related) {
+      assert.equal(c.scope, 'Default')
+      assert.equal(connection(c, g.name), '')
+      assert.ok(!matchesChange(c, g.name, '', '', String))
+      assert.ok(matchesChange(c, g.name, '', '', String, g.driver))
+      assert.ok(!matchesChange(c, g.name, 'Trial', '', String, g.driver))
+    }
+  }
+  const shader = optimizations.find((c) => c.build === 'np45')
+  const arm = 'Arm + stockpin 2'
+  assert.equal(connection(shader, 'Tinykin', arm), '')
+  assert.equal(connection(shader, 'Mario Kart 8 Deluxe', arm), 'Checked')
+  assert.equal(connection(shader, 'Untested', 'PanVK 5m'), 'Shared only')
+  for (const c of optimizations.filter((v) => v.area === 'Driver')) {
+    if (c.scope === 'Default') assert.match(c.build, /^(?:PanVK|G77) /)
+    assert.equal(connection(c, 'Untested', arm), '')
+  }
 })
 
 test('broken evidence, duplicate changes, missing games and unknown rollout values fail validation', () => {

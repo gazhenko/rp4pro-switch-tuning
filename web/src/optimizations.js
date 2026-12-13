@@ -6,10 +6,19 @@ const labels = {
   Trial: 'Tested but left out of the recommended setup.',
 }
 
-export function matchesChange(change, game, scope, query, normalize) {
+// A shared code path is a lead for testing. Only the first two cases
+// have any evidence tied to the selected game.
+export function connection(change, game, driver) {
+  if (change.tested.includes(game)) return 'Checked'
+  if (change.settings.some((s) => s.profiles.some((p) => p.name === game))) return 'Saved only'
+  if (!driver || change.scope !== 'Default') return ''
+  const panvk = change.area === 'Driver' || change.applies.startsWith('PanVK only.')
+  return !panvk || driver.startsWith('PanVK ') ? 'Shared only' : ''
+}
+
+export function matchesChange(change, game, scope, query, normalize, driver) {
   if (scope && change.scope !== scope) return false
-  if (game && !change.tested.includes(game) &&
-      !change.settings.some((s) => s.profiles.some((p) => p.name === game))) return false
+  if (game && !connection(change, game, driver)) return false
   if (!query) return true
   const fields = [change.name, change.build, change.applies, change.result,
     ...change.tested, ...change.settings.flatMap((s) => [s.key, ...s.profiles.map((p) => p.name)])]
@@ -51,7 +60,10 @@ export function tuning(data, { escape, icon, source, norm, fmtDate }) {
         ${selectGame.map((g) => `<option>${escape(g.name)}</option>`).join('')}
       </select>
     </div>
-    <div class="tune-profile" hidden></div>
+    <div class="tune-profile" hidden>
+      <div class="tune-details"></div>
+      <label class="tune-shared"><input type="checkbox">Include shared defaults without a game check</label>
+    </div>
     <div class="tune-caption"><span role="status" id="tune-count"></span>
       <button type="button" id="tune-reset">Clear filters</button></div>
     <div class="tune-list"></div>
@@ -63,19 +75,19 @@ export function tuning(data, { escape, icon, source, norm, fmtDate }) {
   const game = root.querySelector('#tune-game')
   const tabs = [...root.querySelectorAll('.tune-tabs button')]
   const profile = root.querySelector('.tune-profile')
+  const shared = profile.querySelector('input')
   const list = root.querySelector('.tune-list')
   const more = root.querySelector('#tune-more')
   const reset = root.querySelector('#tune-reset')
   let area = ''
   let limit = pageSize
 
-  function row(c) {
-    const onlySaved = game.value && !c.tested.includes(game.value)
+  function row(c, relation) {
     return `<details class="change">
       <summary>
         <span class="component ${c.area.toLowerCase()}">${c.area}</span>
         <strong>${escape(c.name)}</strong>
-        <span class="build">${escape(c.build)}${game.value ? (onlySaved ? ' · Saved only' : ' · Checked') : ''}</span>
+        <span class="build">${escape(c.build)}${relation ? ' · ' + relation : ''}</span>
         <span class="scope" data-scope="${c.scope}">${c.scope}</span>${icon('down')}
       </summary>
       <div class="change-body">
@@ -86,7 +98,8 @@ export function tuning(data, { escape, icon, source, norm, fmtDate }) {
         </div>
         <div><h3>What we saw</h3><p>${escape(c.result)}</p>
           <p class="checked"><b>Checked in</b> ${escape(c.tested.join(' · '))}</p>
-          ${onlySaved ? '<p class="scope-note">The selected game uses a listed switch. Its individual performance effect is unverified.</p>' : ''}
+          ${relation === 'Saved only' ? '<p class="scope-note">The selected game uses a listed switch. Its individual performance effect is unverified.</p>' : ''}
+          ${relation === 'Shared only' ? '<p class="scope-note">The selected game has no recorded check for this change. Whether it uses this code path is unknown.</p>' : ''}
           <div class="links">${c.evidence.map((path, i) =>
             source(path, path.endsWith('/README.md') ? 'Build notes' : i ? 'Check ' + (i + 1) : 'Results')).join('')}</div>
         </div>
@@ -99,20 +112,23 @@ export function tuning(data, { escape, icon, source, norm, fmtDate }) {
     if (current) {
       const checks = optimizations.filter((c) => c.tested.includes(current.name)).length
       const saved = Object.entries(current.settings || {})
-      profile.innerHTML = `<strong>${escape(current.name)}</strong>
+      profile.querySelector('.tune-details').innerHTML = `<strong>${escape(current.name)}</strong>
         <span>${profiles.build} · ${fmtDate(profiles.date)}</span>
         <p>${escape(current.driver || 'Driver unverified')} · ${checks} recorded ${checks === 1 ? 'check' : 'checks'} · ${saved.length} active RP4 ${saved.length === 1 ? 'switch' : 'switches'}</p>
         ${saved.length ? '<div>' + saved.map(([k, v]) => '<code>' + k + (v === 'true' ? '' : '=' + v) + '</code>').join('') + '</div>' : ''}
-        <small>Rows below include recorded checks and saved switches. Enabling a switch alone does not establish an FPS gain.</small>`
+        <small>Checks include regression tests. A saved switch or shared default alone cannot establish a speedup.</small>`
     }
-    const found = optimizations.filter((c) => matchesChange(c, game.value, scope.value, input.value.trim(), norm))
+    const driver = shared.checked ? current?.driver : undefined
+    const relation = (c) => game.value && connection(c, game.value, driver)
+    const found = optimizations.filter((c) => matchesChange(c, game.value, scope.value, input.value.trim(), norm, driver))
+    if (driver) found.sort((a, b) => Number(relation(a) === 'Shared only') - Number(relation(b) === 'Shared only'))
     tabs.forEach((tab, i) => {
       tab.setAttribute('aria-pressed', area === all[i])
       tab.querySelector('span').textContent = found.filter((c) => !i || c.area === all[i]).length
     })
     const filtered = found.filter((c) => !area || c.area === area)
     const shown = filtered.slice(0, limit)
-    list.innerHTML = shown.map(row).join('') ||
+    list.innerHTML = shown.map((c) => row(c, relation(c))).join('') ||
       '<p class="empty">' + (game.value && !found.length && !input.value && !scope.value
         ? 'No change has a recorded check or saved switch for this title yet. Shared defaults can still apply.'
         : 'No changes match these filters.') + '</p>'
@@ -129,11 +145,13 @@ export function tuning(data, { escape, icon, source, norm, fmtDate }) {
   function choose(title) {
     area = ''
     input.value = scope.value = ''
+    shared.checked = false
     game.value = title
     refresh()
   }
   tabs.forEach((tab, i) => { tab.onclick = () => { area = all[i]; refresh() } })
-  input.oninput = scope.onchange = game.onchange = refresh
+  input.oninput = scope.onchange = shared.onchange = refresh
+  game.onchange = () => { shared.checked = false; refresh() }
   reset.onclick = () => { choose(''); input.focus() }
   more.onclick = () => {
     const first = limit

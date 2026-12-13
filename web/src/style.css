@@ -1531,6 +1531,22 @@ footer {
   margin-left: 1em;
 }
 .tune-profile small { display: block; }
+.tune-shared {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  margin-top: 12px;
+  color: var(--cream);
+  cursor: pointer;
+}
+.tune-shared input {
+  margin: 0;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--gold);
+}
 #optimizations code {
   display: inline-block;
   margin: 6px 10px 0 0;

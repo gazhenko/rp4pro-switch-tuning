@@ -47,6 +47,8 @@ When a code change could affect other games, add or update its row alongside the
 
 The [library settings](../configs/OPTIMIZATION_PROFILES.md) are a dated snapshot. The game filter combines recorded checks with enabled overrides and labels where the setting alone connects a game to a change. A saved setting provides no evidence about a speedup. A checked game can also have the setting turned off after a regression.
 
+The optional **Include shared defaults without a game check** filter adds default emulator changes and, for a saved PanVK profile, default PanVK changes. Mark an emulator default restricted to PanVK by starting the fourth column with “PanVK only.” All driver defaults in this log are PanVK changes. Driver variants and trials require a recorded check to appear for a game. The extra rows appear last with the label **Shared only**. They do not affect the count of checked titles.
+
 After changing a driver or a saved setting, regenerate the snapshot from a verified, complete offline copy of Eden's `config` directory, including `config.ini` and `custom/`. Missing per-game files inherit the global driver. Keep the input outside the repository. From `web/`, substitute the actual backup location, build and date.
 
 ```sh

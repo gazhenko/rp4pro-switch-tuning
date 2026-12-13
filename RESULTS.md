@@ -7661,3 +7661,58 @@ threads access the same address, independent reservations for separate
 addresses and clearing reservations. Four threads completed 200,000
 updates using Dynarmic’s monitor. These checks cover the locking
 protocol. Other games still need their own performance checks.
+
+## Cross-game checks on six PanVK builds 2026-12-13
+
+These **45 archived captures** come from the December 7–8
+[driver sweep](harness/sweep.sh). The harness sent the same sequence
+of buttons for a given title and aimed for a 20-second window. The
+recorded windows ran for 20.8 to 22.1 seconds. Each number links to the
+original fps measurement. Each view shows the frame after that window.
+The builds include multiple changes. This table checks for regressions
+and cannot attribute a speedup to one patch.
+
+| Game | 5a | 5d | 5g | 5h | 5k | 5m |
+|---|---|---|---|---|---|---|
+| ANIMAL WELL | [59.82](results/bench-sw-5a-aw-201726.json) [view](shots/sw-5a-aw-end.png) | [59.86](results/bench-sw-5d-aw-212940.json) [view](shots/sw-5d-aw-end.png) | [59.96](results/bench-sw-5g-aw-223424.json) [view](shots/sw-5g-aw-end.png) | [59.96](results/bench-sw-5h-aw-231711.json) [view](shots/sw-5h-aw-end.png) | [59.81](results/bench-sw-5k-aw-042137.json) [view](shots/sw-5k-aw-end.png) | [59.86](results/bench-sw-5m-aw-052155.json) [view](shots/sw-5m-aw-end.png) |
+| Celeste | [59.86](results/bench-sw-5a-celeste-201942.json) [view](shots/sw-5a-celeste-end.png) | [59.91](results/bench-sw-5d-celeste-213156.json) [view](shots/sw-5d-celeste-end.png) | [59.91](results/bench-sw-5g-celeste-223639.json) [view](shots/sw-5g-celeste-end.png) | [59.96](results/bench-sw-5h-celeste-231926.json) [view](shots/sw-5h-celeste-end.png) | [59.86](results/bench-sw-5k-celeste-042352.json) [view](shots/sw-5k-celeste-end.png) | [59.96](results/bench-sw-5m-celeste-052410.json) [view](shots/sw-5m-celeste-end.png) |
+| FINAL FANTASY IV | [59.96](results/bench-sw-5a-ff4-202141.json) [view](shots/sw-5a-ff4-end.png) | [59.96](results/bench-sw-5d-ff4-213355.json) [view](shots/sw-5d-ff4-end.png) | [59.96](results/bench-sw-5g-ff4-223838.json) [view](shots/sw-5g-ff4-end.png) | [59.96](results/bench-sw-5h-ff4-232124.json) [view](shots/sw-5h-ff4-end.png) | [59.77](results/bench-sw-5k-ff4-042550.json) [view](shots/sw-5k-ff4-end.png) | [59.82](results/bench-sw-5m-ff4-052607.json) [view](shots/sw-5m-ff4-end.png) |
+| FINAL FANTASY VI | [57.17](results/bench-sw-5a-ff6-202339.json) [view](shots/sw-5a-ff6-end.png) | [55.79](results/bench-sw-5d-ff6-213553.json) [view](shots/sw-5d-ff6-end.png) | [56.57](results/bench-sw-5g-ff6-224035.json) [view](shots/sw-5g-ff6-end.png) | [56.52](results/bench-sw-5h-ff6-232321.json) [view](shots/sw-5h-ff6-end.png) | [54.78](results/bench-sw-5k-ff6-042748.json) [view](shots/sw-5k-ff6-end.png) | [55.84](results/bench-sw-5m-ff6-052805.json) [view](shots/sw-5m-ff6-end.png) |
+| Sea of Stars | [59.77](results/bench-sw-5a-sos-202546.json) [view](shots/sw-5a-sos-end.png) | [59.86](results/bench-sw-5d-sos-213800.json) [view](shots/sw-5d-sos-end.png) | [59.96](results/bench-sw-5g-sos-224242.json) [view](shots/sw-5g-sos-end.png) | [59.77](results/bench-sw-5h-sos-232528.json) [view](shots/sw-5h-sos-end.png) | [59.67](results/bench-sw-5k-sos-042954.json) [view](shots/sw-5k-sos-end.png) | [59.81](results/bench-sw-5m-sos-053011.json) [view](shots/sw-5m-sos-end.png) |
+| Stardew Valley | [59.63](results/bench-sw-5a-stardew-202744.json) [view](shots/sw-5a-stardew-end.png) | [59.21](results/bench-sw-5d-stardew-213958.json) [view](shots/sw-5d-stardew-end.png) | [59.63](results/bench-sw-5g-stardew-224439.json) [view](shots/sw-5g-stardew-end.png) | [59.63](results/bench-sw-5h-stardew-232726.json) [view](shots/sw-5h-stardew-end.png) | [59.53](results/bench-sw-5k-stardew-043152.json) [view](shots/sw-5k-stardew-end.png) | [59.54](results/bench-sw-5m-stardew-053209.json) [view](shots/sw-5m-stardew-end.png) |
+| The Alto Collection | [59.96](results/bench-sw-5a-alto-202934.json) [view](shots/sw-5a-alto-end.png) | [59.96](results/bench-sw-5d-alto-214148.json) [view](shots/sw-5d-alto-end.png) | [59.96](results/bench-sw-5g-alto-224629.json) [view](shots/sw-5g-alto-end.png) | [59.96](results/bench-sw-5h-alto-232916.json) [view](shots/sw-5h-alto-end.png) | [59.81](results/bench-sw-5k-alto-043341.json) [view](shots/sw-5k-alto-end.png) | [59.96](results/bench-sw-5m-alto-053359.json) [view](shots/sw-5m-alto-end.png) |
+
+- **Final Fantasy VI** includes a scene load. The 5d repeats were
+  [56.48](results/bench-sw-5d-re-ff6-215629.json) [view](shots/sw-5d-re-ff6-end.png) and [57.08](results/bench-sw-5d-re2-ff6-220034.json) [view](shots/sw-5d-re2-ff6-end.png). A single 517 ms frame pulled down
+  the first 5d run. The [separate steady run](results/bench-ff6-5a-203738.json)
+  measured 59.96 fps.
+- **Sea of Stars** ends at the title screen on all six builds. Use
+  [the prologue run](results/bench-sos-5a-intro-203231.json) for the
+  5a opening. **Stardew Valley** ends in the farmhouse, sometimes
+  at a sleep prompt. Its additional 5d run was [59.54](results/bench-sw-5d-re-stardew-215826.json) [view](shots/sw-5d-re-stardew-end.png).
+- **ANIMAL WELL** and **Celeste** end in their opening areas,
+  **Final Fantasy IV** in airship dialogue and **The Alto Collection**
+  at the early tutorial. These checks leave later areas unverified.
+
+The [upload change](#in-driver-cpu-profiler-and-builds-4z--5a-2026-12-07)
+first appears here in 5a. The [submission and query changes](#super-mario-bros-wonder-on-panvk-builds-5b--5d-2026-12-07)
+are covered by 5d, 5g and 5h. The [register change](#animal-crossing-new-horizons--register-spilling-driver-5k-2026-12-08)
+and [shuffle change](#blanc--native-subgroup-shuffle-driver-5m-2026-12-08)
+have separate performance tests in Animal Crossing and BLANC.
+This review changes no scores, profiles or installed drivers.
+
+### Stock driver comparisons
+
+**Little Kitty, Big City** ran at [29.93](results/bench-lkbc-4p-play-060042.json) fps at
+the original speed limit. At the experimental 200% limit the
+[PanVK test](shots/lkbc-sl200-play-end.png) measured
+[31.12](results/bench-lkbc-sl200-4x-play-190550.json) fps and
+[Arm with stockpin](shots/lkbc-pgs-end.png) measured
+[35.24](results/bench-lkbc-pg200-stock-play-191125.json) fps. This compares two complete
+driver paths. It does not isolate the effect of CPU placement.
+The saved 100% limit preserves the 30 fps cap. The faster test had
+uneven pacing and unverified game speed.
+
+The [Tinykin and Pokémon comparisons](#speed-limit-200--for-30-capped-unity-games-2026-12-07)
+also use the experimental limit. Tinykin reached 59.80 fps on Arm
+with stockpin. Pokémon Brilliant Diamond was faster on PanVK.
