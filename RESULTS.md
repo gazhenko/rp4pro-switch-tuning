@@ -2860,11 +2860,12 @@ be more gradient". Earlier work had narrowed it to the low mips of the BC3 refle
   already lost when written.
 - Cause: Eden's SPIR-V declares every fragment output as `float` except on MoltenVK (`vk_pipeline_cache.cpp`,
   `color_output_types`). The encoder's integer bits are bit-cast to float and written to a UINT attachment, which
-  Vulkan leaves undefined. The stock Mali driver keeps the bits. PanVK's blend unit converts float → uint
-  numerically, so a bit pattern that reads as a large float saturates to `FFFFFFFF`, and a small or negative one to 0.
-- Fix (np45): typed integer outputs on PanVK as well. Race intro, same frame: np44 kart glows white
-  (`shots/mk8d-np44-intro6.png`), np45 kart and road look like the stock driver (`shots/mk8d-np45-intro6.png`,
-  compare `shots/mk8d-stock-intro5.png`).
+  Vulkan leaves undefined. PanVK's blend unit converts float → uint numerically, so a bit pattern that
+  reads as a large float saturates to `FFFFFFFF`, and a small or negative one to 0.
+- Fix (np45): typed integer outputs on PanVK as well. The [np44 capture](shots/mk8d-np44-intro6.png)
+  shows broad white glare on the kart and cap. [np45](shots/mk8d-np45-intro6.png) preserves their shading.
+  [The stock capture](shots/mk8d-stock-intro5.png) still has a smaller bright patch. See the
+  [archived image comparison](#integer-output-checks-in-mario-kart-and-links-awakening-2026-12-13).
   The fix applies to every game that renders to an integer target on PanVK.
 - Regression check on np45 (one run each, per-game configs): LA 59.14, BotW 1.9.0 24.11, MK8D 34.06 (race window 3,
   noisy as always), LEGO 27.70, SMB Wonder 59.92, Hades 59.80, TotK 29.26, Kirby 29.96. Every game renders
@@ -7750,3 +7751,39 @@ I restored np137 and verified that its native library matches np130.
 The installed APK, production source diff and all 170 original save,
 cache and settings files passed verification. The 89.5 °C CPU and
 50.5 °C case limits remain in place.
+
+## Integer output checks in Mario Kart and Link’s Awakening 2026-12-13
+
+One emulator fix affected two different graphics paths. Mario Kart
+packs reflection data through an integer render target. Link’s
+Awakening uses one for the image stored with a save. On PanVK, the
+[typed outputs in np45](#mk8d-overbright-white-shine-fixed-eden-rp4-np45-2026-12-11-night)
+preserved both.
+
+| Starting grid | Pure white in kart box | Near white in kart box | Near white in scene |
+|---|---|---|---|
+| [PanVK, np44](shots/mk8d-np44-intro6.png) | 1,274 | 1,688 | 2.128% |
+| [PanVK, np45](shots/mk8d-np45-intro6.png) | 0 | 0 | 0.781% |
+| [Arm, earlier capture](shots/mk8d-stock-intro5.png) | 437 | 559 | 2.200% |
+
+The stock capture still shows bright white on the cap and a different
+position for the other racers. I corrected the earlier claim that it
+matched np45. These archived images cannot establish how the stock
+driver handled the original data.
+
+For [Link’s Awakening](#la-autosave-thumbnail-fixed-by-np45s-integer-outputs),
+compare the second save slot [with the fix](shots/la-thumb4-menu.png)
+and the third slot [with it turned off](shots/la-thumb6-menu.png).
+Both saves came from the same spot in Mabe Village. The lower half
+of the third thumbnail is black and the upper half is noise. The
+[final menu](shots/la-thumb7-menu.png) shows the restored village image.
+
+To repeat the count, run
+`python3 -I harness/mk8d_highlights.py shots/mk8d-{np44-intro6,np45-intro6,stock-intro5}.png`
+in a shell with brace expansion. The [script](harness/mk8d_highlights.py)
+uses the 800-pixel-wide captures from the harness. The box spans
+x = 340–459 and y = 280–380 inclusive. Pure white requires 255
+on all three channels. Near white includes all pixels with each
+channel at least 250. The scene percentage excludes the top 25
+rows. Road lights, items and flashes can enter the box. Compare
+the images before drawing conclusions from the counts.
