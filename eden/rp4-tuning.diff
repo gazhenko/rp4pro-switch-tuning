@@ -346,7 +346,7 @@ index 131b69cd7..9decdee96 100644
      bool Ordered(size_t size, bool L, bool o0, Reg Rn, Reg Rt);
      bool STLLR(Imm<2> size, Reg Rn, Reg Rt) override;
 diff --git a/src/core/cpu_manager.cpp b/src/core/cpu_manager.cpp
-index 10fdcdf8a..fcba2f3f2 100644
+index 10fdcdf8a..0e005ca7b 100644
 --- a/src/core/cpu_manager.cpp
 +++ b/src/core/cpu_manager.cpp
 @@ -4,6 +4,10 @@
@@ -360,7 +360,7 @@ index 10fdcdf8a..fcba2f3f2 100644
  #include "common/fiber.h"
  #include "common/scope_exit.h"
  #include "common/thread.h"
-@@ -194,6 +198,16 @@ void CpuManager::RunThread(std::stop_token token, std::size_t core) {
+@@ -194,6 +198,18 @@ void CpuManager::RunThread(std::stop_token token, std::size_t core) {
      // This kills performance on desktop, but boosts perf for UMA devices
      // like the S8E. Mediatek and Mali likely won't suffer.
      Common::PinCurrentThreadToPerformanceCore(core);
@@ -369,7 +369,9 @@ index 10fdcdf8a..fcba2f3f2 100644
 +    // core, graphics workers and other titles at their existing priority.
 +    if (is_multicore && core < 3 && Settings::values.rp4_guest_priority.GetValue()) {
 +        const int current = getpriority(PRIO_PROCESS, 0);
-+        if (current > -4 && setpriority(PRIO_PROCESS, 0, -4) != 0) {
++        // Retain the previous boost on devices that reject the higher priority.
++        if (current > -16 && setpriority(PRIO_PROCESS, 0, -16) != 0 &&
++            current > -4 && setpriority(PRIO_PROCESS, 0, -4) != 0) {
 +            LOG_WARNING(Core, "Could not raise the priority of CPUCore_{}", core);
 +        }
 +    }
@@ -623,6 +625,40 @@ index f26f5347e..30e3363e6 100644
      system.SpeedLimiter().DoSpeedLimiting(system.CoreTiming().GetGlobalTimeUs());
      system.GetPerfStats().EndSystemFrame();
      system.GetPerfStats().BeginSystemFrame();
+diff --git a/src/core/hle/service/nvdrv/devices/nvmap.cpp b/src/core/hle/service/nvdrv/devices/nvmap.cpp
+index be3fab68b..456483b3c 100644
+--- a/src/core/hle/service/nvdrv/devices/nvmap.cpp
++++ b/src/core/hle/service/nvdrv/devices/nvmap.cpp
+@@ -11,6 +11,7 @@
+ #include "common/alignment.h"
+ #include "common/assert.h"
+ #include "common/logging.h"
++#include "common/settings.h"
+ #include "core/core.h"
+ #include "core/hle/kernel/k_page_table.h"
+ #include "core/hle/kernel/k_process.h"
+@@ -19,6 +20,7 @@
+ #include "core/hle/service/nvdrv/devices/ioctl_serialization.h"
+ #include "core/hle/service/nvdrv/devices/nvmap.h"
+ #include "core/memory.h"
++#include "video_core/gpu.h"
+
+ using Core::Memory::YUZU_PAGESIZE;
+
+@@ -242,6 +244,13 @@ NvResult nvmap::IocFree(IocFreeParams& params, DeviceFD fd) {
+         return NvResult::Success;
+     }
+
++#if defined(__ANDROID__) && defined(__aarch64__)
++    // A boosted guest can release geometry while the GPU thread is still reading it.
++    // Give already submitted work a chance to finish before taking NvMap locks.
++    if (Settings::values.rp4_guest_priority.GetValue()) {
++        system.GPU().WaitForSubmittedReads();
++    }
++#endif
+     if (auto freeInfo{file.FreeHandle(params.handle, false)}) {
+         auto process = container.GetSession(sessions[fd])->process;
+         if (freeInfo->can_unlock) {
 diff --git a/src/core/hle/service/nvnflinger/buffer_queue_producer.cpp b/src/core/hle/service/nvnflinger/buffer_queue_producer.cpp
 index 927bd1d62..9c6da900a 100644
 --- a/src/core/hle/service/nvnflinger/buffer_queue_producer.cpp
@@ -1937,7 +1973,7 @@ index 089d118a0..bddc5206e 100644
      }
  
 diff --git a/src/video_core/gpu.cpp b/src/video_core/gpu.cpp
-index 5f4054212..7cc00b223 100644
+index 5f4054212..73c76881f 100644
 --- a/src/video_core/gpu.cpp
 +++ b/src/video_core/gpu.cpp
 @@ -283,6 +283,10 @@ struct GPU::Impl {
@@ -1951,7 +1987,18 @@ index 5f4054212..7cc00b223 100644
      /// Notify rasterizer that any caches of the specified region should be flushed and invalidated
      void FlushAndInvalidateRegion(DAddr addr, u64 size) {
          gpu_thread.FlushAndInvalidateRegion(addr, size);
-@@ -551,6 +555,10 @@ bool GPU::OnCPUWrite(DAddr addr, u64 size) {
+@@ -436,6 +440,10 @@ void GPU::WaitForSyncOperation(u64 fence) {
+     return impl->WaitForSyncOperation(fence);
+ }
+
++void GPU::WaitForSubmittedReads() {
++    impl->gpu_thread.WaitForSubmittedReads();
++}
++
+ void GPU::TickWork() {
+     impl->TickWork();
+ }
+@@ -551,6 +559,10 @@ bool GPU::OnCPUWrite(DAddr addr, u64 size) {
      return impl->OnCPUWrite(addr, size);
  }
  
@@ -1963,10 +2010,20 @@ index 5f4054212..7cc00b223 100644
      impl->FlushAndInvalidateRegion(addr, size);
  }
 diff --git a/src/video_core/gpu.h b/src/video_core/gpu.h
-index 538c4da85..e5f0e0f68 100644
+index 538c4da85..a57a31110 100644
 --- a/src/video_core/gpu.h
 +++ b/src/video_core/gpu.h
-@@ -250,6 +250,9 @@ public:
+@@ -171,6 +171,9 @@ public:
+     /// Tick pending requests within the GPU.
+     void TickWork();
+
++    /// Bounded wait for the GPU thread before a guest NvMap release.
++    void WaitForSubmittedReads();
++
+     /// Gets a mutable reference to the Host1x interface
+     [[nodiscard]] Host1x::Host1x& Host1x();
+
+@@ -250,6 +253,9 @@ public:
      /// sensible, false otherwise, addr and size must be a valid combination
      bool OnCPUWrite(DAddr addr, u64 size);
  
@@ -1977,18 +2034,21 @@ index 538c4da85..e5f0e0f68 100644
      void FlushAndInvalidateRegion(DAddr addr, u64 size);
  
 diff --git a/src/video_core/gpu_thread.cpp b/src/video_core/gpu_thread.cpp
-index d7c8ac391..9e3dde8e1 100644
+index d7c8ac391..462226865 100644
 --- a/src/video_core/gpu_thread.cpp
 +++ b/src/video_core/gpu_thread.cpp
-@@ -4,6 +4,7 @@
+@@ -4,6 +4,10 @@
  // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
  // SPDX-License-Identifier: GPL-2.0-or-later
  
++#include <chrono>
++#include <thread>
++
 +#include "common/rp4_trace.h"
  #include "common/assert.h"
  #include "common/scope_exit.h"
  #include "common/settings.h"
-@@ -38,6 +39,8 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
+@@ -38,6 +42,8 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
              if (stop_token.stop_requested()) {
                  break;
              }
@@ -1997,7 +2057,7 @@ index d7c8ac391..9e3dde8e1 100644
              if (auto* submit_list = std::get_if<SubmitListCommand>(&next.data)) {
                  scheduler.Push(submit_list->channel, std::move(submit_list->entries));
              } else if (std::holds_alternative<GPUTickCommand>(next.data)) {
-@@ -49,6 +52,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
+@@ -49,6 +55,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
              } else {
                  ASSERT(false);
              }
@@ -2005,7 +2065,44 @@ index d7c8ac391..9e3dde8e1 100644
              state.signaled_fence.store(next.fence);
              if (next.block) {
                  // We have to lock the write_lock to ensure that the condition_variable wait not get a
-@@ -105,6 +109,7 @@ u64 ThreadManager::PushCommand(CommandData&& command_data, bool block) {
+@@ -72,6 +79,36 @@ void ThreadManager::FlushRegion(DAddr addr, u64 size) {
+     return;
+ }
+
++void ThreadManager::WaitForSubmittedReads() {
++    if (!is_async) {
++        return;
++    }
++    const u64 target = state.last_fence.load(std::memory_order_acquire);
++    if (state.signaled_fence.load(std::memory_order_acquire) >= target) {
++        return;
++    }
++    // Do not hold the submission lock or follow newer submissions. The GPU
++    // thread may itself need a guest operation before it can make progress.
++    const auto start = std::chrono::steady_clock::now();
++    while (state.signaled_fence.load(std::memory_order_acquire) < target) {
++        if (thread.get_stop_token().stop_requested() ||
++            std::chrono::steady_clock::now() - start >= std::chrono::milliseconds{8}) {
++            static thread_local bool reported_limit{};
++            if (!reported_limit) {
++                reported_limit = true;
++                LOG_WARNING(HW_GPU, "NvMap release reached the GPU thread wait limit");
++            }
++            return;
++        }
++        std::this_thread::sleep_for(std::chrono::microseconds{50});
++    }
++    static thread_local bool reported_wait{};
++    if (!reported_wait) {
++        reported_wait = true;
++        LOG_INFO(HW_GPU, "GPU thread finished pending commands before NvMap release");
++    }
++}
++
+ void ThreadManager::TickGPU() {
+     PushCommand(GPUTickCommand());
+ }
+@@ -105,6 +142,7 @@ u64 ThreadManager::PushCommand(CommandData&& command_data, bool block) {
      state.queue.EmplaceWait(std::move(command_data), fence, block);
  
      if (block) {
@@ -2013,6 +2110,27 @@ index d7c8ac391..9e3dde8e1 100644
          state.cv.wait(lk, thread.get_stop_token(), [this, fence] {
              return fence <= state.signaled_fence.load(std::memory_order_relaxed);
          });
+diff --git a/src/video_core/gpu_thread.h b/src/video_core/gpu_thread.h
+index ac1283a33..a9095f8f5 100644
+--- a/src/video_core/gpu_thread.h
++++ b/src/video_core/gpu_thread.h
+@@ -95,7 +95,7 @@ struct SynchState final {
+     using CommandQueue = Common::SPSCQueue<CommandDataContainer>;
+     std::mutex write_lock;
+     CommandQueue queue;
+-    u64 last_fence{};
++    std::atomic<u64> last_fence{};
+     std::atomic<u64> signaled_fence{};
+     std::condition_variable_any cv;
+ };
+@@ -123,6 +123,7 @@ public:
+     void FlushAndInvalidateRegion(DAddr addr, u64 size);
+
+     void TickGPU();
++    void WaitForSubmittedReads();
+
+ private:
+     /// Pushes a command to be executed by the GPU thread
 diff --git a/src/video_core/query_cache/query_cache.h b/src/video_core/query_cache/query_cache.h
 index 6bed91a53..c33889604 100644
 --- a/src/video_core/query_cache/query_cache.h

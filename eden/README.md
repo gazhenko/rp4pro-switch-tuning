@@ -302,7 +302,7 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     emulation is enabled on Android ARM64. Zero disables polling. The
     budget is capped at 50 microseconds. The interrupt check under the
     original lock is unchanged. See the [longer Grand Prix tests](../RESULTS.md#mario-kart-per-game-idle-wait-over-90-seconds-2026-12-12)
-    for the reason the setting stays off. Run
+    for the reason the 32 µs trial stayed off. Run
     `EDEN_SRC=/path/to/eden python3 -I eden/test_idle.py` against the
     patched tree for checks of early, mid-poll and parked interrupts.
 59. **np75 and np76, Kakariko image copies.** The first probe identified
@@ -436,6 +436,23 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     choices. The [profile notes](experiments/np96.md#matching-the-timing-values-games-see)
     cover the change to GPU timing. [Grand Prix](../RESULTS.md#grand-prix-with-matching-gpu-timing-2026-12-13)
     improved with the two nightly builds. [Kakariko](../RESULTS.md#kakariko-with-matching-gpu-timing-2026-12-13)
-    slowed on both drivers. The installed np99 uses the same code as
+    slowed on both drivers. The rollback build np99 uses the same code as
     np95 and the same native library as np81. Only the Android version
     code changed from np95 to allow an in-place restore.
+69. **np112, Mario Kart guest and graphics scheduling.** On Android
+    ARM64, `[Cpu] rp4_guest_priority=true` now requests nice −16 on
+    the first three multicore game threads, with a fallback to −4 if
+    the stronger request fails. It preserves a higher existing priority.
+    The system core and renderer retain their original priorities.
+    With this option enabled, the NvMap free request gives the emulator
+    GPU thread time to finish commands already submitted. It checks the
+    queue before taking NvMap locks and stops waiting on shutdown or at
+    an 8 ms deadline. It does not wait for physical GPU completion.
+    Only the [Mario Kart profile](../configs/per-game-rp4/0100152000022000.ini)
+    enables the priority option. Separately, this profile sets
+    `rp4_idle_us=8` for short waits on those three game threads.
+    See the [startup trace](../RESULTS.md#tracking-the-mario-kart-startup-read-2026-12-13)
+    and [race results](../RESULTS.md#grand-prix-on-eden-rp4-np112-2026-12-13).
+    To check both branches, set `EDEN_SRC` to the patched source, then run
+    `python3 -I eden/test_guest_priority.py` and
+    `python3 -I eden/test_nvmap_wait.py` in the tuning repository.

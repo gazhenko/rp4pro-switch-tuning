@@ -6910,3 +6910,83 @@ The [banked turn](shots/mkgp-np112-idle8-a-r1.png) and
 [lap two](shots/mkgp-np112-idle8-a-end.png) showed track lighting
 and reflections. A single successful launch does not prove that the
 intermittent read is fixed.
+
+## Grand Prix on Eden RP4 np112 2026-12-13
+
+I repeated the [first race](#first-check-of-the-pending-graphics-work-2026-12-13)
+on Mario Kart Stadium, 50cc with 12 karts. Both races used two
+30-second windows, with a screenshot in between. The emulator used
+the original PanVK 5m driver, all 9,034 cached pipelines, 1× handheld
+output and the same guest GPU timing as the [controls](#release-repeat-and-driver-only-tests-2026-12-13).
+The game uses Dynarmic. The clocks and settings check showed 836 MHz
+on the GPU and one changed setting out of 121, `rp4_idle_us=8`.
+The release code changed the game thread priority and the handling of
+NvMap frees. No frames were generated.
+
+| Launch | Measured fps | Combined fps | One refresh | p99 ms | Longest ms | Over 100 ms |
+|---|---|---|---|---|---|---|
+| [A](shots/mkgp-np112-idle8-a-driving.png) | [58.79](results/bench-mkgp-np112-idle8-a-r1-044448.json) / [59.65](results/bench-mkgp-np112-idle8-a-r2-044525.json) | 59.22 | 98.96% | 33.31 | 166.61 | 1 |
+| [B](shots/mkgp-np112-idle8-b-driving.png) | [58.45](results/bench-mkgp-np112-idle8-b-r1-045324.json) / [59.85](results/bench-mkgp-np112-idle8-b-r2-045403.json) | 59.15 | 99.38% | 16.69 | 399.88 | 1 |
+| [Continuous 90 s](shots/mkgp-np112-idle8-steady-a-driving.png) | [59.56](results/bench-mkgp-np112-idle8-steady-a-r1-050913.json) | 59.56 | 99.33% | 16.69 | 66.66 | 0 |
+
+**Matched comparison.** The first two launches averaged **59.19 fps**
+including every stall, up 2.67 fps from 56.52. In the four measured
+windows, 59 of 7,104 frames were late, compared with 390 of 6,784 on
+the previous release. Pacing improved from 94.25% to **99.17%** on
+time. The 99th percentile fell from 33.33 to 16.70 ms. Two frames in
+each group lasted over 100 ms. The worst frame increased from 216.60
+to 399.88 ms, about 18 seconds into the first window of race B.
+The average and the worst pause both matter here. Mario Kart remains
+below the 60 fps target.
+
+**Continuous drive.** After cooling the case sensor to 32.98 °C,
+I ran a separate 90-second capture with no screenshot breaks. The
+earlier two launches started near 35.5 °C. The three successive
+30-second portions averaged 59.15, 59.69 and 59.85 fps. Of 5,361
+frames, 36 took more than one refresh. The guard recorded peaks of
+85.33 °C for the CPU and 48.08 °C for the case. The [last frame](shots/mkgp-np112-idle8-steady-a-end.png)
+shows lap two. This check did not cover a full race or cup.
+
+**Stability and appearance.** The first completed NvMap wait appeared
+42.01, 42.98 and 41.50 seconds after startup across the three launches.
+The startup checks recorded no timeout. I found no unmapped read,
+GPU fault or thermal stop. Three launches are too few to rule out a
+repeat of the [earlier error](#tracking-the-mario-kart-startup-read-2026-12-13).
+The [banked turn](shots/mkgp-np112-idle8-b-r1.png) and
+[daylight check](shots/mkgp-np112-idle8-b-end.png) show the track
+lights, reflections and shading. They cannot establish that all
+highlights match a Switch.
+
+The [game profile](configs/per-game-rp4/0100152000022000.ini) uses
+the same 8 µs limit on all three game threads. [The patch](eden/rp4-tuning.diff)
+includes the guest priority and the separate 8 ms deadline check for
+NvMap. Host tests cover [priority fallback](eden/test_guest_priority.py)
+and [pending submissions, timeouts and shutdown](eden/test_nvmap_wait.py).
+
+## Kakariko check on Eden RP4 np112 2026-12-13
+
+I loaded the temporary checkpoint and ran the same 20-second route
+on the main road in Kakariko Village. The [start](shots/botw-np112-shops-verify-a-r1-pre.png)
+and [end](shots/botw-np112-shops-verify-a-r1-end.png) passed the HUD
+and camera checks. The shifts from the np95 reference were 3% and 2%
+of the screen width. All 121 compared settings matched. Version 1.9.0
+used NCE, the original 6g driver and 6,044 pipelines. All four CPU
+threads kept nice 0, guest priority was off and the idle wait was zero.
+
+| 1× handheld, no generated frames | fps | At two refreshes | p99 ms | Longest ms | GPU busy |
+|---|---|---|---|---|---|
+| [np112 road check](results/bench-botw-np112-shops-verify-a-r1-051525.json) | **27.64** | 81.19% | 50.00 | 66.65 | 92.0% |
+
+The [fresh control and full nightly pair](#nightly-comparison-and-release-decision-2026-12-13)
+measured 27.19 and 24.84 fps on this route. The new check is close
+to the [four-walk release average](#kakariko-frame-waits-2026-12-12)
+of 27.47 fps. I kept that multi-run figure in the table. No guest or
+GPU fault appeared and the temperature guard did not stop the walk.
+The output was 720p. The game can scale its own internal resolution.
+
+**Release decision.** I kept np112 and the original drivers. The
+full nightly rebase remains a separate experiment. I verified the
+installed APK hash and compared the 170 files in the original and
+final backups. Only the Mario Kart profile changed. The test saves,
+temporary driver archives and test scheduling property are gone.
+The library remains at 30 of 36.
