@@ -1,0 +1,70 @@
+diff --git a/src/common/thread.cpp b/src/common/thread.cpp
+--- a/src/common/thread.cpp
++++ b/src/common/thread.cpp
+@@ -6,6 +6,11 @@
+
+ #include <string>
+ #include <thread>
++#if defined(__ANDROID__) && defined(__aarch64__)
++#include <string_view>
++#include <sys/resource.h>
++#include <sys/system_properties.h>
++#endif
+
+ #include "common/error.h"
+ #include "common/logging.h"
+@@ -83,7 +88,41 @@
+ #endif
+ }
+
++#if defined(__ANDROID__) && defined(__aarch64__)
++namespace {
++constexpr int Rp4TestNice(std::string_view mode, std::string_view name) {
++    const bool night = mode == "night";
++    if ((night || mode == "game") &&
++        (name == "CPUCore_0" || name == "CPUCore_1" || name == "CPUCore_2")) {
++        return -16;
++    }
++    if (night && name == "CPUCore_3") {
++        return -16;
++    }
++    if (night || mode == "render") {
++        if (name == "GPU" || name == "VulkanWorker") {
++            return -16;
++        }
++        if (name == "VulkanPresent" || name == "GPUFencingThread") {
++            return -4;
++        }
++    }
++    return 0;
++}
++} // namespace
++#endif
++
+ void SetCurrentThreadName(const char* name) {
++#if defined(__ANDROID__) && defined(__aarch64__)
++    char mode[PROP_VALUE_MAX]{};
++    if (__system_property_get("debug.eden.rp4_sched", mode) > 0) {
++        const auto target = Rp4TestNice(mode, name);
++        if (target && getpriority(PRIO_PROCESS, 0) > target &&
++            setpriority(PRIO_PROCESS, 0, target) != 0) {
++            LOG_WARNING(Common, "Could not set RP4 test priority for {}", name);
++        }
++    }
++#endif
+ #ifdef _MSC_VER
+     // Sets the debugger-visible name of the current thread.
+     if (auto pf = (decltype(&SetThreadDescription))(void*)GetProcAddress(GetModuleHandle(TEXT("KernelBase.dll")), "SetThreadDescription"); pf)
+diff --git a/src/core/hle/kernel/physical_core.cpp b/src/core/hle/kernel/physical_core.cpp
+--- a/src/core/hle/kernel/physical_core.cpp
++++ b/src/core/hle/kernel/physical_core.cpp
+@@ -227,7 +227,8 @@
+     // A short idle period can cost less than parking and waking the host thread.
+     // The poll is only a hint. Recheck under m_guard even on an early interrupt.
+     if (!m_is_single_core && m_core_index < 3) {
+-        const u32 us = std::min<u32>(Settings::values.rp4_idle_us.GetValue(), 50);
++        const u32 limit = m_core_index == 0 ? 8U : 50U;
++        const u32 us = std::min(Settings::values.rp4_idle_us.GetValue(), limit);
+         if (us != 0 && !m_is_interrupted.load(std::memory_order_relaxed)) {
+             const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds{us};
+             while (!m_is_interrupted.load(std::memory_order_relaxed) &&

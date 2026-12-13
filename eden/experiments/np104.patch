@@ -1,0 +1,14 @@
+diff --git a/src/core/cpu_manager.cpp b/src/core/cpu_manager.cpp
+--- a/src/core/cpu_manager.cpp
++++ b/src/core/cpu_manager.cpp
+@@ -203,7 +203,9 @@
+     // core, graphics workers and other titles at their existing priority.
+     if (is_multicore && core < 3 && Settings::values.rp4_guest_priority.GetValue()) {
+         const int current = getpriority(PRIO_PROCESS, 0);
+-        if (current > -4 && setpriority(PRIO_PROCESS, 0, -4) != 0) {
++        // Retain the previous boost on devices that reject the higher priority.
++        if (current > -16 && setpriority(PRIO_PROCESS, 0, -16) != 0 &&
++            current > -4 && setpriority(PRIO_PROCESS, 0, -4) != 0) {
+             LOG_WARNING(Core, "Could not raise the priority of CPUCore_{}", core);
+         }
+     }

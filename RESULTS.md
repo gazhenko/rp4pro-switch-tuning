@@ -6817,3 +6817,49 @@ visible on [lap two](shots/mkgp-np100-game-idle8-b-end.png). The samples
 cannot rule out clipping elsewhere. Neither run hit a thermal stop or a
 logged GPU fault. I restored the original saves, cache and profile after
 each run.
+
+## Testing a longer idle wait on two cores 2026-12-13
+
+The [wake-up timings](#grand-prix-with-an-8-microsecond-idle-wait-2026-12-13)
+suggested that two of the guest threads might benefit from waiting a
+little longer before sleeping. The [np102 patch](eden/experiments/np102.patch)
+applies to np99 and includes the np100 scheduling experiment. I used
+`debug.eden.rp4_sched=game` with `rp4_idle_us=32`. The first game
+thread waited up to 8 µs and the next two up to 32 µs. The system
+thread stayed outside the loop. The [host test](eden/experiments/test_np102.py)
+checks these limits and interrupt handling.
+
+| 12 karts, 50cc | Two 30 s samples | Pooled fps | One refresh | p99 ms | Longest ms | Over 100 ms | GPU |
+|---|---|---|---|---|---|---|---|
+| [Split wait](shots/mkgp-np102-game-split32-a-driving.png) | [58.99](results/bench-mkgp-np102-game-split32-a-r1-035150.json) / [59.79](results/bench-mkgp-np102-game-split32-a-r2-035228.json) | 59.39 | 99.27% | 16.70 | 99.96 | 0 | 62.0% |
+
+This run used the same driver, 9,034 pipelines, GPU timing, resolution
+and priorities as the [8 µs pair](#combining-game-thread-priority-with-an-8-microsecond-wait-2026-12-13).
+The 26 late frames cost 38 refreshes. The run finished without a thermal
+stop. [Track lighting](shots/mkgp-np102-game-split32-a-r1.png) and
+[shading on lap two](shots/mkgp-np102-game-split32-a-end.png) remained
+visible. The result fell within the range of the simpler setting, so I
+kept one wait value for all three threads in the release candidate.
+
+## Guest scheduling release checks 2026-12-13
+
+The [np104 candidate](eden/experiments/np104.patch) moves the priority
+request into the existing `rp4_guest_priority` option. It has no scheduler
+test property. I verified nice −16 on the first three cores at the start
+and end of the two races. The fourth core, GPU and graphics workers kept
+nice 0. The profile adds an 8 µs wait. The 120 other settings matched
+the original release. The driver and 9,034 cached pipelines were unchanged.
+
+| Flagged launch | Two 30 s samples | Pooled fps | One refresh | p99 ms | Longest ms | Over 100 ms |
+|---|---|---|---|---|---|---|
+| [A](shots/mkgp-np104-idle8-a-driving.png) | [59.05](results/bench-mkgp-np104-idle8-a-r1-040007.json) / [59.49](results/bench-mkgp-np104-idle8-a-r2-040045.json) | 59.27 | 99.04% | 16.70 | 149.95 | 1 |
+| [B](shots/mkgp-np104-idle8-b-driving.png) | [58.39](results/bench-mkgp-np104-idle8-b-r1-040824.json) / [59.85](results/bench-mkgp-np104-idle8-b-r2-040903.json) | 59.12 | 98.79% | 33.32 | 99.97 | 0 |
+
+These four windows averaged **59.19 fps**, with 98.92% of frames on
+time. The game reached lap two on [both](shots/mkgp-np104-idle8-a-end.png)
+[launches](shots/mkgp-np104-idle8-b-end.png). No thermal stop occurred.
+Both logs contained one unmapped 4 KiB device read of the same page,
+42.37 and 42.76 seconds after Eden started. The reads arrived during
+startup, before the driving samples. Eden fills an unmapped read with
+zeros. The visual impact is unknown. I flagged both launches and left
+them out of the published game score.
