@@ -1,0 +1,41 @@
+diff --git a/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp b/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
+--- a/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
++++ b/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
+@@ -35,6 +35,30 @@
+     code.STLR(WZR, ptr);
+ }
+
++#if defined(__ANDROID__) && defined(__aarch64__)
++// Keep the global exclusive monitor and its existing 0/1 word. The host
++// can execute this sequence directly instead of initializing and calling
++// generated code on each lock and unlock.
++void SpinLock::Lock() noexcept {
++    unsigned tmp;
++    asm volatile(
++        "1: ldaxr %w0, [%1]\n"
++        "   cbz   %w0, 2f\n"
++        // A contended load sets the exclusive monitor before waiting.
++        // A failed store clears it, so retry the load without a WFE.
++        "   wfe\n"
++        "   b     1b\n"
++        "2: stxr  %w0, %w2, [%1]\n"
++        "   cbnz  %w0, 1b\n"
++        : "=&r"(tmp)
++        : "r"(&storage), "r"(1u)
++        : "memory");
++}
++
++void SpinLock::Unlock() noexcept {
++    __atomic_store_n(&storage, 0, __ATOMIC_RELEASE);
++}
++#else
+ namespace {
+
+ struct SpinLockImpl {
+@@ -82,5 +106,6 @@
+     std::call_once(flag, &SpinLockImpl::Initialize, impl);
+     impl.unlock(&storage);
+ }
++#endif
+
+ }  // namespace Dynarmic

@@ -14,7 +14,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 09:53 EST)** 30 of 36 games meet their targets. A 583 ms freeze in Mario Kart left the GPU almost idle while all three game threads were busy. The [90-second diagnostic](RESULTS.md#mario-kart-display-stalls-on-np130-2026-12-13) is separate from the 59.45 fps Grand Prix score. I am testing a shorter lock path on a temporary Eden build. The [Kakariko driver](RESULTS.md#kakariko-vertex-shader-tests-on-np130-2026-12-13) stays unchanged.
+**Right now (2026-12-13, 10:08 EST)** 30 of 36 games meet their targets. A faster lock in isolation still left a 2.22 s freeze in Mario Kart. I restored the release code in np133 and verified the original saves, settings and caches. See the [lock experiment](RESULTS.md#mario-kart-with-direct-arm64-locking-2026-12-13) and [Kakariko tests](RESULTS.md#kakariko-vertex-shader-tests-on-np130-2026-12-13).
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 

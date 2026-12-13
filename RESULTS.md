@@ -7464,3 +7464,63 @@ Use the overlapping `RP4_SF_CAPTURE` from [bench.py](harness/bench.py)
 and a simultaneous [GTL](tools/gtl/gtl.c) capture. It checks the raw
 timestamps against every benchmark interval before reporting activity.
 Keep both raw captures private.
+
+## Mario Kart with direct ARM64 locking 2026-12-13
+
+**Rejected.** The [np132 experiment](eden/experiments/np132.patch)
+made an isolated lock and update faster. Mario Kart still froze
+repeatedly between the [opening straight](shots/mkgp-np132-direct-b-driving.png)
+and [lap two](shots/mkgp-np132-direct-b-end.png). I restored the release code in np133.
+The native library is byte-identical to np130.
+
+### Why try it
+
+Earlier [CPU probes](#mario-kart-game-thread-timing-over-90-seconds-2026-12-13)
+reported a count every 2,048 calls to the shared exclusive monitor.
+They imply about 785,000 and 797,000 acquisitions per second in the
+two 90-second np128 windows. The monitor coordinates exclusive reads
+and writes across emulated cores. The Android ARM64 patch executes the
+lock directly, bypassing a one-time setup check and indirect call.
+An uncontended acquisition skips the initial event instructions.
+A contended load still arms the hardware monitor before waiting.
+The patch keeps the shared lock, reservation checks and release ordering.
+
+### Isolated test on the Retroid
+
+The [standalone test](eden/experiments/lock_bench.cpp) compares both
+implementations in one process on the large CPU cores. Each worker
+increments a shared counter under the lock. The time per update is
+wall time divided by the total number of increments. For three workers
+this measures throughput across the threads. It does not measure the
+waiting time of a particular worker.
+
+| CPU cores | Updates per run | Original ns per update | Direct ns per update | Medians |
+|---|---|---|---|---|
+| 1 | 500,000 | 23.393, 23.566, 23.439, 23.238 | 11.784, 11.826, 11.840, 11.816 | 23.42 → 11.82 |
+| 3 | 300,000 | 96.268, 95.822, 95.501, 93.641 | 55.173, 53.685, 55.133, 55.341 | 95.66 → 55.15 |
+
+The test alternated the order in pairs and verified each counter.
+I excluded the first attempt with the display asleep because CPU
+placement failed. The complete run used an awake device. The separate
+[host test](eden/experiments/test_np132.py) exercised the real exclusive
+monitor with four threads and 200,000 successful updates. It also checked
+mutual invalidation, separate addresses and failed writes.
+
+### Grand Prix
+
+The [90-second drive](results/bench-mkgp-np132-direct-b-r1-100554.json) averaged **54.90 fps**.
+Six stalls over 100 ms cost 436 of 461 missed refreshes, despite
+16.69 ms p99. The [longest pause](results/trace/mkgp-np132-direct-b-r1/display-activity.json)
+lasted 2,215.95 ms. The three game threads used 99.69%, 98.87% and
+99.06% of a CPU core and the GPU was 0.90% busy. A separate pause
+at 45.09 s included a 111 ms gap between activity samples. The largest
+sample step in the longest pause was 5.5 ms. SurfaceFlinger timestamps
+covered the whole race.
+
+All 121 settings matched the [earlier control](#mario-kart-display-stalls-on-np130-2026-12-13).
+The game used 1× handheld output, PanVK 5m, 9,034 cached pipelines,
+50cc Grand Prix and Smart Steering. The case started at 33.72 °C
+versus 32.98 °C for that earlier run. The guard saw peaks of 87.02 °C
+CPU and 49.33 °C case. The game reached lap two without a thermal stop.
+The races had different traffic. A single drive cannot establish the
+size of a regression or the cause of the stalls.

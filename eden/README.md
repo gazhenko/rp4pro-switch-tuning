@@ -471,3 +471,21 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     `python3 -I eden/experiments/test_segmented_refs.py`.
     If Eden has multiple cached copies of unordered_dense, set
     `UNORDERED_DENSE_INCLUDE` to the include directory used by Eden.
+
+### Shared memory lock experiment
+
+[Direct ARM64 locking](experiments/np132.patch) is an experiment against
+np130. The [race and isolated timings](../RESULTS.md#mario-kart-with-direct-arm64-locking-2026-12-13)
+explain why the release keeps the original lock. The np133 recovery
+build carries the same native library as np130.
+
+For an isolated comparison, point `BASE_SRC` at the np130 checkout and
+`DIRECT_SRC` at a copy with np132 applied. Set `EDEN_SRC` to the patched
+copy, `OAKNUT_INCLUDE` to its Oaknut include directory and `NDK_CXX` to
+the NDK's `aarch64-linux-android30-clang++` executable. Run
+`python3 -I eden/experiments/compile_lock.py` in a working directory
+outside the source tree using the absolute path to the script. Run the
+resulting `lock_bench` on the awake Retroid. It requires access to cores
+4–6 and stops if thread placement fails. On an ARM64 host run
+`python3 -I eden/experiments/test_np132.py` with `EDEN_SRC` set as above.
+Set `BOOST_INCLUDE` if Boost is installed outside Eden's dependency cache.
