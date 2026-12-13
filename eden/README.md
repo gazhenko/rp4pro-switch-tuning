@@ -418,3 +418,15 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     [host checks and device comparisons](../RESULTS.md#kakariko-graphics-uniforms-2026-12-12).
     Eden RP4 np92 restores the np81 native library. The uniform
     experiment is absent from the installed build.
+67. **Kakariko draw calls and register writes.** Apply either experiment
+    separately to the np81 source. [np93](experiments/np93.patch)
+    records direct draw arguments and generic shader output counts.
+    [The draw report](../tools/atrace/draw_work.py) takes simultaneous
+    PanVK and Eden recordings. Keep the Eden capture short enough to
+    stay below 1,048,576 events. [np94](experiments/np94.patch) adds
+    `debug.eden.cmd_batch`. Bit 0 groups pending register writes in
+    increasing DMA packets and bit 1 combines Maxwell flags as each
+    list is drained. Set the property before launching the app. Zero
+    disables both. The [device comparison](../RESULTS.md#kakariko-command-processing-2026-12-12)
+    used 3 and 0. Run `python3 -I eden/experiments/test_command_batch.py`
+    for the host checks. Eden RP4 np95 restores the np81 native library.

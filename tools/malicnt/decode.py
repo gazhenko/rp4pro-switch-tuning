@@ -29,16 +29,25 @@ SC = {'FRAG_ACTIVE': 4, 'FRAG_PRIMITIVES_OUT': 5, 'FRAG_WARPS': 9, 'FRAG_QUADS_R
 
 
 def load(path):
-    d = open(path, 'rb').read(); off = 0; recs = []
+    with open(path, 'rb') as capture:
+        d = capture.read()
+    off = 0; recs = []
     while off < len(d):
         ts, n = struct.unpack_from('<QI', d, off); off += 12
+        if not n or n % 256 or off + n > len(d):
+            raise ValueError('Invalid counter block length')
         blocks = [struct.unpack_from('<64I', d, off + 256 * b) for b in range(n // 256)]
         recs.append((ts, blocks)); off += n
     return recs
 
 
 def summarize(path):
-    recs = load(path)
+    return summarize_samples(load(path))
+
+
+def summarize_samples(recs):
+    if not recs or len(recs[0][1]) < 2 or any(len(r[1]) != len(recs[0][1]) for r in recs):
+        raise ValueError('Empty or inconsistent hardware counter layout')
     nb = len(recs[0][1])
     tot = [[sum(r[1][b][i] for r in recs) for i in range(64)] for b in range(nb)]
     # shader-core blocks: EXEC_CORE_ACTIVE or FRAG_ACTIVE populated; memsys: L2 lookups populated

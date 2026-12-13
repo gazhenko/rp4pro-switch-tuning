@@ -86,13 +86,11 @@ def time_slots(jobs):
             prev = job['c']
 
 
-def measure(jobs, batches, frames):
+def complete_intervals(jobs, batches, frames):
+    """Match once and apply the identical timing coverage check to all reports."""
     matches = bind_frames(frames, batches)
     time_slots(jobs)
-    costs = Counter()
-    samples = Counter()
-    records = []
-    offsets = []
+    complete = []
     for (start, sizes), compose, run in matches:
         if not compose['jobs'] or not run:
             continue
@@ -100,9 +98,21 @@ def measure(jobs, batches, frames):
         if any([j['k'] for j in p['jobs']] != ['vtc', 'frag'] or
                any('observed' not in j for j in p['jobs']) for p in run):
             continue
-        offsets.append(compose['jobs'][0]['q'] - start)
-        if offsets[-1] < 0:
+        delay = compose['jobs'][0]['q'] - start
+        if delay < 0:
             raise ValueError('Composition job was queued before its Eden marker')
+        complete.append((start, sizes, run, delay))
+    return len(matches), complete
+
+
+def measure(jobs, batches, frames):
+    matched, complete = complete_intervals(jobs, batches, frames)
+    costs = Counter()
+    samples = Counter()
+    records = []
+    offsets = []
+    for _, sizes, run, delay in complete:
+        offsets.append(delay)
         per_frame = Counter()
         records.append(per_frame)
         for size, batch in zip(sizes, run, strict=True):
@@ -126,7 +136,7 @@ def measure(jobs, batches, frames):
             area[field + '_p90_ms'] = round(times[(9 * used - 1) // 10] / 1e6, 4)
         area['intervals_present'] = sum((size, 'vtc') in row for row in records)
         areas.append(area)
-    return dict(matched_intervals=len(matches), measured_intervals=used,
+    return dict(matched_intervals=matched, measured_intervals=used,
                 composition_queue_delay_ms=[round(f(offsets)/1e6, 3) for f in (min, max)],
                 areas=sorted(areas, key=lambda d: -max(d['vtc_ms'], d['frag_ms'])))
 

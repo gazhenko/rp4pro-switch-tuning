@@ -1,0 +1,112 @@
+diff --git a/src/video_core/dma_pusher.cpp b/src/video_core/dma_pusher.cpp
+--- a/src/video_core/dma_pusher.cpp
++++ b/src/video_core/dma_pusher.cpp
+@@ -4,6 +4,7 @@
+ // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+
++#include "common/rp4_trace.h"
+ #include "common/settings.h"
+ #include "core/core.h"
+ #include "video_core/dma_pusher.h"
+@@ -111,8 +112,11 @@
+ }
+
+ void DmaPusher::ProcessCommands(std::span<const CommandHeader> commands) {
++    // A queued write only appends to method_sink. Keep this run within
++    // the packet and current command span. Executable methods still drain
++    // the sink via CallMethod and can change the subchannel binding.
++    static const bool batch = (Common::Rp4Trace::PropInt("debug.eden.cmd_batch", 0L) & 1) != 0;
+     for (size_t index = 0; index < commands.size();) {
+-        // Data word of methods command
+         if (dma_state.method_count && dma_state.non_incrementing) {
+             auto const& command_header = commands[index]; //must ref (MUltiMethod re)
+             dma_state.dma_word_offset = u32(index * sizeof(u32));
+@@ -122,6 +126,24 @@
+             dma_state.is_last_call = true;
+             index += max_write;
+         } else if (dma_state.method_count) {
++            if (batch && !dma_increment_once && dma_state.method >= non_puller_methods) {
++                auto* const channel = subchannels[dma_state.subchannel];
++                const size_t count = std::min<size_t>(commands.size() - index, dma_state.method_count);
++                const u32 first = dma_state.method;
++                u32 n = 0;
++                while (n < count && !channel->execution_mask[first + n]) {
++                    channel->method_sink.emplace_back(first + n, commands[index + n].argument);
++                    ++n;
++                }
++                if (n != 0) {
++                    index += n;
++                    dma_state.dma_word_offset = u32((index - 1) * sizeof(u32));
++                    dma_state.method += n;
++                    dma_state.method_count -= n;
++                    dma_state.is_last_call = dma_state.method_count == 0;
++                    continue;
++                }
++            }
+             auto const command_header = commands[index]; //can copy
+             dma_state.dma_word_offset = u32(index * sizeof(u32));
+             dma_state.is_last_call = dma_state.method_count <= 1;
+diff --git a/src/video_core/engines/maxwell_3d.cpp b/src/video_core/engines/maxwell_3d.cpp
+--- a/src/video_core/engines/maxwell_3d.cpp
++++ b/src/video_core/engines/maxwell_3d.cpp
+@@ -9,6 +9,7 @@
+ #include "common/assert.h"
+ #include "common/bit_util.h"
+ #include "common/scope_exit.h"
++#include "common/rp4_trace.h"
+ #include "common/settings.h"
+ #include "core/core.h"
+ #include "core/core_timing.h"
+@@ -287,8 +288,51 @@
+     return argument;
+ }
+
++namespace {
++using Rp4Flags = Maxwell3D::DirtyState::Flags;
++
++// A 256-entry table turns the two flag lookups into a pair of ORs.
++// The flag ID still comes from each channel's live renderer tables.
++const auto rp4_single_flag = [] {
++    std::array<Rp4Flags, Rp4Flags{}.size()> single{};
++    for (size_t i = 0; i < single.size(); ++i) {
++        single[i].set(i);
++    }
++    return single;
++}();
++} // namespace
++
+ void Maxwell3D::ConsumeSinkImpl() {
+     const auto control = shadow_state.shadow_ram_control;
++    static const bool batch = (Common::Rp4Trace::PropInt("debug.eden.cmd_batch", 0L) & 2) != 0;
++    if (batch) {
++        // No method runs until this sink has drained. Preserve every write
++        // including repeats, accumulating the union before publishing it.
++        auto flags = dirty.flags;
++        auto write = [&](u32 method, u32 value) {
++            regs.reg_array[method] = value;
++            flags |= rp4_single_flag[dirty.tables[0][method]];
++            flags |= rp4_single_flag[dirty.tables[1][method]];
++        };
++        if (control == Regs::ShadowRamControl::Track ||
++            control == Regs::ShadowRamControl::TrackWithFilter) {
++            for (auto [method, value] : method_sink) {
++                shadow_state.reg_array[method] = value;
++                write(method, value);
++            }
++        } else if (control == Regs::ShadowRamControl::Replay) {
++            for (auto [method, value] : method_sink) {
++                write(method, shadow_state.reg_array[method]);
++            }
++        } else {
++            for (auto [method, value] : method_sink) {
++                write(method, value);
++            }
++        }
++        dirty.flags = flags;
++        method_sink.clear();
++        return;
++    }
+     if (control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter) {
+         for (auto [method, value] : method_sink) {
+             shadow_state.reg_array[method] = value;

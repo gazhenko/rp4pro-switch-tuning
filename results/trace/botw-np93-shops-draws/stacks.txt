@@ -1,0 +1,13 @@
+fragment-slot dependency waits by blamed atom kind + Eden call site (3.0 s):
+    810.5 ms  n= 1403  vtc  Vulkan::vk::CommandBuffer::BeginRenderPass @vulkan_wrapper.h:1159:9 <- Vulkan::Scheduler::RequestRenderpass @vk_scheduler.cpp:171:16 <- void Vulkan::Scheduler::Record<Vulkan::Scheduler::RequestRen @vk_scheduler.h:215:17
+    178.1 ms  n=  262  cmp  Vulkan::vk::CommandBuffer::CopyBuffer @vulkan_wrapper.h:1333:9 <- Vulkan::BufferCacheRuntime::CopyBuffer @vk_buffer_cache.cpp:450:27 <- Vulkan::Scheduler::TypedCommand<Vulkan::BufferCacheRuntime:: @vk_scheduler.h:300:13
+    125.2 ms  n=   89  cmp  Vulkan::vk::CommandBuffer::CopyImageToBuffer @vulkan_wrapper.h:1344:9 <- Vulkan::Image::DownloadMemory @vk_texture_cache.cpp:2064:24 <- void Vulkan::Scheduler::Record<Vulkan::Image::DownloadMemory @vk_scheduler.h:215:17
+     98.4 ms  n=  215  cmp  Vulkan::vk::CommandBuffer::CopyBuffer @vulkan_wrapper.h:1333:9 <- Vulkan::BufferCacheRuntime::CopyBuffer @vk_buffer_cache.cpp:472:16 <- void Vulkan::Scheduler::Record<Vulkan::BufferCacheRuntime::C @vk_scheduler.h:215:17
+     61.6 ms  n=  124  cmp  Vulkan::vk::CommandBuffer::Dispatch @vulkan_wrapper.h:1285:9 <- Vulkan::RasterizerVulkan::DispatchCompute @vk_rasterizer.cpp:924:63 <- void Vulkan::Scheduler::Record<Vulkan::RasterizerVulkan::Dis @vk_scheduler.h:215:17
+     44.9 ms  n=  168  cmp  Vulkan::vk::CommandBuffer::CopyBuffer @vulkan_wrapper.h:1333:9 <- void Vulkan::QueryCacheRuntime::SyncValues<VideoCommon::Sync @vk_query_cache.cpp:1796:20 <- void Vulkan::Scheduler::Record<void Vulkan::QueryCacheRuntim @vk_scheduler.h:215:17
+     27.5 ms  n=  108  cmp  Vulkan::vk::CommandBuffer::CopyBufferToImage @vulkan_wrapper.h:1327:9 <- Vulkan:: @vk_texture_cache.cpp:664:12
+     18.9 ms  n=   29  vtc  Vulkan::vk::CommandBuffer::CopyBufferToImage @vulkan_wrapper.h:1327:9 <- Vulkan:: @vk_texture_cache.cpp:664:12
+      5.0 ms  n=    1  vtc  Vulkan::vk::CommandBuffer::BlitImage @vulkan_wrapper.h:1274:9 <- Vulkan::PresentManager::CopyToSwapchainImpl @vk_present_manager.cpp:439:16
+      2.6 ms  n=   74  vtc  Vulkan::vk::CommandBuffer::BeginRenderPass @vulkan_wrapper.h:1159:9 <- Vulkan::BeginRenderPass @util.cpp:686:12
+      0.4 ms  n=    2  cmp  Vulkan::vk::CommandBuffer::CopyBuffer @vulkan_wrapper.h:1333:9 <- void Vulkan::QueryCacheRuntime::SyncValues<Vulkan:: @vk_query_cache.cpp:1796:20 <- void Vulkan::Scheduler::Record<void Vulkan::QueryCacheRuntim @vk_scheduler.h:215:17
+      0.1 ms  n=   20  frag Vulkan::vk::CommandBuffer::BeginRenderPass @vulkan_wrapper.h:1159:9 <- Vulkan::Scheduler::RequestRenderpass @vk_scheduler.cpp:171:16 <- void Vulkan::Scheduler::Record<Vulkan::Scheduler::RequestRen @vk_scheduler.h:215:17

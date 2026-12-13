@@ -6125,3 +6125,125 @@ driver trace, its adjacent `.stk` file, the matching unstripped Eden
 library and the simultaneous Eden event file. The [tests](tools/atrace/test_pass_cost.py)
 exercise reused addresses, partial capture edges, ambiguous sequences,
 overlapping slots and missing dependencies.
+
+## Kakariko draw calls and vertex inputs (2026-12-12)
+
+I traced a walk along the shops with [np93](eden/experiments/np93.patch)
+at 1× handheld, NCE and the saved 6g driver. The first seven-second
+trace filled the event buffer after 6.76 seconds. I discarded that
+recording. A new six-second capture used 913,758 of 1,048,576 entries
+and covered 165 complete composition intervals. All 165 had the
+[1024×576 scene targets and 1280×720 output](results/trace/botw-np93-shops-draws/scene.json).
+
+The [shader and draw counts](results/trace/botw-np93-shops-draws/draw_work.json)
+and [job timings](results/trace/botw-np93-shops-draws/pass_cost.json)
+below use the three seconds recorded by both tracers. I matched 82
+intervals and used 81 with complete timing for every render pass.
+An input here is one index, or one vertex for a nonindexed draw,
+multiplied by the instance count. A repeated index counts again.
+All 4,745 guest draw calls per interval were direct, and 99.9% of
+the inputs were indexed.
+
+| Render area and attachments | Intervals present | Calls per interval | Inputs per interval | Observed vertex and tiling ms per interval |
+|---|---|---|---|---|
+| 720×720, one | 81 | 1,792 | 2,008,643 | 5.54 |
+| 1024×576, five | 81 | 1,812 | 1,531,782 | 8.75 |
+| 64×64, two | 49 | 224 | 173,737 | 1.28 |
+| 1024×576, six | 81 | 194 | 152,353 | 1.61 |
+| 512×288, two | 81 | 98 | 19,628 | 2.58 |
+| All measured passes | 81 | 4,745 | 3,978,497 | 25.51 |
+
+The scene and depth passes in the first two rows account for **76.0%
+of calls, 89.0% of inputs and 56.0% of observed vertex and tiling
+time** in matched passes. In the 49 intervals with 64×64 draws, those
+passes had a median of 276,600 inputs and a maximum of 377,427.
+The correlation between their input count and observed slot time
+was weak (Pearson r = 0.14). The [timing limitations](#where-the-vertex-and-tiling-work-goes)
+still apply. The 512×288 passes with two attachments occupied the
+slot for 2.58 ms despite their small input count.
+
+No direct draw with nonzero inputs wrote an entire generic vertex
+output slot that the fragment stage left unread. There were no
+intermediate shader stages or transform feedback on those draws.
+This compares Eden's guest shader metadata at whole-slot granularity.
+It cannot tell which individual components the GPU compiler kept.
+
+The [Mali hardware counters](results/trace/botw-np93-shops-draws/hardware.json)
+cover 29 complete 200 ms samples within the longer Eden trace,
+5.810 seconds with 160 composition starts. Per composition they
+recorded about 1.32 million triangles, 3.63 million vertex-cache hits
+and 318,000 misses. The hardware issued about 318,000 position
+shading requests and 118,000 varying shading requests. These counters
+cover the whole device, with other GPU clients included. The window
+starts and ends at counter samples, so these ratios can include work
+from neighboring frames.
+
+The first [20-second walk](shots/botw-np93-shops-draws-trace-end.png)
+averaged 27.64 fps. The [second](shots/botw-np93-shops-draws-walk-end.png)
+averaged 27.49 fps with CPU sampling active for part of it. These are
+diagnostic runs. The five-second thermal checks reached CPU status 3
+twice, with a peak of 87.4 °C. The next comparisons started below
+35.6 °C on the case sensor.
+
+To repeat the analysis, apply np93 to the saved np81 source. Use the
+same three arguments as [pass_cost.py](tools/atrace/pass_cost.py)
+for `python3 -I tools/atrace/draw_work.py ATOM LIBRARY TRACE`.
+Each direct draw sets bit 15 of its event number. Bits 14, 13 and
+12 identify indexed draws, fragment demotion and intervening stages
+or feedback. Bits 0–5 and 6–11 count written and unread generic
+slots. The phase field holds instances and the argument holds the
+full vertex or index count. Event 4096 marks indirect calls and 4097
+rejects an overflowing instance count. An open pass can close inside
+the next composition before the applet capture. Its draws count in
+the interval where they were recorded. Use
+`python3 -I tools/malicnt/window.py COUNTERS TRACE` with a concurrent
+`malicnt` capture. Keep the raw recordings local.
+
+## Kakariko command processing (2026-12-12)
+
+In the [np93 CPU samples](results/trace/botw-np93-shops-draws/symbols.txt),
+I used the unstripped build and followed inline locations to the first
+Eden source line. Of 2,887 samples on the thread that processes GPU
+commands, 293 landed in the DMA decoder and 97 in the line that marks
+Maxwell register changes. The latter includes inlined assignments to
+a 256-bit flag set. Eden commit `af554c0ba` documents a BotW rendering
+bug when identical register values did not mark their dependencies.
+Both paths in this test preserve those writes.
+
+The [np94 experiment](eden/experiments/np94.patch) applies two changes
+independently of the np93 instrumentation.
+
+* The decoder collects a run of consecutive register writes that
+  only append to the pending list. It stops at the packet boundary,
+  the end of the available span or a method that must execute.
+* While draining the list, Eden writes registers in the same order
+  and uses both renderer tables to combine their flags. It publishes
+  the combined set before executing the next method. The Android
+  compiler used 128-bit vector OR instructions here.
+
+[Two host tests](eden/experiments/test_command_batch.py) compare 20,000
+randomized command packets and 10,000 lists of register writes with the
+ordinary paths, under AddressSanitizer and UndefinedBehaviorSanitizer.
+They cover split packets, channel changes, duplicate writes, the four
+shadow RAM modes and flag numbers 0 and 255.
+
+I ran two 20-second walks per launch on np94 without profiling. The
+controller made the same three turns, including a 0.37 s final turn.
+
+| Setting | Starting case °C | Walk 1 | Walk 2 | Combined fps | On time | p99 ms | Longest ms |
+|---|---|---|---|---|---|---|---|
+| [Both changes](shots/botw-np94-shops-batch-a-r1-pre.png) | 35.46 | 27.21 | 26.99 | 27.10 | 77.6% | 50.02 | 66.65 |
+| [Both off](shots/botw-np94-shops-single-a-r1-pre.png) | 35.52 | 28.39 | 28.76 | 28.57 | 78.5% | 50.03 | 66.65 |
+
+The control camera pointed farther right. The [control](shots/botw-np94-shops-single-a-r2-end.png)
+also showed a different section of the road from the
+[batched run](shots/botw-np94-shops-batch-a-r2-end.png) by the end.
+The CPU thermal sensor reached status 3 during the second control walk.
+The difference cannot be attributed entirely to the setting. There was
+no evidence to adopt either change or replace the four-walk score of
+**27.47 fps**.
+
+I removed both experiments. Android would not accept the lower version
+code of np92, so I rebuilt the saved source as np95. Both the unstripped
+library and the library packaged in the APK matched np81 byte for byte.
+I verified the original saves and profiles after installation.

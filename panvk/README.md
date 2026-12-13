@@ -106,8 +106,18 @@ jm-v7-wip and fails on `gs_bo_pool`), `git apply` this patch, then `build-androi
 
 For the 6g driver, apply the [cumulative 6g patch](0003-rp4-g77-perf-cumulative.patch)
 to the release-equivalent tree. It includes the Android swapchain changes.
-Then apply the [BotW defaults](0004-botw-afbc-h16.patch) before building.
-This sets 16 tiler heaps and enables AFBC on storage-flagged render targets.
+Apply the [BotW defaults](0004-botw-afbc-h16.patch) and include the
+[three compiler changes](0005-compiler-base.patch) that were staged in
+the build tree separately from the cumulative patch. Skip the compiler
+patch if `git apply --reverse --check` shows those changes are already
+present. They cover helper invocation tracking, lowering constant
+powers and the Valhall optimizer's handling of variable source counts.
+Set `MESA_GIT_SHA1_OVERRIDE=""` when running Ninja to match the original
+build without an embedded Git revision or date. With the release tree
+through jm-v7-wip 0175 and NDK r28c, I verified the resulting file
+against the archived library, byte for byte.
+
+The BotW defaults patch sets 16 tiler heaps and enables AFBC on storage-flagged render targets.
 Leave the cache skip mask at zero. The previous mask of 10 produced visible
 bands after sleep in the [Great Plateau tests](../RESULTS.md#botw-at-the-great-plateau-and-android-frame-pacing-2026-12-12).
 

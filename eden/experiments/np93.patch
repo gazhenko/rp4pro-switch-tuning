@@ -1,0 +1,85 @@
+diff --git a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+--- a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -269,6 +269,22 @@
+         num_textures += Shader::NumDescriptors(info->texture_descriptors);
+         num_image_elements += Shader::NumDescriptors(info->texture_descriptors);
+         num_image_elements += Shader::NumDescriptors(info->image_descriptors);
++    }
++    // Generic slots describe the guest interface, before driver optimization.
++    // Exclude intervening stages and feedback from the direct VS/FS comparison.
++    for (size_t i = 0; i < 32; ++i) {
++        if (stage_infos[0].stores.Generic(i)) {
++            ++rp4_draw_tag;
++            if (!stage_infos[4].loads.Generic(i)) {
++                rp4_draw_tag += 64;
++            }
++        }
++    }
++    if (infos[1] || infos[2] || infos[3]) {
++        rp4_draw_tag |= 0x1000;
++    }
++    if (stage_infos[4].uses_demote_to_helper_invocation) {
++        rp4_draw_tag |= 0x2000;
+     }
+     fragment_has_color0_output = stage_infos[NUM_STAGES - 1].stores_frag_color[0];
+     auto func{[this, shader_notify, &render_pass_cache, &descriptor_pool, pipeline_statistics] {
+diff --git a/src/video_core/renderer_vulkan/vk_graphics_pipeline.h b/src/video_core/renderer_vulkan/vk_graphics_pipeline.h
+--- a/src/video_core/renderer_vulkan/vk_graphics_pipeline.h
++++ b/src/video_core/renderer_vulkan/vk_graphics_pipeline.h
+@@ -80,6 +80,9 @@
+         PipelineStatistics* pipeline_statistics, RenderPassCache& render_pass_cache,
+         const GraphicsPipelineCacheKey& key, std::array<vk::ShaderModule, NUM_STAGES> stages,
+         const std::array<const Shader::Info*, NUM_STAGES>& infos);
++
++    // Diagnostic draw event fields, computed once during pipeline creation.
++    u16 rp4_draw_tag{};
+
+     bool HasDynamicVertexInput() const noexcept { return key.state.dynamic_vertex_input; }
+     bool SupportsAlphaToCoverage() const noexcept {
+diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+--- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -420,7 +420,7 @@
+     query_cache.NotifySegment(true);
+     HandleTransformFeedback();
+     query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, maxwell3d->regs.zpass_pixel_count_enable);
+-    draw_func();
++    draw_func(*pipeline);
+ }
+
+ // rp4-tuning: debug.eden.lazy_dontcare=1. When the first draw of a render pass is a tiny opaque draw
+@@ -491,10 +491,21 @@
+ }
+
+ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
+-    PrepareDraw(is_indexed, [this, is_indexed, instance_count] {
++    PrepareDraw(is_indexed, [this, is_indexed, instance_count](const GraphicsPipeline& pipeline) {
+         const auto& draw_state = maxwell3d->draw_manager.draw_state;
+         const u32 num_instances{instance_count};
+         const DrawParams draw_params{MakeDrawParams(draw_state, num_instances, is_indexed)};
++        // Phase stores the instance count. Keep the complete vertex or index count
++        // in the argument. Report overflow explicitly instead of truncating it.
++        using namespace Common::Rp4Trace;
++        if (draw_params.num_instances > 65535) {
++            Instant(static_cast<Ev>(4097));
++        } else {
++            const auto tag = static_cast<Ev>(0x8000 | pipeline.rp4_draw_tag |
++                (draw_params.is_indexed ? 0x4000 : 0) |
++                (maxwell3d->regs.transform_feedback_enabled != 0 ? 0x1000 : 0));
++            Emit(tag, static_cast<u16>(draw_params.num_instances), draw_params.num_vertices);
++        }
+         Rp4LazyDontCare(draw_params.num_vertices, draw_params.num_instances, draw_state.topology);
+
+         scheduler.Record([draw_params](vk::CommandBuffer cmdbuf) {
+@@ -527,7 +538,9 @@
+ void RasterizerVulkan::DrawIndirect() {
+     const auto& params = maxwell3d->draw_manager.indirect_state;
+     buffer_cache.SetDrawIndirect(&params);
+-    PrepareDraw(params.is_indexed, [this, &params] {
++    PrepareDraw(params.is_indexed, [this, &params](const GraphicsPipeline&) {
++        // Never read indirect arguments back from the GPU to measure a draw.
++        Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(4096));
+         const auto indirect_buffer = buffer_cache.GetDrawIndirectBuffer();
+         const auto& buffer = indirect_buffer.first;
+         const auto& offset = indirect_buffer.second;
