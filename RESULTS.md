@@ -6401,5 +6401,26 @@ I saw no bands or missing scenery in the four wake-up screenshots.
 A [separate walk after wake](shots/botw-np95-shops-vertex-stages-b-resume-end.png)
 averaged **28.16 fps**, with 80.9% of frames on time and a longest
 interval of 50.01 ms. I verified the original save, profile and
-shader caches after both launches. The next step is a longer run
-with a driver that selects both stages by default for this game.
+shader caches after both launches.
+
+## Kakariko temperature limits and nightly builds 2026-12-13
+
+I tried to extend the two-stage shader test to four consecutive walks.
+The first two 20-second walks ran at [27.74](results/bench-botw-np95-shops-vs-road-a-r1-000526.json)
+and [28.59 fps](results/bench-botw-np95-shops-vs-road-a-r2-000550.json).
+Together they averaged **28.16 fps**, with 82.7% of frames on time
+and a longest frame of 99.97 ms. Before the third walk the CPU sensor
+reported 95.5 °C and thermal status 4. The guard sent Eden to the background.
+
+I tightened the guard to check every two seconds and stop at 89.5 °C
+on the CPU or thermal status 4. Adding direct shader constant writes
+gave [28.09 fps on the first walk](results/bench-botw-np95-shops-vsf-road-a-r1-001322.json).
+The guard stopped the second attempt at 90.3 °C and status 4.
+I excluded the interrupted window and restored the driver, profile,
+save and caches. Neither experiment qualifies for release.
+
+The next comparison uses Eden master `e6bedeeef` and Mesa main
+`cad5ef555`. The Android kbase fork is still at `cf70e02`.
+The Mesa build retains Android's kbase Vulkan backend and parts of
+its G77 compiler where the new interfaces differ. The tests will
+compare each change separately at 1× handheld output.
