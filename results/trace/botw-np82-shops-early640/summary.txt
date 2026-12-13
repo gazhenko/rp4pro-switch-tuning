@@ -1,0 +1,27 @@
+438849 events over 19.00 s
+
+== Time in spans (ms per second of trace), per thread ==
+GPU                GpuCmd        n=  1570 total=  985.6 ms/s  mean= 11.93  p50=  0.22  p95= 36.43  max= 75.08
+GPUFencingThrea    SemWait       n=  1548 total=  805.7 ms/s  mean=  9.89  p50=  6.06  p95= 32.99  max=104.41
+VulkanWorker       Submit        n= 11571 total=  368.0 ms/s  mean=  0.60  p50=  0.04  p95=  2.01  max= 21.50
+VulkanPresent      PresentCopy   n=   520 total=  286.7 ms/s  mean= 10.48  p50= 10.30  p95= 16.93  max= 42.73
+GPU                RvComposite   n=   520 total=   93.1 ms/s  mean=  3.40  p50=  0.19  p95= 37.90  max= 64.19
+GPU                AdaptDraw     n=  1040 total=   84.0 ms/s  mean=  1.53  p50=  0.01  p95=  2.31  max= 63.86
+GPU                AppletCapture n=   520 total=   81.8 ms/s  mean=  2.99  p50=  0.01  p95= 35.70  max= 63.86
+GPU                LayerWait     n=  1040 total=   81.5 ms/s  mean=  1.49  p50=  0.00  p95=  0.01  max= 63.85
+GPU                SemWait       n=    48 total=   81.5 ms/s  mean= 32.26  p50= 36.53  p95= 50.45  max= 63.85
+VSyncThread        Vsync         n=  5670 total=   53.5 ms/s  mean=  0.18  p50=  0.00  p95=  0.06  max= 50.21
+VSyncThread        ReqComposite  n=   520 total=   51.7 ms/s  mean=  1.89  p50=  0.03  p95= 19.89  max= 50.17
+vi                 Dequeue       n=   520 total=   36.9 ms/s  mean=  1.35  p50=  0.01  p95=  8.81  max= 38.24
+VulkanPresent      QueuePresent  n=   520 total=   21.1 ms/s  mean=  0.77  p50=  0.25  p95=  6.41  max= 11.71
+VulkanPresent      AcquireImage  n=   520 total=    2.5 ms/s  mean=  0.09  p50=  0.09  p95=  0.12  max=  0.16
+GPU                GetFrame      n=   520 total=    0.1 ms/s  mean=  0.00  p50=  0.00  p95=  0.01  max=  0.04
+GPU                CompFlush     n=   520 total=    0.1 ms/s  mean=  0.00  p50=  0.00  p95=  0.01  max=  0.03
+GPU                Screenshot    n=   520 total=    0.0 ms/s  mean=  0.00  p50=  0.00  p95=  0.00  max=  0.01
+
+HwcAcquire per vsync: {2: 614, 1: 520}  (0 none, 1 new frame, 2 repeated)
+Guest QueueBuffer: 520 frames, 27.37/s; interval p50 33.50 ms
+interval histogram (ms): 20:1 22:1 24:2 26:17 28:44 30:97 32:128 34:106 36:49 38:20 40:6 42:6 44:3 46:1 48:1 52:1 54:1 60:35
+
+== Per guest frame (QueueBuffer interval): slow (> 20 ms) vs normal ==
+slow   n= 519 iv=36.39  push=0.00  deq=1.35  gpu=35.96  rvc=3.29  getf=0.00  req=1.81  sem=32.22  ww=0.00

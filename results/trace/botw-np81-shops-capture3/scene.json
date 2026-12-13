@@ -1,0 +1,65 @@
+{
+  "composite_intervals": 524,
+  "areas": [
+    {
+      "width": 8,
+      "height": 8,
+      "attachments": 6,
+      "intervals": 522
+    },
+    {
+      "width": 16,
+      "height": 16,
+      "attachments": 6,
+      "intervals": 522
+    },
+    {
+      "width": 512,
+      "height": 288,
+      "attachments": 7,
+      "intervals": 524
+    },
+    {
+      "width": 1024,
+      "height": 576,
+      "attachments": 2,
+      "intervals": 524
+    },
+    {
+      "width": 1024,
+      "height": 576,
+      "attachments": 5,
+      "intervals": 524
+    },
+    {
+      "width": 1024,
+      "height": 576,
+      "attachments": 6,
+      "intervals": 524
+    },
+    {
+      "width": 1024,
+      "height": 1024,
+      "attachments": 1,
+      "intervals": 46
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "attachments": 1,
+      "intervals": 524
+    },
+    {
+      "width": 1920,
+      "height": 1080,
+      "attachments": 1,
+      "intervals": 524
+    },
+    {
+      "width": 2400,
+      "height": 1140,
+      "attachments": 1,
+      "intervals": 524
+    }
+  ]
+}

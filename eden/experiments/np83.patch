@@ -1,0 +1,76 @@
+diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+--- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1387,7 +1387,11 @@
+         return;
+     }
+     if (draw_counter < DRAWS_TO_DISPATCH) {
+-        scheduler.DispatchWork();
++        static const u32 worker_mask = [] {
++            const long n = Common::Rp4Trace::PropInt("debug.eden.combine", 0);
++            return n == 8 || n == 16 || n == 32 ? static_cast<u32>(n - 1) : CHECK_MASK;
++        }();
++        scheduler.DispatchWork((draw_counter & worker_mask) != worker_mask);
+         return;
+     }
+     scheduler.Flush();
+diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+--- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -95,16 +95,35 @@
+     std::scoped_lock el{execution_mutex};
+ }
+
+-void Scheduler::DispatchWork() {
++void Scheduler::DispatchWork(bool may_combine) {
+     if (chunk->Empty()) {
+         return;
+     }
++    const bool submit = chunk->HasSubmit();
++    bool busy;
+     {
+         std::scoped_lock ql{queue_mutex};
++        busy = !work_queue.empty();
++        // A soft handoff can wait while the worker still has a queued chunk.
++        if (may_combine && busy && !submit) {
++            ++rp4_combined;
++            return;
++        }
++        rp4_peak = std::max(rp4_peak, static_cast<u32>(work_queue.size()));
+         work_queue.push(std::move(chunk));
+     }
+     ++dispatch_serial;
++    ++rp4_sent;
++    rp4_busy += busy;
+     event_cv.notify_all();
++    if (submit) {
++        using namespace Common::Rp4Trace;
++        Instant(static_cast<Ev>(104), rp4_sent);
++        Instant(static_cast<Ev>(105), rp4_combined);
++        Instant(static_cast<Ev>(106), rp4_busy);
++        Instant(static_cast<Ev>(107), rp4_peak);
++        rp4_sent = rp4_combined = rp4_busy = rp4_peak = 0;
++    }
+     AcquireNewChunk();
+ }
+
+diff --git a/src/video_core/renderer_vulkan/vk_scheduler.h b/src/video_core/renderer_vulkan/vk_scheduler.h
+--- a/src/video_core/renderer_vulkan/vk_scheduler.h
++++ b/src/video_core/renderer_vulkan/vk_scheduler.h
+@@ -59,7 +59,7 @@
+     void WaitWorker();
+
+     /// Sends currently recorded work to the worker thread.
+-    void DispatchWork();
++    void DispatchWork(bool may_combine = false);
+
+     /// Requests to begin a renderpass.
+     void RequestRenderpass(const Framebuffer* framebuffer);
+@@ -363,6 +363,7 @@
+     bool rp4_bounds_noted = false;
+     u32 rp4_bounds_layers = 1;
+     u64 dispatch_serial = 0;
++    u32 rp4_sent{}, rp4_combined{}, rp4_busy{}, rp4_peak{};
+     u64 rp4_begin_serial = 0;
+ public:
+     bool rp4_first_draw = false; // rp4-tuning: set by ConfigureDraw for the first draw of a patchable pass

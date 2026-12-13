@@ -1,0 +1,72 @@
+diff --git a/src/video_core/renderer_vulkan/vk_compute_pipeline.cpp b/src/video_core/renderer_vulkan/vk_compute_pipeline.cpp
+--- a/src/video_core/renderer_vulkan/vk_compute_pipeline.cpp
++++ b/src/video_core/renderer_vulkan/vk_compute_pipeline.cpp
+@@ -23,6 +23,7 @@
+ #include "video_core/vulkan_common/vulkan_wrapper.h"
+ #include "video_core/gpu_logging/gpu_logging.h"
+ #include "common/settings.h"
++#include "common/rp4_trace.h"
+
+ namespace Vulkan {
+
+@@ -113,6 +114,15 @@
+ void ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
+                                 Tegra::MemoryManager& gpu_memory, Scheduler& scheduler,
+                                 BufferCache& buffer_cache, TextureCache& texture_cache) {
++    const u32 storage = static_cast<u32>(info.storage_buffers_descriptors.size());
++    const u32 writable = static_cast<u32>(std::count_if(
++        info.storage_buffers_descriptors.begin(), info.storage_buffers_descriptors.end(),
++        [](const auto& binding) { return binding.is_written; }));
++    const u32 images = static_cast<u32>(info.texture_descriptors.size() + info.image_descriptors.size());
++    const u32 texels = static_cast<u32>(info.texture_buffer_descriptors.size() +
++                                       info.image_buffer_descriptors.size());
++    Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(103),
++                              storage | (writable << 8) | (images << 16) | (texels << 24));
+     guest_descriptor_queue.Acquire();
+
+     buffer_cache.SetComputeUniformBufferState(info.constant_buffer_mask, &uniform_buffer_sizes);
+diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+--- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1383,6 +1383,19 @@
+         }
+         return static_cast<u32>((v + CHECK_MASK) & ~static_cast<long>(CHECK_MASK));
+     }();
++    // np82: submit an existing batch at a natural pass boundary before hitting the hard limit.
++    static const u32 boundary = [] {
++        const long v = Common::Rp4Trace::PropInt("debug.eden.boundary", 0L);
++        return v >= 64 && v <= 512 ? static_cast<u32>(v) : 0u;
++    }();
++    if (draw_counter >= 64 && !scheduler.IsRenderPassActive()) {
++        Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(100), draw_counter);
++        if (boundary && draw_counter >= boundary) {
++            Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(101), draw_counter);
++            scheduler.Flush();
++            draw_counter = 0;
++        }
++    }
+     if ((++draw_counter & CHECK_MASK) != CHECK_MASK) {
+         return;
+     }
+@@ -1390,6 +1403,8 @@
+         scheduler.DispatchWork();
+         return;
+     }
++    Common::Rp4Trace::Instant(static_cast<Common::Rp4Trace::Ev>(102),
++                              draw_counter | (scheduler.IsRenderPassActive() ? 1u << 30 : 0));
+     scheduler.Flush();
+     draw_counter = 0;
+ }
+diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+--- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -363,7 +363,8 @@
+ void Scheduler::Rp4ProfBegin() {
+     static bool enabled = Common::Rp4Trace::PropFlag("debug.eden.gpuprof", false);
+     rp4_prof_cur = UINT32_MAX;
+-    if (!enabled) {
++    // np82: turn to the benchmark view at normal speed before adding GPU timestamps.
++    if (!enabled || !Common::Rp4Trace::PropFlag("debug.eden.trace", false)) {
+         return;
+     }
+     if (!rp4_prof_pool) {

@@ -1,0 +1,28 @@
+{
+  "at_limit": 2128,
+  "boundaries": 27464,
+  "compute_during_pass": {
+    "1024x576x2 (12, 7, 4, 0)": 283,
+    "1024x576x5 (12, 7, 4, 0)": 352,
+    "1024x576x5 (13, 8, 4, 0)": 1253,
+    "512x288x2 (12, 7, 4, 0)": 2911
+  },
+  "early": 0,
+  "guest_intervals": 283,
+  "limit_counts": {
+    "515": 2128
+  },
+  "limit_in_pass": 2121,
+  "matching_by_shape": {
+    "1024x576x2": 1,
+    "1024x576x5": 940,
+    "1024x576x6": 21,
+    "256x144x2": 33,
+    "64x36x2": 247,
+    "64x64x2": 29,
+    "720x720x1": 849
+  },
+  "matching_reopens": 2120,
+  "passes": 62151,
+  "threshold": 0
+}

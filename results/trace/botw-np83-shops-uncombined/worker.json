@@ -1,0 +1,9 @@
+{
+  "guest_intervals": 518,
+  "groups": 9859,
+  "sent": 644785,
+  "combined": 0,
+  "sent_to_busy_queue": 566577,
+  "max_queued": 3599,
+  "p95_queued": 2412
+}

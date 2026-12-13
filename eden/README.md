@@ -357,3 +357,21 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     `EDEN_SRC=/path/to/eden python3 -I eden/test_present_tick.py` to
     check the release logic against a mock fence. See the
     [Kakariko measurements](../RESULTS.md#kakariko-frame-waits-2026-12-12).
+64. **np82, np83 and np84, Kakariko on the main road.** Apply the
+    [np82 patch](experiments/np82.patch) or the [np83 patch](experiments/np83.patch)
+    separately to np81. The patches use different trace events.
+    With np82, set `debug.eden.gpuprof=1` before launch to collect GPU
+    timestamps during a trace. Leave it off for performance measurements.
+    Set `debug.eden.boundary=128` to allow a submission between passes
+    after 128 draws or dispatches, or 0 to disable it. The normal
+    `debug.eden.flush_draws` limit is 512. Run
+    `python3 -I tools/edentrace/batches.py TRACE THRESHOLD` with the
+    chosen boundary. With np83, use `debug.eden.combine=16` to group
+    commands while the Vulkan worker has work queued, or 0 for the
+    control. Run `python3 -I tools/edentrace/worker_chunks.py TRACE`.
+    For either build without GPU timestamps, run
+    `python3 -I tools/edentrace/scene_sizes.py TRACE` to count recurring
+    render areas. TRACE is the path to the binary event file. Clear
+    the properties after testing. The [device comparisons](../RESULTS.md#kakariko-gpu-timing-and-submission-boundaries-2026-12-12)
+    showed no reliable performance improvement. The installed np84
+    restores np81 with an identical native library.

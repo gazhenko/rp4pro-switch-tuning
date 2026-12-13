@@ -5502,3 +5502,179 @@ story events. I restored the original save and game profile after
 each launch and verified the file hashes. The installed Eden RP4 np81
 package and the [release patch](eden/rp4-tuning.diff) matched the tested
 build. Other games were not benchmarked in this experiment.
+
+## Kakariko GPU timing and submission boundaries (2026-12-12)
+
+### Measuring the same view
+
+Eden can time a render pass by adding GPU timestamps at its start
+and end. The instrumentation itself slows the game down. With the
+profiler active from launch on np81, the usual right-stick turns
+ended at a [side path](shots/botw-np81-shops-profile-trace-pre.png).
+That [trace](results/trace/botw-np81-shops-profile/sizes.txt)
+measured 15.83 fps on the display and averaged 7.4 timed passes per
+frame for the five-attachment scene target. I excluded it from the
+comparison.
+
+The [np82 patch](eden/experiments/np82.patch) starts collecting GPU
+timestamps only during the trace when `debug.eden.gpuprof=1`. The same
+turns then landed on the [main road](shots/botw-np82-shops-gpuroad-trace-pre.png).
+The [profile at the shops](results/trace/botw-np82-shops-gpuroad/sizes.txt)
+ran at 14.96 fps with timestamps active.
+Each row groups passes by size and attachment count. Times include
+synchronization and vary with the profiling overhead. They show where
+to investigate. They cannot predict how many milliseconds a change
+will save in normal gameplay.
+
+| Target | Passes per guest frame | Summed GPU time per frame in ms |
+|---|---|---|
+| 1024×576 with five attachments | 11.5 | 12.43 |
+| 720×720 with one attachment | 6.0 | 7.21 |
+| 512×288 with two attachments | 18.2 | 4.04 |
+| 1024×576 with two attachments | 9.1 | 3.59 |
+| 1024×576 with six attachments | 3.1 | 3.08 |
+
+The [draw counter trace](results/trace/botw-np82-shops-gpuroad/batches.json)
+covered 283 complete guest intervals. Android checks for a submission
+at counts 3, 7, 11 and so on, so the usual limit of 512 fired at
+515. In 2,120 of the 2,121 cases when the counter ended an active
+pass, the next pass had the same framebuffer identifier and area.
+That included 940 matches for the five-attachment target and 849
+for the 720×720 target. The trace keeps only the low 32 bits of the
+identifier. A matching pair cannot prove every attachment was identical.
+
+Compute dispatches also interrupted rendering. Every compute pipeline
+configured during the five-attachment pass had at least seven writable
+storage buffer descriptors and four image or texture descriptors.
+I preserved their ordering. Moving this work would require knowing
+whether earlier draws read or wrote the same data.
+
+### Submitting at existing breaks
+
+Setting `debug.eden.boundary=128` lets the renderer submit a batch
+before the next draw or dispatch when the counter is at least 128
+and no render pass is active. The usual count limit still applies
+within a long pass. Zero disables early submission. I tested the
+usual limit and a limit of 640 using `debug.eden.flush_draws`.
+The [older test](#botw-190-runs-natively-nce-submit-interval-np46-doesnt-help-2026-12-12)
+showed a slowdown with much larger limits.
+
+I ran two 20 s walks per launch on the same test save at 1× handheld
+output with NCE. The first walk included 19 s of lightweight event
+tracing without GPU timestamps. The second ran with tracing off.
+The rows below follow test order. None of these experiments contributes
+to the [release score](#kakariko-frame-waits-2026-12-12).
+
+The first table gives counts per guest interval during tracing.
+The two target columns break down the matching reopens.
+
+| Threshold / limit | Reopens at the limit | 1024×576 with five attachments | 720×720 | Early submissions | Total passes |
+|---|---|---|---|---|---|
+| [128 / 512](results/trace/botw-np82-shops-early128/batches.json) | 5.10 | 3.00 | 2.00 | 7.77 | 221.05 |
+| [0 / 512](results/trace/botw-np82-shops-regular/batches.json) | 7.51 | 3.34 | 3.00 | 0.00 | 219.03 |
+| [128 / 640](results/trace/botw-np82-shops-early640/batches.json) | 3.00 | 2.00 | 1.00 | 7.80 | 216.24 |
+
+In the second table, all columns after traced fps refer to the
+second walk. I used Android display timestamps for both rates.
+
+| Threshold / limit | Traced fps | Second walk fps | On time | p99 ms | Longest ms | Four or more refreshes | GPU load | Peak CPU °C |
+|---|---|---|---|---|---|---|---|---|
+| [128 / 512](shots/botw-np82-shops-early128-walk-end.png) | 27.49 | 27.06 | 76.8% | 50.00 | 50.20 | 0 | 92.7% | 88.4 |
+| [0 / 512](shots/botw-np82-shops-regular-walk-end.png) | 27.54 | 27.21 | 76.9% | 49.99 | 83.30 | 2 | 91.4% | 90.8 |
+| [128 / 640](shots/botw-np82-shops-early640-walk-end.png) | 27.31 | 26.91 | 74.6% | 50.01 | 66.64 | 1 | 92.2% | 89.1 |
+
+The 640 limit with early submission eliminated about 60% of the
+matching reopens at the draw limit. It saved fewer passes overall.
+For example, in the [usual run](results/trace/botw-np82-shops-regular/passes.txt),
+14.17 passes per frame ended at a compute dispatch, compared with
+16.03 in the [640 trial](results/trace/botw-np82-shops-early640/passes.txt).
+The total also varies with the scene. Neither early submission trial
+improved average fps on the second walk. I removed both changes.
+
+To reproduce the counters, apply np82 to np81, record an Eden trace
+and run `python3 -I tools/edentrace/batches.py TRACE THRESHOLD`. Use
+the actual value of `debug.eden.boundary`. The reader checks that each
+eligible boundary triggers a submission. It only counts a reopen if
+the next pass on the recording thread has the same handle fragment,
+size and attachment count. The [GPU time reader](tools/edentrace/gpupasses.py)
+uses the folder containing the binary trace.
+
+### Combining commands for the Vulkan worker
+
+Eden normally hands the worker a chunk of commands every four draws
+or dispatches. The [np83 experiment](eden/experiments/np83.patch)
+keeps adding commands to the current chunk if the worker already has
+another one queued. With `debug.eden.combine=16`, the producer still
+hands off the chunk at the regular 16-count boundaries, when the
+queue empties, when the chunk fills or when a submission or an explicit
+flush requires it. Zero restores the regular schedule.
+
+The [counter reader](tools/edentrace/worker_chunks.py) groups events
+104–107 by GPU submission and excludes the partial guest intervals at
+both ends. Counts below are per guest interval, except for the last two
+columns. Those show the 95th percentile and maximum of the largest queue
+depth observed before a handoff in each group. Combining work makes each
+chunk larger, so these counts cannot measure latency or worker wakeups.
+
+| Setting | Intervals | GPU submissions | Chunks sent | Handoffs skipped | Queue p95 | Queue max |
+|---|---|---|---|---|---|---|
+| [16](results/trace/botw-np83-shops-combine16/worker.json) | 513 | 19.18 | 471.62 | 755.63 | 336 | 676 |
+| [0](results/trace/botw-np83-shops-uncombined/worker.json) | 518 | 19.03 | 1244.76 | 0 | 2412 | 3599 |
+
+| Setting | Traced fps | Second walk fps | On time | p99 ms | Longest ms | Four or more refreshes | GPU load | Peak CPU °C |
+|---|---|---|---|---|---|---|---|---|
+| [16](shots/botw-np83-shops-combine16-walk-end.png) | 27.09 | 26.94 | 76.1% | 50.00 | 50.02 | 0 | 91.2% | 89.5 |
+| [0](shots/botw-np83-shops-uncombined-walk-end.png) | 27.19 | 27.26 | 78.8% | 50.01 | 66.64 | 2 | 91.4% | 90.3 |
+
+Sending 62% fewer chunks did little for the display. The second walk
+had fewer long stalls but also fewer frames on time. During the traced
+walk, six frames took at least four refreshes with combining enabled
+and one did with it off. I removed the change. I ran one launch per
+setting for both experiments. The camera, lighting and villagers varied
+slightly. The screenshots show the same road, shops and campfire with
+the gameplay HUD visible. These short comparisons show no reliable
+gain and cannot establish the size of a slowdown.
+
+### Kakariko render resolution
+
+The Retroid ran BotW 1.9.0 with NCE at 1× handheld throughout. The
+[scene size reader](tools/edentrace/scene_sizes.py) counts each combination
+of render area and attachment count once between successive starts of
+`RendererVulkan::Composite`. It excludes traces with GPU timestamps.
+These boundaries differ slightly from the guest buffer queue events
+used above. All six samples come from the main road.
+
+| Sample | Complete intervals | 1024×576 with five attachments | 1024×576 with six attachments | 1280×720 with one attachment |
+|---|---|---|---|---|
+| [np81 release](results/trace/botw-np81-shops-capture3/scene.json) | 524 | 524 | 524 | 524 |
+| [np82 early](results/trace/botw-np82-shops-early128/scene.json) | 521 | 521 | 521 | 521 |
+| [np82 regular](results/trace/botw-np82-shops-regular/scene.json) | 521 | 521 | 521 | 521 |
+| [np82 early with 640](results/trace/botw-np82-shops-early640/scene.json) | 519 | 519 | 519 | 519 |
+| [np83 combined](results/trace/botw-np83-shops-combine16/scene.json) | 513 | 513 | 513 | 513 |
+| [np83 regular](results/trace/botw-np83-shops-uncombined/scene.json) | 519 | 519 | 519 | 519 |
+
+All 3,117 intervals included the smaller scene targets alongside
+1280×720 passes. None included a 1280×720 pass with five or six
+attachments. The 1024×576 areas have 64% of the pixels of 1280×720.
+The render areas alone cannot identify the contents of every attachment
+or the resolution of individual effects. The output is 720p, but these
+samples show the game uses smaller internal targets throughout the walk.
+Kakariko still falls short of steady 30 fps and a full 720p scene.
+
+As a check, the same reader found [three sizes in an earlier forest
+trace](results/trace/botw-np55-forest-draw/scene.json). Among 286
+intervals the six-attachment area appeared at 1024×576 in 282, at
+1088×612 in two and at 1152×648 in two. That different scene and
+build only serve to check that the reader detects changes of size.
+
+### Restoring the tested release
+
+I rebuilt the np81 source as np84 so Android could update the
+side-by-side app in place. The installed APK matched the signed build.
+The native library in np84 matched np81 byte for byte, as did the
+source patch. The [27.47 fps result](#kakariko-frame-waits-2026-12-12)
+comes from the four np81 walks. I did not rescore the release from
+the experimental walks. Original saves and profiles for BotW, Mario
+Kart, Link’s Awakening, Paper Mario and LEGO Horizon matched their
+backups or tracked settings. The test properties were clear, both
+emulators were closed and the Retroid was asleep with thermal status 0.
