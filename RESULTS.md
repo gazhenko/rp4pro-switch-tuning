@@ -8163,3 +8163,94 @@ larger cache and remaining gap to steady 30 fps make the instrumented
 build a trial. The most useful result for another driver experiment
 is that across all four 512 walks, selecting 39.75% of eligible draws
 covered 87.22% of inputs at 38.21% of the vertex table words.
+
+## GPU time settings across eight games 2026-12-13
+
+**Keep the global setting at Normal.** Mario Kart and Wonder were the
+clearest cases for a per-game change. In Kirby, Medium cost 3.63 fps and
+16.78 percentage points of on-time frames. In the Pokémon room and Mabe
+Village the differences between settings were small.
+
+I rechecked **45 archived capture windows** with the
+[frame pacing tool](harness/frame_pacing.py). Each cell gives **pooled
+fps / frames on time** for the stated test cadence. I divided the total
+frame count by the total presentation time within each cell and counted
+frames on one display refresh at 60 or two at 30. A dash means no
+comparable capture here. These are historical tests in different scenes
+and builds. They do not replace the current [library results](STATUS.md).
+
+| Game and scene | Test fps | Normal | Medium | High |
+|---|---|---|---|---|
+| Mario Kart 8 Deluxe, staff ghost | 60 | 35.13 / 56.83% | — | 59.11 / 99.07% |
+| Super Mario Bros. Wonder, opening | 60 | 47.79 / 75.00% | 50.07 / 80.45% | 49.97 / 80.08% |
+| Hades, first room | 60 | 56.48 / 93.84% | 56.75 / 94.50% | — |
+| Kirby and the Forgotten Land, first island | 30 | 29.43 / 87.96% | 25.80 / 71.18% | — |
+| Paper Mario, opening dialogue | 30 | 25.73 / 24.06% | 25.18 / 24.70% | — |
+| Link’s Awakening, Mabe Village | 60 | 48.21 / 76.27% | 48.11 / 75.64% | 48.33 / 76.27% |
+| Pokémon Brilliant Diamond, downstairs | 60 | 59.15 / 98.70% | 59.32 / 98.92% | 59.20 / 98.84% |
+| Breath of the Wild, early shrine | 30 | — | 20.95 / 17.97% | 20.38 / 15.46% |
+
+The [np138 profiles](configs/OPTIMIZATION_PROFILES.md) select High
+for Mario Kart and Medium for Wonder. Eden's `fast_gpu_time` setting
+changes the GPU timestamps the game reads. It leaves the device clock
+alone. In np138 the compiled default is Medium. Wonder selects that
+local default explicitly. Other games can inherit the global Normal
+setting even though their INI files contain a different value.
+
+- [Mario Kart](#mk8d-repeatable-bench-and-fast_gpu_time-high--60-fps-2026-12-12)
+  used four Normal replays and three High replays, three windows each.
+  The staff ghost has no AI opponents and reaches different places at
+  different speeds. The [five-minute Grand Prix result](#grand-prix-on-eden-rp4-np138-2026-12-13)
+  includes many subsequent changes.
+- [Wonder, Hades, Kirby and Paper Mario](#fast_gpu_time-and-present-path-knobs-on-the-open-titles-2026-12-08)
+  used the opening tests. Wonder used the same 200% speed limit for
+  these tests. Paper Mario was in opening dialogue on Arm. Its low
+  on-time percentages reflect alternating short and long intervals.
+- [Link’s Awakening and Pokémon](#fast_gpu_time-on-la-and-pbd-2026-12-09)
+  used official Eden and Eden RP4 respectively. The 59.8 fps Medium
+  capture in Link’s Awakening ended on the wake-up screen. I excluded
+  it and retained the 48.11 fps walk. Pokémon ended indoors.
+- [Breath of the Wild](#botw-the-game-picks-20-fps-itself-edens-gpu-thread-is-the-real-limit-2026-12-10-night)
+  still requested every third refresh on both tested settings. Those
+  early shrine checks predate the game update used in Kakariko.
+
+<details>
+<summary>Individual capture windows by GPU timing setting</summary>
+
+| Game | Normal | Medium | High |
+|---|---|---|---|
+| Mario Kart 8 Deluxe | [41.18](results/bench-mkghost-g0-r1-234422.json) [39.09](results/bench-mkghost-g0-r2-234455.json) [29.72](results/bench-mkghost-g0-r3-234528.json) [32.67](results/bench-mkghost-g0b-r1-001927.json) [37.86](results/bench-mkghost-g0b-r2-001959.json) [30.48](results/bench-mkghost-g0b-r3-002032.json) [46.33](results/bench-mkghost-g0c-r1-002604.json) [36.08](results/bench-mkghost-g0c-r2-002637.json) [29.93](results/bench-mkghost-g0c-r3-002709.json) [40.14](results/bench-mkghost-g0d-r1-003644.json) [29.46](results/bench-mkghost-g0d-r2-003717.json) [29.60](results/bench-mkghost-g0d-r3-003750.json) | — | [59.33](results/bench-mkghost-g2-r1-234840.json) [59.41](results/bench-mkghost-g2-r2-234913.json) [59.09](results/bench-mkghost-g2-r3-234946.json) [58.31](results/bench-mkghost-g2c-r1-003033.json) [59.86](results/bench-mkghost-g2c-r2-003106.json) [58.62](results/bench-mkghost-g2c-r3-003140.json) [58.96](results/bench-mkghost-g2x-r1-001439.json) [59.26](results/bench-mkghost-g2x-r2-001512.json) [59.16](results/bench-mkghost-g2x-r3-001546.json) |
+| Super Mario Bros. Wonder | [47.85](results/bench-smbw-5m-c-093359.json) [47.73](results/bench-smbw-fgt0-b-094854.json) | [50.00](results/bench-smbw-fgt1-094256.json) [50.15](results/bench-smbw-fgt1-b-095148.json) | [49.97](results/bench-smbw-fgt2-094550.json) |
+| Hades | [56.48](results/bench-sv-hfgt0-hades-095726.json) | [56.75](results/bench-sv-hfgt1-hades-095958.json) | — |
+| Kirby and the Forgotten Land | [29.43](results/bench-sv-kfgt0-kirby-100234.json) | [25.80](results/bench-sv-kfgt1-kirby-100505.json) | — |
+| Paper Mario | [25.73](results/bench-pmfgt0-100833.json) | [25.18](results/bench-pmfgt1-101151.json) | — |
+| Link’s Awakening | [48.22](results/bench-off-la-fgt0-022240.json) [48.20](results/bench-off-la-fgt0-023000.json) | [48.11](results/bench-off-la-fgt1-021744.json) | [48.23](results/bench-off-la-fgt2-022012.json) [48.42](results/bench-off-la-fgt2-022733.json) |
+| Pokémon Brilliant Diamond | [59.16](results/bench-rp4pbd-fgt0-023648.json) [59.15](results/bench-rp4pbd-fgt0-024335.json) | [59.35](results/bench-rp4pbd-fgt1-023217.json) [59.28](results/bench-rp4pbd-fgt1-023904.json) | [59.35](results/bench-rp4pbd-fgt2-023433.json) [59.06](results/bench-rp4pbd-fgt2-024120.json) |
+| Breath of the Wild | — | [20.95](results/bench-botw-np32-fgt1-195330.json) | [20.38](results/bench-botw-np32-fgt2-195723.json) |
+
+</details>
+
+## PanVK job dependencies in Wonder 2026-12-13
+
+The effect of a driver change depended on Eden’s query handling.
+I pooled the two archived opening runs on each side of each comparison.
+The cells show **fps / frames on one refresh**, followed by the two
+capture links. Compare within a row.
+
+| Driver | Previous build or disabled | Trial or enabled |
+|---|---|---|
+| 5d and 5e | 43.90 / 63.65% ([43.86](results/bench-smbw-5d-stat-211814.json) [43.95](results/bench-smbw-5d-b-212109.json)) | 43.69 / 63.05% ([43.64](results/bench-smbw-5e-stat-220338.json) [43.74](results/bench-smbw-5e-b-220633.json)) |
+| 5s | 49.96 / 80.00% ([49.94](results/bench-smbw-5s-cd0-043739.json) [49.98](results/bench-smbw-5s-cd0-044328.json)) | 50.70 / 81.80% ([50.61](results/bench-smbw-5s-cd1-043444.json) [50.79](results/bench-smbw-5s-cd1-044034.json)) |
+| 5t | 52.74 / 86.46% ([52.60](results/bench-smbw-5t-cd0-052250.json) [52.87](results/bench-smbw-5t-cd0-052840.json)) | 52.85 / 86.76% ([52.84](results/bench-smbw-5t-cd1-051954.json) [52.86](results/bench-smbw-5t-cd1-052545.json)) |
+
+- [5d and 5e](#super-mario-bros-wonder-on-panvk-builds-5b--5d-2026-12-07)
+  compared the existing driver with a version that skipped a job joining
+  two dependencies when one had already finished. Only 89 of 5,856 joins
+  per second qualified. The change stayed out.
+- [5s and 5t](#panvk-project-where-smb-wonders-gpu-time-goes-2026-12-09)
+  each compared the same driver with direct compute dependencies disabled
+  and enabled. The rendering job can wait on the compute job when it
+  already covers the other dependencies. On official Eden with 5s this
+  raised the average by 0.74 fps. On Eden RP4 with 5t and query results
+  deferred to fences, the difference was 0.11 fps and the runs overlapped.
+  Both the app and the driver's eligibility rules changed between rows.

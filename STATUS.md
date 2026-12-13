@@ -14,7 +14,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 15:36 EST)** 30 of 36 games meet their targets. The shared tracker now covers 78 emulator and driver changes. [Compare the 36 profiles](https://rp4p.gazhenko.dev/#optimizations) to see which games we’ve checked and which ones still need a test. [Mario Kart on np138](RESULTS.md#grand-prix-on-eden-rp4-np138-2026-12-13) averaged 59.77 fps over five minutes. In [Kakariko](RESULTS.md#kakariko-vertex-constants-by-draw-size-2026-12-13) the Dual driver averaged 27.97 versus 27.30 fps with a higher CPU peak. BotW keeps 6g AFBC h16 while we test job allocation.
+**Right now (2026-12-13, 16:03 EST)** 30 of 36 games meet their targets. The tracker compares GPU timing across eight games. The [45 archived measurements](RESULTS.md#gpu-time-settings-across-eight-games-2026-12-13) support keeping High for Mario Kart, Medium for Wonder and Normal globally. [Compare profiles](https://rp4p.gazhenko.dev/#optimizations) for the 81 emulator and driver changes recorded so far. [Grand Prix on np138](RESULTS.md#grand-prix-on-eden-rp4-np138-2026-12-13) averaged 59.77 fps. BotW keeps 6g AFBC h16 while we check GPU job allocation in Kakariko.
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 
