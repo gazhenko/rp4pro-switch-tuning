@@ -6,6 +6,8 @@
 # Use the same turn for both sides of a comparison. The original uses 0.47 s.
 # Check the before and after shots. Turning speed can vary with frame rate.
 # Set BOTW_HUD_PYTHON to a Python with Pillow to flag a missing HUD after both walks.
+# Compare two launches offline with Pillow and NumPy from the repository root.
+# python3 -I harness/botw_kakariko_view.py --walks shots/<reference> shots/<candidate>
 set -eu
 H=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$H")

@@ -128,6 +128,23 @@ and choose it only in the [BotW profile](../configs/per-game-rp4/01007EF00011E00
 The Android defaults and other profiles stay unchanged.
 The tested library's SHA-256 is `c2f16229014a4257944727c9e349b2e5feda0d5dbc93c1aeee85a9d719fdebb4`.
 
+### Kakariko driver experiments
+
+Apply each experiment separately to the BotW driver above. Use a separate
+driver filename and metadata, a temporary per-game profile and copies
+of the Vulkan caches. Keep the working driver unchanged. Switch modes
+with Eden stopped and check the mode in the process log on each launch.
+
+* [Direct FAU writes](experiments/6g-fau.patch) use 32-bit stores for
+  shader constants and uniform buffer values on the G77. The property
+  `debug.mesa.panvk.rp4.fau` selects the ordinary path at 0 and the
+  experimental path at 1 (default for this build). Run
+  `python3 -I panvk/experiments/test_fau.py` from the repository root
+  on a little-endian host with a C11 compiler and sanitizers.
+  SHA-256 of the tested library is
+  `6e3a3b719c30a1fc9b55ca7f6b40f9a9c4dc098477feb2cfa6e9a565e063b7b9`.
+  See [Kakariko results](../RESULTS.md#kakariko-shader-constant-writes-2026-12-12).
+
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).

@@ -6247,3 +6247,92 @@ I removed both experiments. Android would not accept the lower version
 code of np92, so I rebuilt the saved source as np95. Both the unstripped
 library and the library packaged in the APK matched np81 byte for byte.
 I verified the original saves and profiles after installation.
+
+## Kakariko shader constant writes (2026-12-12)
+
+The [CPU profile](results/trace/botw-np93-shops-draws/symbols.txt)
+included `prepare_push_uniforms` in 23.6% of the 1,627 samples from
+VulkanWorker. This includes time in its callees. PanVK fills in
+32-bit values for the GPU's fast access uniform (FAU) table. On
+the G77, the ordinary path reads a 64-bit slot, replaces half of
+it and writes the slot back for each constant or relocated word.
+
+The [experimental driver](panvk/experiments/6g-fau.patch) copies
+the compiler's contiguous words after the driver prefix, then fills
+each relocated word with a single 32-bit write. It leaves the
+shader code and the GPU gather path intact. The [host test](panvk/experiments/test_fau.py)
+compares the two implementations over 41,925 layouts with three
+adjacent repetitions per case. It checks odd boundaries, padding,
+mixed constants and relocations, and guard words under AddressSanitizer
+and UndefinedBehaviorSanitizer.
+
+### Comparing the views
+
+The [scenery checker](harness/botw_kakariko_view.py) compares up to
+24 grayscale patches around Link at four checkpoints, before and
+after each 20-second walk. It requires a visible HUD and at least
+five consistent matches. The reported displacement is a percentage
+of screen width. Changes in position, shadows and parallax can
+affect it. Use the images to check the route as well.
+
+For example, running this from the repository root with Pillow and
+NumPy on the two np94 launches shows scenery moving left by 11.75%,
+11.25%, 11.00% and 13.25% of screen width. That helps explain why the
+[command batching test](#kakariko-command-processing-2026-12-12)
+could not isolate the effect of the setting.
+
+```sh
+python3 -I harness/botw_kakariko_view.py --walks \
+  shots/botw-np94-shops-batch-a shots/botw-np94-shops-single-a
+```
+
+### Driver comparison
+
+All four launches used the same driver binary, Eden RP4 np95, NCE, 1× handheld
+and the same temporary Kakariko save. I checked the selected path
+in the driver log. Three right-stick inputs of 1.35, 1.17 and 0.37 s
+turned the camera down the road. The first launch started from the
+installed pipeline cache. The three following launches each got a
+fresh copy of the cache produced by the first. This makes the second
+pair the better comparison. All launches used the same copy of
+Eden's game shader cache.
+
+| Path | Starting case °C | Walks (fps) | Combined fps | On time | p99 ms | Longest ms | ≥4 refreshes | GPU busy |
+|---|---|---|---|---|---|---|---|---|
+| [Direct A](shots/botw-np95-shops-direct-fau-a-r1-pre.png) | 35.58 | 27.86 / 27.44 | **27.65** | 80.1% | 50.01 | 66.65 | 7 | 92.5% |
+| [Original A](shots/botw-np95-shops-control-fau-a-r1-pre.png) | 35.58 | 27.41 / 27.39 | **27.40** | 80.0% | 50.00 | 66.64 | 5 | 92.5% |
+| [Original B](shots/botw-np95-shops-control-fau-b-r1-pre.png) | 35.52 | 27.56 / 27.36 | **27.46** | 79.8% | 50.00 | 66.64 | 4 | 92.5% |
+| [Direct B](shots/botw-np95-shops-direct-fau-b-r1-pre.png) | 35.46 | 27.59 / 27.49 | **27.54** | 79.7% | 50.00 | 66.64 | 2 | 92.5% |
+
+The first control launch included a short extra turn to line up
+the camera. It overshot. Compared with Direct A, the scenery in
+Original A moved 7.6–9.6% of screen width to the left. I then
+reversed the order and allowed up to 3% initial displacement before
+making any correction. Neither B launch needed one. The scenery in
+[Original B](shots/botw-np95-shops-control-fau-b-r2-end.png) moved
+2.75%, 1.00%, 1.25% and 3.00% left of
+[Direct B](shots/botw-np95-shops-direct-fau-b-r2-end.png) at the four
+checkpoints. The average difference fell from 0.25 to 0.08 fps.
+
+I pooled the [SurfaceFlinger intervals](harness/frame_pacing.py)
+over 80 seconds per setting. Frame pacing barely changed.
+
+| Path | Intervals | Average fps | On time | Late by one refresh | ≥4 refreshes | Mean absolute timing error (ms) |
+|---|---|---|---|---|---|---|
+| Direct | 2209 | **27.59** | 79.9% | 402 | 9 | 3.422 |
+| Original | 2197 | **27.43** | 79.9% | 414 | 9 | 3.425 |
+
+The GPU ran at 836 MHz in the samples. All four launches reached
+CPU thermal status 3, with peak readings of 86.3–87.9 °C. The HUD
+was present in all 16 screenshots. I saw no broken scenery, bars or
+missing characters in those images. The driver recorded no unresolved
+uniform words, failed GPU jobs or device loss. The first control
+reported two GPU gathers for ten words in total. The other three
+launches reported none.
+
+The closely framed pair differed by less than the variation between
+walks on the same setting. Both modes had the same count of long
+frames overall. I kept the original driver and the **27.47 fps**
+release score. After each launch, I restored the original save,
+profile and two Vulkan cache files and verified their contents.
+The temporary driver was removed.
