@@ -15,7 +15,7 @@ class Monitor(unittest.TestCase):
         dyn = src / 'src/dynarmic/src'
         # Compile only the direct lock implementation, without the code generator.
         lock = (dyn / 'dynarmic/common/spin_lock_arm64.cpp').read_text()
-        if '#if defined(__ANDROID__) && defined(__aarch64__)' not in lock:
+        if '__atomic_store_n(&storage' not in lock:
             self.skipTest('Apply the np132 experiment to the np130 source first')
         start = lock.index('void SpinLock::Lock()')
         end = lock.index('#else', start)

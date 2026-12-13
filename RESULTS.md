@@ -7616,3 +7616,48 @@ One counter step reached 89.60 ms during a different display stall,
 at 78.24 seconds. Signal delivery and tracing can affect the result.
 This drive is excluded from the release score. I verified that np135
 restores the original np130 native library.
+
+## Mario Kart with queued locking on np136 2026-12-13
+
+The [first 90 seconds of Grand Prix](results/bench-mkgp-np136-ticket-a-r1-105718.json) averaged **59.66 fps**.
+The longest frame took 49.985 ms. The two races with the original lock
+had ten pauses over 100 ms between them. This is promising for the
+longest stalls. The rate of late frames barely changed, at 31 in
+90 seconds versus 61 in 180 seconds. A release run without profiling
+has also gone 90 seconds without a long pause.
+
+| Build | Start case °C | Frames | FPS | Late | Missed refreshes | Over 100 ms | Longest ms |
+|---|---|---|---|---|---|---|---|
+| [np130](#mario-kart-display-stalls-on-np130-2026-12-13) | 32.98 | 5,262 | 58.46 | 25 | 140 | 8 | 583.13 |
+| [np133](#mario-kart-release-repeat-after-direct-locking-2026-12-13) | 33.86 | 5,343 | 59.36 | 36 | 59 | 2 | 233.26 |
+| [np136](results/trace/mkgp-np136-ticket-a-r1/display-activity.json) | 33.86 | 5,370 | 59.66 | 31 | 32 | 0 | 49.99 |
+
+All three drives used the external CPU and GPU sampler without
+instrumenting Eden. The longest frame in np136 coincided with a
+42.20 ms gap in counter samples. SurfaceFlinger recorded the full
+interval, but the activity samples cover only 5 ms of it. They cannot
+explain this frame. The 121 logged settings, initial shader files,
+9,034 cached pipelines, 1× handheld output and PanVK 5m matched.
+The [start](shots/mkgp-np136-ticket-a-driving.png) and [lap two](shots/mkgp-np136-ticket-a-end.png)
+show the kart and lighting in Mario Kart Stadium. The game ran a
+50cc race with 12 karts and Smart Steering. The temperature guard
+sampled peaks of 89.16 °C CPU and 50.12 °C case, close to its limits.
+I restored and checked the original saves, caches and settings.
+This diagnostic is separate from the [release score](#grand-prix-on-eden-rp4-np130-2026-12-13).
+
+### What changed in the emulator
+
+Following the [delayed frame samples](#sampling-mario-kart-stalls-on-np134-2026-12-13),
+I changed the order in which game cores can enter Dynarmic’s exclusive
+monitor. The [ARM64 Android patch](eden/experiments/np136.patch)
+assigns each request a ticket. A core that releases the lock and
+immediately asks for it again must wait for earlier tickets. The
+guest reservation rules are unchanged. A descheduled ticket holder
+can still hold up other cores. No driver or game setting changed.
+
+The [host test](eden/experiments/test_np136.py) checked the order of
+three waiters across 32-bit counter wraparound, invalidation when
+threads access the same address, independent reservations for separate
+addresses and clearing reservations. Four threads completed 200,000
+updates using Dynarmic’s monitor. These checks cover the locking
+protocol. Other games still need their own performance checks.

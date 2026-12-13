@@ -1,0 +1,60 @@
+diff --git a/src/dynarmic/src/dynarmic/common/spin_lock.h b/src/dynarmic/src/dynarmic/common/spin_lock.h
+--- a/src/dynarmic/src/dynarmic/common/spin_lock.h
++++ b/src/dynarmic/src/dynarmic/common/spin_lock.h
+@@ -5,12 +5,23 @@
+
+ #pragma once
+
++#if defined(__ANDROID__) && defined(__aarch64__)
++#include <atomic>
++#include <cstdint>
++#endif
++
+ namespace Dynarmic {
+
+ struct SpinLock {
+     void Lock() noexcept;
+     void Unlock() noexcept;
++#if defined(__ANDROID__) && defined(__aarch64__)
++    // Keep the queue on its own cache line, outside the reservation data.
++    alignas(64) std::atomic<std::uint32_t> next_ticket{};
++    std::atomic<std::uint32_t> serving{};
++#else
+     volatile int storage = 0;
++#endif
+ };
+
+ }  // namespace Dynarmic
+diff --git a/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp b/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
+--- a/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
++++ b/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
+@@ -35,6 +35,22 @@
+     code.STLR(WZR, ptr);
+ }
+
++#if defined(__ANDROID__) && defined(__aarch64__)
++// Preserve a single global reservation lock. Once another core has queued,
++// the releasing core cannot repeatedly reacquire ahead of that waiter.
++void SpinLock::Lock() noexcept {
++    const auto ticket = next_ticket.fetch_add(1, std::memory_order_relaxed);
++    while (serving.load(std::memory_order_acquire) != ticket) {
++        asm volatile("yield");
++    }
++}
++
++void SpinLock::Unlock() noexcept {
++    // Only the owner advances serving. Both counters wrap unsigned.
++    const auto current = serving.load(std::memory_order_relaxed);
++    serving.store(current + 1, std::memory_order_release);
++}
++#else
+ namespace {
+
+ struct SpinLockImpl {
+@@ -82,5 +98,6 @@
+     std::call_once(flag, &SpinLockImpl::Initialize, impl);
+     impl.unlock(&storage);
+ }
++#endif
+
+ }  // namespace Dynarmic

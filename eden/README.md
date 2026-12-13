@@ -501,3 +501,11 @@ from late guest frames. Run
 `python3 -I tools/edentrace/stall_samples.py BENCH.json rp4-trace.bin usage.bin`
 to obtain [aggregate results](../RESULTS.md#sampling-mario-kart-stalls-on-np134-2026-12-13).
 The instruction categories and offsets are specific to the np134 build.
+
+[Queued locking on np136](experiments/np136.patch) applies to np130
+independently of np132 and np134. It changes the shared Dynarmic lock
+on Android ARM64. The [first race](../RESULTS.md#mario-kart-with-queued-locking-on-np136-2026-12-13)
+used external counters. To test the lock on an ARM64 host, set
+`EDEN_SRC` to the patched checkout and run
+`python3 -I eden/experiments/test_np136.py`. This exercises the same
+C++ monitor using four workers, including a queue across counter wrap.
