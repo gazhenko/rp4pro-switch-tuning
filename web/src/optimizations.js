@@ -16,6 +16,20 @@ export function connection(change, game, driver) {
   return !panvk || driver.startsWith('PanVK ') ? 'Shared only' : ''
 }
 
+// The reverse of the game's "Include shared defaults" filter. A saved
+// driver helps plan tests, but cannot prove which code ran in a game.
+export function uncheckedProfiles(games, change) {
+  const groups = new Map()
+  for (const { name, driver } of games) {
+    if (connection(change, name, driver) !== 'Shared only') continue
+    if (!groups.has(driver)) groups.set(driver, [])
+    groups.get(driver).push(name)
+  }
+  return [...groups].map(([driver, names]) => ({
+    driver, names: names.sort((a, b) => a.localeCompare(b)),
+  })).sort((a, b) => b.names.length - a.names.length || a.driver.localeCompare(b.driver))
+}
+
 // Count a change once per game even if its evidence contains several runs.
 // Saved settings and inherited defaults do not appear in these totals.
 export function coverageByGame(games, changes) {
@@ -47,6 +61,7 @@ export function tuning(data, { escape, icon, source, norm, fmtDate }) {
   }
   const root = document.querySelector('#optimizations')
   const all = ['', 'Emulator', 'Driver']
+  const drivers = new Map(games.map((g) => [g.name, g.driver]))
   const coverage = coverageByGame(games, optimizations)
   const byChecks = [...coverage].sort((a, b) => (b.Emulator + b.Driver) - (a.Emulator + a.Driver))
   const measured = coverage.filter((g) => g.Emulator || g.Driver).length
@@ -60,12 +75,13 @@ export function tuning(data, { escape, icon, source, norm, fmtDate }) {
     <details class="tune-coverage">
       <summary>Compare checks across all ${coverage.length} games</summary>
       <p>Games with the most checks appear first. We count each change once per game, including trials and regressions.
-        Select a title to see its evidence.</p>
+        Each title shows its saved driver. Older tests may use another build. Select a title to see its evidence.</p>
       <div role="region" aria-label="Checks by game" tabindex="0">
         <table aria-label="Changes checked by game and component">
           <thead><tr><th scope="col">Game</th><th scope="col">Emulator</th><th scope="col">Driver</th></tr></thead>
           <tbody>${byChecks.map((g) => `<tr>
-            <th scope="row"><button type="button">${escape(g.name)}</button></th>
+            <th scope="row"><button type="button">${escape(g.name)}</button>
+              <small>${escape(drivers.get(g.name) || 'Driver unverified')}</small></th>
             ${amount(g.Emulator, 'emulator')}${amount(g.Driver, 'driver')}
           </tr>`).join('')}</tbody>
         </table>
@@ -113,6 +129,20 @@ export function tuning(data, { escape, icon, source, norm, fmtDate }) {
   let area = ''
   let limit = pageSize
 
+  function gaps(change) {
+    if (change.scope !== 'Default') return ''
+    const groups = uncheckedProfiles(games, change)
+    if (!groups.length) return ''
+    const total = groups.reduce((n, group) => n + group.names.length, 0)
+    return `<details class="check-gaps">
+      <summary>${total} more ${total === 1 ? 'profile' : 'profiles'} to check</summary>
+      <p>These games have no recorded check for this change. The saved driver helps identify
+        possible matches. Whether each game uses this code path is unknown.</p>
+      ${groups.map(({ driver, names }) => `<b>${escape(driver)} · ${names.length}</b>
+        <ul>${names.map((name) => `<li>${escape(name)}</li>`).join('')}</ul>`).join('')}
+    </details>`
+  }
+
   function row(c, relation) {
     return `<details class="change">
       <summary>
@@ -129,6 +159,7 @@ export function tuning(data, { escape, icon, source, norm, fmtDate }) {
         </div>
         <div><h3>What we saw</h3><p>${escape(c.result)}</p>
           <p class="checked"><b>Checked in</b> ${escape(c.tested.join(' · '))}</p>
+          ${gaps(c)}
           ${relation === 'Saved only' ? '<p class="scope-note">The selected game uses a listed switch. Its individual performance effect is unverified.</p>' : ''}
           ${relation === 'Shared only' ? '<p class="scope-note">The selected game has no recorded check for this change. Whether it uses this code path is unknown.</p>' : ''}
           <div class="links">${c.evidence.map((path, i) =>
@@ -137,7 +168,7 @@ export function tuning(data, { escape, icon, source, norm, fmtDate }) {
       </div></details>`
   }
 
-  function render() {
+  function render(appendFrom = 0) {
     const current = games.find((g) => g.name === game.value)
     profile.hidden = !current
     if (current) {
@@ -161,10 +192,11 @@ export function tuning(data, { escape, icon, source, norm, fmtDate }) {
     })
     const filtered = found.filter((c) => !area || c.area === area)
     const shown = filtered.slice(0, limit)
-    list.innerHTML = shown.map((c) => row(c, relation(c))).join('') ||
+    if (!appendFrom) list.replaceChildren()
+    list.insertAdjacentHTML('beforeend', shown.slice(appendFrom).map((c) => row(c, relation(c))).join('') ||
       '<p class="empty">' + (game.value && !found.length && !input.value && !scope.value && !multiple.checked
         ? 'No change has a recorded check or saved switch for this title yet. Shared defaults can still apply.'
-        : 'No changes match these filters.') + '</p>'
+        : 'No changes match these filters.') + '</p>')
     root.querySelector('#tune-count').textContent = shown.length + ' of ' + filtered.length + ' changes'
     reset.hidden = !area && !game.value && !scope.value && !input.value && !multiple.checked
     more.hidden = shown.length >= filtered.length
@@ -189,10 +221,8 @@ export function tuning(data, { escape, icon, source, norm, fmtDate }) {
   reset.onclick = () => { choose(''); input.focus() }
   more.onclick = () => {
     const first = limit
-    const expanded = [...list.children].map((el) => el.open)
     limit += pageSize
-    render()
-    expanded.forEach((open, i) => { list.children[i].open = open })
+    render(first)
     list.children[first].querySelector('summary').focus({ preventScroll: true })
   }
   function openGame(title) {

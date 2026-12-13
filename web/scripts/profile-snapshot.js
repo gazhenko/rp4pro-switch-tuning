@@ -21,6 +21,8 @@ export function snapshot(status, folder, build, date) {
     throw Error('Supply the verified build and snapshot date')
   const global = readFileSync(resolve(folder, 'config.ini'), 'utf8')
   const driver = driverName(global)
+  if (!/^fast_gpu_time\\default=false\r?$/m.test(global) || !/^fast_gpu_time=0\r?$/m.test(global))
+    throw Error('Global RP4 overrides need to be included in the inventory. Expected Normal GPU timing.')
   for (const [, key, value] of global.matchAll(/^(\w+)=(\w+)\r?$/gm)) {
     if (activeSetting(key, value)) throw Error('Global RP4 overrides need to be included in the inventory')
   }
@@ -29,7 +31,8 @@ export function snapshot(status, folder, build, date) {
     '',
     'Eden RP4 ' + build + ' · ' + date + ' · Global driver ' + driver,
     '',
-    'These are the saved RP4 overrides, including Eden’s frame_pacing_mode=1 for 30 fps. A dash means no active overrides in this set.',
+    'These are the saved RP4 overrides, including frame_pacing_mode=1 for 30 fps and fast_gpu_time for GPU timing.',
+    'Global GPU timing is Normal (0). A local Eden default selects Medium (1). High is 2. A dash means no active overrides in this set.',
     'Built-in defaults still apply. The driver used for an older benchmark may differ.',
     'See the [shared optimization tracker](../OPTIMIZATIONS.md) for evidence and limitations.',
     '',

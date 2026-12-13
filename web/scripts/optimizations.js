@@ -6,6 +6,7 @@ const scopes = ['Default', 'Opt-in', 'Variant', 'Trial']
 // Eden's existing Target_30 setting activates the RP4 presentation change.
 // Other frame pacing modes do not use it.
 export function activeSetting(key, value) {
+  if (key === 'fast_gpu_time') return value === '1' || value === '2'
   return key === 'frame_pacing_mode' ? value === '1' :
     /^rp4_\w+$/.test(key) && /^(?:true|[1-9]\d*)$/.test(value)
 }
@@ -13,14 +14,19 @@ export function activeSetting(key, value) {
 export function profileSettings(text) {
   const entries = new Map(
     text.split(/\r?\n/).flatMap((line) => {
-      const kv = line.match(/^((?:rp4_\w+|frame_pacing_mode)(?:\\(?:default|use_global))?)=(\w+)$/)
+      const kv = line.match(/^((?:rp4_\w+|frame_pacing_mode|fast_gpu_time)(?:\\(?:default|use_global))?)=(\w+)$/)
       return kv ? [[kv[1], kv[2]]] : []
     }),
   )
-  return Object.fromEntries([...entries].filter(([key, value]) =>
+  const settings = Object.fromEntries([...entries].filter(([key, value]) =>
     activeSetting(key, value) && entries.get(key + '\\use_global') === 'false' &&
     entries.get(key + '\\default') !== 'true',
   ))
+  // Config::ReadSettingGeneric resets a local default to the compiled
+  // value. In np138 GPU timing defaults to Medium, while global is Normal.
+  if (entries.get('fast_gpu_time\\use_global') === 'false' &&
+      entries.get('fast_gpu_time\\default') !== 'false') settings.fast_gpu_time = '1'
+  return settings
 }
 
 export function optimizationsFrom(markdown, games, results) {
@@ -53,7 +59,7 @@ export function optimizationsFrom(markdown, games, results) {
         fail('missing evidence ' + ref)
       return path
     })
-    const flagPattern = / ?`(rp4_\w+|frame_pacing_mode)`/g
+    const flagPattern = / ?`(rp4_\w+|frame_pacing_mode|fast_gpu_time)`/g
     const flags = [...applies.matchAll(flagPattern)].map((m) => m[1])
     const settings = flags.map((key) => ({
       key,

@@ -127,6 +127,7 @@ try {
   await overview.locator('summary').click()
   assert.equal(await overview.locator('tbody tr').count(), games.length)
   const kartRow = overview.locator('tbody tr').filter({ hasText: kart.name })
+  assert.equal(await kartRow.locator('small').textContent(), kart.driver)
   const counts = ['Emulator', 'Driver'].map((area) =>
     String(optimizations.filter((c) => c.area === area && c.tested.includes(kart.name)).length))
   assert.deepEqual(await kartRow.locator('td').allTextContents(), counts)
@@ -137,13 +138,19 @@ try {
   await p.click('#tune-reset')
   assert.ok(await tuning.locator('.component.driver').count() > 0)
   assert.ok(await tuning.locator('.component.emulator').count() > 0)
-  await tuning.locator('.change summary').first().click()
+  const firstDefault = tuning.locator('.change').filter({ has: p.locator('.check-gaps') }).first()
+  await firstDefault.locator(':scope > summary').click()
+  const gaps = firstDefault.locator('.check-gaps')
+  await gaps.locator('summary').click()
+  assert.match(await gaps.textContent(), /PanVK 5m/)
   await p.click('#tune-more')
+  assert.ok(await gaps.locator('p').first().isVisible())
   assert.ok(await tuning.locator('.change[open]').first().isVisible())
   assert.ok(await tuning.locator('.change').count() > 6)
   await tuning.getByRole('button', { name: /^Driver/ }).click()
   await p.selectOption('#tune-scope', 'Trial')
   await tuning.getByRole('searchbox').fill('kakariko')
+  assert.equal(await tuning.locator('.check-gaps').count(), 0)
   assert.ok(await tuning.locator('.change').count() > 0)
   assert.equal(await tuning.locator('.component.emulator').count(), 0)
   assert.equal(await tuning.locator('.scope:not([data-scope="Trial"])').count(), 0)
@@ -182,7 +189,8 @@ try {
     assert.match(await p.textContent('.change-body'), /effect is unverified/)
   }
   await p.click('#tune-reset')
-  await tuning.locator('.change summary').first().click()
+  await firstDefault.locator(':scope > summary').click()
+  await gaps.locator('summary').click()
   await p.click('nav a[href="#demos"]')
   assert.equal(await p.locator('.clip').count(), demos.length)
   for (const clip of await p.locator('.clip').all()) {
@@ -220,9 +228,13 @@ try {
       assert.ok(brand.x + brand.width < nav.x && nav.x + nav.width < actions.x, 'header at ' + width)
     }
     assert.ok(await tuning.locator('.change[open]').first().isVisible())
+    assert.ok(await gaps.evaluate((el) => el.open && el.scrollWidth <= el.clientWidth + 1),
+      'unchecked profiles overflow at ' + width)
     if (process.env.TUNING_SHOTS && (width === 390 || width === 1536)) {
       await tuning.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
       await p.screenshot({ path: process.env.TUNING_SHOTS + '/tuning-' + width + '.png' })
+      await gaps.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
+      await p.screenshot({ path: process.env.TUNING_SHOTS + '/gaps-' + width + '.png' })
     }
     if (width === 390) {
       await p.click('.menu')

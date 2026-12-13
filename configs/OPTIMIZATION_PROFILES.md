@@ -2,7 +2,8 @@
 
 Eden RP4 np138 · 2026-12-13 · Global driver PanVK 5m
 
-These are the saved RP4 overrides, including Eden’s frame_pacing_mode=1 for 30 fps. A dash means no active overrides in this set.
+These are the saved RP4 overrides, including frame_pacing_mode=1 for 30 fps and fast_gpu_time for GPU timing.
+Global GPU timing is Normal (0). A local Eden default selects Medium (1). High is 2. A dash means no active overrides in this set.
 Built-in defaults still apply. The driver used for an older benchmark may differ.
 See the [shared optimization tracker](../OPTIMIZATIONS.md) for evidence and limitations.
 
@@ -10,7 +11,7 @@ See the [shared optimization tracker](../OPTIMIZATIONS.md) for evidence and limi
 |---|---|---|
 | Super Mario 3D World | PanVK 5m | — |
 | Bowser's Fury | PanVK 5m | — |
-| Mario Kart 8 Deluxe | PanVK 5m | rp4_defer_clear=true · rp4_guest_priority=true · rp4_guest_spins=16384 · rp4_idle_us=8 · rp4_lazy_clear=true · rp4_lazy_wfi=true · rp4_present_wait=true · rp4_ubo_stream=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
+| Mario Kart 8 Deluxe | PanVK 5m | fast_gpu_time=2 · rp4_defer_clear=true · rp4_guest_priority=true · rp4_guest_spins=16384 · rp4_idle_us=8 · rp4_lazy_clear=true · rp4_lazy_wfi=true · rp4_present_wait=true · rp4_ubo_stream=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
 | ANIMAL WELL | PanVK 5m | — |
 | Celeste | PanVK 5m | — |
 | FINAL FANTASY IV | PanVK 5m | — |
@@ -19,7 +20,7 @@ See the [shared optimization tracker](../OPTIMIZATIONS.md) for evidence and limi
 | Pokémon Brilliant Diamond | PanVK 5m | rp4_lazy_clear=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
 | Sea of Stars | PanVK 5m | — |
 | Stardew Valley | PanVK 5m | — |
-| Super Mario Bros. Wonder | PanVK 5m | rp4_query_nopost=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
+| Super Mario Bros. Wonder | PanVK 5m | fast_gpu_time=1 · rp4_query_nopost=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
 | The Alto Collection | PanVK 5m | — |
 | The Legend of Zelda: Link's Awakening | PanVK 6g-afbc-sc10-h16 | rp4_cubo_stream=true · rp4_defer_clear=true · rp4_lazy_clear=true · rp4_present_wait=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
 | Tinykin | Arm + stockpin 2 | — |

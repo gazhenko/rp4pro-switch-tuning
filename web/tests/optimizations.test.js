@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { project, root } from '../scripts/project.js'
 import { optimizationsFrom, profileSettings } from '../scripts/optimizations.js'
 import { driverName, snapshot } from '../scripts/profile-snapshot.js'
-import { connection, coverageByGame, matchesChange } from '../src/optimizations.js'
+import { connection, coverageByGame, matchesChange, uncheckedProfiles } from '../src/optimizations.js'
 
 const { games, profiles, optimizations } = project()
 const read = (file) => readFileSync(join(root, file), 'utf8')
@@ -89,6 +89,28 @@ test('shared defaults are optional for every game and keep their evidence separa
   }
 })
 
+test('each default lists only unchecked profiles grouped by saved driver', () => {
+  const shader = { area: 'Emulator', scope: 'Default', applies: 'PanVK only.',
+    tested: ['Measured'], settings: [{ profiles: [{ name: 'Saved' }] }] }
+  const sample = ['Measured', 'Third', 'Second', 'Saved'].map((name) => ({ name, driver: 'PanVK 5m' }))
+  sample.push({ name: 'First', driver: 'PanVK 6i' }, { name: 'Stock', driver: 'Arm' }, { name: 'Unknown' })
+  assert.deepEqual(uncheckedProfiles(sample, shader), [
+    { driver: 'PanVK 5m', names: ['Second', 'Third'] },
+    { driver: 'PanVK 6i', names: ['First'] },
+  ])
+  for (const c of optimizations) {
+    const groups = uncheckedProfiles(games, c)
+    const names = groups.flatMap((group) => group.names)
+    if (c.scope !== 'Default') assert.equal(names.length, 0)
+    assert.equal(new Set(names).size, names.length)
+    for (const g of games) {
+      const group = groups.find((d) => d.names.includes(g.name))
+      assert.equal(!!group, connection(c, g.name, g.driver) === 'Shared only')
+      if (group) assert.equal(group.driver, g.driver)
+    }
+  }
+})
+
 test('broken evidence, duplicate changes, missing games and unknown rollout values fail validation', () => {
   const log = read('OPTIMIZATIONS.md')
   const rows = log.split('\n').filter((line) => line.startsWith('| ') && !line.startsWith('| Change'))
@@ -119,13 +141,31 @@ test('only explicit Target_30 overrides connect games to the Android frame pacer
     games.filter((g) => g.settings[mode] === '1').map(({ name }) => ({ name, value: '1' })))
 })
 
+test('GPU timing distinguishes the compiled Medium default from global Normal', () => {
+  const local = 'fast_gpu_time\\use_global=false\n'
+  const explicit = local + 'fast_gpu_time\\default=false\nfast_gpu_time='
+  for (const value of ['1', '2']) {
+    assert.deepEqual(profileSettings(explicit + value), { fast_gpu_time: value })
+    assert.deepEqual(profileSettings(explicit.replace('global=false', 'global=true') + value), {})
+  }
+  for (const value of ['0', '3', '01', 'private']) assert.deepEqual(profileSettings(explicit + value), {})
+  assert.deepEqual(profileSettings(local + 'fast_gpu_time\\default=true\nfast_gpu_time=2'), { fast_gpu_time: '1' })
+  assert.deepEqual(profileSettings(local), { fast_gpu_time: '1' })
+  assert.deepEqual(profileSettings('fast_gpu_time=2'), {})
+  const change = optimizations.find((c) => c.settings.some((s) => s.key === 'fast_gpu_time'))
+  assert.ok(matchesChange(change, 'Mario Kart 8 Deluxe', 'Opt-in', 'fast_gpu_time', String))
+  assert.deepEqual(change.settings[0].profiles, games.filter((g) => g.settings.fast_gpu_time)
+    .map(({ name, settings }) => ({ name, value: settings.fast_gpu_time })))
+})
+
 test('the profile export keeps only active switches and known driver labels', (t) => {
   const folder = mkdtempSync(join(tmpdir(), 'rp4-inventory-'))
   t.after(() => rmSync(folder, { recursive: true, force: true }))
   mkdirSync(join(folder, 'custom'))
   const id = '0100000000000001'
   const titles = '| Alpha | ' + id + ' |\n| Beta | ' + id + ' |\n| Gamma | 0100000000000002 |'
-  writeFileSync(join(folder, 'config.ini'), 'driver_path=/private/Mesa-PanVK-26.3.1-rp4-g77-5m.zip\n')
+  const normal = 'fast_gpu_time\\default=false\nfast_gpu_time=0\n'
+  writeFileSync(join(folder, 'config.ini'), 'driver_path=/private/Mesa-PanVK-26.3.1-rp4-g77-5m.zip\n' + normal)
   writeFileSync(join(folder, 'custom', id + '.ini'), [
     'driver_path\\use_global=false', 'driver_path=/private/Stock-Mali-bigcore-pin-4.zip',
     'user=private', 'rp4_ubo_stream\\use_global=false', 'rp4_ubo_stream=true',
@@ -140,7 +180,8 @@ test('the profile export keeps only active switches and known driver labels', (t
   assert.equal(driverName(stale, 'PanVK 5m'), 'PanVK 5m')
   assert.equal(driverName(stale + '\ndriver_path\\use_global=false', 'PanVK 5m'), 'Arm')
   assert.throws(() => driverName('driver_path=/private/not-recognized.zip'), /Unrecognized/)
-  for (const value of ['frame_pacing_mode=1', 'rp4_lazy_clear=true', 'rp4_idle_us=8']) {
+  for (const value of ['fast_gpu_time=2', 'fast_gpu_time\\default=true\nfast_gpu_time=0', '',
+                       normal + 'frame_pacing_mode=1', normal + 'rp4_lazy_clear=true', normal + 'rp4_idle_us=8']) {
     writeFileSync(join(folder, 'config.ini'), 'driver_path=\n' + value + '\r\n')
     assert.throws(() => snapshot(titles, folder, 'np130', '2026-12-13'), /Global RP4 overrides/)
   }
