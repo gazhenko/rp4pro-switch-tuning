@@ -6479,8 +6479,10 @@ reproduced from the saved patches and checked against the builds.
 ## Eden nightly with the original drivers 2026-12-13
 
 I verified that np98 ran with anisotropic filtering disabled, bilinear
-scaling, GPU video decoding, NCE and 1× handheld mode. Frame generation
-was off. Each title used its original PanVK build. The scores here
+scaling, GPU video decoding and 1× handheld mode. BotW used NCE. Mario
+Kart 1.0.0 requested NCE, but Eden detected an incompatible address
+space and used Dynarmic on both builds. Frame generation was off.
+Each title used its original PanVK build. The scores here
 measure Android presentations after the HUD appeared.
 
 | Game | Build | Measured fps | Pooled fps | On time | p99 ms | Longest ms | GPU |
@@ -6511,3 +6513,27 @@ screen. The crash was in shader preprocessing and was excluded from
 timing. I tracked it to a cleared temporary variable location and rebuilt
 both [driver profiles](panvk/experiments/mesa27/) to follow the copy into
 the layer output. The build scripts verify the corrected source hashes.
+
+## Grand Prix repeat and Mesa in Kakariko 2026-12-13
+
+| Game on np98 | Driver | Measured fps | Pooled fps | On time | p99 ms | Longest ms | Over 100 ms | GPU |
+|---|---|---|---|---|---|---|---|---|
+| [Grand Prix repeat](shots/mkgp-np98-base-b-driving.png) | Original 5m | [58.35](results/bench-mkgp-np98-base-b-r1-012259.json) / [57.09](results/bench-mkgp-np98-base-b-r2-012337.json) | 57.72 | 96.54% | 33.33 | 83.30 | 0 | 61.2% |
+| [Kakariko](shots/botw-np98-shops-mesa-b-r1-pre.png) | Mesa 27 6g | [21.87](results/bench-botw-np98-shops-mesa-b-r1-011600.json) | 21.87 | 36.07% | 99.72 | 166.61 | 1 | 89.7% |
+
+The second 50cc Mario Kart Stadium race loaded 1,050 pipelines. The
+[start](shots/mkgp-np98-base-b-driving.png) and [middle](shots/mkgp-np98-base-b-r1.png)
+still showed shader compilation. Over four 30-second windows in two
+races, the nightly averaged **57.48 fps** with 96.10% of frames at one
+refresh. The middle sample contained 20 white pixels in the kart region.
+The [last](shots/mkgp-np98-base-b-end.png) contained none. I could
+distinguish the shaded surfaces of the kart and track in all three.
+
+The [repaired 6g](panvk/experiments/mesa27/) loaded 1,356 pipelines in
+BotW. The log confirmed PanVK 26.99.99. The village camera differed
+from the release control by 3.5% of the screen width at the start and
+4.75% at the [end](shots/botw-np98-shops-mesa-b-r1-end.png). The houses,
+trees, people and lighting were present. The new driver gained 0.28 fps
+over 6g on the same nightly in one walk but missed the release by 5.32 fps.
+Both tests finished without a detected GPU fault or thermal stop. The
+save and original shader files passed verification after each run.

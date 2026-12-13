@@ -12,7 +12,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 01:09 EST)** 30 of 36 games meet their targets. [Nightly Eden with release graphics settings](RESULTS.md#eden-nightly-with-the-original-drivers-2026-12-13) averaged **57.24 fps** in Grand Prix and **21.59 fps** in Kakariko. The fresh release controls averaged 55.69 and 27.19 respectively. I’m checking a repeat race and testing the [Mesa layer fix](panvk/experiments/mesa27/). The table still describes the release.
+**Right now (2026-12-13, 01:24 EST)** 30 of 36 games meet their targets. [Two Grand Prix races](RESULTS.md#grand-prix-repeat-and-mesa-in-kakariko-2026-12-13) on nightly Eden with the original driver averaged **57.48 fps**. In Kakariko, nightly Eden averaged **21.59** with the original driver and **21.87 fps** with the [rebased driver](panvk/experiments/mesa27/). The release control reached **27.19 fps**. I’m checking both drivers on both emulator versions. The table shows release scores.
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 
