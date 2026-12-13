@@ -1,0 +1,188 @@
+
+=== GPU: 2851 samples
+  by library (self): libyuzu-android 79%, libc.so 21%, libvulkan_panfrost 0%, libcutils.so 0%, libvulkan.so 0%
+  self:
+    20.7%  libc.so
+     5.3%  libyuzu-android!Tegra::DmaPusher::ProcessCommands
+     3.6%  libyuzu-android!Tegra::DmaPusher::CallMethod
+     3.2%  libyuzu-android!??
+     3.1%  libyuzu-android!std::__ndk1::__bit_reference<std::__ndk1::__bitset<4ul, 256ul>, true>::operator=[abi:ne190
+     1.9%  libyuzu-android!void VideoCommon::WordManager<Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>, 16ul,
+     1.4%  libyuzu-android!VideoCommon::UsageTracker::Track
+     1.2%  libyuzu-android!Tegra::Engines::Maxwell3D::CallMethod
+     1.2%  libyuzu-android!T Common::AlignUp<unsigned long>
+     1.1%  libyuzu-android!bool Vulkan::GraphicsPipeline::ConfigureImpl<Vulkan::
+     1.1%  libyuzu-android!Vulkan::FixedPipelineState::Refresh
+     1.0%  libyuzu-android!Tegra::MemoryManager::EntryType Tegra::MemoryManager::GetEntry<true>
+     0.9%  libyuzu-android!Vulkan::Image::Rp4FlushDeferredClear
+     0.9%  libyuzu-android!Tegra::MacroInterpreterImpl::GetOpcode
+     0.8%  libyuzu-android!VideoCommon::WordManager<Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>, 16ul, 4194
+     0.8%  libyuzu-android!std::__ndk1::pair<unsigned int, unsigned int>& std::__ndk1::vector<std::__ndk1::pair<unsig
+     0.7%  libyuzu-android!Tegra::Engines::Maxwell3D::ProcessMacro
+     0.7%  libyuzu-android!Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>::ReadBlockUnsafe
+     0.7%  libyuzu-android!VideoCommon::BufferCache<Vulkan::BufferCacheParams>::BindHostVertexBuffers
+     0.7%  libyuzu-android!VideoCommon::TextureCache<Vulkan::TextureCacheParams>::PrepareImageView
+  inclusive:
+    45.4%  libyuzu-android!Vulkan::GraphicsPipeline::Configure
+    45.2%  libyuzu-android!Tegra::MacroEngine::Execute
+    42.8%  libc.so
+    42.3%  libyuzu-android!Tegra::DmaPusher::Step
+    40.2%  libyuzu-android!bool Vulkan::GraphicsPipeline::ConfigureImpl<Vulkan::
+    38.2%  libyuzu-android!Tegra::Engines::Maxwell3D::CallMacroMethod
+    37.1%  libyuzu-android!Tegra::HLE_DrawIndexedIndirect::Fallback
+    35.6%  libyuzu-android!Tegra::Engines::Maxwell3D::CallMethod
+    32.5%  libyuzu-android!Tegra::DmaPusher::DispatchCalls
+    30.6%  libyuzu-android!Tegra::DmaPusher::CallMultiMethod
+    27.7%  libyuzu-android!Tegra::Engines::Maxwell3D::DrawManager::ProcessDraw
+    27.7%  libyuzu-android!Tegra::Control::Scheduler::Push
+    27.6%  libyuzu-android!Tegra::MacroInterpreterImpl::Send
+    24.8%  libyuzu-android!VideoCommon::GPUThread::ThreadManager::StartThread
+    23.1%  libyuzu-android!Tegra::DmaPusher::ProcessCommands
+    22.0%  libyuzu-android!Tegra::MacroInterpreterImpl::Step
+    17.7%  libyuzu-android!void Vulkan::RasterizerVulkan::PrepareDraw<Vulkan::RasterizerVulkan::Draw
+    12.9%  libyuzu-android!VideoCommon::BufferCache<Vulkan::BufferCacheParams>::BindHostGraphicsUniformBuffers
+    11.9%  libyuzu-android!Tegra::MacroInterpreterImpl::Execute
+    11.2%  libyuzu-android!VideoCommon::BufferCache<Vulkan::BufferCacheParams>::BindHostGeometryBuffers
+  libc self-time by first non-libc caller:
+     6.1%  libyuzu-android!memcpy
+     3.5%  libyuzu-android!VideoCommon::BufferCache<Vulkan::BufferCacheParams>::BindHostGraphicsUniformBuffer
+     1.4%  libyuzu-android!std::__ndk1::__libcpp_recursive_mutex_unlock[abi:ne190000]
+     1.4%  libyuzu-android!Vulkan::GraphicsPipelineCacheKey::operator==
+     1.1%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     1.1%  libyuzu-android!std::__ndk1::__libcpp_recursive_mutex_lock[abi:ne190000]
+     1.0%  libyuzu-android!std::__ndk1::__libcpp_condvar_broadcast[abi:ne190000]
+     0.9%  libyuzu-android!Common::HostMemory::Impl::Protect
+     0.9%  libyuzu-android!std::__ndk1::__libcpp_mutex_lock[abi:ne190000]
+     0.9%  libyuzu-android!operator_new_impl
+     0.7%  libyuzu-android!memmove
+     0.4%  libyuzu-android!void std::__ndk1::__libcpp_operator_delete[abi:ne190000]<void*>
+     0.4%  libyuzu-android!unsigned int* std::__ndk1::__constexpr_memmove[abi:ne190000]<unsigned int, unsigned int co
+     0.2%  libyuzu-android!std::__ndk1::__wrap_iter<unsigned long*> std::__ndk1::ranges::__fill_n::__fn::operator
+     0.1%  libyuzu-android!VideoCommon::UsageTracker::Track
+     0.1%  libvulkan_panfrost!kbase_drain_events
+     0.1%  libyuzu-android!void std::__ndk1::__uninitialized_allocator_relocate[abi:ne190000]<std::__ndk1::allocator<
+     0.1%  libyuzu-android!memset
+     0.0%  libyuzu-android!VideoCommon::ImageCopy* std::__ndk1::__constexpr_memmove[abi:ne190000]<VideoCommon::ImageC
+     0.0%  libvulkan_panfrost!kbase_kmod_bo_free
+
+=== VulkanWorker: 1623 samples
+  by library (self): libvulkan_panfrost 62%, libc.so 27%, libyuzu-android 10%, linker64 1%, libvulkan.so 0%, libcutils.so 0%
+  self:
+    26.9%  libc.so
+    11.3%  libvulkan_panfrost!prepare_push_uniforms
+     3.1%  libvulkan_panfrost!v9_prepare_vs_driver_set
+     2.6%  libvulkan_panfrost!panvk_v9_descriptor_set_write_template
+     2.6%  libvulkan_panfrost!vk_dynamic_graphics_state_copy
+     2.5%  libvulkan_panfrost!panvk_pool_alloc_mem
+     2.3%  libvulkan_panfrost!panvk_v9_blend_emit_descs
+     2.1%  libvulkan_panfrost!write_image_view_desc
+     2.0%  libyuzu-android!Vulkan::BufferCacheRuntime::BindVertexBuffers
+     2.0%  libvulkan_panfrost!v9_emit_malloc_vertex_job
+     2.0%  libyuzu-android!Vulkan::Scheduler::CommandChunk::HasSubmit
+     1.9%  libvulkan_panfrost!kbase_atom_alloc
+     1.7%  libvulkan_panfrost!util_flush_range_no_fence
+     1.5%  libvulkan_panfrost!panvk_v9_CmdPushDescriptorSetWithTemplate2KHR
+     1.5%  libyuzu-android!Vulkan::vk::CommandBuffer::BindPipeline
+     1.1%  libvulkan_panfrost!panvk_v9_cmd_prepare_shader_res_table
+     1.1%  libvulkan_panfrost!panvk_v9_cmd_prepare_draw_sysvals
+     1.0%  libvulkan_panfrost!rp4_gpu_queue_submit_impl
+     1.0%  libvulkan_panfrost!vk_common_CmdBindPipeline
+     0.9%  libvulkan_panfrost!v9_cmd_draw_layer
+  inclusive:
+    87.7%  libc.so
+    82.9%  libyuzu-android!Vulkan::Scheduler::Scheduler
+    75.8%  libyuzu-android!Vulkan::Scheduler::CommandChunk::ExecuteAll
+    43.9%  libvulkan_panfrost!v9_cmd_draw
+    43.1%  libvulkan_panfrost!panvk_v9_CmdDrawIndexed
+    42.9%  libvulkan_panfrost!v9_cmd_draw_layer
+    42.8%  libyuzu-android!Vulkan::vk::CommandBuffer::DrawIndexed
+    25.3%  libvulkan_panfrost!prepare_push_uniforms
+    11.0%  libvulkan_panfrost!vk_queue_flush
+    10.9%  libvulkan_panfrost!vk_queue_submit_final
+    10.6%  libvulkan_panfrost!panvk_v9_gpu_queue_submit
+     9.6%  libvulkan_panfrost!rp4_gpu_queue_submit_impl
+     7.3%  libyuzu-android!Vulkan::vk::CommandBuffer::PushDescriptorSetWithTemplateKHR
+     7.2%  libvulkan_panfrost!kbase_kmod_job_submit_dep_slot
+     6.8%  libvulkan_panfrost!vk_common_CmdPushDescriptorSetWithTemplateKHR
+     6.8%  libvulkan_panfrost!panvk_v9_CmdPushDescriptorSetWithTemplate2KHR
+     6.8%  libvulkan_panfrost!kbase_kmod_job_submit_dep
+     6.8%  libvulkan_panfrost!vk_device_flush
+     6.4%  libvulkan_panfrost!vk_common_QueueSubmit2
+     6.0%  libvulkan_panfrost!kbase_atom_alloc
+  libc self-time by first non-libc caller:
+    11.8%  libvulkan_panfrost!prepare_push_uniforms
+     3.6%  libvulkan_panfrost!kbase_pend_flush
+     2.3%  libvulkan_panfrost!kbase_drain_events
+     1.7%  libyuzu-android!std::__ndk1::__libcpp_condvar_wait[abi:ne190000]
+     1.2%  libvulkan_panfrost!util_dynarray_grow_bytes_slow
+     1.1%  libvulkan_panfrost!panvk_reset_cmdbuf
+     1.1%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]
+     0.5%  libvulkan_panfrost!panvk_v9_cmd_open_batch
+     0.4%  libvulkan_panfrost!panvk_v9_cmd_bc_decode_zero_initialized
+     0.4%  libyuzu-android!std::__ndk1::__libcpp_mutex_lock[abi:ne190000]
+     0.4%  libyuzu-android!void std::__ndk1::__libcpp_operator_delete[abi:ne190000]<void*>
+     0.4%  libvulkan_panfrost!panvk_v9_cmd_prepare_push_descs
+     0.3%  libvulkan_panfrost!futex_wake
+     0.2%  libyuzu-android!Vulkan::Scheduler::CommandChunk::ExecuteAll
+     0.2%  libvulkan_panfrost!futex_wait
+     0.2%  libyuzu-android!void std::__ndk1::__uninitialized_allocator_relocate[abi:ne190000]<std::__ndk1::allocator<
+     0.1%  libvulkan_panfrost!panvk_v9_CmdCopyMemoryKHR
+     0.1%  libvulkan_panfrost!panvk_v9_blend_emit_descs
+     0.1%  libvulkan_panfrost!panvk_v9_cmd_prepare_shader_res_table
+     0.1%  libvulkan_panfrost!kbase_kmod_bo_alloc
+
+=== GPUFencingThrea: 352 samples
+  by library (self): libc.so 90%, libvulkan_panfrost 5%, libyuzu-android 5%
+  self:
+    90.1%  libc.so
+     2.6%  libvulkan_panfrost!kbase_drain_events
+     1.1%  libyuzu-android!boost::enable_if<boost::icl::is_discrete_interval<boost::icl::discrete_interval<unsigned l
+     0.6%  libvulkan_panfrost!__aarch64_cas4_acq_rel
+     0.6%  libyuzu-android!std::__ndk1::__tree_iterator<std::__ndk1::__value_type<boost::icl::discrete_interval<unsig
+     0.6%  libyuzu-android!void std::__ndk1::__tree_remove[abi:ne190000]<std::__ndk1::__tree_node_base<void*>*>
+     0.6%  libvulkan_panfrost!kbase_kmod_wait_atom
+     0.3%  libyuzu-android!std::__ndk1::__tree<std::__ndk1::__value_type<boost::icl::discrete_interval<unsigned long,
+     0.3%  libvulkan_panfrost!futex_wake
+     0.3%  libyuzu-android!Vulkan::MasterSemaphore::Wait
+     0.3%  libvulkan_panfrost!__aarch64_ldadd4_acq_rel
+     0.3%  libyuzu-android!std::__ndk1::pair<std::__ndk1::__tree_iterator<std::__ndk1::__value_type<boost::icl::discr
+     0.3%  libvulkan_panfrost!panvk_jm_kbase_wait_atoms
+     0.3%  libyuzu-android!std::__ndk1::__tree_const_iterator<std::__ndk1::__value_type<boost::icl::discrete_interval
+     0.3%  libvulkan_panfrost!kbase_pend_flush
+     0.3%  libyuzu-android!VideoCore::Surface::BitsPerBlock
+     0.3%  libyuzu-android!void Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>::WalkBlock<Core::DeviceMemoryMa
+     0.3%  libvulkan_panfrost!kbase_cpu_sync_wait_one
+     0.3%  libyuzu-android!ankerl::unordered_dense::v4_8_1::detail::table<unsigned int, VideoCommon::QueryCacheBase<V
+     0.3%  libyuzu-android!std::__ndk1::__tree_node_base<void*>* std::__ndk1::__tree_min[abi:ne190000]<std::__ndk1::_
+  inclusive:
+    95.2%  libc.so
+    70.7%  libyuzu-android!VideoCommon::FenceManager<Vulkan::FenceManagerParams>::ReleaseThreadFunc
+    70.7%  libyuzu-android!VideoCommon::FenceManager<Vulkan::FenceManagerParams>::FenceManager
+    67.3%  libyuzu-android!VideoCommon::FenceManager<Vulkan::FenceManagerParams>::PopAsyncFlushes
+    63.4%  libyuzu-android!memcpy
+    49.7%  libyuzu-android!VideoCommon::TextureCache<Vulkan::TextureCacheParams>::PopAsyncFlushes
+    49.4%  libyuzu-android!void Tegra::MemoryManager::WriteBlockImpl<false>
+    49.4%  libyuzu-android!VideoCommon::
+    29.8%  libvulkan_panfrost!kbase_cpu_sync_wait_many
+    29.8%  libvulkan_panfrost!kbase_cpu_sync_wait_one
+    29.8%  libvulkan_panfrost!vk_sync_wait
+    29.5%  libvulkan_panfrost!panvk_jm_kbase_wait_atoms
+    29.3%  libvulkan_panfrost!kbase_kmod_wait_atom
+    28.4%  libvulkan_panfrost!kbase_drain_events
+    28.1%  libvulkan_panfrost!vk_sync_timeline_wait
+    25.9%  libvulkan_panfrost!vk_common_WaitSemaphores
+    14.8%  libyuzu-android!void Common::OverlapRangeSet<unsigned long>::ForEachInRange<VideoCommon::BufferCache<Vulka
+    14.2%  libyuzu-android!Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>::WriteBlockUnsafe
+    14.2%  libyuzu-android!VideoCommon::BufferCache<Vulkan::BufferCacheParams>::PopAsyncBuffers
+    13.4%  libyuzu-android!Vulkan::vk::Semaphore::Wait
+  libc self-time by first non-libc caller:
+    63.4%  libyuzu-android!memcpy
+    19.6%  libvulkan_panfrost!kbase_drain_events
+     2.6%  libvulkan_panfrost!kbase_pend_flush
+     1.4%  libvulkan_panfrost!futex_wake
+     0.9%  libyuzu-android!std::__ndk1::__libcpp_recursive_mutex_lock[abi:ne190000]
+     0.9%  libvulkan_panfrost!futex_wait
+     0.6%  libyuzu-android!std::__ndk1::__libcpp_recursive_mutex_unlock[abi:ne190000]
+     0.3%  libyuzu-android!std::__ndk1::deque<std::__ndk1::function<void
+     0.3%  libyuzu-android!std::__ndk1::__libcpp_thread_yield[abi:ne190000]
+     0.3%  libyuzu-android!std::__ndk1::__libcpp_mutex_unlock[abi:ne190000]

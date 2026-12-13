@@ -1,0 +1,21 @@
+{
+  "label": "botw-np91-shops-direct-a-walk",
+  "refresh_ns": 16661253.06,
+  "refresh_count": 1201,
+  "drift_per_600_frames_ms": 6.496,
+  "median_request_to_display_ms": 23.191,
+  "by_refreshes": {
+    "1": {
+      "intervals": 7,
+      "median_ms": 16.061
+    },
+    "2": {
+      "intervals": 429,
+      "median_ms": 21.926
+    },
+    "3": {
+      "intervals": 112,
+      "median_ms": 28.965
+    }
+  }
+}

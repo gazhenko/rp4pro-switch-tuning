@@ -5763,7 +5763,8 @@ fell entirely within the first walk, from 8.50 to 12.50 s of Eden’s trace.
 It covered 111 composition starts and 55,693 completed GPU jobs. The
 fragment slot spent an estimated 1,834 ms waiting for dependencies and
 52 ms waiting for new submissions. The [dependency chains](results/trace/botw-np86-shops-transfers/stacks.txt)
-led back to image downloads for 162.6 ms of those gaps. Some of that
+led back to image downloads for [167.9 ms](#matching-recycled-job-chains)
+of those gaps after correcting the job lookup. Some of that
 time overlaps other work. The reader uses driver completion events,
 so the figures include time before a completion was observed.
 
@@ -5865,3 +5866,262 @@ reference at **27.47 fps** and **79.2%** on time. The game is still
 short of steady 30 fps. At 1× handheld output the smaller scene
 passes persist. These results do not establish full 720p internal
 rendering.
+
+## Kakariko graphics uniforms (2026-12-12)
+
+### CPU and GPU queues on np89
+
+I loaded the [same early Kakariko save](#how-to-repeat-the-village-walk)
+on a test copy and used the [road route](harness/bench_botw_kakariko.sh)
+with a 0.37 s final turn. The HUD, shops, villagers and fire were visible
+in both the [first](shots/botw-np89-shops-samples-trace-end.png) and
+[second](shots/botw-np89-shops-samples-walk-end.png) walks. Each walk
+lasted 20 s. Both had profiling overhead and neither contributes to
+the release score. The emulator ran BotW 1.9.0 with NCE at 1× handheld
+output on PanVK 6g-afbc-h16.
+
+On the first walk the [driver](results/trace/botw-np89-shops-samples/queues.txt)
+tracked 57,619 GPU jobs in four seconds. It attributed 23 ms on the
+fragment job slot to waiting for new submissions and 1,808 ms to
+waiting for dependencies. On the vertex and tiling slot the figures
+were 34 ms and 1,078 ms respectively. These are estimates from completion
+events. Work on different slots overlaps. Reducing CPU time by itself
+has limited room to help if the GPU is already busy. Reusing uniform
+uploads could also reduce traffic to shared memory.
+
+On the second walk I sampled the CPU threads that prepare graphics
+commands and send them to Vulkan. The driver collected 4,826 stack
+samples in a 14 s window within the walk, including 352 for the
+fence thread. The [symbolized stacks](results/trace/botw-np89-shops-samples/symbols.txt)
+give percentages of samples on each thread. A function can appear
+in several overlapping counts.
+
+| Thread | Samples | Function | Stacks including that function |
+|---|---|---|---|
+| GPU | 2,851 | BindHostGraphicsUniformBuffers | 12.9% |
+| VulkanWorker | 1,623 | prepare_push_uniforms | 25.3% |
+
+The BotW profile streams uniform buffers. Eden reads guest shader
+inputs into a mapped allocation and binds its address. PanVK can
+[cache some uniform reads](panvk/README.md) until the next submission,
+but a fresh allocation normally gives it a different address even
+when two draws use identical bytes.
+
+### Exact comparisons within a submission
+
+The [np90 patch](eden/experiments/np90.patch) tests reusing the Vulkan
+binding for a graphics uniform already on the streaming path. It leaves
+compute uniforms, the normal buffer cache and the decision to stream
+unchanged. The test covers sizes from 1 to 4,096 bytes.
+
+Each request reads the guest bytes once into a spare CPU buffer. The
+guest address picks one of 128 entries. To reuse the upload, the entry
+must have the same address, the same scheduler tick, at least the
+requested size and identical bytes over the entire requested range.
+A hit binds the original buffer and offset with the requested size.
+A miss gets a fresh allocation and stores the new snapshot. This
+avoids reading from the write-combined upload mapping. Collisions evict
+only CPU metadata and snapshots. The staging pool still owns the GPU
+buffers.
+
+The [host test](eden/experiments/test_uniform_reuse.py) compiles the
+cache and binding method from the patch with a simulated guest and
+recycling staging pool. It checks exact descriptor bytes in 24,000
+randomized sequences plus fixed cases for smaller prefixes, changed
+first and last bytes, address collisions, disabled caching, unsupported
+sizes and submission changes. It also checks that the spare snapshot
+is separate from every occupied entry.
+
+The [np91 patch](eden/experiments/np91.patch) adds a separate 32-entry
+table for 4,097–65,536 bytes. The two tables can run independently.
+An optional fast path compares a candidate directly with mapped guest
+memory if it fits on one 4 KiB page. It takes a fresh snapshot for a
+miss. A missing pointer or crossing a page boundary sends the comparison
+through Eden’s usual guest read. The host test exercises these cases,
+including disabled tables and reusing the same guest address with
+different sizes.
+
+### Kakariko measurements
+
+I used the same 0.37 s final camera turn and walked twice per launch.
+Android display timings cover 20 s in each walk. The first included
+19 s of Eden tracing without GPU timestamps. The second ran with tracing
+off. Both used each build’s counters. They add work to the control
+too. The screenshots show small differences in angle and the NPCs move.
+
+In pair A I tried the small table before the control. For B I reversed
+the order. After the first B attempt with reuse enabled the thermal
+guard paused the game at the end of the walk. The last two CPU thermal
+samples had status 4, with a peak of 91.1 °C. The case sensor reached
+50.1 °C. I excluded the whole launch and retried it as B2. The launch
+cooldown threshold for the case changed from 38.5 to 36.8 °C starting
+with B2. The guard stayed active throughout. B2 started at 36.6 °C.
+The initial case temperatures for A were 36.4 °C with reuse
+and 38.5 °C without it. The B control started at 38.5 °C. Both
+comparisons favor the cooler launch, so the two pairs alone cannot
+separate the effect of reuse from the effect of temperature.
+
+The [counter reader](tools/edentrace/uniform_reuse.py) checks the marker
+order, thread, mode and bounds on each size class. It counts only
+intervals with a full counter bundle at both ends. All columns after
+the interval count are averages per interval. “Fresh” allocates for
+each request. “Small” checks only requests up to 4 KiB.
+“Both direct” uses both tables and the one-page fast path.
+“Small direct” uses the same fast path with the small table only.
+“Changed” means the bytes differed despite matching the address,
+submission and size requirements. Saved MiB counts the bytes Eden avoided writing
+to upload memory. CPU snapshots and comparisons still cost time.
+
+| Experiment | Intervals | Requests | Hits | Changed | Requested MiB | Saved MiB | Of which large |
+|---|---|---|---|---|---|---|---|
+| [np90 small A](results/trace/botw-np90-shops-reuse-a/uniforms.json) | 518 | 20,961 | 15,970 | 273 | 20.07 | 5.00 | 0.00 |
+| [np90 fresh A](results/trace/botw-np90-shops-fresh-a/uniforms.json) | 519 | 20,206 | 0 | 0 | 19.85 | 0.00 | 0.00 |
+| [np91 fresh B](results/trace/botw-np91-shops-fresh-b/uniforms.json) | 510 | 21,172 | 0 | 0 | 20.32 | 0.00 | 0.00 |
+| [np91 small B2](results/trace/botw-np91-shops-reuse-b2/uniforms.json) | 517 | 20,291 | 15,286 | 276 | 19.97 | 4.85 | 0.00 |
+| [np91 both direct A](results/trace/botw-np91-shops-both-a/uniforms.json) | 507 | 20,372 | 15,467 | 497 | 20.06 | 5.10 | 0.17 |
+| [np91 small direct A](results/trace/botw-np91-shops-direct-a/uniforms.json) | 525 | 20,217 | 15,123 | 276 | 19.86 | 4.72 | 0.00 |
+| [np91 fresh C](results/trace/botw-np91-shops-fresh-c/uniforms.json) | 517 | 20,312 | 0 | 0 | 19.98 | 0.00 | 0.00 |
+
+The traced walk supplied the first three numeric columns. Submit is
+time inside submission on the Vulkan worker. Recording wait counts
+completed semaphore waits on Eden’s GPU thread. These times overlap
+work on other threads. The remaining columns cover the second walk.
+On time means exactly two display refreshes.
+
+| Experiment | Traced fps | Submit ms/s | Recording wait ms/s | Untraced fps | On time | p99 ms | Longest ms | Four refreshes or more | GPU load | CPU peak °C |
+|---|---|---|---|---|---|---|---|---|---|---|
+| [np90 small A](shots/botw-np90-shops-reuse-a-walk-end.png) | 27.46 | 141.4 | 0.0 | 27.69 | 79.6% | 50.00 | 50.16 | 0 | 89.3% | 89.3 |
+| [np90 fresh A](shots/botw-np90-shops-fresh-a-walk-end.png) | 27.29 | 405.2 | 56.4 | 26.89 | 75.1% | 50.00 | 66.66 | 3 | 91.2% | 87.9 |
+| [np91 fresh B](shots/botw-np91-shops-fresh-b-walk-end.png) | 26.99 | 381.5 | 47.0 | 26.84 | 76.0% | 50.00 | 50.15 | 0 | 92.6% | 89.8 |
+| [np91 small B2](shots/botw-np91-shops-reuse-b2-walk-end.png) | 27.41 | 135.9 | 0.0 | 27.14 | 76.8% | 50.00 | 66.64 | 1 | 88.3% | 90.6 |
+| [np91 both direct A](shots/botw-np91-shops-both-a-walk-end.png) | 26.86 | 137.6 | 0.0 | 26.44 | 70.7% | 50.00 | 66.65 | 2 | 87.2% | 89.0 |
+| [np91 small direct A](shots/botw-np91-shops-direct-a-walk-end.png) | 27.86 | 203.6 | 6.0 | 27.39 | 78.3% | 49.99 | 50.00 | 0 | 90.7% | 88.9 |
+| [np91 fresh C](shots/botw-np91-shops-fresh-c-walk-end.png) | 27.36 | 350.1 | 45.6 | 27.36 | 78.8% | 50.00 | 50.13 | 0 | 92.2% | 90.8 |
+
+The small table reused **75.8% of requests** and saved **4.93 MiB**
+per interval, 24.6% of the requested bytes. In both traces, time
+inside submission fell by more than half and the recording thread
+had no completed semaphore waits. Less time waiting can also mean
+more time spent preparing commands. The number of waits alone does
+not establish a speedup.
+
+The two untraced walks with the small table averaged **27.41 fps**
+with **78.2%** on time. The two controls averaged **26.86 fps** with
+**75.5%** on time. One frame lasted at least four refreshes with reuse
+and three without it. Each setting covered 40 s. The [request-to-display
+median in A](results/trace/botw-np90-shops-reuse-a/refresh.json)
+was 26.05 ms with reuse and [24.22 ms without](results/trace/botw-np90-shops-fresh-a/refresh.json).
+In B it was [23.79 ms with reuse](results/trace/botw-np91-shops-reuse-b2/refresh.json)
+and [24.64 ms without](results/trace/botw-np91-shops-fresh-b/refresh.json).
+These are the times from the Android presentation request, excluding
+earlier input and rendering work.
+
+Even though both comparisons favored the small table, the
+[previous release](#kakariko-frame-waits-2026-12-12) averaged
+27.47 fps with 79.2% on time. That was a different set of walks
+with a 0.47 s turn. The first four tests alone give little reason
+to change the game profile.
+
+### Direct comparisons and the cooler control
+
+The next three launches started with case readings of 36.7, 36.7
+and 36.8 °C in table order. With both tables enabled, large requests
+averaged 14.14 MiB per interval but only 0.17 MiB could be reused.
+There were about 221 unequal comparisons and 32 hits among 259 large
+requests per interval. Checking those inputs added copying and comparison
+work. The [untraced walk](shots/botw-np91-shops-both-a-walk-end.png)
+averaged 26.44 fps and 70.7% on time.
+
+With only the small table and the direct comparison, the untraced walk
+averaged **27.39 fps**, against **27.36** for the cooler control.
+The control had 78.8% of frames on time against 78.3% with reuse.
+Neither walk had a frame spanning four refreshes. The
+[median request-to-display time with reuse](results/trace/botw-np91-shops-direct-a/refresh.json)
+was 23.19 ms and the [control median](results/trace/botw-np91-shops-fresh-c/refresh.json)
+was 24.35 ms. There is only one launch per setting at these temperatures.
+The high traced result of 27.86 fps did not hold in the second walk.
+
+The [np89 profile](results/trace/botw-np89-shops-samples/scene.json)
+and the seven complete [np90](results/trace/botw-np90-shops-reuse-a/scene.json)
+and [np91](results/trace/botw-np91-shops-fresh-c/scene.json) traces had
+4,136 complete composition intervals. Every one included 1024×576
+passes with five and six attachments, plus a 1280×720 pass with one.
+None had 1280×720 with five or six attachments. The 1× setting
+preserves 720p output. Full internal 720p remains unverified.
+
+I removed the experimental caches. The library packaged in Eden RP4
+np92 matches np81 byte for byte. All five tested games’ original
+saves and profiles passed their checks. The release score stays
+**27.47 fps** on the road.
+
+## Kakariko GPU time by render area (2026-12-12)
+
+### Matching recycled job chains
+
+The driver records a batch’s call stack when it submits the batch,
+then records the job chains in queue order. It can reuse a chain
+address within a few seconds. The old report looked up every job using
+the last call stack for that address. The [new reader](tools/atrace/jobs.py)
+aligns the ordered sequences of chain addresses from the two files.
+It requires a unique longest overlap and allows unmatched ends.
+The [stack report](tools/atrace/stacks.py) now uses the call site
+of the matching occurrence.
+
+| Road capture | Chain matches | Different opening site from old lookup | Unmatched queue records | Unmatched batch keys |
+|---|---|---|---|---|
+| [np74](results/trace/botw-np74-shops-diagnostic/stacks.txt) | 47,384 | 111 | 1 | 2 |
+| [np86](results/trace/botw-np86-shops-transfers/stacks.txt) | 53,726 | 214 | 1 | 0 |
+| [np89](results/trace/botw-np89-shops-samples/stacks.txt) | 55,598 | 277 | 1 | 2 |
+
+I recomputed those three stack reports. For np86 the estimate of
+fragment-slot dependency gaps attributed to image downloads changed
+from 162.6 to **167.9 ms** in four seconds. Job completion timestamps
+and the display measurements are unaffected.
+
+### Where the vertex and tiling work goes
+
+The [render area reader](tools/atrace/pass_cost.py) finds the two
+adjacent composition passes that draw the applet and display layers.
+It counts the scheduler’s render passes between successive pairs
+and looks for that exact sequence of counts in Eden’s recording.
+Each of the three sequences occurred once. Within each interval the
+reader assigns the passes in order. Of 294 aligned intervals, 293
+had complete timings for both slots on every assigned pass. One np86
+interval lacked complete job information and was excluded.
+
+For each job slot, the time estimate runs from the latest of submission,
+the observed completions of dependencies and the previous completion on
+the same slot to the observed completion of this job. PanVK can observe
+several completions together. That can shift time between nearby
+passes. The figures estimate occupancy and include observation delays.
+The slots overlap. Adding their times would double-count work. These
+recordings used the driver tracer without per-pass GPU timestamps.
+
+The table gives mean milliseconds per measured interval on the vertex
+and tiling slot. The last column gives the combined share of the first
+two targets among the matched scheduler passes on that slot. The
+denominator excludes present, transfer and other jobs outside these
+passes.
+
+| Capture | Intervals | 1024×576, five attachments | 720×720, one | 512×288, two | 64×64, two | First two combined |
+|---|---|---|---|---|---|---|
+| [np74](results/trace/botw-np74-shops-diagnostic/pass_cost.json) | 75 | 9.35 | 5.44 | 1.91 | 0.93 | 56.5% |
+| [np86](results/trace/botw-np86-shops-transfers/pass_cost.json) | 109 | 8.27 | 6.12 | 2.32 | 0.92 | 56.7% |
+| [np89](results/trace/botw-np89-shops-samples/pass_cost.json) | 109 | 8.42 | 5.53 | 2.68 | 1.50 | 53.5% |
+
+For np89, the five-attachment target had a median of 8.68 ms and
+the square target 5.56 ms. They were present in every measured interval.
+The 64×64 passes were present in only 65 of 109 intervals but reached
+4.13 ms at the 90th percentile across all 109. This makes their draw
+count and vertex workload worth checking alongside the two main targets.
+The [depth test](#kakariko-depth-passes-and-image-downloads-2026-12-12)
+already showed that reducing the number of pass boundaries alone
+did little to improve frame times.
+
+To reproduce the attribution, put the NDK’s `llvm-readelf` and
+`llvm-symbolizer` on PATH. Run
+`python3 -I tools/atrace/pass_cost.py ATOM LIBRARY TRACE` with the
+driver trace, its adjacent `.stk` file, the matching unstripped Eden
+library and the simultaneous Eden event file. The [tests](tools/atrace/test_pass_cost.py)
+exercise reused addresses, partial capture edges, ambiguous sequences,
+overlapping slots and missing dependencies.

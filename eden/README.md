@@ -400,3 +400,21 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     * The [two comparisons](../RESULTS.md#kakariko-depth-passes-and-image-downloads-2026-12-12)
       showed no consistent improvement. Eden RP4 np89 restores the
       np81 native library and leaves the game profiles unchanged.
+66. **Kakariko graphics uniforms.** Apply the
+    [np90](experiments/np90.patch) and [np91](experiments/np91.patch)
+    patches separately to np89. Use the
+    [road route](../harness/bench_botw_kakariko.sh) with
+    `BOTW_ROAD_TURN_SECONDS=0.37`. Before launch, set
+    `debug.eden.ubo_reuse=0` for normal allocations or 1 for the
+    128-entry table of small uploads. In np91, 2 enables the 32-entry
+    table of larger uploads, 3 enables both tables, and 5 or 7 adds
+    direct comparison within a guest page to modes 1 or 3 respectively.
+    Clear the property after testing. Run
+    `python3 -I tools/edentrace/uniform_reuse.py TRACE` with the Eden
+    event file. Marker 150 identifies the mode. Markers 130 through 149
+    report requests, bytes, hits, bytes saved and comparisons with
+    unequal contents for each size class. Run
+    `python3 -I eden/experiments/test_uniform_reuse.py` for the
+    [host checks and device comparisons](../RESULTS.md#kakariko-graphics-uniforms-2026-12-12).
+    Eden RP4 np92 restores the np81 native library. The uniform
+    experiment is absent from the installed build.

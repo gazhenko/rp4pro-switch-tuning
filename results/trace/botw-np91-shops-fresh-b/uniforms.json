@@ -1,0 +1,41 @@
+{
+  "mode": 0,
+  "intervals": 510,
+  "totals": {
+    "requests": 10797711,
+    "bytes": 10864668064,
+    "hits": 0,
+    "bytes_reused": 0,
+    "changed": 0
+  },
+  "sizes": {
+    "0-256": {
+      "requests": 6929512,
+      "bytes": 745474384,
+      "hits": 0,
+      "bytes_reused": 0,
+      "changed": 0
+    },
+    "257-1024": {
+      "requests": 3438396,
+      "bytes": 1958941568,
+      "hits": 0,
+      "bytes_reused": 0,
+      "changed": 0
+    },
+    "1025-4096": {
+      "requests": 300623,
+      "bytes": 609131728,
+      "hits": 0,
+      "bytes_reused": 0,
+      "changed": 0
+    },
+    "4097+": {
+      "requests": 129180,
+      "bytes": 7551120384,
+      "hits": 0,
+      "bytes_reused": 0,
+      "changed": 0
+    }
+  }
+}

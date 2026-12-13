@@ -1,0 +1,25 @@
+{
+  "label": "botw-np91-shops-both-a-walk",
+  "refresh_ns": 16661244.67,
+  "refresh_count": 1201,
+  "drift_per_600_frames_ms": 6.506,
+  "median_request_to_display_ms": 24.078,
+  "by_refreshes": {
+    "1": {
+      "intervals": 7,
+      "median_ms": 16.137
+    },
+    "2": {
+      "intervals": 374,
+      "median_ms": 22.454
+    },
+    "3": {
+      "intervals": 146,
+      "median_ms": 29.555
+    },
+    "4": {
+      "intervals": 2,
+      "median_ms": 21.56
+    }
+  }
+}

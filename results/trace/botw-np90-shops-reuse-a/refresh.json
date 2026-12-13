@@ -1,0 +1,21 @@
+{
+  "label": "botw-np90-shops-reuse-a-walk",
+  "refresh_ns": 16661252.29,
+  "refresh_count": 1201,
+  "drift_per_600_frames_ms": 6.497,
+  "median_request_to_display_ms": 26.047,
+  "by_refreshes": {
+    "1": {
+      "intervals": 10,
+      "median_ms": 16.291
+    },
+    "2": {
+      "intervals": 441,
+      "median_ms": 24.936
+    },
+    "3": {
+      "intervals": 103,
+      "median_ms": 29.531
+    }
+  }
+}

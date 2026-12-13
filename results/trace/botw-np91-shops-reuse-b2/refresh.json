@@ -1,0 +1,25 @@
+{
+  "label": "botw-np91-shops-reuse-b2-walk",
+  "refresh_ns": 16661244.86,
+  "refresh_count": 1201,
+  "drift_per_600_frames_ms": 6.506,
+  "median_request_to_display_ms": 23.791,
+  "by_refreshes": {
+    "1": {
+      "intervals": 6,
+      "median_ms": 16.193
+    },
+    "2": {
+      "intervals": 417,
+      "median_ms": 22.772
+    },
+    "3": {
+      "intervals": 119,
+      "median_ms": 29.453
+    },
+    "4": {
+      "intervals": 1,
+      "median_ms": 29.497
+    }
+  }
+}

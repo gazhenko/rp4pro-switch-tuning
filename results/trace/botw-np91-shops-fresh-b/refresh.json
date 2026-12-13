@@ -1,0 +1,21 @@
+{
+  "label": "botw-np91-shops-fresh-b-walk",
+  "refresh_ns": 16661241.72,
+  "refresh_count": 1201,
+  "drift_per_600_frames_ms": 6.51,
+  "median_request_to_display_ms": 24.638,
+  "by_refreshes": {
+    "1": {
+      "intervals": 1,
+      "median_ms": 5.753
+    },
+    "2": {
+      "intervals": 408,
+      "median_ms": 22.973
+    },
+    "3": {
+      "intervals": 128,
+      "median_ms": 29.704
+    }
+  }
+}

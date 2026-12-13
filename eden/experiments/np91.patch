@@ -1,0 +1,171 @@
+diff --git a/src/video_core/buffer_cache/buffer_cache.h b/src/video_core/buffer_cache/buffer_cache.h
+--- a/src/video_core/buffer_cache/buffer_cache.h
++++ b/src/video_core/buffer_cache/buffer_cache.h
+@@ -1038,6 +1038,11 @@
+         }
+         channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
+         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
++        if constexpr (!IS_OPENGL) {
++            if (runtime.Rp4StreamUniform(device_memory, device_addr, size)) {
++                return;
++            }
++        }
+         // Stream buffer path to avoid stalling on non-Nvidia drivers or Vulkan
+         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
+         device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
+diff --git a/src/video_core/renderer_vulkan/vk_buffer_cache.cpp b/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
+--- a/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
+@@ -14,6 +14,7 @@
+ #include "common/settings.h"
+ #include "video_core/buffer_cache/buffer_cache_base.h"
+ #include "video_core/renderer_vulkan/vk_buffer_cache.h"
++#include "video_core/host1x/gpu_device_memory_manager.h"
+
+ #include "video_core/renderer_vulkan/maxwell_to_vk.h"
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
+@@ -345,3 +346,13 @@
++    const long mode = Common::Rp4Trace::PropInt("debug.eden.ubo_reuse", 0);
++    if (mode == 1 || mode == 2 || mode == 3 || mode == 5 || mode == 7) {
++        reuse_mode = static_cast<u32>(mode);
++        if (reuse_mode & 1) {
++            small_uniforms = std::make_unique<SmallBank>();
++        }
++        if (reuse_mode & 2) {
++            large_uniforms = std::make_unique<LargeBank>();
++        }
++    }
+     if (device.SupportsUint8Indices()) {
+         uint8_pass = std::make_unique<Uint8Pass>(device, scheduler, descriptor_pool, staging_pool,
+                                                  compute_pass_descriptor_queue);
+@@ -384,7 +395,76 @@
+     return static_cast<u32>(device.GetStorageBufferAlignment());
+ }
+
++// np91: two independent tables. A hit compares all bytes of the requested range.
++// No mapped upload allocation is read or shared across submissions.
++bool BufferCacheRuntime::Rp4StreamUniform(Tegra::MaxwellDeviceMemoryManager& memory, DAddr addr,
++                                          u32 size) {
++    auto& counters = uniform_counts[size <= 256 ? 0 : size <= 1024 ? 1 : size <= 4096 ? 2 : 3];
++    ++counters[0];
++    counters[1] += size;
++    if (!size || size > 65536) {
++        return false;
++    }
++    const auto try_bank = [&](auto* ptr) {
++        if (!ptr) {
++            return false;
++        }
++        auto& cache = *ptr;
++        const u64 key = (addr >> 8) ^ (addr >> 15) ^ (addr >> 22) ^ (addr >> 29);
++        const u32 index = static_cast<u32>(key & (cache.table.size() - 1));
++        auto& entry = cache.table[index];
++        const u64 tick = scheduler.CurrentTick();
++        const bool candidate = entry.buffer && entry.tick == tick && entry.address == addr &&
++                               entry.size >= size;
++        u8* const data = cache.bytes[cache.spare].data();
++        // For an eligible one-page span compare directly with guest memory. A
++        // mismatch gets a fresh snapshot for the upload, just like a miss.
++        const u8* guest = nullptr;
++        if ((reuse_mode & 4) && candidate && size <= 4096 - (addr & 4095)) {
++            guest = memory.GetPointer<u8>(addr);
++        }
++        if (!guest) {
++            memory.ReadBlockUnsafe(addr, data, size);
++        }
++        if (candidate) {
++            if (std::memcmp(cache.bytes[entry.snapshot].data(), guest ? guest : data, size) == 0) {
++                ++counters[2];
++                counters[3] += size;
++                BindBuffer(entry.buffer, entry.offset, size);
++                return true;
++            }
++            ++counters[4];
++        }
++        if (guest) {
++            std::memcpy(data, guest, size);
++        }
++        const auto ref = staging_pool.Request(size, MemoryUsage::Upload);
++        std::memcpy(ref.mapped_span.data(), data, size);
++        if (!entry.buffer) {
++            entry.snapshot = index;
++        }
++        std::swap(cache.spare, entry.snapshot);
++        entry.buffer = ref.buffer;
++        entry.tick = tick;
++        entry.address = addr;
++        entry.offset = static_cast<u32>(ref.offset);
++        entry.size = size;
++        BindBuffer(entry.buffer, entry.offset, size);
++        return true;
++    };
++    return size <= 4096 ? try_bank(small_uniforms.get()) : try_bank(large_uniforms.get());
++}
++
+ void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept {
++    using namespace Common::Rp4Trace;
++    Instant(static_cast<Ev>(150), reuse_mode);
++    unsigned marker = 130;
++    for (auto& bucket : uniform_counts) {
++        for (auto& count : bucket) {
++            Instant(static_cast<Ev>(marker++), count);
++            count = 0;
++        }
++    }
+     for (auto it = slot_buffers.begin(); it != slot_buffers.end(); it++) {
+         it->ResetUsageTracking();
+     }
+diff --git a/src/video_core/renderer_vulkan/vk_buffer_cache.h b/src/video_core/renderer_vulkan/vk_buffer_cache.h
+--- a/src/video_core/renderer_vulkan/vk_buffer_cache.h
++++ b/src/video_core/renderer_vulkan/vk_buffer_cache.h
+@@ -6,7 +6,9 @@
+
+ #pragma once
+
++#include <array>
+ #include <limits>
++#include <memory>
+
+ #include "video_core/buffer_cache/buffer_cache_base.h"
+ #include "video_core/buffer_cache/memory_tracker_base.h"
+@@ -154,6 +156,8 @@
+
+     void BindTransformFeedbackBuffers(VideoCommon::HostBindings<Buffer>& bindings);
+
++    bool Rp4StreamUniform(Tegra::MaxwellDeviceMemoryManager& memory, DAddr addr, u32 size);
++
+     std::span<u8> BindMappedUniformBuffer([[maybe_unused]] size_t stage,
+                                           [[maybe_unused]] u32 binding_index,
+                                           u32 size) {
+@@ -185,6 +189,31 @@
+     }
+
+ private:
++    // np91: only the CPU recording thread owns these snapshots. Never read the
++    // write-combined upload mapping. Keep one spare for a fresh guest read.
++    template <u32 slots, u32 limit>
++    struct UniformBank {
++        static_assert(slots && (slots & (slots - 1)) == 0);
++        struct Entry {
++            VkBuffer buffer{};
++            u64 tick{};
++            DAddr address{};
++            u32 offset{};
++            u32 size{};
++            u32 snapshot{};
++        };
++        std::array<Entry, slots> table{};
++        std::array<std::array<u8, limit + 64>, slots + 1> bytes;
++        u32 spare = slots;
++    };
++    using SmallBank = UniformBank<128, 4096>;
++    using LargeBank = UniformBank<32, 65536>;
++    std::unique_ptr<SmallBank> small_uniforms;
++    std::unique_ptr<LargeBank> large_uniforms;
++    u32 reuse_mode = 0;
++    // Per size class: requests, bytes, reuses, saved bytes, unequal comparisons.
++    std::array<std::array<u32, 5>, 4> uniform_counts{};
++
+     bool rp4_narrow_next = false;
+
+     void BindBuffer(VkBuffer buffer, u32 offset, u32 size) {
