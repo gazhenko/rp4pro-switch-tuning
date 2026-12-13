@@ -7153,3 +7153,62 @@ The [first](shots/mkgp-np120-mask-a-end.png) and
 turn. Neither had a thermal stop or logged fault. The large stalls in
 np116 B did not recur in these two runs. The traces cannot establish
 that these stalls are gone.
+
+## Mario Kart and Kakariko on Eden RP4 np122 2026-12-13
+
+The [np122 build](eden/experiments/np122.patch) combines the segmented
+link table and the [32-bit decoder change](#mario-kart-with-precomputed-instruction-masks-2026-12-13).
+All timing probes added for np120 are gone. I verified that applying
+the complete tuning patch to the base source reproduces all 74 changed
+files used to build the candidate.
+
+### Grand Prix with twelve karts
+
+The first two launches used the same two 30-second driving windows
+as [np112](#grand-prix-on-eden-rp4-np112-2026-12-13), including every
+late frame. The continuous drive is a separate check with a cooler
+start. Settings, driver, 9,034 pipelines, 1× handheld output, Smart
+Steering and 50cc were unchanged. Neither build generated frames.
+
+| Launch | Measured fps | Combined fps | One refresh | p99 ms | Longest ms | Over 100 ms |
+|---|---|---|---|---|---|---|
+| [A](shots/mkgp-np122-mask-a-driving.png) | [60.02](results/bench-mkgp-np122-mask-a-r1-063111.json) / [59.52](results/bench-mkgp-np122-mask-a-r2-063149.json) | 59.77 | 99.58% | 16.68 | 33.37 | 0 |
+| [B](shots/mkgp-np122-mask-b-driving.png) | [59.75](results/bench-mkgp-np122-mask-b-r1-063915.json) / [59.85](results/bench-mkgp-np122-mask-b-r2-063951.json) | 59.80 | 99.75% | 16.69 | 99.98 | 0 |
+| A and B | 120 seconds | **59.79** | **99.67%** | 16.69 | 99.98 | 0 |
+| [Continuous](shots/mkgp-np122-mask-steady-a-driving.png) | [90 seconds](results/bench-mkgp-np122-mask-steady-a-r1-065449.json) | **58.61** | **99.41%** | 16.69 | 633.13 | 6 |
+
+The matched shorter runs improved from 59.19 to 59.79 fps and cut
+late frames from 59 to 24. The [turn](shots/mkgp-np122-mask-b-r1.png)
+and [second lap](shots/mkgp-np122-mask-a-end.png) show the reflection
+fix, road detail, shadows and kart lighting. These views cannot verify
+every highlight against original hardware.
+
+**Long drive.** Both builds started this check at a case sensor reading
+of 32.98 °C. On np122 the three parts averaged 59.85, 56.75 and
+59.22 fps. The longest pause began at 53.95 seconds. Another 366.55 ms
+pause followed at 56.65 seconds. Four other frames took 166.62–166.63 ms.
+The case peaked at 48.01 °C. The guard stayed active. There were no guest
+faults or GPU errors. The [end](shots/mkgp-np122-mask-steady-a-end.png)
+shows the kart still racing on lap two. The np112 continuous check had
+averaged 59.56 fps with a 66.66 ms maximum.
+
+Pooling all five windows on each build gives 210 seconds of driving
+per build. Late frames fell from 95 to 55, but lost refreshes rose from
+141 to 155. Average fps fell from 59.35 to 59.28. Those long pauses
+outweighed the improvements elsewhere. More evidence is needed before
+replacing the release.
+
+### BotW on Kakariko’s main road
+
+BotW 1.9.0 used NCE, the original 6g driver, 6,044 pipelines and all
+121 reference settings. The 20-second walk at 1× handheld output
+[averaged 27.61 fps](results/bench-botw-np122-shops-verify-a-r1-070100.json)
+with 80.83% on time, 50.00 ms p99, 66.64 ms maximum and 92.7% GPU
+activity. The game can vary its internal resolution. Camera offsets
+were 2.5% at the [start](shots/botw-np122-shops-verify-a-r1-pre.png)
+and 1.5% at the [end](shots/botw-np122-shops-verify-a-r1-end.png).
+That is close to the [np112 check](#kakariko-check-on-eden-rp4-np112-2026-12-13)
+of 27.64 fps. The [complete nightly pair](#nightly-comparison-and-release-decision-2026-12-13)
+averaged 24.84 fps here. The 32-bit decoder work does not apply to
+NCE. After the four launches I verified the 170 saved files including
+profiles, game saves and caches.
