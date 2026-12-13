@@ -6752,3 +6752,39 @@ CPUs on wakeup (42.2% and 47.5%). They also accumulated the most
 dispatch delay. This suggests testing a longer wait on those two
 threads. The capture includes sleep sites outside the idle loop. The
 delays can overlap, so the cells do not predict a speedup.
+
+## Separating Mario Kart game and graphics priorities 2026-12-13
+
+I kept the release renderer, 5m driver, 9,034 pipelines and original
+Mario Kart profile. The [np100 experiment](eden/experiments/np100.patch)
+only changes scheduling when `debug.eden.rp4_sched` is set. I cleared the
+property after each run and checked actual thread priorities at the start
+and end of the race. These trials used zero idle wait. All timings
+include stalls.
+
+* `night` requests nice −16 for the four emulated CPU cores, GPU and
+  Vulkan worker, and −4 for the presentation and fence threads. These
+  match the observed priorities for those roles on nightly Eden. The
+  upstream scheduler also changes other threads and CPU placement.
+* `game` only requests nice −16 for the first three game threads.
+  The original release requests −4 for those three. The fourth core
+  and the graphics threads remained at nice 0 with this test.
+* Run [the host check](eden/experiments/test_np100.py) with
+  `EDEN_SRC` set to the np100 checkout. Launch without the property to
+  leave the release behavior unchanged.
+
+| 50cc Grand Prix | Two 30 s samples | Pooled fps | One refresh | p99 ms | Longest ms | Over 100 ms | GPU |
+|---|---|---|---|---|---|---|---|
+| [Game and graphics](shots/mkgp-np100-night-a-driving.png) | [53.92](results/bench-mkgp-np100-night-a-r1-030952.json) / [52.32](results/bench-mkgp-np100-night-a-r2-031030.json) | 53.12 | 91.56% | 33.34 | 566.48 | 7 | 53.8% |
+| [Game only A](shots/mkgp-np100-game-a-driving.png) | [59.05](results/bench-mkgp-np100-game-a-r1-031816.json) / [59.49](results/bench-mkgp-np100-game-a-r2-031852.json) | 59.27 | 98.93% | 33.32 | 50.00 | 0 | 60.6% |
+| [Game only B](shots/mkgp-np100-game-b-driving.png) | [57.89](results/bench-mkgp-np100-game-b-r1-032648.json) / [57.49](results/bench-mkgp-np100-game-b-r2-032725.json) | 57.69 | 97.89% | 33.32 | 383.21 | 4 | 57.7% |
+
+Pooling the two game-only races gave **58.48 fps** against the
+[release controls](#release-repeat-and-driver-only-tests-2026-12-13)
+at 56.52. Of 7,019 intervals, 111 were late. The four longest delays
+cost 55 of the 185 extra refreshes. The CPU peaked at 84.94 and
+86.70 °C in the two races. No GPU fault or guard stop occurred.
+The [curved track](shots/mkgp-np100-game-a-r1.png), [reflections](shots/mkgp-np100-game-b-r1.png)
+and [lap two](shots/mkgp-np100-game-b-end.png) were visible.
+I excluded the broader priority change from release consideration
+because of the lower average and the half-second hitch.

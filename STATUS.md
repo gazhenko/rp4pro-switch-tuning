@@ -12,7 +12,7 @@ use it through `tools/stockpin`. The table identifies the driver for each result
 [The benchmark](harness/bench.py) measures frames presented by Android’s SurfaceFlinger, usually
 in 30-second windows of gameplay.
 
-**Right now (2026-12-13, 03:06 EST)** 30 of 36 games meet their targets. An 8 µs wait on the release averaged **57.80 fps** in Grand Prix, with 96.54% of frames on time. I’m testing whether the nightly thread priorities help on the release driver. [Race and wakeup measurements](RESULTS.md#grand-prix-with-an-8-microsecond-idle-wait-2026-12-13).
+**Right now (2026-12-13, 03:28 EST)** 30 of 36 games meet their targets. Raising only Mario Kart’s three game threads averaged **58.48 fps** across two Grand Prix races. The first reached 59.27 fps, but the repeat had four stalls over 100 ms. [Timing details](RESULTS.md#separating-mario-kart-game-and-graphics-priorities-2026-12-13). I’m checking whether a short idle wait helps.
 
 The other recent results are Link’s Awakening 59.07/60, Paper Mario 29.88/30 at the castle, Tears of the Kingdom ~29.8/30 in the opening cave and LEGO Horizon Adventures 28.21/30 in the prologue. Metroid Prime Remastered testing is paused until a save with the Morph Ball is available.
 
