@@ -9508,10 +9508,31 @@ submits work:
 | A vertex, tessellation or geometry shader that writes images runs in the vertex job | It could write the image while it is copied | The first draw with such a shader records one barrier to every stage, and no barrier is narrowed after it |
 
 What can gain is limited to downloads followed directly by a render
-pass. In the trace the vertex job of a pass waits directly for a
-download 107 times in 110 frames, of 302 downloads. After the others
-comes a buffer copy whose own barrier holds the vertex job, and that
-copy stands behind the download on slot 2, so that wait stays.
+pass. [The trace](results/trace/botw-np89-shops-samples/critical.txt)
+has 302 downloads in 110 frames:
+
+| Between the download and the next pass | Downloads | The pass's vertex job waits for |
+|---|---|---|
+| Nothing | 107 | The download itself. These are the ones np157 can free. |
+| Only buffer downloads and query copies that Eden records at the same fence, and query copies at the start of the next submission | 112 | The last of those copies, which stands behind the download on slot 2 |
+| An early buffer upload of the next submission | 65 | The upload, which stands behind the download in the same way |
+| The present | 12 | The present, whose barriers name every stage |
+| A texture upload | 6 | The upload |
+
+The second row could be moved. At a fence Eden records image
+downloads first, then buffer downloads, then query copies. Recording
+the image downloads last would put the other copies ahead of them on
+slot 2. The replay puts that at 0.16 ms a frame at most:
+
+| Schedule, ms per frame | Vertex jobs do not wait for downloads | And downloads are recorded last at their fence |
+|---|---|---|
+| As traced (the release) | 34.79 | 34.64 |
+| np148's best case | 32.39 | 32.23 |
+| np149's best case | 30.98 | 31.03 |
+
+It gains so little because the next submission usually starts with
+another copy, which stands behind the download again. I have not
+built it.
 
 #### Review of the trial
 

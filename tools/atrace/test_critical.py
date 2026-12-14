@@ -69,7 +69,63 @@ def with_download():
     return jobs
 
 
+def with_fence():
+    """A download followed by a buffer download of the same fence, then a pass.
+
+    Vertex 0 runs 0-10 and fragment 0 10-60. The download waits for fragment 0: 60-80.
+    The buffer copy stands behind it on slot 2: 80-85. Vertex 1 waits for the copy: 85-95.
+    Fragment 1 runs 95-105.
+    Atoms: 1 vertex 0, 2 fragment 0, 3 download, 4 buffer copy, 5 vertex 1, 6 fragment 1.
+    """
+    jobs = driver['read_jobs']([
+        '0 Q 1 16 0 0 0 0 -1',
+        '0 Q 2 1 1 1 0 0 -1',
+        '0 Q 3 2 2 1 0 0 2',
+        '0 Q 4 2 3 1 0 0 2',
+        '0 Q 5 16 1 1 4 1 -1',
+        '0 Q 6 1 5 1 2 1 -1',
+        '0 F 6 0 0 0 0 0 0',
+        '10 C 1 0 0 0 0 0 0',
+        '60 C 2 0 0 0 0 0 0',
+        '80 C 3 0 0 0 0 0 0',
+        '85 C 4 0 0 0 0 0 0',
+        '95 C 5 0 0 0 0 0 0',
+        '105 C 6 0 0 0 0 0 0',
+    ])
+    for job, cls in zip(jobs, ('pass', 'pass', 'download', 'bufcopy-inorder', 'pass', 'pass')):
+        job['cls'] = cls
+    for i, job in enumerate(jobs):
+        job['i'] = i
+    return jobs
+
+
 class Critical(unittest.TestCase):
+    def test_what_follows_a_download(self):
+        jobs = with_fence()
+        replay['prepare'](jobs)
+        rows = tool['what_follows'](jobs)
+        self.assertEqual(rows['only copies of the same fence and query copies'], [1, 0])
+        self.assertEqual(sum(n for n, _ in rows.values()), 1)
+        jobs = with_download()
+        replay['prepare'](jobs)
+        self.assertEqual(tool['what_follows'](jobs)['nothing'], [1, 1])
+
+    def test_download_recorded_last(self):
+        jobs = with_fence()
+        order = replay['prepare'](jobs)
+        self.assertEqual([j['dur'] for j in jobs], [10, 50, 20, 5, 10, 10])
+        skip = tool['SKIP_DOWNLOAD']
+        # Vertex 1 does not wait for the download itself, so skipping that wait changes
+        # nothing: it waits for the copy, which stands behind the download.
+        self.assertEqual(max(replay['simulate'](order, skip, False).values()), 105)
+        # The copy first: 0-5. The download still waits for fragment 0: 60-80. Vertex 1
+        # waits for the copy and vertex 0: 10-20. Fragment 1 waits for the download: 80-90.
+        self.assertEqual(tool['download_last'](jobs, order, skip), 90)
+        # A schedule with nothing to move is unchanged.
+        jobs = with_download()
+        order = replay['prepare'](jobs)
+        self.assertEqual(tool['download_last'](jobs, order), 105)
+
     def test_downloads_left_out(self):
         jobs = with_download()
         order = replay['prepare'](jobs)

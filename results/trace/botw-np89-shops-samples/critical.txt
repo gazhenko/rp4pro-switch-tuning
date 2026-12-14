@@ -16,16 +16,26 @@ vertex jobs skip every fragment wait (bound)                30.76   -2.8%
 image downloads, on each schedule above                  ms/frame  change
 as traced                                                   36.16
   vertex jobs do not wait for them                          34.79   -3.8%
+  and each is recorded after its fence's other copies       34.64   -4.2%
   left out                                                  34.34   -5.0%
   left out, waits on them removed too (bound)               34.34   -5.0%
 buffer and query copies skip fragment waits                 33.77
   vertex jobs do not wait for them                          32.39   -4.1%
+  and each is recorded after its fence's other copies       32.23   -4.6%
   left out                                                  31.87   -5.6%
   left out, waits on them removed too (bound)               31.87   -5.6%
 those, dispatches and downloads skip fragment waits         31.64
   vertex jobs do not wait for them                          30.98   -2.1%
+  and each is recorded after its fence's other copies       31.03   -1.9%
   left out                                                  30.91   -2.3%
   left out, waits on them removed too (bound)               30.91   -2.3%
+between a download and the next pass, there is           downloads  vertex job waits for the download itself
+  nothing                                                      107                                       107
+  only copies of the same fence and query copies               112                                         0
+  an early buffer upload                                        65                                         0
+  a texture upload                                               6                                         0
+  the present                                                   12                                         0
+  other work                                                     0                                         0
 tiler heaps in the trace: 16
 ms per frame by tiler heap count        4      8     16     32     64   none
 as traced                           41.71  39.82  36.15  36.13  36.06  36.06
