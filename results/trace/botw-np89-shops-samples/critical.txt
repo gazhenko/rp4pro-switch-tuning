@@ -1,0 +1,19 @@
+frames 110
+run time per frame, ms: vtc 26.16 in 228.7 jobs, frag 19.71 in 227.8 jobs, cmp 6.62 in 46.7 jobs
+critical path, ms per frame                               total    vtc   frag    cmp
+as traced                                                 36.16  21.50  11.03   3.62
+buffer and query copies skip fragment waits               33.77  20.80   9.68   3.29
+those, dispatches and downloads skip fragment waits       31.64  20.05   9.03   2.56
+on top of the last schedule                              ms/frame  change
+vertex jobs skip waits on image downloads                   30.98   -2.1%
+vertex jobs skip waits on compute dispatches                31.32   -1.0%
+vertex jobs skip waits on buffer copies                     31.46   -0.6%
+vertex jobs skip waits on texture uploads                   31.55   -0.3%
+vertex jobs skip every slot 2 wait (bound)                  29.82   -5.7%
+buffer copies skip waits on vertex jobs                     30.89   -2.4%
+slot 2 jobs skip every vertex wait (bound)                  30.83   -2.5%
+vertex jobs skip every fragment wait (bound)                30.76   -2.8%
+tiler heaps in the trace: 16
+ms per frame by tiler heap count        4      8     16     32     64   none
+as traced                           41.71  39.82  36.15  36.13  36.06  36.06
+the last schedule above             38.41  36.04  31.64  31.39  31.21  31.21

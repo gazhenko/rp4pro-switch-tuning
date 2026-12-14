@@ -1,0 +1,35 @@
+captures with busy samples: 27 of 42, samples 2573
+capture                              samples cycles/triangle cycles/job triangles/job tiler/slot 1
+acnh-nook-5i.bin                          40           29.79       8558         287.3         0.26
+bf-fine4ms-g77-3j.bin                    255            6.06       5770         951.6         0.87
+bf-live-g77-2a.bin                        20            7.11       3707         521.1         0.72
+bf-live-g77-2b.bin                        20            7.05       3679         522.1         0.71
+bf-live-g77-2g-vtcfree.bin                20            7.12       3710         521.4         0.71
+bf-live-g77-2h.bin                        20            7.42       3888         523.9         0.67
+bf-live-g77-3g.bin                       100            7.38       4806         651.4         0.71
+blanc-5k.bin                              40            6.02       4662         774.6         0.86
+botw-np93-shops-draws-cnt.bin            100           11.70       3099         264.9         0.80
+botw-np93-shops-geometry-cnt.bin         100           11.45       3059         267.2         0.80
+gp-aligned.bin                           454            9.18       2560         278.8         0.60
+gp-panvk-fragnodep-r1.bin                 75            9.37       2658         283.8         0.60
+gp-panvk-fragnodep-r2.bin                 75            9.35       2660         284.6         0.61
+kirby-5m.bin                              40            7.16       5330         743.9         0.78
+la-cnt26b.bin                             50            6.63       4810         725.1         0.82
+la-stock-walk.bin                         60            5.14       2550         496.0         0.64
+la-village-4t.bin                         50            7.30       4494         615.7         0.73
+la-village-stock.bin                      50            5.20       2526         486.1         0.66
+map-panvk-final.bin                       75            8.69       2473         284.5         0.61
+nochain-opening.bin                      404            8.90       2485         279.4         0.56
+panvk-ubopush-notilerchain.bin            75            9.67       2650         274.0         0.59
+panvk-ubopush1.bin                        75           15.17       4257         280.7         0.51
+panvk-ubopush3.bin                        75           15.20       4240         279.0         0.50
+panvk-ubopush4.bin                        75           15.12       4240         280.5         0.51
+prof-sm3dw-panvk-bigcoreF0.bin            75           18.92       5229         276.3         0.52
+prof-sm3dw-panvk.bin                      75           19.01       5384         283.3         0.52
+prof-sm3dw-stock.bin                      75            8.95       2598         290.2         0.52
+fit                                  samples cycles/triangle cycles/job     R2
+all captures                            2573            3.23       2219  0.976
+stock driver                             185            0.07       2516  0.973
+PanVK, early builds                      375            6.12       2905 -1.243
+PanVK, later builds                     2013            3.79       2032  0.994
+BotW Kakariko, PanVK                     200           -1.68       3526  0.872

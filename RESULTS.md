@@ -9139,3 +9139,115 @@ downloads alone, all three with the query copy barriers narrowed,
 and `rp4_frag_scope` with the driver treating transfers as free of
 fragment work. Each end screenshot needs a check for wrong uniforms
 or stale images, the failures these changes could cause.
+
+## Kakariko vertex and tiler time per draw 2026-12-14
+
+Worked out off the device from the saved Kakariko job trace (np89) and
+hardware counter captures (np93). Nothing here was measured again on
+the device.
+
+**The vertex and tiler slot is the long one.** `tools/atrace/critical.py`
+replays the trace like `replay.py` does and follows whatever set each
+job's start time back from the end. Run time per frame by slot: vertex
+and tiler 26.16 ms in 228.7 jobs, fragment 19.71 ms, slot 2 6.62 ms.
+Run time on the critical path, ms per frame
+([output](results/trace/botw-np89-shops-samples/critical.txt)):
+
+| Schedule | Total | Vertex and tiler | Fragment | Slot 2 |
+|---|---:|---:|---:|---:|
+| As traced | 36.16 | 21.50 | 11.03 | 3.62 |
+| Buffer and query copies skip fragment waits (np148's best case) | 33.77 | 20.80 | 9.68 | 3.29 |
+| Dispatches and downloads as well (np149's best case) | 31.64 | 20.05 | 9.03 | 2.56 |
+
+With no waits between slots at all the frame takes the vertex and
+tiler slot's own 26.16 ms.
+
+**Most of that slot's time is a fixed cost per draw.** Hardware
+counters for the same walk, per frame: slot 1 active 19.21 M cycles
+(22.98 ms at 836 MHz), tiler active 15.37 M (18.38 ms), 4,962 slot 1
+jobs for about 4,745 guest draws, 1.316 M triangles. On this GPU the
+driver sends one vertex job per draw.
+`tools/malicnt/tiler_fit.py` fits tiler active cycles against
+triangles and slot 1 jobs over the saved captures
+([output](results/counters/tiler-fit.txt)):
+
+| Captures | Samples | Cycles per triangle | Cycles per job | R² |
+|---|---:|---:|---:|---:|
+| All with busy samples (27) | 2,573 | 3.23 | 2,219 | 0.976 |
+| Later PanVK builds only | 2,013 | 3.79 | 2,032 | 0.994 |
+
+The later-build fit predicts 15.07 M tiler cycles per Kakariko frame
+against 15.37 M measured: 4.99 M for the triangles and 10.08 M
+(12.1 ms) for the jobs. Slot 1 also spent 2.81 M cycles per frame
+(3.36 ms, 567 per job) waiting for jobs to finish; whether the tiler
+counts as active during that wait is not known. The two BotW captures
+are raw files kept off the repo; the other 25 are in
+`results/counters/`. Fits of one title or one driver alone are
+unstable because triangles and jobs move together, and the fit does
+not show what the hardware does with the per-job time.
+
+**The stock driver pays about the same per job.** Whole-capture ratios:
+
+| Capture | Driver | Triangles per job | Tiler cycles per job | Per triangle | Finish wait per job |
+|---|---|---:|---:|---:|---:|
+| SM3DW 2026-12-06 `prof-sm3dw-stock` | stock | 290 | 2,598 | 8.95 | 757 |
+| SM3DW 2026-12-06 `panvk-ubopush-notilerchain` | PanVK | 274 | 2,650 | 9.67 | 890 |
+| LA `la-stock-walk` | stock | 496 | 2,550 | 5.14 | 552 |
+| LA `la-village-4t` | PanVK | 616 | 4,494 | 7.30 | 899 |
+| BotW Kakariko np93 | PanVK | 265 | 3,099 | 11.70 | 567 |
+
+In SM3DW the two drivers are within 2% per job at the same triangles
+per job. In LA the stock driver uses more, smaller jobs and less tiler
+time per triangle; the captures are not the same walk, so that
+difference is not attributed. BotW has not run on the stock driver
+since 1.9.0 was installed.
+
+What this means for Kakariko: about 12 ms of each frame's tiler time
+follows the number of draws, the stock driver shows the same cost per
+job where the comparison is fair, and Eden sends one Vulkan draw per
+guest draw. The driver cannot make that part smaller. What is left to
+gain is in the waits between slots: 36.16 ms as traced against
+26.16 ms with none.
+
+**Waits left after np149's best case** (31.64 ms per frame), each
+removed alone on top of it:
+
+| Removed as well | ms/frame | Change |
+|---|---:|---:|
+| Vertex jobs waiting for image downloads (1.1 per frame) | 30.98 | −2.1% |
+| Vertex jobs waiting for compute dispatches | 31.32 | −1.0% |
+| Vertex jobs waiting for buffer copies | 31.46 | −0.6% |
+| Vertex jobs waiting for texture uploads | 31.55 | −0.3% |
+| Every vertex wait on slot 2 (bound) | 29.82 | −5.7% |
+| Buffer copies waiting for vertex jobs | 30.89 | −2.4% |
+| Every vertex wait on a fragment job (bound) | 30.76 | −2.8% |
+
+A vertex job follows a download because the barrier after the download
+makes later work follow slot 2, although the download writes only a
+buffer the CPU reads. Letting the vertex job go and holding only the
+fragment job needs a driver change. Copies that wait for vertex jobs
+overwrite a buffer range an earlier draw in the same batch of commands
+used, so those waits are real.
+
+**Tiler heaps.** A vertex job waits for the fragment job of the pass
+that last used its tiler heap; the driver has 16 heaps and 23,041 of
+the 24,278 vertex waits on a fragment job in the trace point 16 passes
+back. Replayed with
+other counts, ms per frame:
+
+| Schedule | 4 | 8 | 16 | 32 | 64 | No wait |
+|---|---:|---:|---:|---:|---:|---:|
+| As traced | 41.71 | 39.82 | 36.15 | 36.13 | 36.06 | 36.06 |
+| np149's best case | 38.41 | 36.04 | 31.64 | 31.39 | 31.21 | 31.21 |
+
+More than 16 heaps would gain at most 1.4% and only after np149.
+Not worth a driver build now.
+
+Not usable from this trace: a floor for one job's time. The driver
+reads completions in groups, so half of all vertex jobs show no run
+time and only sums are meaningful.
+
+Queued for the device with the np149 walks
+(`botw-fs-ab3.sh`, local): hardware counters during each walk, and one
+Kakariko walk on the stock driver to compare jobs and tiler cycles per
+frame in the same scene.
