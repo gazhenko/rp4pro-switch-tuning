@@ -9353,16 +9353,36 @@ The [replay](results/trace/botw-np89-shops-samples/critical.txt) now
 has a schedule with these downloads left out, which shows what is at
 stake:
 
-| Schedule | With the downloads, ms per frame | Without | Change |
+| Schedule, ms per frame | With the downloads | Vertex jobs do not wait for them | Downloads left out |
 |---|---|---|---|
-| As traced (the release) | 36.16 | 34.34 | −5.0% |
-| np149's best case | 31.64 | 30.91 | −2.3% |
+| As traced (the release) | 36.16 | 34.79 (−3.8%) | 34.34 (−5.0%) |
+| np148's best case | 33.77 | 32.39 (−4.1%) | 31.87 (−5.6%) |
+| np149's best case | 31.64 | 30.98 (−2.1%) | 30.91 (−2.3%) |
 
-Like every replay figure these are upper bounds. On the release
-schedule the downloads cost 1.82 ms a frame, against the 2.39 ms that
-np148's best case removes. 30 fps needs 33.33 ms. Whether the game
-needs the downloaded pixels is not known; if it does, the gain
-available is from making them wait less, not from leaving them out.
+Like every replay figure these are upper bounds; 30 fps needs
+33.33 ms. Most of what the downloads cost is not their own run time
+but one wait: the next render pass's vertex job waits for the
+download, and the download waits for the fragment job that drew the
+image, so the vertex slot stands still until the fragment slot has
+caught up. That happens 2.7 times a frame. The middle column keeps
+the downloads and removes only that wait, which is safe whether or
+not the game needs the pixels: a vertex job does not touch the image
+or the staging buffer. Only the fragment job that next draws into the
+image has to come after the copy.
+
+Getting the middle column needs two changes, neither made yet:
+
+| Where | Change |
+|---|---|
+| Eden | The barrier after a download into a staging buffer names only the stages that can write the image next (fragment, compute, transfer), not every stage. |
+| PanVK | The driver already lets a vertex job run ahead of such a barrier and holds only the fragment job (its rule 6f), but only when the barrier is recorded while a batch is open. This one is recorded after the copy's batch has closed, so the driver treats its scope as unknown. It has to keep the scope until the next batch opens, and to apply the rule when an older wait on the compute slot is also pending, by giving the vertex job the older wait and the fragment job the newer one. |
+
+I have not built these. The replay assumes work on two slots at once
+runs at full speed, and one earlier change that removed slot 2 work,
+[writing 42% of buffer uploads from the CPU](#writing-buffer-uploads-from-the-cpu-2026-12-13),
+showed no gain outside the spread of walks on the device. The first
+device run of np154 shows how much of a replay gain is real before
+more is built on it.
 
 np153 is np152 plus two things, both off unless a property is set:
 

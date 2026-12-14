@@ -11,9 +11,9 @@ show no run time at all; only sums over many jobs mean anything.
 
 Prints, per frame: run time by slot, the run time on the critical path for three
 schedules, the frame time when one more kind of wait is removed on top of the np149
-schedule, the frame time with the image downloads left out, and the frame time for
-other tiler heap counts (a vertex job waits for the fragment job of the pass that last
-used its heap).
+schedule, the frame time when vertex jobs do not wait for image downloads or the
+downloads are left out, and the frame time for other tiler heap counts (a vertex job
+waits for the fragment job of the pass that last used its heap).
 
 Needs llvm-readelf and llvm-symbolizer on PATH."""
 import collections
@@ -177,12 +177,21 @@ def main():
     for name, extra in MORE:
         end = max(replay['simulate'](order, both(NP149, extra), False).values())
         print(f"{name:56s} {ms(end):8.2f} {100 * (end - base) / base:+6.1f}%")
-    print(f"{'without image downloads':56s} {'ms/frame':>8s} {'change':>7s}")
-    for name, drop in (('as traced', None), ('the last schedule', NP149)):
+    print(f"{'image downloads, on each schedule above':56s} {'ms/frame':>8s} {'change':>7s}")
+    skip = lambda a, x: a['k'] == 'vtc' and x['k'] == 'cmp' and x['cls'] == 'download'
+    for name in ('as traced', 'buffer and query copies skip fragment waits',
+                 'those, dispatches and downloads skip fragment waits'):
+        drop = scenarios[name]
         start = max(replay['simulate'](order, drop, False).values())
-        for label, pass_on in ((', waits passed on', True), (', waits removed (bound)', False)):
-            end = without(order, 'download', drop, pass_on)
-            print(f"{name + label:56s} {ms(end):8.2f} {100 * (end - start) / start:+6.1f}%")
+        print(f"{name:56s} {ms(start):8.2f}")
+        for label, end in (
+                ('  vertex jobs do not wait for them',
+                 max(replay['simulate'](order, skip if drop is None else both(drop, skip),
+                                        False).values())),
+                ('  left out', without(order, 'download', drop)),
+                ('  left out, waits on them removed too (bound)',
+                 without(order, 'download', drop, False))):
+            print(f"{label:56s} {ms(end):8.2f} {100 * (end - start) / start:+6.1f}%")
     _, _, usual = heap_waits(atoms, order)
     print(f"tiler heaps in the trace: {usual}")
     print(f"{'ms per frame by tiler heap count':34s} " +
