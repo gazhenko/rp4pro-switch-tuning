@@ -8643,3 +8643,60 @@ treat the averages of single walks as equal within about 0.5 fps.
 alone. The profile, save and shader cache were restored and verified
 after each launch. One earlier launch with the options stopped at
 the bench script's own priority check before any measurement.
+
+## Kakariko compute dispatches and the passes they interrupt 2026-12-13
+
+BotW runs its own compute shaders between draws. Each dispatch ends
+the open render pass, and the next draw reopens it with a reload of
+every attachment. An [earlier trace](#kakariko-gpu-timing-and-submission-boundaries-2026-12-12)
+counted about 14 passes per frame ending this way. Eden already has
+a second command buffer that runs before the main one, used for
+buffer uploads. A dispatch recorded there would not interrupt the
+pass. That is only correct when nothing recorded earlier in the same
+batch produced the dispatch's inputs or read its outputs.
+
+The [np142 probe](eden/experiments/np142.patch) changes no rendering.
+For every dispatch it logs whether a pass was open, whether any bound
+buffer range was used earlier in the batch by something other than a
+dispatch, whether a sampled image is a current render target, whether
+the GPU has ever written a sampled image, and whether an image needed
+an upload. It applies to np138 source and logs with
+`debug.eden.direct_log=1`.
+
+One [Kakariko walk](results/bench-botw-np142-shops-disp-u-r1-190326.json)
+on np142 with the log on averaged 27.91 fps with the GPU 92.0% busy.
+The [start](shots/botw-np142-shops-disp-u-r1-pre.png) and
+[end](shots/botw-np142-shops-disp-u-r1-end.png) views show the village
+HUD. The [counts](results/trace/botw-np142-shops-disp/dispatches.json)
+cover the last 24 seconds of the log, which include the walk.
+
+| Per frame | Count |
+|---|---|
+| Compute dispatches | 22.8 |
+| Dispatches that end an open pass | 15.4 |
+| Of those, sampling a current render target | 6.3 |
+| Of those, binding a buffer range used earlier in the batch | 2.6 |
+| Of those, sampling an image the GPU has written | 15.4 |
+| Of those, with no dependency the probe can see | 0 |
+
+Nine compute pipelines account for all of it. Each binds 12 or 13
+storage buffers, writes 3 to 8 of them and samples 4 images.
+
+At least 41% of the interrupting dispatches cannot move, because
+they sample a target the open pass is drawing into. The game needs
+that pass stored first. The rest all sample images that the GPU
+wrote at some point. The flag is permanent, so the probe cannot say
+whether the write happened in the same batch. Moving them would need
+a per-batch record of image writes.
+
+I did not build that. The [slot analysis](#what-the-vertex-and-tiler-slot-waits-for)
+charged compute dispatches with 66 ms of vertex and tiler waiting in
+four seconds, about 0.6 ms per frame. The reloads cost fragment time,
+and the fragment slot is not the one that paces this scene. Moving
+at most 59% of the dispatches would recover less than half a
+millisecond per frame on the pacing slot.
+
+np138 is reinstalled and its hash matches the release APK. The Eden
+source tree matches the [release patch](eden/rp4-tuning.diff). The
+profile, save and shader cache were restored and verified after the
+walk.

@@ -1,0 +1,306 @@
+--- a/src/video_core/renderer_vulkan/vk_buffer_cache.h
++++ b/src/video_core/renderer_vulkan/vk_buffer_cache.h
+@@ -46,11 +46,24 @@
+     void MarkUsage(u64 offset, u64 size) noexcept {
+         tracker.Track(offset, size);
+         tracker_nv.Track(offset, size);
++        tracker_nc.Track(offset, size);
+     }
+ 
++    /// rp4 np142 probe: a binding made by a guest compute dispatch.
++    void MarkComputeUsage(u64 offset, u64 size) noexcept {
++        tracker.Track(offset, size);
++        tracker_nv.Track(offset, size);
++    }
++
++    /// rp4 np142 probe: used since the last flush by anything other than a compute dispatch binding.
++    [[nodiscard]] bool Rp4UsedOutsideCompute(u64 offset, u64 size) const noexcept {
++        return tracker_nc.IsUsed(offset, size);
++    }
++
+     /// rp4-tuning: a read by vertex-input / pre-rasterization stages only.
+     void MarkVertexUsage(u64 offset, u64 size) noexcept {
+         tracker.Track(offset, size);
++        tracker_nc.Track(offset, size);
+     }
+ 
+     /// rp4-tuning: used this frame by anything other than pre-rasterization reads
+@@ -61,11 +74,13 @@
+ 
+     void MarkNonVertexUsage(u64 offset, u64 size) noexcept {
+         tracker_nv.Track(offset, size);
++        tracker_nc.Track(offset, size);
+     }
+ 
+     void ResetUsageTracking() noexcept {
+         tracker.Reset();
+         tracker_nv.Reset();
++        tracker_nc.Reset();
+     }
+ 
+     operator VkBuffer() const noexcept {
+@@ -85,6 +100,7 @@
+     std::vector<BufferView> views;
+     VideoCommon::UsageTracker tracker;
+     VideoCommon::UsageTracker tracker_nv;
++    VideoCommon::UsageTracker tracker_nc;
+     bool is_null{};
+ };
+ 
+--- a/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
+@@ -86,7 +86,7 @@
+ } // Anonymous namespace
+ 
+ Buffer::Buffer(BufferCacheRuntime& runtime, VideoCommon::NullBufferParams null_params)
+-    : VideoCommon::BufferBase(null_params), tracker{4096}, tracker_nv{4096} {
++    : VideoCommon::BufferBase(null_params), tracker{4096}, tracker_nv{4096}, tracker_nc{4096} {
+     if (runtime.device.HasNullDescriptor()) {
+         return;
+     }
+@@ -97,7 +97,7 @@
+ 
+ Buffer::Buffer(BufferCacheRuntime& runtime, DAddr cpu_addr_, u64 size_bytes_)
+     : VideoCommon::BufferBase(cpu_addr_, size_bytes_), device{&runtime.device},
+-      buffer{CreateBuffer(*device, runtime.memory_allocator, SizeBytes())}, tracker{SizeBytes()}, tracker_nv{SizeBytes()} {
++      buffer{CreateBuffer(*device, runtime.memory_allocator, SizeBytes())}, tracker{SizeBytes()}, tracker_nv{SizeBytes()}, tracker_nc{SizeBytes()} {
+     if (runtime.device.HasDebuggingToolAttached()) {
+         buffer.SetObjectNameEXT(fmt::format("Buffer 0x{:x}", CpuAddr()).c_str());
+     }
+--- a/src/video_core/buffer_cache/buffer_cache_base.h
++++ b/src/video_core/buffer_cache/buffer_cache_base.h
+@@ -324,6 +324,11 @@
+     std::recursive_mutex mutex;
+     Runtime& runtime;
+     bool any_buffer_uploaded = false;
++    /// rp4 np142 probe, filled while a compute dispatch binds its resources:
++    /// 0 storage, 1 storage used outside compute, 2 storage written, 3 written and used outside,
++    /// 4 texel buffers, 5 texel buffers used outside, 6 uniform (not streamed), 7 uniform used outside,
++    /// 8 images, 9 images that are current render targets, 10 images the GPU has modified, 11 image uploads.
++    std::array<u32, 12> rp4_disp_probe{};
+ 
+ private:
+     template <typename Func>
+--- a/src/video_core/buffer_cache/buffer_cache.h
++++ b/src/video_core/buffer_cache/buffer_cache.h
+@@ -1213,9 +1213,17 @@
+         }
+ 
+         Common::Rp4Trace::up_site = 11;
++        if constexpr (!IS_OPENGL) {
++            ++rp4_disp_probe[6];
++            rp4_disp_probe[7] += buffer.Rp4UsedOutsideCompute(offset, size) ? 1 : 0;
++        }
+         SynchronizeBuffer(buffer, binding.device_addr, size);
+ 
+-        buffer.MarkUsage(offset, size);
++        if constexpr (!IS_OPENGL) {
++            buffer.MarkComputeUsage(offset, size);
++        } else {
++            buffer.MarkUsage(offset, size);
++        }
+         if constexpr (NEEDS_BIND_UNIFORM_INDEX) {
+             runtime.BindComputeUniformBuffer(binding_index, buffer, offset, size);
+             ++binding_index;
+@@ -1250,12 +1258,24 @@
+             }
+         }
+         Common::Rp4Trace::up_site = 12;
++        const bool is_written =
++            ((channel_state->written_compute_storage_buffers >> index) & 1) != 0;
++        if constexpr (!IS_OPENGL) {
++            const bool outside =
++                buffer.Rp4UsedOutsideCompute(buffer.Offset(binding.device_addr), size);
++            ++rp4_disp_probe[0];
++            rp4_disp_probe[1] += outside ? 1 : 0;
++            rp4_disp_probe[2] += is_written ? 1 : 0;
++            rp4_disp_probe[3] += (is_written && outside) ? 1 : 0;
++        }
+         SynchronizeBuffer(buffer, binding.device_addr, size);
+ 
+         const u32 offset = buffer.Offset(binding.device_addr);
+-        buffer.MarkUsage(offset, size);
+-        const bool is_written =
+-            ((channel_state->written_compute_storage_buffers >> index) & 1) != 0;
++        if constexpr (!IS_OPENGL) {
++            buffer.MarkComputeUsage(offset, size);
++        } else {
++            buffer.MarkUsage(offset, size);
++        }
+ 
+         if (is_written) {
+             MarkWrittenBuffer(binding.buffer_id, binding.device_addr, size);
+@@ -1277,6 +1297,11 @@
+         Buffer& buffer = slot_buffers[binding.buffer_id];
+         const u32 size = binding.size;
+         Common::Rp4Trace::up_site = 13;
++        if constexpr (!IS_OPENGL) {
++            ++rp4_disp_probe[4];
++            rp4_disp_probe[5] +=
++                buffer.Rp4UsedOutsideCompute(buffer.Offset(binding.device_addr), size) ? 1 : 0;
++        }
+         SynchronizeBuffer(buffer, binding.device_addr, size);
+ 
+         const bool is_written =
+@@ -1287,7 +1312,11 @@
+ 
+         const u32 offset = buffer.Offset(binding.device_addr);
+         const PixelFormat format = binding.format;
+-        buffer.MarkUsage(offset, size);
++        if constexpr (!IS_OPENGL) {
++            buffer.MarkComputeUsage(offset, size);
++        } else {
++            buffer.MarkUsage(offset, size);
++        }
+         if constexpr (SEPARATE_IMAGE_BUFFERS_BINDINGS) {
+             if (((channel_state->image_compute_texture_buffers >> index) & 1) != 0) {
+                 runtime.BindImageBuffer(buffer, offset, size, format);
+--- a/src/video_core/texture_cache/texture_cache_base.h
++++ b/src/video_core/texture_cache/texture_cache_base.h
+@@ -179,6 +179,10 @@
+ 
+     /// rp4-tuning: true if any of the views samples an image that is a current render target.
+     [[nodiscard]] bool ViewsReadRenderTargets(std::span<const ImageViewInOut> views) const;
++
++    /// rp4 np142 probe: out[0] images, out[1] current render targets, out[2] modified by the GPU.
++    void Rp4ProbeViews(std::span<const ImageViewInOut> views, u32* out) const;
++    u32 rp4_upload_count = 0;
+ 
+     /// Get the sampler from the graphics descriptor table in the specified index
+     Sampler* GetGraphicsSampler(u32 index);
+--- a/src/video_core/texture_cache/texture_cache.h
++++ b/src/video_core/texture_cache/texture_cache.h
+@@ -279,6 +279,26 @@
+ }
+ 
+ template <class P>
++void TextureCache<P>::Rp4ProbeViews(std::span<const ImageViewInOut> views, u32* out) const {
++    for (const auto& view : views) {
++        if (!view.id) {
++            continue;
++        }
++        const ImageId image = slot_image_views[view.id].image_id;
++        if (!image) {
++            continue;
++        }
++        ++out[0];
++        bool is_target = rt_depth_image_id && image == rt_depth_image_id;
++        for (size_t i = 0; i < rt_image_id.size(); ++i) {
++            is_target |= (rt_active_mask & (1u << i)) && image == rt_image_id[i];
++        }
++        out[1] += is_target ? 1 : 0;
++        out[2] += True(slot_images[image].flags & ImageFlagBits::GpuModified) ? 1 : 0;
++    }
++}
++
++template <class P>
+ bool TextureCache<P>::ViewsReadRenderTargets(std::span<const ImageViewInOut> views) const {
+     for (const auto& view : views) {
+         if (!view.id) {
+@@ -1327,6 +1347,7 @@
+ template <class P>
+ template <typename StagingBuffer>
+ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging) {
++    ++rp4_upload_count;
+     const std::span<u8> mapped_span = staging.mapped_span;
+     const GPUVAddr gpu_addr = image.gpu_addr;
+ 
+--- a/src/video_core/renderer_vulkan/vk_compute_pipeline.cpp
++++ b/src/video_core/renderer_vulkan/vk_compute_pipeline.cpp
+@@ -180,7 +180,10 @@
+     for (const auto& desc : info.image_descriptors) {
+         add_image(desc, desc.is_written);
+     }
++    const u32 rp4_uploads_before = texture_cache.rp4_upload_count;
+     texture_cache.FillComputeImageViews(std::span(views.data(), views.size()));
++    texture_cache.Rp4ProbeViews(std::span<const VideoCommon::ImageViewInOut>(views.data(), views.size()),
++                                &buffer_cache.rp4_disp_probe[8]);
+ 
+     buffer_cache.UnbindComputeTextureBuffers();
+     size_t index{};
+@@ -213,6 +216,7 @@
+     const VideoCommon::ImageViewInOut* views_it{views.data()};
+     PushImageDescriptors(texture_cache, guest_descriptor_queue, info, rescaling, samplers_it,
+                          views_it);
++    buffer_cache.rp4_disp_probe[11] = texture_cache.rp4_upload_count - rp4_uploads_before;
+ 
+     if (!is_built.load(std::memory_order::relaxed)) {
+         // Wait for the pipeline to be built
+--- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -7,6 +7,7 @@
+ #ifdef __ANDROID__
+ #include "common/rp4_trace.h"
+ #include <sys/system_properties.h>
++#include <android/log.h>
+ #endif
+ #include <algorithm>
+ #include <array>
+@@ -871,7 +872,67 @@
+         return;
+     }
+     std::scoped_lock lock{texture_cache.mutex, buffer_cache.mutex};
++    // rp4 np142 probe (debug.eden.direct_log=1): could this dispatch run ahead of the pass it interrupts?
++    static const bool rp4_disp_log = Common::Rp4Trace::PropFlag("debug.eden.direct_log", false);
++    const bool rp4_in_pass = scheduler.IsRenderPassActive();
++    buffer_cache.rp4_disp_probe.fill(0);
+     pipeline->Configure(*kepler_compute, *gpu_memory, scheduler, buffer_cache, texture_cache);
++    if (rp4_disp_log) {
++        struct Row {
++            u32 n, in_pass, clean, buf, target, gpu_image, upload, ssbo, written, images;
++        };
++        static std::array<Row, 2> total{};
++        static std::array<std::pair<uintptr_t, Row>, 24> by_pipeline{};
++        static auto last = std::chrono::steady_clock::now();
++        const auto& pr = buffer_cache.rp4_disp_probe;
++        const bool buf = pr[1] + pr[5] + pr[7] != 0;
++        const bool target = pr[9] != 0;
++        const bool gpu_image = pr[10] != 0;
++        const bool upload = pr[11] != 0;
++        const bool clean = !buf && !target && !gpu_image && !upload;
++        const auto add = [&](Row& r) {
++            ++r.n;
++            r.in_pass += rp4_in_pass;
++            r.clean += rp4_in_pass && clean;
++            r.buf += rp4_in_pass && buf;
++            r.target += rp4_in_pass && target;
++            r.gpu_image += rp4_in_pass && gpu_image;
++            r.upload += rp4_in_pass && upload;
++            r.ssbo += pr[0];
++            r.written += pr[2];
++            r.images += pr[8];
++        };
++        add(total[0]);
++        const uintptr_t key = reinterpret_cast<uintptr_t>(pipeline);
++        for (auto& [k, row] : by_pipeline) {
++            if (k == key || k == 0) {
++                k = key;
++                add(row);
++                break;
++            }
++        }
++        const auto now = std::chrono::steady_clock::now();
++        if (now - last >= std::chrono::seconds{2}) {
++            last = now;
++            const Row& t = total[0];
++            __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                                "dispatch/2s: n %u in_pass %u clean %u buf %u target %u gpuimg %u upload %u",
++                                t.n, t.in_pass, t.clean, t.buf, t.target, t.gpu_image, t.upload);
++            for (auto& [k, r] : by_pipeline) {
++                if (k == 0) {
++                    break;
++                }
++                __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                                    "dispatch pipe %04x: n %u in_pass %u clean %u buf %u target %u gpuimg %u "
++                                    "upload %u ssbo %u written %u images %u",
++                                    static_cast<u32>(k >> 4) & 0xffff, r.n, r.in_pass, r.clean, r.buf,
++                                    r.target, r.gpu_image, r.upload, r.ssbo, r.written, r.images);
++                k = 0;
++                r = {};
++            }
++            total[0] = {};
++        }
++    }
+ 
+     const auto& qmd{kepler_compute->launch_description};
+     auto indirect_address = kepler_compute->GetIndirectComputeAddress();
