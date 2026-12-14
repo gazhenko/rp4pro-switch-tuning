@@ -4,7 +4,7 @@ Short (~35 s), shareable **< 10 MB** 60 fps H.264 MP4 gameplay captures (`1334×
 
 Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash harness/pack_demo.sh results/rec/<raw>.mp4 <slug>`).
 
-## Recorded Demos (7 / 30 passing titles, plus Metroid Prime Remastered ⚠️)
+## Recorded Demos (9 / 30 passing titles, plus Metroid Prime Remastered ⚠️)
 
 | Title | Video | Size | App / Driver | Recorded FPS (`bench.py`) | Target FPS (unrecorded) | Scene |
 |---|---|---:|---|---:|---:|---|
@@ -15,19 +15,19 @@ Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash 
 | **Super Mario Odyssey** | [super-mario-odyssey.mp4](super-mario-odyssey.mp4) | 8.6 MB | Official Eden + PanVK `5m` | **59.73** *(p99 16.71 ms, 1% low 59.83)* | 59.91 | Cap Kingdom arrival (opening; heavier kingdoms TBD) |
 | **Pokémon Brilliant Diamond** | [pokemon-brilliant-diamond.mp4](pokemon-brilliant-diamond.mp4) | 8.5 MB | `Eden RP4` (`np7`) + PanVK `5m` | **56.00*** *(p50 16.68 ms, p90 16.69 ms)* | 59.68 | Twinleaf Town outdoors (200% limit, 1× speed) |
 | **Kirby and the Forgotten Land** | [kirby-forgotten-land.mp4](kirby-forgotten-land.mp4) | 8.8 MB | `Eden RP4` (`noevent` per-game ini) + PanVK `5m` | **30.00** *(30 fps game; p50 33.36 ms)* | 30.0 | Point of Arrival beach (first island) |
+| **The Legend of Zelda: Tears of the Kingdom** | [totk.mp4](totk.mp4) | 8.6 MB | `Eden RP4` (per-game `ubo_stream`+`noevent`+`cubo_stream` + render-pass switches) + PanVK | **30.00** *(30 fps game; p50 33.32 ms)* | 29.8 | Opening cave (walking & climbing the wall). Recorded 2026-12-14 |
+| **Untitled Goose Game** | [untitled-goose-game.mp4](untitled-goose-game.mp4) | 8.6 MB | Official Eden + stock driver + `stockpin` | **58.82*** *(p50 16.66 ms, p90 16.67 ms)* | 59.96 | Garden start (walking the goose). Recorded 2026-12-14 |
 | **Metroid Prime Remastered** | [metroid-prime-remastered.mp4](metroid-prime-remastered.mp4) | 8.8 MB | Official Eden + PanVK `5m` | **59.07*** *(p50 16.68 ms, p90 16.69 ms)* | 59.5 | Frigate Orpheon entrance (walking, strafing & firing). Recorded before PanVK `6i`; MPR is now ⚠️ (walking 60, morph ball ~53) |
 
 *\*16 Mbps on-device `screenrecord` adds ~1–4 fps overhead on GPU-bound scenes; 90%+ of frames during capture still hit 16.68 ms.*
 
-## Passing Titles Queued for Demo Capture (23 remaining)
+## Passing Titles Queued for Demo Capture (21 remaining)
 
 High-priority showcase titles (tuned / fixed / beaten vs Reddit):
-- [ ] **The Legend of Zelda: Tears of the Kingdom** (`29.8 fps` 30 cap, `Eden RP4 np46` per-game `ubo_stream`+`noevent`+`cubo_stream` + render-pass switches, opening cave) → `demos/totk.mp4`
 - [ ] **Hollow Knight: Silksong** (`59.5 fps`, `Eden RP4` + PanVK `5m`, Moss Grotto) → `demos/silksong.mp4`
 - [ ] **Animal Crossing: New Horizons** (`29.96 fps` island cap, PanVK `5m`) → `demos/acnh.mp4`
 - [ ] **Tinykin** (`59.80 fps`, stock + `stockpin`, 200% limit) → `demos/tinykin.mp4`
 - [ ] **BLANC** (`51.6 fps`, PanVK `5m` native `CLPER`) → `demos/blanc.mp4`
-- [ ] **Untitled Goose Game** (`59.96 fps`, stock + `stockpin`) → `demos/untitled-goose-game.mp4`
 - [ ] **Sea of Stars** (`59.8 fps`, PanVK `5m`) → `demos/sea-of-stars.mp4`
 - [ ] **Little Kitty, Big City** (`29.93 fps` cap, stock + `stockpin`) → `demos/little-kitty-big-city.mp4`
 - [ ] **Pokémon: Let's Go, Pikachu!** (`29.98 fps` cap, PanVK `5m`) → `demos/pokemon-lets-go-pikachu.mp4`
