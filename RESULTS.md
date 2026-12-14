@@ -9233,10 +9233,13 @@ recorded while a batch is open. Eden records the download's barrier
 after the copy's batch has closed, and its second scope is all
 commands, so the rule does not apply. Using it for downloads needs
 both a narrower second scope in Eden and the driver carrying that
-scope over to the next batch. Not built: the same driver change would
-also apply to every other barrier recorded that way, texture uploads
-included, and a vertex shader that samples such a texture would read
-it too early. Copies that wait for vertex jobs
+scope over to the next batch. Not built when this was written: the
+same driver change would also apply to every other barrier recorded
+that way, texture uploads included, and a vertex shader that samples
+such a texture would read it too early. It was built later as
+[np157 and a trial driver](#np157-and-a-trial-driver-the-vertex-job-does-not-wait-for-a-download),
+where the driver keeps the scope only for one exact mask that only
+the download barriers use. Copies that wait for vertex jobs
 overwrite a buffer range an earlier draw in the same batch of commands
 used, so those waits are real.
 
