@@ -1,0 +1,209 @@
+--- a/src/common/settings.h
++++ b/src/common/settings.h
+@@ -264,6 +264,8 @@
+     SwitchableSetting<bool> rp4_guest_priority{linkage, false, "rp4_guest_priority", Category::Cpu};
+     // RP4. Time in microseconds to poll before parking an idle game core on Android.
+     SwitchableSetting<u32> rp4_idle_us{linkage, 0, "rp4_idle_us", Category::Cpu};
++    // RP4. Ask the vendor power service to keep every CPU core active while a game runs.
++    SwitchableSetting<bool> rp4_all_cores{linkage, false, "rp4_all_cores", Category::Cpu};
+     SwitchableSetting<CpuAccuracy, true> cpu_accuracy{linkage, CpuAccuracy::Auto,
+                                                       "cpu_accuracy", Category::Cpu};
+     SwitchableSetting<CpuClock> fast_cpu_time{linkage,
+--- a/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/EmulationActivity.kt
++++ b/src/android/app/src/main/java/org/yuzu/yuzu_emu/activities/EmulationActivity.kt
+@@ -31,6 +31,7 @@
+ import androidx.navigation.NavOptions
+ import org.yuzu.yuzu_emu.fragments.EmulationFragment
+ import org.yuzu.yuzu_emu.utils.CustomSettingsHandler
++import org.yuzu.yuzu_emu.utils.Rp4CpuActive
+ import android.util.Rational
+ import android.view.InputDevice
+ import android.view.KeyEvent
+@@ -126,6 +127,7 @@
+         ThemeHelper.setTheme(this)
+ 
+         super.onCreate(savedInstanceState)
++        Rp4CpuActive.start()
+ 
+         InputHandler.updateControllerData()
+         val players = NativeConfig.getInputSettings(true)
+@@ -262,6 +264,7 @@
+     override fun onDestroy() {
+         mainHandler.removeCallbacks(romSwapStopTimeoutRunnable)
+         super.onDestroy()
++        Rp4CpuActive.stop()
+         inputManager.unregisterInputDeviceListener(this)
+         stopForegroundService(this)
+         NativeLibrary.playTimeManagerStop()
+--- /dev/null
++++ b/src/android/app/src/main/java/org/yuzu/yuzu_emu/utils/Rp4CpuActive.kt
+@@ -0,0 +1,169 @@
++// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++package org.yuzu.yuzu_emu.utils
++
++import android.os.Handler
++import android.os.HandlerThread
++import android.os.IBinder
++import android.os.Parcel
++import org.yuzu.yuzu_emu.NativeLibrary
++
++/**
++ * RP4. While a game runs with `rp4_all_cores` set, asks MediaTek's power service to keep
++ * every CPU core active.
++ *
++ * The kernel parks cpu6 and cpu7 when recent load looks low, and the emulator's threads
++ * then share two performance cores. The request names one vendor resource, "all CPUs
++ * active", and expires by itself after [HOLD_MS]. It is renewed every [TICK_MS] while the
++ * game is running and released when the game pauses or the activity goes away.
++ *
++ * The transaction numbers are those of the Retroid Pocket 4 Pro firmware. The service name
++ * and interface name are checked first, so other devices do nothing.
++ */
++object Rp4CpuActive {
++    private const val TAG = "eden-rp4"
++    private const val SERVICE = "power_hal_mgr_service"
++    private const val DESCRIPTOR = "com.mediatek.powerhalmgr.IPowerHalMgr"
++
++    // perfLockAcquire(int handle, int durationMs, int[] resourceValuePairs) returns a handle.
++    private const val ACQUIRE = 22
++
++    // perfLockRelease(int handle), one-way.
++    private const val RELEASE = 23
++
++    // PERF_RES_CPUCORE_PERF_MODE in the vendor table.
++    private const val RES_ALL_CPUS_ACTIVE = 0x00808000
++
++    private const val HOLD_MS = 20_000
++    private const val TICK_MS = 5_000L
++
++    private var thread: HandlerThread? = null
++    private var handler: Handler? = null
++    private var service: IBinder? = null
++    private var handle = 0
++    private var unavailable = false
++
++    private val tick = object : Runnable {
++        override fun run() {
++            update()
++            handler?.postDelayed(this, TICK_MS)
++        }
++    }
++
++    @Synchronized
++    fun start() {
++        if (thread != null) {
++            return
++        }
++        val t = HandlerThread("rp4-cpu-active")
++        t.start()
++        thread = t
++        handler = Handler(t.looper).also { it.post(tick) }
++    }
++
++    @Synchronized
++    fun stop() {
++        val t = thread ?: return
++        val h = handler
++        thread = null
++        handler = null
++        h?.removeCallbacksAndMessages(null)
++        if (h == null || !h.post { release(); t.quit() }) {
++            t.quit()
++        }
++    }
++
++    private fun update() {
++        val wanted = try {
++            NativeLibrary.isRunning() && !NativeLibrary.isPaused() &&
++                NativeConfig.getBoolean("rp4_all_cores", false)
++        } catch (e: Throwable) {
++            false
++        }
++        if (wanted) {
++            acquire()
++        } else {
++            release()
++        }
++    }
++
++    private fun findService(): IBinder? {
++        return try {
++            val manager = Class.forName("android.os.ServiceManager")
++            val binder = manager.getMethod("getService", String::class.java)
++                .invoke(null, SERVICE) as? IBinder
++            if (binder == null) {
++                android.util.Log.i(TAG, "cpu-active: no $SERVICE on this device")
++                null
++            } else if (binder.interfaceDescriptor != DESCRIPTOR) {
++                android.util.Log.i(TAG, "cpu-active: unexpected interface on $SERVICE")
++                null
++            } else {
++                binder
++            }
++        } catch (e: Throwable) {
++            android.util.Log.i(TAG, "cpu-active: service lookup failed: $e")
++            null
++        }
++    }
++
++    private fun acquire() {
++        if (unavailable) {
++            return
++        }
++        val binder = service ?: findService().also { service = it }
++        if (binder == null) {
++            unavailable = true
++            return
++        }
++        val data = Parcel.obtain()
++        val reply = Parcel.obtain()
++        try {
++            data.writeInterfaceToken(DESCRIPTOR)
++            data.writeInt(handle)
++            data.writeInt(HOLD_MS)
++            data.writeIntArray(intArrayOf(RES_ALL_CPUS_ACTIVE, 1))
++            binder.transact(ACQUIRE, data, reply, 0)
++            reply.readException()
++            val granted = reply.readInt()
++            if (granted <= 0) {
++                android.util.Log.i(TAG, "cpu-active: request refused ($granted)")
++                unavailable = true
++                handle = 0
++            } else {
++                if (granted != handle) {
++                    android.util.Log.i(TAG, "cpu-active: holding all cores, handle $granted")
++                }
++                handle = granted
++            }
++        } catch (e: Throwable) {
++            android.util.Log.i(TAG, "cpu-active: request failed: $e")
++            unavailable = true
++            handle = 0
++        } finally {
++            data.recycle()
++            reply.recycle()
++        }
++    }
++
++    private fun release() {
++        val held = handle
++        val binder = service
++        if (held == 0 || binder == null) {
++            return
++        }
++        handle = 0
++        val data = Parcel.obtain()
++        try {
++            data.writeInterfaceToken(DESCRIPTOR)
++            data.writeInt(held)
++            binder.transact(RELEASE, data, null, IBinder.FLAG_ONEWAY)
++            android.util.Log.i(TAG, "cpu-active: released handle $held")
++        } catch (e: Throwable) {
++            android.util.Log.i(TAG, "cpu-active: release failed: $e")
++        } finally {
++            data.recycle()
++        }
++    }
++}

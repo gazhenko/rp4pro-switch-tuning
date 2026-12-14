@@ -8800,3 +8800,108 @@ properties are clear, and the LEGO profile matches the repo copy.
 The profile and save were restored and verified after every walk.
 The [per-walk summary](results/trace/lego-np144-sockets/runs.json)
 has the figures in the table.
+
+## LEGO Horizon parked cores and the all-cores request 2026-12-13
+
+The [socket walks](#lego-horizon-socket-polling-and-wake-delays-2026-12-13)
+split into a fast group and a slow group that no setting explained.
+Sixteen more walks on the [np145 build](eden/experiments/np145.patch)
+show what separates them: how often the kernel parks cores 6 and 7.
+np145 is np144 plus an optional queue poll in Eden's GPU thread
+(`debug.eden.gpu_spin_us`). The walk, driver and profile are the same
+as before.
+
+### Parked cores
+
+This kernel takes large cores out of use when recent load looks low.
+`/sys/devices/system/cpu/sched_isolated` lists the parked cores and
+is readable from adb. It reads `6-7` on the home screen. A parked
+core 7 is also held at 659 MHz, its lowest clock
+(`/proc/perfmgr/boost_ctrl/cpu_ctrl/current_freq`).
+
+Eden's threads may only run on cores 4–7, so with two of them parked
+they share cores 4 and 5. A parked core sits in its deepest idle
+state, and the share of time there matches the parked samples. One
+walk had core 7 parked in 52% of samples and in deepest idle for
+45.7% of the time.
+
+| Setting | fps | p99 ms | GPU busy | Peak CPU °C | Socket threads | GPU thread wait per slice µs | cpu6 in deepest idle | cpu7 in deepest idle | Samples with a core parked |
+|---|---|---|---|---|---|---|---|---|---|
+| Event descriptor, 100 µs queue poll | [28.41](results/bench-lego-np145-evspin-a-205752.json) | 49.99 | 81.8% | 79.6 | 0.0% | 42.8 | 4.7% | 53.9% | – |
+| Release | [26.96](results/bench-lego-np145-off-b-210317.json) | 66.64 | 80.5% | 84.8 | 54.2% | 67.2 | 16.6% | 61.6% | – |
+| 100 µs queue poll | [28.81](results/bench-lego-np145-spin-c-210907.json) | 49.99 | 82.9% | 86.8 | 61.6% | 29.0 | 0.5% | 21.5% | – |
+| Event descriptor, 100 µs queue poll | [28.36](results/bench-lego-np145-evspin-d-211457.json) | 50.00 | 81.2% | 82.2 | 0.0% | 37.9 | 5.4% | 45.5% | – |
+| 100 µs queue poll | [27.31](results/bench-lego-np145-spin-e-212047.json) | 50.00 | 75.3% | 87.4 | 48.0% | 62.1 | 10.8% | 52.4% | – |
+| Event descriptor, 300 µs queue poll | [25.64](results/bench-lego-np145-evspin3-f-212638.json) | 50.02 | 71.7% | 78.5 | 0.0% | 117.6 | 43.5% | 83.7% | – |
+| Event descriptor | [28.44](results/bench-lego-np145-ev-g-213217.json) | 50.00 | 83.4% | 81.3 | 0.0% | 43.7 | 4.5% | 55.9% | – |
+| Event descriptor, 100 µs queue poll | [25.52](results/bench-lego-np145-evspin-h-213756.json) | 66.64 | 75.6% | 79.3 | 0.0% | 106.4 | 43.4% | 85.3% | – |
+| Event descriptor | [28.46](results/bench-lego-np145-ev-i-214335.json) | 49.99 | 80.1% | 80.5 | 0.0% | 41.1 | 6.9% | 48.6% | – |
+| Event descriptor, 100 µs queue poll | [25.52](results/bench-lego-np145-evspin-j-214913.json) | 66.65 | 76.4% | 79.2 | 0.0% | 104.2 | 42.1% | 84.4% | – |
+| Event descriptor, all cores requested | [28.71](results/bench-lego-np145-evdeiso-k-220000.json) | 49.99 | 82.9% | 79.1 | 0.0% | 17.3 | 1.8% | 10.9% | 0% of 97 |
+| Event descriptor | [28.36](results/bench-lego-np145-ev-l-220503.json) | 49.99 | 80.5% | 82.6 | 0.0% | 39.3 | 4.9% | 45.7% | 52% of 98 |
+| All cores requested | [28.74](results/bench-lego-np145-deiso-m-221029.json) | 49.99 | 83.7% | 87.6 | 62.7% | 25.9 | 0.5% | 6.4% | 0% of 97 |
+| Release | [28.71](results/bench-lego-np145-off-n-221620.json) | 49.99 | 81.8% | 89.1 | 49.6% | 29.6 | 1.6% | 21.3% | 17% of 99 |
+| Event descriptor | [27.99](results/bench-lego-np145-ev-o-222214.json) | 50.00 | 81.3% | 81.5 | 0.0% | 36.7 | 4.8% | 42.9% | 42% of 98 |
+| Event descriptor, all cores requested | [29.06](results/bench-lego-np145-evdeiso-p-222805.json) | 49.99 | 82.6% | 82.4 | 0.0% | 19.3 | 3.3% | 9.1% | 0% of 98 |
+
+The rows are in test order. The last column counts samples taken
+four times a second during the timed walk; the first ten walks ran
+before I added the sampler. Socket threads and the idle shares are
+shares of the 25-second capture.
+
+| Core 7 in deepest idle | Core 6 in deepest idle | Walks | fps |
+|---|---|---|---|
+| 84–85% | 42–44% | 3 | 25.52–25.64 |
+| 52–62% | 11–17% | 2 | 26.96–27.31 |
+| 43–56% | 4–7% | 6 | 27.99–28.46 |
+| 21% | under 2% | 2 | 28.71–28.81 |
+| 6–11%, all cores requested | under 4% | 3 | 28.71–29.06 |
+
+This is why the socket busy loop looked helpful. Its half core of
+load makes the kernel park less. The correct event descriptor
+removes that load, so the cores are parked more often. All three
+slowest walks had the event descriptor on.
+
+The queue poll did nothing useful. Four walks with the event
+descriptor and a 100 µs poll measured 28.41, 28.36, 25.52 and 25.52
+fps, and the GPU thread's share of a core did not change.
+
+### Asking for all cores
+
+MediaTek's power service takes requests from adb without root. One
+resource in its table, `0x00808000`, keeps every core in use for a
+stated time. Android itself holds it while an app launches.
+
+```
+adb shell service call power_hal_mgr_service 22 i32 0 i32 1500000 i32 2 i32 8421376 i32 1
+adb shell service call power_hal_mgr_service 23 i32 <handle from the first reply>
+```
+
+With the request held, no core was parked in any of 292 samples
+across three walks. Those walks measured 28.71, 28.74 and 29.06 fps.
+The GPU thread waited 17–26 µs per slice. The two walks that also
+had the event descriptor waited 17 and 19 µs, the shortest of all 33
+LEGO walks, and peaked at 79.1 and 82.4 °C. The two walks in those
+batches that kept the socket loop peaked at 87.6 and 89.1 °C.
+
+| Setting | Walks | Mean fps |
+|---|---|---|
+| Event descriptor, all cores requested | 2 | 28.89 |
+| All cores requested | 1 | 28.74 |
+| Event descriptor | 4 | 28.31 |
+| 100 µs queue poll | 2 | 28.06 |
+| Release | 2 | 27.84 |
+| Event descriptor, 100 µs queue poll | 4 | 26.95 |
+| Event descriptor, 300 µs queue poll | 1 | 25.64 |
+
+Three walks with the request are too few to claim a gain over the
+release's best walks. They do show the mechanism: with all cores
+kept in use, the event descriptor no longer costs frame rate.
+
+**Not adopted yet.** I stopped here to work on BotW. The
+[np146 patch](eden/experiments/np146.patch) makes the same request
+from inside Eden when a game sets `rp4_all_cores`. It builds but has
+not run on the device. np138 is reinstalled and matches the release
+APK. The profile and save were restored after every walk. The
+[per-walk summary](results/trace/lego-np145-cores/runs.json) has the
+figures in the table.

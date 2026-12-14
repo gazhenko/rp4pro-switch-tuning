@@ -1,0 +1,354 @@
+--- a/src/core/hle/service/service.cpp
++++ b/src/core/hle/service/service.cpp
+@@ -16,8 +16,67 @@
+ #include "core/hle/service/sm/sm.h"
+ #include "core/reporter.h"
+ 
++#ifdef __ANDROID__
++#include <android/log.h>
++#include <sys/system_properties.h>
++#include <array>
++#include <chrono>
++#include <cstring>
++#include <mutex>
++#endif
++
+ namespace Service {
+ 
++#ifdef __ANDROID__
++namespace {
++// rp4 np143 probe (debug.eden.ipc_log=1): which service commands a game calls most.
++void Rp4CountIpc(const char* service, const char* name, u32 command) {
++    static const bool on = [] {
++        char v[PROP_VALUE_MAX]{};
++        return __system_property_get("debug.eden.ipc_log", v) > 0 && v[0] == '1';
++    }();
++    if (!on) {
++        return;
++    }
++    struct Row {
++        const char* service;
++        const char* name;
++        u32 command;
++        u32 n;
++    };
++    static std::mutex mutex;
++    static std::array<Row, 96> rows{};
++    static auto last = std::chrono::steady_clock::now();
++    std::scoped_lock lock{mutex};
++    for (auto& row : rows) {
++        if (row.service == nullptr) {
++            row = {service, name, command, 1};
++            break;
++        }
++        if (row.command == command && std::strcmp(row.service, service) == 0) {
++            ++row.n;
++            break;
++        }
++    }
++    const auto now = std::chrono::steady_clock::now();
++    if (now - last < std::chrono::seconds{2}) {
++        return;
++    }
++    last = now;
++    for (auto& row : rows) {
++        if (row.service == nullptr) {
++            break;
++        }
++        if (row.n >= 40) {
++            __android_log_print(ANDROID_LOG_INFO, "eden-rp4", "ipc/2s: %s %s (%u) n %u", row.service,
++                                row.name ? row.name : "?", row.command, row.n);
++        }
++        row = {};
++    }
++}
++} // namespace
++#endif
++
+ /// @brief Creates a function string for logging, complete with the name (or header code, depending
+ /// on what's passed in) the port name, and all the cmd_buf arguments.
+ [[maybe_unused]] static std::string MakeFunctionString(std::string_view name, std::string_view port_name, const u32* cmd_buf) {
+@@ -83,6 +142,9 @@
+         return ReportUnimplementedFunction(ctx, info);
+ 
+     LOG_TRACE(Service, "{}", MakeFunctionString(info->name, GetServiceName(), ctx.CommandBuffer()));
++#ifdef __ANDROID__
++    Rp4CountIpc(service_name, info->name, ctx.GetCommand());
++#endif
+     handler_invoker(this, info->handler_callback, ctx);
+ }
+ 
+--- a/src/core/hle/service/sockets/bsd.cpp
++++ b/src/core/hle/service/sockets/bsd.cpp
+@@ -26,8 +26,162 @@
+ using Common::Expected;
+ using Common::Unexpected;
+ 
++#ifdef __ANDROID__
++#include <cstring>
++#include <sys/eventfd.h>
++#include <sys/system_properties.h>
++#include <unistd.h>
++#endif
++
+ namespace Service::Sockets {
++
++#ifdef __ANDROID__
++namespace {
++// rp4 np144 (debug.eden.eventfd=1): EventFd returns a working descriptor instead of the stub's 0.
++bool Rp4EventFdOn() {
++    static const bool on = [] {
++        char v[PROP_VALUE_MAX]{};
++        return __system_property_get("debug.eden.eventfd", v) > 0 && v[0] == '1';
++    }();
++    return on;
++}
++
++/// An event counter backed by a host eventfd, so the game can poll, read and write it.
++class EventSocket final : public Network::SocketBase {
++public:
++    using NetErrno = Network::Errno;
++
++    explicit EventSocket(u64 initval)
++        : SocketBase{::eventfd(static_cast<unsigned int>(initval), EFD_NONBLOCK | EFD_CLOEXEC)} {}
++
++    ~EventSocket() override {
++        if (fd != INVALID_SOCKET) {
++            ::close(fd);
++        }
++    }
++
++    NetErrno Initialize(Network::Domain, Network::Type, Network::Protocol) override {
++        return NetErrno::SUCCESS;
++    }
++
++    NetErrno Close() override {
++        if (fd != INVALID_SOCKET) {
++            ::close(fd);
++            fd = INVALID_SOCKET;
++        }
++        return NetErrno::SUCCESS;
++    }
++
++    std::pair<AcceptResult, NetErrno> Accept() override {
++        return {AcceptResult{}, NetErrno::INVAL};
++    }
++
++    NetErrno Connect(Network::SockAddrIn) override {
++        return NetErrno::INVAL;
++    }
++
++    std::pair<Network::SockAddrIn, NetErrno> GetPeerName() override {
++        return {Network::SockAddrIn{}, NetErrno::NOTCONN};
++    }
++
++    std::pair<Network::SockAddrIn, NetErrno> GetSockName() override {
++        return {Network::SockAddrIn{}, NetErrno::INVAL};
++    }
++
++    NetErrno Bind(Network::SockAddrIn) override {
++        return NetErrno::INVAL;
++    }
++
++    NetErrno Listen(s32) override {
++        return NetErrno::INVAL;
++    }
++
++    NetErrno Shutdown(Network::ShutdownHow) override {
++        return NetErrno::INVAL;
++    }
++
++    std::pair<s32, NetErrno> Recv(int, std::span<u8> message) override {
++        if (message.size() < sizeof(u64)) {
++            return {-1, NetErrno::INVAL};
++        }
++        if (!nonblock) {
++            // A blocking read waits for a signal. The shared poll also wakes when emulation stops.
++            std::vector<Network::PollFD> wait{
++                Network::PollFD{this, Network::PollEvents::In, Network::PollEvents{}}};
++            Network::Poll(wait, -1);
++        }
++        u64 value{};
++        if (fd == INVALID_SOCKET || ::read(fd, &value, sizeof(value)) != sizeof(value)) {
++            return {-1, NetErrno::AGAIN};
++        }
++        std::memcpy(message.data(), &value, sizeof(value));
++        return {static_cast<s32>(sizeof(value)), NetErrno::SUCCESS};
++    }
++
++    std::pair<s32, NetErrno> RecvFrom(int flags, std::span<u8> message,
++                                      Network::SockAddrIn*) override {
++        return Recv(flags, message);
++    }
+ 
++    std::pair<s32, NetErrno> Send(std::span<const u8> message, int) override {
++        if (message.size() < sizeof(u64)) {
++            return {-1, NetErrno::INVAL};
++        }
++        u64 value{};
++        std::memcpy(&value, message.data(), sizeof(value));
++        if (fd == INVALID_SOCKET || ::write(fd, &value, sizeof(value)) != sizeof(value)) {
++            return {-1, NetErrno::AGAIN};
++        }
++        return {static_cast<s32>(sizeof(value)), NetErrno::SUCCESS};
++    }
++
++    std::pair<s32, NetErrno> SendTo(u32 flags, std::span<const u8> message,
++                                    const Network::SockAddrIn*) override {
++        return Send(message, static_cast<int>(flags));
++    }
++
++    NetErrno SetLinger(bool, u32) override {
++        return NetErrno::SUCCESS;
++    }
++    NetErrno SetReuseAddr(bool) override {
++        return NetErrno::SUCCESS;
++    }
++    NetErrno SetKeepAlive(bool) override {
++        return NetErrno::SUCCESS;
++    }
++    NetErrno SetBroadcast(bool) override {
++        return NetErrno::SUCCESS;
++    }
++    NetErrno SetSndBuf(u32) override {
++        return NetErrno::SUCCESS;
++    }
++    NetErrno SetRcvBuf(u32) override {
++        return NetErrno::SUCCESS;
++    }
++    NetErrno SetSndTimeo(u32) override {
++        return NetErrno::SUCCESS;
++    }
++    NetErrno SetRcvTimeo(u32) override {
++        return NetErrno::SUCCESS;
++    }
++    NetErrno SetNonBlock(bool enable) override {
++        nonblock = enable;
++        return NetErrno::SUCCESS;
++    }
++    std::pair<NetErrno, NetErrno> GetPendingError() override {
++        return {NetErrno::SUCCESS, NetErrno::SUCCESS};
++    }
++    bool IsOpened() const override {
++        return fd != INVALID_SOCKET;
++    }
++    void HandleProxyPacket(const Network::ProxyPacket&) override {}
++
++private:
++    bool nonblock = false;
++};
++} // namespace
++#endif
++
+ namespace {
+ 
+ bool IsConnectionBased(Type type) {
+@@ -430,6 +584,17 @@
+     IPC::RequestParser rp{ctx};
+     const s32 fd = rp.Pop<s32>();
+ 
++#ifdef __ANDROID__
++    if (fd >= 0 && fd < static_cast<s32>(MAX_FD) && file_descriptors[fd] &&
++        file_descriptors[fd]->is_event) {
++        ExecuteWork(ctx, RecvWork{
++                             .fd = fd,
++                             .flags = 0,
++                             .message = std::vector<u8>(ctx.GetWriteBufferSize()),
++                         });
++        return;
++    }
++#endif
+     LOG_WARNING(Service, "(STUBBED) called. fd={} len={}", fd, ctx.GetWriteBufferSize());
+ 
+     IPC::ResponseBuilder rb{ctx, 4};
+@@ -477,6 +642,29 @@
+     const u64 initval = rp.Pop<u64>();
+     const u32 flags = rp.Pop<u32>();
+ 
++#ifdef __ANDROID__
++    if (Rp4EventFdOn()) {
++        const s32 fd = FindFreeFileDescriptorHandle();
++        auto socket = fd >= 0 ? std::make_shared<EventSocket>(initval) : nullptr;
++        if (!socket || !socket->IsOpened()) {
++            LOG_ERROR(Service, "EventFd could not create a descriptor");
++            BuildErrnoResponse(ctx, Errno::MFILE);
++            return;
++        }
++        LOG_INFO(Service, "EventFd fd={} initval={} flags={}", fd, initval, flags);
++        file_descriptors[fd] = FileDescriptor{
++            .socket = std::move(socket),
++            .flags = 0,
++            .is_connection_based = false,
++            .is_event = true,
++        };
++        IPC::ResponseBuilder rb{ctx, 4};
++        rb.Push(ResultSuccess);
++        rb.Push<s32>(fd);
++        rb.PushEnum(Errno::SUCCESS);
++        return;
++    }
++#endif
+     LOG_WARNING(Service, "(STUBBED) called. initval={}, flags={}", initval, flags);
+ 
+     BuildErrnoResponse(ctx, Errno::SUCCESS);
+--- a/src/core/hle/service/sockets/bsd.h
++++ b/src/core/hle/service/sockets/bsd.h
+@@ -47,6 +47,7 @@
+         std::shared_ptr<Network::SocketBase> socket;
+         s32 flags = 0;
+         bool is_connection_based = false;
++        bool is_event = false; ///< rp4: created by EventFd
+     };
+ 
+     struct PollWork {
+--- a/src/video_core/gpu_thread.cpp
++++ b/src/video_core/gpu_thread.cpp
+@@ -8,6 +8,12 @@
+ #include <thread>
+ 
+ #include "common/rp4_trace.h"
++#if defined(__ANDROID__)
++#include <algorithm>
++#include <chrono>
++#include <cstdlib>
++#include <sys/system_properties.h>
++#endif
+ #include "common/assert.h"
+ #include "common/scope_exit.h"
+ #include "common/settings.h"
+@@ -38,7 +44,35 @@
+         auto current_context = context.Acquire();
+         CommandDataContainer next;
+         while (!stop_token.stop_requested()) {
++#if defined(__ANDROID__) && defined(__aarch64__)
++            // rp4 np145 (debug.eden.gpu_spin_us=N): poll the queue for up to N µs before sleeping, so a short
++            // gap between commands does not cost a sleep and a wake-up.
++            static const u32 rp4_spin_us = [] {
++                char v[PROP_VALUE_MAX]{};
++                const int n = __system_property_get("debug.eden.gpu_spin_us", v) > 0 ? std::atoi(v) : 0;
++                return static_cast<u32>(std::clamp(n, 0, 2000));
++            }();
++            bool rp4_got = false;
++            if (rp4_spin_us != 0) {
++                rp4_got = state.queue.TryPop(next);
++                if (!rp4_got) {
++                    const auto until =
++                        std::chrono::steady_clock::now() + std::chrono::microseconds{rp4_spin_us};
++                    do {
++                        for (int i = 0; i < 64; ++i) {
++                            asm volatile("yield");
++                        }
++                        rp4_got = state.queue.TryPop(next);
++                    } while (!rp4_got && !stop_token.stop_requested() &&
++                             std::chrono::steady_clock::now() < until);
++                }
++            }
++            if (!rp4_got) {
++                state.queue.PopWait(next, stop_token);
++            }
++#else
+             state.queue.PopWait(next, stop_token);
++#endif
+             if (stop_token.stop_requested()) {
+                 break;
+             }
