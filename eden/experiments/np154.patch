@@ -1385,9 +1385,106 @@
  
      void DownloadMemory(const StagingBufferRef& map,
                          std::span<const VideoCommon::BufferImageCopy> copies);
+--- /dev/null
++++ b/src/video_core/texture_cache/rp4_download_once.h
+@@ -0,0 +1,42 @@
++// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#pragma once
++
++#include <cstddef>
++#include <utility>
++
++namespace VideoCommon {
++
++/// rp4. A marked image is queued for download once for each time it was bound as a render target
++/// since the last commit, and the commit copies the whole image for each entry, one after the
++/// other, so the copies hold the same pixels.
++///
++/// Counts the image downloads in `downloads` (entries with `is_swizzle` set) that repeat the image
++/// (`object_id`) of an earlier one and, with `drop`, removes them. The first entry of each image
++/// and every other entry keep their order. Returns {image downloads before, repeats among them}.
++template <typename Downloads>
++std::pair<long, long> Rp4RepeatedDownloads(Downloads& downloads, bool drop) {
++    std::size_t kept = 0;
++    long queued = 0;
++    long repeats = 0;
++    for (std::size_t i = 0; i < downloads.size(); ++i) {
++        const auto download = downloads[i];
++        bool repeat = false;
++        if (download.is_swizzle) {
++            ++queued;
++            // The first entry of every image seen so far is in [0, kept).
++            for (std::size_t j = 0; j < kept && !repeat; ++j) {
++                repeat = downloads[j].is_swizzle && downloads[j].object_id == download.object_id;
++            }
++            repeats += repeat;
++        }
++        if (!repeat || !drop) {
++            downloads[kept++] = download;
++        }
++    }
++    downloads.resize(kept);
++    return {queued, repeats};
++}
++
++} // namespace VideoCommon
 --- a/src/video_core/texture_cache/texture_cache.h
 +++ b/src/video_core/texture_cache/texture_cache.h
-@@ -2998,8 +2998,13 @@
+@@ -19,6 +19,10 @@
+ #include "common/fs/path_util.h"
+ #include <filesystem>
+ #include <cstdio>
++#include <chrono>
++#ifdef __ANDROID__
++#include <android/log.h>
++#endif
+ #include "video_core/control/channel_state.h"
+ #include "video_core/dirty_flags.h"
+ #include "video_core/engines/kepler_compute.h"
+@@ -26,6 +30,7 @@
+ #include "video_core/host1x/gpu_device_memory_manager.h"
+ #include "video_core/rp4_rt_alias.h"
+ #include "video_core/texture_cache/image_view_base.h"
++#include "video_core/texture_cache/rp4_download_once.h"
+ #include "video_core/texture_cache/samples_helper.h"
+ #include "video_core/texture_cache/texture_cache_base.h"
+ #include "video_core/texture_cache/util.h"
+@@ -1049,6 +1054,32 @@
+             async_buffers.emplace_back(std::move(uncommitted_async_buffers));
+             uncommitted_async_buffers.clear();
+             return;
++        }
++        // rp4: debug.eden.dlonce=1 copies an image once however often it was queued since the last
++        // commit (see rp4_download_once.h). debug.eden.fslog=1 counts the repeats, kept or not.
++        static const bool rp4_once = Common::Rp4Trace::PropFlag("debug.eden.dlonce", false);
++        static const bool rp4_log = Common::Rp4Trace::PropFlag("debug.eden.fslog", false);
++        if (rp4_once || rp4_log) {
++            const auto [queued, repeats] = Rp4RepeatedDownloads(download_ids, rp4_once);
++            if (rp4_log) {
++                static long n_queued, n_repeats, n_commits;
++                static auto t0 = std::chrono::steady_clock::now();
++                n_queued += queued;
++                n_repeats += repeats;
++                n_commits += queued != 0;
++                const auto now = std::chrono::steady_clock::now();
++                if (now - t0 >= std::chrono::seconds(2)) {
++#ifdef __ANDROID__
++                    __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                                        "download repeats/2s: %ld of %ld queued image downloads "
++                                        "repeat an image of the same commit, in %ld commits%s",
++                                        n_repeats, n_queued, n_commits,
++                                        rp4_once ? "; repeats left out" : "");
++#endif
++                    t0 = now;
++                    n_queued = n_repeats = n_commits = 0;
++                }
++            }
+         }
+         size_t total_size_bytes = 0;
+         size_t last_async_buffer_id = uncommitted_async_buffers.size();
+@@ -2998,8 +3029,13 @@
      if (new_id) {
          const ImageViewBase& old_view = slot_image_views[new_id];
          if (True(old_view.flags & ImageViewFlagBits::PreemtiveDownload)) {

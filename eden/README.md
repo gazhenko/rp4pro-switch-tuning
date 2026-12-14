@@ -589,7 +589,7 @@ with `debug.eden.fslog=1` it prints every two seconds how many image
 downloads there were by pixel format, image size, mip level, copy
 extent and number of destination buffers. Nothing else changes.
 
-[The np153 patch](experiments/np153.patch) replaces np148 to np152: a
+[The np154 patch](experiments/np154.patch) replaces np148 to np153: a
 [review](../RESULTS.md#review-of-np149-and-the-np151-fixes-2026-12-14)
 found cases where the changes up to np151 could let a job run too
 early. np152 keeps the same settings and fixes them. Downloads skip the wait only
@@ -603,6 +603,9 @@ as well as the two earlier tests. np153 adds two diagnostics to
 np152: the download log prints the image type, and
 `debug.eden.nodl=1` leaves out the downloads queued when a marked
 render target is bound, to measure what they cost. The np148 to
-np153 builds also contain the np146 change, which does nothing
-unless `rp4_all_cores` is set. np153 is the build queued for the
-device and has not run there.
+np154 builds also contain the np146 change, which does nothing
+unless `rp4_all_cores` is set. np154 adds `debug.eden.dlonce=1`: an
+image queued for download several times since the last commit is
+copied once, which leaves guest memory the same
+(`test_np154.py`). np154 is the build queued for the device and has
+not run there.

@@ -9317,8 +9317,8 @@ narrow leftovers of finding 2:
 | A deferred clear written out because 32 were already waiting does not come through the usual request, so its image was not marked. | Writing out any deferred clear makes every image count as pending. |
 
 np152 has the ordering rules to test; it replaces np148 to np151.
-The build queued for the device is np153 below, which is np152 with
-two diagnostics. With `rp4_frag_scope` off it records the same commands as the release.
+The build queued for the device is np154 below: np152 with two
+download diagnostics (np153) and one more opt-in change. With `rp4_frag_scope` off it records the same commands as the release.
 With it on, fewer downloads and dispatches skip the wait than in
 np149, so the replay figures above remain upper bounds and the real
 gain will be smaller. How much smaller needs the device counters.
@@ -9326,7 +9326,7 @@ gain will be smaller. How much smaller needs the device counters.
 | Check | Result |
 |---|---|
 | np152 build | Succeeded. APK SHA-256 starts `20a7bcf29b30837d` |
-| `np152.patch` applied to the release sources | Equals the built sources in the 22 files it touches (see the correction under np153). The three files newly touched since np150 were checked against the committed release patch. The patch is now part of [`np153.patch`](eden/experiments/np153.patch). |
+| `np152.patch` applied to the release sources | Equals the built sources in the 22 files it touches (see the correction under np153). The three files newly touched since np150 were checked against the committed release patch. The patch is now part of [`np154.patch`](eden/experiments/np154.patch). |
 | [`test_np152.py`](eden/experiments/test_np152.py): 2,000 random command streams against a model of the driver with dropped waits, transfers the driver draws, empty dispatches and deferred clears | np152's rules: no reader before a fragment job that wrote its image in 224,845 reads, and 108,128 reads skip the wait. np151's rules on the same streams: 205 reads too early. np149's: 612. |
 | `test_np148.py`, `test_np149.py` on the np152 sources | Pass |
 | Second review of the np152 changes themselves | Not done; they are the two small changes in the table above |
@@ -9376,7 +9376,7 @@ No ordering rule changed from np152.
 | Check | Result |
 |---|---|
 | np153 build | Succeeded. APK SHA-256 starts `eafd494b3f90fe8b` |
-| Clean Eden checkout + release patch and the five source files kept beside it + [`np146.patch`](eden/experiments/np146.patch) + [`np153.patch`](eden/experiments/np153.patch) | Equals the built source tree. np153.patch has 23 files. |
+| Clean Eden checkout + release patch and the five source files kept beside it + [`np146.patch`](eden/experiments/np146.patch) + `np153.patch` | Equals the built source tree. np153.patch has 23 files and is now part of np154.patch. |
 | np153 sources against np152's | Differ only in the four files of the two additions |
 | `test_np148.py`, `test_np149.py`, `test_np152.py` on the np153 sources | Pass, with the same figures |
 | Device run | Not done |
@@ -9391,6 +9391,38 @@ line left out. With the setting off, which is the default and what
 every queued run uses, that code checks the setting every five
 seconds and does nothing else.
 
-The queued device script is now `botw-fs-ab7.sh` (local): the np152
-matrix on np153, then release settings and all three changes with
-`debug.eden.nodl=1`, then the stock-driver walk.
+### np154: copy a queued image once
+
+Reading how these downloads are queued showed a case that costs time
+for nothing. Eden adds an entry to the queue every time it binds a
+marked render target, without checking whether the image is already
+queued. When the queue is committed, every entry copies the whole
+image, one after the other. An image bound three times since the last
+commit is copied three times at the same moment, with the same
+pixels, and later written to guest memory three times.
+
+np154 is np153 plus the test property `debug.eden.dlonce=1`, which
+keeps the first entry of each image in a commit. Guest memory ends up
+the same. With `debug.eden.fslog=1` the log also counts the repeats,
+with the property on or off. Nothing changes without the properties.
+
+Whether BotW has such repeats is not known. Kakariko has about 228
+render passes and 2.7 downloads a frame, so one image bound two or
+three times a frame would fit, and so would three different images.
+The log answers it on the first run.
+
+| Check | Result |
+|---|---|
+| np154 build | Succeeded. APK SHA-256 starts `9b827cb6a17341b0` |
+| Clean Eden checkout + release patch and the five source files kept beside it + np146.patch + [`np154.patch`](eden/experiments/np154.patch) | Equals the built source tree. np154.patch has 24 files. |
+| np154 sources against np153's | Differ only in the texture cache and its one new header |
+| [`test_np154.py`](eden/experiments/test_np154.py): the removal against a plain reference on 20,000 random queues under ASan and UBSan, with a model of the cache's commit and write-back | Passes. Guest memory is the same with and without the repeats and the staging offsets still match. |
+| `test_np148.py`, `test_np149.py`, `test_np152.py` on the np154 sources | Pass, with the same figures |
+| Device run | Not done |
+
+The queued device script is now `botw-fs-ab8.sh` (local), on np154.
+The runs that decide the most come first: release settings, uploads
+only, all three ordering changes, release settings with each image
+copied once, and release settings without the downloads. Then come
+the repeats of the first three, the combinations, the splits and the
+stock-driver walk.
