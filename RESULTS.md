@@ -9223,9 +9223,18 @@ removed alone on top of it:
 | Every vertex wait on a fragment job (bound) | 30.76 | −2.8% |
 
 A vertex job follows a download because the barrier after the download
-makes later work follow slot 2, although the download writes only a
-buffer the CPU reads. Letting the vertex job go and holding only the
-fragment job needs a driver change. Copies that wait for vertex jobs
+makes later work follow slot 2, although a queued download writes only
+a buffer the CPU reads. The BotW driver already lets a pass's vertex
+job run ahead and holds only its fragment job when the barrier's
+second scope has no vertex stage (its 6f rule), but only for a barrier
+recorded while a batch is open. Eden records the download's barrier
+after the copy's batch has closed, and its second scope is all
+commands, so the rule does not apply. Using it for downloads needs
+both a narrower second scope in Eden and the driver carrying that
+scope over to the next batch. Not built: the same driver change would
+also apply to every other barrier recorded that way, texture uploads
+included, and a vertex shader that samples such a texture would read
+it too early. Copies that wait for vertex jobs
 overwrite a buffer range an earlier draw in the same batch of commands
 used, so those waits are real.
 
@@ -9272,5 +9281,7 @@ starts `e29aea55a0e98055`.
 
 Queued for the device with the np150 walks
 (`botw-fs-ab4.sh`, local): the np149 matrix, hardware counters during
-each walk, the download log, and one Kakariko walk on the stock driver
-to compare jobs and tiler cycles per frame in the same scene.
+each walk, the download log, the driver's own count of how each pass
+was scheduled (`debug.mesa.panvk.batch.stats=1`), and one Kakariko
+walk on the stock driver to compare jobs and tiler cycles per frame in
+the same scene.
