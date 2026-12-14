@@ -628,5 +628,36 @@ relies on PanVK: the barrier also moves the image back to the general
 layout, which does nothing on that driver, and the Vulkan rules would
 have a later vertex shader that samples the image wait for it. Do not
 set it on another driver. np155 and np156 were earlier forms that
-reviews found had no effect on downloads; do not run them. np157 is
-the build queued for the device and has not run there.
+reviews found had no effect on downloads; do not run them. On the
+device ([np157 runs](../RESULTS.md#np157-on-the-device)) its Eden
+ordering changes gave no gain; the trial driver has not run.
+
+[The np158 patch](experiments/np158.patch) applies on top of np157 and
+adds the per-game option `rp4_late_dl` (`debug.eden.late_dl=1`). When
+every download queued at a guest fence is a pitch-linear image of at
+most 1 MiB that was downloaded in each of the last 30 frames, the
+fence stays a stub and nothing is submitted for it. The copies are
+recorded as usual and the pixels reach guest memory once the host GPU
+has finished them and every older fence-bound commit has been
+written. A guest write, a direct download, an unmap or a delete
+cancels a pending write. Queued downloads of a deleted or unmapped
+image are dropped, also with the option off. Check it with
+`EDEN_SRC=/path/to/eden python3 -I eden/experiments/test_np158.py`.
+On Kakariko's road it wrote three quarters of the downloads late with
+the picture intact and gained nothing
+([runs](../RESULTS.md#np158-write-the-read-backs-a-frame-late)).
+
+[The np159 patch](experiments/np159.patch) applies on top of np158 and
+adds a uniform ring in CPU-cached, non-coherent memory, off unless
+`debug.eden.ubo_cached=1`. Streamed uniform buffers are copied into a
+64 MiB ring instead of the write-combined stream buffer, and the Vulkan
+worker cleans the written ranges from the CPU cache before each
+submission. When the cached memory type is missing or the ring cannot
+be allocated, Eden logs it and keeps the stream buffer. Every two
+seconds the log line `cached uniform ring/2s` counts the bytes,
+requests, fallbacks, cleaned bytes and cleaning time. Pair it with the
+[wbfast driver](../panvk/README.md#read-cached-uniforms-without-invalidating-them).
+Check it with `EDEN_SRC=/path/to/eden python3 -I eden/experiments/test_np159.py`.
+On Kakariko's road the ring served every request and cut the driver
+thread's time, but the walk did not run faster
+([runs](../RESULTS.md#np159-and-distinct-on-the-device)).

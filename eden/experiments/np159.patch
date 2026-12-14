@@ -1,0 +1,531 @@
+diff -ru a/src/video_core/renderer_vulkan/vk_buffer_cache.h b/src/video_core/renderer_vulkan/vk_buffer_cache.h
+--- a/src/video_core/renderer_vulkan/vk_buffer_cache.h	2026-12-14 14:02:13
++++ b/src/video_core/renderer_vulkan/vk_buffer_cache.h	2026-12-14 14:19:41
+@@ -194,7 +194,7 @@
+     std::span<u8> BindMappedUniformBuffer([[maybe_unused]] size_t stage,
+                                           [[maybe_unused]] u32 binding_index,
+                                           u32 size) {
+-        const StagingBufferRef ref = staging_pool.Request(size, MemoryUsage::Upload);
++        const StagingBufferRef ref = staging_pool.RequestUniformCached(size);
+         BindBuffer(ref.buffer, static_cast<u32>(ref.offset), size);
+         return ref.mapped_span;
+     }
+diff -ru a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+--- a/src/video_core/renderer_vulkan/vk_scheduler.cpp	2026-12-14 14:02:13
++++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp	2026-12-14 14:19:41
+@@ -27,6 +27,7 @@
+ #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
+ #include "video_core/renderer_vulkan/vk_master_semaphore.h"
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
++#include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+ #include "video_core/renderer_vulkan/vk_state_tracker.h"
+ #include "video_core/renderer_vulkan/vk_texture_cache.h"
+ #include "video_core/vulkan_common/vulkan_device.h"
+@@ -784,8 +785,14 @@
+     }
+     rp4_prev_ended_narrow = rp4_ended_narrow;
+     rp4_narrow_mark = 0;
++    std::array<std::pair<VkDeviceSize, VkDeviceSize>, 2> ubo_flush_ranges{};
++    size_t ubo_flush_count = 0;
++    const vk::Buffer* ubo_flush_buf =
++        rp4_staging_pool
++            ? rp4_staging_pool->TakePendingUboFlushRanges(ubo_flush_ranges, ubo_flush_count)
++            : nullptr;
+     RecordWithUploadBuffer([signal_semaphore, wait_semaphore, signal_value, rp4_tail,
+-                            rp4_narrow_tail,
++                            rp4_narrow_tail, ubo_flush_buf, ubo_flush_ranges, ubo_flush_count,
+                             this](vk::CommandBuffer cmdbuf, vk::CommandBuffer upload_cmdbuf) {
+         static constexpr VkMemoryBarrier WRITE_BARRIER{
+             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+@@ -801,6 +808,20 @@
+                                       0, WRITE_BARRIER);
+         upload_cmdbuf.End();
+         cmdbuf.End();
++
++        if (ubo_flush_buf) {
++            const auto rp4_t = std::chrono::steady_clock::now();
++            for (size_t i = 0; i < ubo_flush_count; ++i) {
++                ubo_flush_buf->FlushRange(ubo_flush_ranges[i].first, ubo_flush_ranges[i].second);
++            }
++            if (rp4_staging_pool) {
++                rp4_staging_pool->rp4_ring_flush_ns.fetch_add(
++                    static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                         std::chrono::steady_clock::now() - rp4_t)
++                                         .count()),
++                    std::memory_order_relaxed);
++            }
++        }
+ 
+         if (on_submit) {
+             on_submit();
+diff -ru a/src/video_core/renderer_vulkan/vk_scheduler.h b/src/video_core/renderer_vulkan/vk_scheduler.h
+--- a/src/video_core/renderer_vulkan/vk_scheduler.h	2026-12-14 14:02:13
++++ b/src/video_core/renderer_vulkan/vk_scheduler.h	2026-12-14 14:19:41
+@@ -39,6 +39,7 @@
+ class Framebuffer;
+ class GraphicsPipeline;
+ class RenderPassCache;
++class StagingBufferPool;
+ class StateTracker;
+ 
+ struct QueryCacheParams;
+@@ -249,6 +250,9 @@
+     void SetRenderPassCache(RenderPassCache* cache) noexcept {
+         rp4_render_pass_cache = cache;
+     }
++    void SetRp4StagingPool(StagingBufferPool* pool) noexcept {
++        rp4_staging_pool = pool;
++    }
+ 
+     /// rp4 diagnostic (debug.eden.bounds_log): how much of each pass's render area its draws can touch.
+     struct Rp4BoundsStat {
+@@ -528,6 +532,7 @@
+     std::unique_ptr<CommandPool> command_pool;
+ 
+     VideoCommon::QueryCacheBase<QueryCacheParams>* query_cache = nullptr;
++    StagingBufferPool* rp4_staging_pool = nullptr;
+ 
+     vk::CommandBuffer current_cmdbuf;
+     vk::CommandBuffer current_upload_cmdbuf;
+diff -ru a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
+--- a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp	2026-12-14 14:02:13
++++ b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp	2026-12-14 14:19:41
+@@ -5,6 +5,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <utility>
+ #include <vector>
+ 
+@@ -15,6 +16,11 @@
+ #include "common/bit_util.h"
+ #include "common/common_types.h"
+ #include "common/literals.h"
++#include "common/logging.h"
++#ifdef __ANDROID__
++#include <android/log.h>
++#endif
++#include "common/rp4_trace.h"
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
+ #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+ #include "video_core/vulkan_common/vulkan_device.h"
+@@ -74,9 +80,60 @@
+     }
+     stream_pointer = stream_buffer.Mapped();
+     ASSERT_MSG(!stream_pointer.empty(), "Stream buffer must be host visible!");
++
++    // rp4-tuning (debug.eden.ubo_cached=1, default off): allocate a dedicated 32 MiB
++    // uniform-buffer-only ring backed by HOST_VISIBLE | HOST_CACHED (WB) memory when available.
++    if (Common::Rp4Trace::PropFlag("debug.eden.ubo_cached", false)) {
++        const bool has_host_cached = memory_allocator.CachedNonCoherentTypes() != 0;
++        if (!has_host_cached) {
++            LOG_WARNING(Render_Vulkan, "rp4: ubo_cached requested but no cached non-coherent memory");
++        }
++        if (has_host_cached) {
++            constexpr VkDeviceSize UBO_RING_SIZE = 64_MiB;
++            const VkBufferCreateInfo ubo_ci = {
++                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
++                .pNext = nullptr,
++                .flags = 0,
++                .size = UBO_RING_SIZE,
++                .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
++                .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++                .queueFamilyIndexCount = 0,
++                .pQueueFamilyIndices = nullptr,
++            };
++            bool allocated = false;
++            try {
++                ubo_stream_buffer =
++                    memory_allocator.CreateBuffer(ubo_ci, MemoryUsage::CachedUpload);
++                allocated = true;
++            } catch (const vk::Exception& e) {
++                LOG_WARNING(Render_Vulkan, "rp4: cached uniform ring not allocated: {}", e.what());
++            }
++            if (allocated) {
++                ubo_stream_pointer = ubo_stream_buffer.Mapped();
++            }
++            if (allocated && !ubo_stream_pointer.empty()) {
++                ubo_stream_buffer_size = UBO_RING_SIZE;
++                ubo_region_size = UBO_RING_SIZE / StagingBufferPool::NUM_SYNCS;
++                ubo_stream_enabled = true;
++                scheduler.SetRp4StagingPool(this);
++                LOG_INFO(Render_Vulkan, "rp4: cached uniform ring on, {} MiB, coherent={}",
++                         UBO_RING_SIZE >> 20, ubo_stream_buffer.IsHostCoherent());
++#ifdef __ANDROID__
++                __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                                    "rp4: cached uniform ring on, %u MiB, coherent=%d",
++                                    static_cast<unsigned>(UBO_RING_SIZE >> 20),
++                                    ubo_stream_buffer.IsHostCoherent() ? 1 : 0);
++#endif
++            }
++        }
++    }
+ }
+ 
+-StagingBufferPool::~StagingBufferPool() = default;
++StagingBufferPool::~StagingBufferPool() {
++    if (ubo_stream_enabled) {
++        scheduler.SetRp4StagingPool(nullptr);
++    }
++}
+ 
+ StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool deferred) {
+     if (!deferred && usage == MemoryUsage::Upload && size <= region_size) {
+@@ -85,6 +142,62 @@
+     return GetStagingBuffer(size, usage, deferred);
+ }
+ 
++StagingBufferRef StagingBufferPool::RequestUniformCached(size_t size) {
++    if (ubo_stream_enabled && size <= ubo_region_size) {
++        return GetUboStreamBuffer(size);
++    }
++    return Request(size, MemoryUsage::Upload);
++}
++
++const vk::Buffer* StagingBufferPool::TakePendingUboFlushRanges(
++    std::array<std::pair<VkDeviceSize, VkDeviceSize>, 2>& ranges, size_t& count) noexcept {
++    count = 0;
++    if (!ubo_stream_enabled) {
++        return nullptr;
++    }
++    if (ubo_flush_all) {
++        ranges[count++] = {0, ubo_stream_buffer_size};
++    } else if (ubo_flush_wrapped) {
++        if (ubo_flush_wrap_end > ubo_flush_begin) {
++            ranges[count++] = {static_cast<VkDeviceSize>(ubo_flush_begin),
++                               static_cast<VkDeviceSize>(ubo_flush_wrap_end - ubo_flush_begin)};
++        }
++        if (ubo_iterator > 0) {
++            ranges[count++] = {0, static_cast<VkDeviceSize>(ubo_iterator)};
++        }
++    } else if (ubo_iterator > ubo_flush_begin) {
++        ranges[count++] = {static_cast<VkDeviceSize>(ubo_flush_begin),
++                           static_cast<VkDeviceSize>(ubo_iterator - ubo_flush_begin)};
++    }
++    ubo_flush_begin = ubo_iterator;
++    ubo_flush_wrap_end = 0;
++    ubo_flush_wrapped = false;
++    ubo_flush_all = false;
++    for (size_t i = 0; i < count; ++i) {
++        rp4_ring_flushed += ranges[i].second;
++    }
++    rp4_ring_submits += count > 0 ? 1 : 0;
++    const auto now = std::chrono::steady_clock::now();
++    if (now - rp4_ring_t0 >= std::chrono::seconds(2)) {
++#ifdef __ANDROID__
++        __android_log_print(
++            ANDROID_LOG_INFO, "eden-rp4",
++            "cached uniform ring/2s: %llu KiB in %llu requests, %llu fallbacks, %llu KiB flushed "
++            "in %llu submits, flush %.2f ms",
++            static_cast<unsigned long long>(rp4_ring_bytes >> 10),
++            static_cast<unsigned long long>(rp4_ring_requests),
++            static_cast<unsigned long long>(rp4_ring_fallbacks),
++            static_cast<unsigned long long>(rp4_ring_flushed >> 10),
++            static_cast<unsigned long long>(rp4_ring_submits),
++            static_cast<double>(rp4_ring_flush_ns.exchange(0, std::memory_order_relaxed)) / 1e6);
++#endif
++        rp4_ring_t0 = now;
++        rp4_ring_bytes = rp4_ring_requests = rp4_ring_fallbacks = 0;
++        rp4_ring_flushed = rp4_ring_submits = 0;
++    }
++    return count > 0 ? &ubo_stream_buffer : nullptr;
++}
++
+ void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) {
+     auto& entries = GetCache(ref.usage)[ref.log2_level].entries;
+     const auto is_this_one = [&ref](const StagingBuffer& entry) {
+@@ -141,11 +254,67 @@
+     };
+ }
+ 
++StagingBufferRef StagingBufferPool::GetUboStreamBuffer(size_t size) {
++    if (AreUboRegionsActive(UboRegion(ubo_free_iterator) + 1,
++                            (std::min)(UboRegion(ubo_iterator + size) + 1, NUM_SYNCS))) {
++        ++rp4_ring_fallbacks;
++        return Request(size, MemoryUsage::Upload);
++    }
++    // Wrap only when the start of the ring is free. Otherwise nothing changes and this request
++    // uses the old stream buffer; the next one tries the wrap again. (Resetting the iterators
++    // first, as the old stream buffer does, would let the next request write at offset 0 while
++    // the GPU may still read the previous lap there.)
++    if (ubo_iterator + size >= ubo_stream_buffer_size &&
++        AreUboRegionsActive(0, UboRegion(size) + 1)) {
++        ++rp4_ring_fallbacks;
++        return Request(size, MemoryUsage::Upload);
++    }
++    const u64 current_tick = scheduler.CurrentTick();
++    std::fill(ubo_sync_ticks.begin() + UboRegion(ubo_used_iterator),
++              ubo_sync_ticks.begin() + UboRegion(ubo_iterator), current_tick);
++    ubo_used_iterator = ubo_iterator;
++    ubo_free_iterator = (std::max)(ubo_free_iterator, ubo_iterator + size);
++
++    if (ubo_iterator + size >= ubo_stream_buffer_size) {
++        std::fill(ubo_sync_ticks.begin() + UboRegion(ubo_used_iterator),
++                  ubo_sync_ticks.begin() + NUM_SYNCS, current_tick);
++        if (ubo_flush_wrapped) {
++            ubo_flush_all = true;
++        } else {
++            ubo_flush_wrapped = true;
++            ubo_flush_wrap_end = ubo_iterator;
++        }
++        ubo_used_iterator = 0;
++        ubo_iterator = 0;
++        ubo_free_iterator = size;
++    }
++    const size_t offset = ubo_iterator;
++    ++rp4_ring_requests;
++    rp4_ring_bytes += size;
++    // MAX_ALIGNMENT (256B) is a multiple of the 64B CPU cache line, so concurrent GPU-thread
++    // writes into the next submit never share a cache line with VulkanWorker's FlushRange().
++    ubo_iterator = Common::AlignUp(ubo_iterator + size, MAX_ALIGNMENT);
++    return StagingBufferRef{
++        .buffer = *ubo_stream_buffer,
++        .offset = static_cast<VkDeviceSize>(offset),
++        .mapped_span = ubo_stream_pointer.subspan(offset, size),
++        .usage{},
++        .log2_level{},
++        .index{},
++    };
++}
++
+ bool StagingBufferPool::AreRegionsActive(size_t region_begin, size_t region_end) const {
+     const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
+     return std::any_of(sync_ticks.begin() + region_begin, sync_ticks.begin() + region_end,
+                        [gpu_tick](u64 sync_tick) { return gpu_tick < sync_tick; });
+ };
++
++bool StagingBufferPool::AreUboRegionsActive(size_t region_begin, size_t region_end) const {
++    const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
++    return std::any_of(ubo_sync_ticks.begin() + region_begin, ubo_sync_ticks.begin() + region_end,
++                       [gpu_tick](u64 sync_tick) { return gpu_tick < sync_tick; });
++}
+ 
+ StagingBufferRef StagingBufferPool::GetStagingBuffer(size_t size, MemoryUsage usage,
+                                                      bool deferred) {
+diff -ru a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h
+--- a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h	2026-12-14 14:02:13
++++ b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h	2026-12-14 14:19:41
+@@ -3,7 +3,11 @@
+ 
+ #pragma once
+ 
++#include <array>
++#include <chrono>
++#include <atomic>
+ #include <climits>
++#include <utility>
+ #include <vector>
+ 
+ #include "common/common_types.h"
+@@ -34,6 +38,13 @@
+     ~StagingBufferPool();
+ 
+     StagingBufferRef Request(size_t size, MemoryUsage usage, bool deferred = false);
++    /// rp4-tuning (debug.eden.ubo_cached): request a slice from the dedicated CPU-cached (WB)
++    /// uniform-buffer-only ring so PanVK UBO promotion reads from CPU cache instead of WC DRAM.
++    StagingBufferRef RequestUniformCached(size_t size);
++    /// Snapshots dirty 256B-aligned ranges written since the previous submit (called on GPU thread
++    /// inside Scheduler::SubmitExecution; flushed on VulkanWorker right before vkQueueSubmit).
++    const vk::Buffer* TakePendingUboFlushRanges(
++        std::array<std::pair<VkDeviceSize, VkDeviceSize>, 2>& ranges, size_t& count) noexcept;
+     void FreeDeferred(StagingBufferRef& ref);
+ 
+     [[nodiscard]] VkBuffer StreamBuf() const noexcept {
+@@ -79,8 +90,10 @@
+     using StagingBuffersCache = std::array<StagingBuffers, NUM_LEVELS>;
+ 
+     StagingBufferRef GetStreamBuffer(size_t size);
++    StagingBufferRef GetUboStreamBuffer(size_t size);
+ 
+     bool AreRegionsActive(size_t region_begin, size_t region_end) const;
++    bool AreUboRegionsActive(size_t region_begin, size_t region_end) const;
+ 
+     StagingBufferRef GetStagingBuffer(size_t size, MemoryUsage usage, bool deferred = false);
+ 
+@@ -97,6 +110,9 @@
+     size_t Region(size_t iter) const noexcept {
+         return iter / region_size;
+     }
++    size_t UboRegion(size_t iter) const noexcept {
++        return iter / ubo_region_size;
++    }
+ 
+     const Device& device;
+     MemoryAllocator& memory_allocator;
+@@ -111,6 +127,33 @@
+     size_t used_iterator = 0;
+     size_t free_iterator = 0;
+     std::array<u64, NUM_SYNCS> sync_ticks{};
++
++    // rp4-tuning (debug.eden.ubo_cached): dedicated WB-mapped uniform-only ring.
++    bool ubo_stream_enabled = false;
++    vk::Buffer ubo_stream_buffer;
++    std::span<u8> ubo_stream_pointer;
++    VkDeviceSize ubo_stream_buffer_size = 0;
++    VkDeviceSize ubo_region_size = 0;
++    size_t ubo_iterator = 0;
++    size_t ubo_used_iterator = 0;
++    size_t ubo_free_iterator = 0;
++    std::array<u64, NUM_SYNCS> ubo_sync_ticks{};
++    size_t ubo_flush_begin = 0;
++    size_t ubo_flush_wrap_end = 0;
++    bool ubo_flush_wrapped = false;
++    bool ubo_flush_all = false;
++    // rp4-tuning: ring use, logged every 2 s (GPU thread) and flush time (worker thread).
++    u64 rp4_ring_bytes = 0;
++    u64 rp4_ring_requests = 0;
++    u64 rp4_ring_fallbacks = 0;
++    u64 rp4_ring_flushed = 0;
++    u64 rp4_ring_submits = 0;
++    std::chrono::steady_clock::time_point rp4_ring_t0 = std::chrono::steady_clock::now();
++
++public:
++    std::atomic<u64> rp4_ring_flush_ns{0};
++
++private:
+ 
+     StagingBuffersCache device_local_cache;
+     StagingBuffersCache upload_cache;
+diff -ru a/src/video_core/vulkan_common/vulkan_memory_allocator.cpp b/src/video_core/vulkan_common/vulkan_memory_allocator.cpp
+--- a/src/video_core/vulkan_common/vulkan_memory_allocator.cpp	2026-12-14 14:02:13
++++ b/src/video_core/vulkan_common/vulkan_memory_allocator.cpp	2026-12-14 14:19:41
+@@ -62,12 +62,18 @@
+                     return VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
++                case MemoryUsage::CachedUpload:
++                    return VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                           VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+             }
+             ASSERT_MSG(false, "Invalid memory usage={}", usage);
+             return VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+         }
+ 
+         [[nodiscard]] VkMemoryPropertyFlags MemoryUsagePreferredVmaFlags(MemoryUsage usage) {
++            if (usage == MemoryUsage::CachedUpload) {
++                return VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++            }
+             if (usage == MemoryUsage::Download) {
+                 return VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+             }
+@@ -84,6 +90,12 @@
+                 case MemoryUsage::Download:
+                     return VMA_ALLOCATION_CREATE_MAPPED_BIT |
+                            VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
++                case MemoryUsage::CachedUpload:
++                    // Dedicated allocation guarantees no GPU-written buffer or image shares this
++                    // VkDeviceMemory, letting PanVK skip DC CIVAC on WB UBO promotion reads.
++                    return VMA_ALLOCATION_CREATE_MAPPED_BIT |
++                           VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT |
++                           VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+                 case MemoryUsage::DeviceLocal:
+                     return {};
+             }
+@@ -97,6 +109,7 @@
+                     return VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                 case MemoryUsage::Upload:
+                 case MemoryUsage::Download:
++                case MemoryUsage::CachedUpload:
+                     return VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+             }
+             return VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+@@ -275,15 +288,38 @@
+                          device.GetDispatchLoader());
+     }
+ 
++    u32 MemoryAllocator::CachedNonCoherentTypes() const
++    {
++        // rp4-tuning: CPU-cached memory that the application flushes itself. A cached type that
++        // is also HOST_COHERENT makes the driver clean the whole allocation at every submit.
++        u32 mask = 0;
++        for (u32 t = 0; t < properties.memoryTypeCount; ++t) {
++            const VkMemoryPropertyFlags f = properties.memoryTypes[t].propertyFlags;
++            if ((f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) ==
++                        (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT) &&
++                !(f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
++                mask |= 1u << t;
++            }
++        }
++        return mask & valid_memory_types;
++    }
++
+     vk::Buffer
+     MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage) const
+     {
++        const VkMemoryPropertyFlags required_flags =
++                usage == MemoryUsage::CachedUpload
++                        ? VkMemoryPropertyFlags{VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                                                VK_MEMORY_PROPERTY_HOST_CACHED_BIT}
++                        : VkMemoryPropertyFlags{0};
+         const VmaAllocationCreateInfo alloc_ci = {
+                 .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT | MemoryUsageVmaFlags(usage),
+                 .usage = MemoryUsageVma(usage),
+-                .requiredFlags = 0,
++                .requiredFlags = required_flags,
+                 .preferredFlags = MemoryUsagePreferredVmaFlags(usage),
+-                .memoryTypeBits = usage == MemoryUsage::Stream ? 0u : valid_memory_types,
++                .memoryTypeBits = usage == MemoryUsage::Stream         ? 0u
++                                  : usage == MemoryUsage::CachedUpload ? CachedNonCoherentTypes()
++                                                                       : valid_memory_types,
+                 .pool = VK_NULL_HANDLE,
+                 .pUserData = nullptr,
+                 .priority = 0.f,
+diff -ru a/src/video_core/vulkan_common/vulkan_memory_allocator.h b/src/video_core/vulkan_common/vulkan_memory_allocator.h
+--- a/src/video_core/vulkan_common/vulkan_memory_allocator.h	2026-12-14 14:02:13
++++ b/src/video_core/vulkan_common/vulkan_memory_allocator.h	2026-12-14 14:19:41
+@@ -23,8 +23,9 @@
+     enum class MemoryUsage {
+         DeviceLocal, ///< Requests device local host visible buffer, falling back to device local memory.
+         Upload,      ///< Requires a host visible memory type optimized for CPU to GPU uploads
+-        Download,    ///< Requires a host visible memory type optimized for GPU to CPU readbacks
+-        Stream,      ///< Requests device local host visible buffer, falling back host memory.
++        Download,     ///< Requires a host visible memory type optimized for GPU to CPU readbacks
++        Stream,       ///< Requests device local host visible buffer, falling back host memory.
++        CachedUpload, ///< rp4-tuning: dedicated HOST_VISIBLE|HOST_CACHED (WB) CPU-written upload ring.
+     };
+ 
+     template<typename F>
+@@ -104,6 +105,9 @@
+         MemoryAllocator(const MemoryAllocator &) = delete;
+ 
+         vk::Image CreateImage(const VkImageCreateInfo &ci) const;
++
++        /// rp4-tuning: memory types that are host cached and not host coherent (0 if none).
++        [[nodiscard]] u32 CachedNonCoherentTypes() const;
+ 
+         vk::Buffer CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage) const;
+ 
+diff -ru a/src/video_core/vulkan_common/vulkan_wrapper.cpp b/src/video_core/vulkan_common/vulkan_wrapper.cpp
+--- a/src/video_core/vulkan_common/vulkan_wrapper.cpp	2026-12-14 14:02:13
++++ b/src/video_core/vulkan_common/vulkan_wrapper.cpp	2026-12-14 14:19:41
+@@ -508,6 +508,12 @@
+     }
+ }
+ 
++void Buffer::FlushRange(VkDeviceSize offset, VkDeviceSize size) const {
++    if (!is_coherent && size > 0) {
++        vmaFlushAllocation(allocator, allocation, offset, size);
++    }
++}
++
+ void Buffer::Invalidate() const {
+     if (!is_coherent) {
+         vmaInvalidateAllocation(allocator, allocation, 0, VK_WHOLE_SIZE);
+diff -ru a/src/video_core/vulkan_common/vulkan_wrapper.h b/src/video_core/vulkan_common/vulkan_wrapper.h
+--- a/src/video_core/vulkan_common/vulkan_wrapper.h	2026-12-14 14:02:13
++++ b/src/video_core/vulkan_common/vulkan_wrapper.h	2026-12-14 14:19:41
+@@ -780,6 +780,13 @@
+ 
+     void Flush() const;
+ 
++    void FlushRange(VkDeviceSize offset, VkDeviceSize size) const;
++
++    /// rp4-tuning: whether the memory backing this buffer is host coherent.
++    [[nodiscard]] bool IsHostCoherent() const noexcept {
++        return is_coherent;
++    }
++
+     void Invalidate() const;
+ 
+     void SetObjectNameEXT(const char* name) const;

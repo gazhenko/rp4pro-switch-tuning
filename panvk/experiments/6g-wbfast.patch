@@ -1,0 +1,200 @@
+diff -ru a/src/panfrost/vulkan/panvk_buffer.c b/src/panfrost/vulkan/panvk_buffer.c
+--- a/src/panfrost/vulkan/panvk_buffer.c	2026-12-14 18:59:31.892645003 +0000
++++ b/src/panfrost/vulkan/panvk_buffer.c	2026-12-14 18:59:31.916645003 +0000
+@@ -90,6 +90,17 @@
+ 
+       buffer->vk.device_address = mem->addr.dev + pBindInfos[i].memoryOffset;
+ 
++      /* rp4 wbfast: every other usage can let the GPU write the memory. */
++      const VkBufferUsageFlags2 rp4_read_only =
++         VK_BUFFER_USAGE_2_TRANSFER_SRC_BIT_KHR |
++         VK_BUFFER_USAGE_2_UNIFORM_TEXEL_BUFFER_BIT_KHR |
++         VK_BUFFER_USAGE_2_UNIFORM_BUFFER_BIT_KHR |
++         VK_BUFFER_USAGE_2_INDEX_BUFFER_BIT_KHR |
++         VK_BUFFER_USAGE_2_VERTEX_BUFFER_BIT_KHR |
++         VK_BUFFER_USAGE_2_INDIRECT_BUFFER_BIT_KHR;
++      if (buffer->vk.usage & ~rp4_read_only)
++         panvk_rp4_mark_mem_writable(mem);
++
+       panvk_address_binding_report(device, &buffer->vk.base,
+                                    buffer->vk.device_address, buffer->vk.size,
+                                    VK_DEVICE_ADDRESS_BINDING_TYPE_BIND_EXT);
+diff -ru a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
+--- a/src/panfrost/vulkan/panvk_device_memory.c	2026-12-14 18:59:32.268645004 +0000
++++ b/src/panfrost/vulkan/panvk_device_memory.c	2026-12-14 19:17:57.737565001 +0000
+@@ -14,6 +14,7 @@
+ 
+ #include "pan_props.h"
+ 
++#include "util/cache_ops.h"
+ #include "util/u_atomic.h"
+ #include "vk_debug_utils.h"
+ #include "vk_log.h"
+@@ -415,6 +416,7 @@
+       if (va < rp4_allocs[i].start || va >= rp4_allocs[i].end)
+          continue;
+       struct panvk_device_memory *mem = (struct panvk_device_memory *)rp4_allocs[i].mem;
++      panvk_rp4_mark_mem_writable(mem);
+       const uint64_t off = va - rp4_allocs[i].start;
+       const uint64_t end = MIN2(off + size, rp4_allocs[i].end - rp4_allocs[i].start);
+       if (!mem->rp4_pend) {
+@@ -490,6 +492,7 @@
+    }
+    if (!mem)
+       return;
++   panvk_rp4_mark_mem_writable(mem);
+    const uint64_t off = va - start;
+    const uint64_t last = (MIN2(off + size, end - start) - 1) >> 12;
+    uint32_t *bits = p_atomic_read(&mem->rp4_ssbo);
+@@ -569,17 +572,42 @@
+ uint64_t panvk_rp4_ubo_stat[4]; /* copies, bytes, cache hits, single-word reads */
+ uint32_t panvk_rp4_ubo_epoch = 1; /* bumped on every queue submit */
+ 
++void
++panvk_rp4_mark_mem_writable(struct panvk_device_memory *mem)
++{
++   if (mem && !__atomic_load_n(&mem->rp4_gpu_writable, __ATOMIC_RELAXED))
++      __atomic_store_n(&mem->rp4_gpu_writable, true, __ATOMIC_RELEASE);
++}
++
++static bool
++rp4_mem_clean(const struct panvk_device_memory *mem)
++{
++   return mem &&
++          !(mem->bo->flags & (PAN_KMOD_BO_FLAG_IMPORTED | PAN_KMOD_BO_FLAG_EXPORTED)) &&
++          !__atomic_load_n(&mem->rp4_gpu_writable, __ATOMIC_ACQUIRE);
++}
++
+ const void *
+ panvk_rp4_mapped_host_ptr_wb(uint64_t va, uint64_t size, bool *wb)
+ {
++   return panvk_rp4_mapped_host_ptr_wb2(va, size, wb, NULL);
++}
++
++const void *
++panvk_rp4_mapped_host_ptr_wb2(uint64_t va, uint64_t size, bool *wb, bool *clean)
++{
+    static __thread uint64_t c_start, c_end;
+    static __thread const uint8_t *c_host;
+    static __thread const struct panvk_device_memory *c_mem;
+    static __thread bool c_wb;
+    static __thread uint32_t c_gen = UINT32_MAX;
+    uint32_t gen = p_atomic_read(&rp4_mapped_gen);
++   if (clean)
++      *clean = false;
+    if (gen == c_gen && va >= c_start && va + size <= c_end) {
+       *wb = c_wb;
++      if (clean)
++         *clean = rp4_mem_clean(c_mem);
+       return rp4_gw_hit(c_mem, va - c_start, size) ? NULL : c_host + (va - c_start);
+    }
+ 
+@@ -595,6 +623,8 @@
+          c_mem = rp4_mapped[i].mem;
+          c_wb = rp4_mapped[i].wb;
+          *wb = c_wb;
++         if (clean)
++            *clean = rp4_mem_clean(c_mem);
+          c_gen = gen;
+          if (rp4_gw_hit(c_mem, va - c_start, size))
+             ret = NULL;
+@@ -836,8 +866,20 @@
+ {
+    VK_FROM_HANDLE(panvk_device, device, _device);
+ 
+-   return sync_memory_ranges(device, memoryRangeCount, pMemoryRanges,
+-                             PAN_KMOD_BO_SYNC_CPU_CACHE_FLUSH);
++   VkResult result = sync_memory_ranges(device, memoryRangeCount, pMemoryRanges,
++                                        PAN_KMOD_BO_SYNC_CPU_CACHE_FLUSH);
++
++   /* rp4: with userspace cache maintenance the cleans above are issued
++    * without a completion barrier; the barrier is batched into the next
++    * pan_kmod_flush_bo_map_syncs(). That call can run on another thread
++    * (present, BC spill) and clear the pending flag, but a barrier only
++    * completes the issuing core's maintenance, so this thread's cleans could
++    * still be in flight when its own submit skips the barrier. Complete them
++    * here. */
++   if (pan_kmod_can_sync_bo_map_from_userland(device->kmod.dev))
++      util_post_flush_fence();
++
++   return result;
+ }
+ 
+ VKAPI_ATTR VkResult VKAPI_CALL
+diff -ru a/src/panfrost/vulkan/panvk_device_memory.h b/src/panfrost/vulkan/panvk_device_memory.h
+--- a/src/panfrost/vulkan/panvk_device_memory.h	2026-12-14 18:59:32.228645003 +0000
++++ b/src/panfrost/vulkan/panvk_device_memory.h	2026-12-14 18:59:31.637645003 +0000
+@@ -36,6 +36,11 @@
+    uint64_t rp4_serial;
+    /* rp4pro: one bit per 4 KiB page ever bound as a storage buffer. */
+    uint32_t *rp4_ssbo;
++   /* rp4 wbfast: set once the GPU may write this allocation: an image is
++    * bound to it, a buffer with a usage other than transfer source, uniform,
++    * uniform texel, index, vertex or indirect is bound to it, or a transfer
++    * or storage write to it is recorded. Never cleared. */
++   bool rp4_gpu_writable;
+ };
+ 
+ /* rp4pro: registry of host-mapped device memory, used to resolve pushed
+@@ -46,6 +51,13 @@
+  * have written the memory since the CPU last read it, so cached lines must
+  * be invalidated before reading. */
+ const void *panvk_rp4_mapped_host_ptr_wb(uint64_t va, uint64_t size, bool *wb);
++/* rp4 wbfast: same, and *clean tells whether the allocation is CPU-written
++ * memory the GPU cannot have written (see rp4_gpu_writable; imported and
++ * exported allocations never count as clean). Such write-back lines need no
++ * invalidation before the CPU reads them. */
++const void *panvk_rp4_mapped_host_ptr_wb2(uint64_t va, uint64_t size, bool *wb,
++                                          bool *clean);
++void panvk_rp4_mark_mem_writable(struct panvk_device_memory *mem);
+ bool panvk_rp4_ubo_push_enabled(void);
+ unsigned panvk_rp4_ubo_push_mode(void);
+ struct util_dynarray;
+diff -ru a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+--- a/src/panfrost/vulkan/panvk_image.c	2026-12-14 18:59:32.337645004 +0000
++++ b/src/panfrost/vulkan/panvk_image.c	2026-12-14 18:59:32.048645003 +0000
+@@ -1909,6 +1909,8 @@
+    }
+ 
+    assert(mem);
++   /* rp4 wbfast: an image's memory always counts as written by the GPU. */
++   panvk_rp4_mark_mem_writable(mem);
+    if (is_disjoint(image)) {
+       const VkBindImagePlaneMemoryInfo *plane_info =
+          vk_find_struct_const(bind_info->pNext, BIND_IMAGE_PLANE_MEMORY_INFO);
+diff -ru a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
+--- a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c	2026-12-14 18:59:32.376645004 +0000
++++ b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c	2026-12-14 18:59:32.188645003 +0000
+@@ -73,9 +73,29 @@
+             pan_unpack(d, BUFFER, b);
+             cached_size = b.size;
+             cached_va = b.address;
+-            if (b.address && b.size)
+-               cached_host = panvk_rp4_mapped_host_ptr_wb(b.address, b.size,
+-                                                          &cached_wb);
++            if (b.address && b.size) {
++               bool rp4_clean = false;
++               cached_host = panvk_rp4_mapped_host_ptr_wb2(
++                  b.address, b.size, &cached_wb, &rp4_clean);
++               /* rp4 wbfast: cached memory that only the CPU writes holds
++                * the current data in the CPU caches, so it is read like
++                * write-combined memory: one bulk copy, no invalidation. The
++                * application still flushes it before the GPU reads it. */
++               static int wbfast = -1;
++               if (wbfast < 0) {
++                  wbfast = debug_get_bool_option("PANVK_RP4_WBFAST", false);
++                  if (wbfast)
++                     mesa_logi("rp4: wbfast on");
++               }
++               if (wbfast && cached_host && cached_wb && rp4_clean) {
++                  static bool clean_logged;
++                  if (!clean_logged) {
++                     clean_logged = true;
++                     mesa_logi("rp4: wbfast first read from clean cached memory");
++                  }
++                  cached_wb = false;
++               }
++            }
+             cached_dev_ok = !cached_host && b.address && b.size &&
+                             panvk_rp4_is_device_va(b.address, b.size);
+          }

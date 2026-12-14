@@ -356,6 +356,35 @@ build of it. It runs random command streams through the BotW driver's rules,
 the patch and eleven deliberately wrong versions of the patch. See the
 [review and checks](../RESULTS.md#np157-and-a-trial-driver-the-vertex-job-does-not-wait-for-a-download).
 
+The trial driver has still not run on the device: on 2026-12-14 the bench
+script dropped its profile options and the run's own check stopped it.
+
+### Read cached uniforms without invalidating them
+
+[wbfast](experiments/6g-wbfast.patch) applies after Distinct above, not
+after First buffer. It is the driver half of a trial with Eden np159
+(`debug.eden.ubo_cached=1`), which writes uniform data into a dedicated
+buffer in CPU-cached, non-coherent memory and flushes the written range
+before each submission. The tested library's SHA-256 is
+`04856eb9afa10ff4e51c330b4521aaef4d42aabaa9710de55db76fdcfe809888`.
+
+Vertex constant promotion reads every promoted word on the CPU while the
+command is recorded. Eden's uniforms normally sit in write-combined memory,
+where each read goes to DRAM. In cached memory the driver cleans and
+invalidates each 64-byte line before reading it, in case the GPU wrote it.
+
+`debug.mesa.panvk.rp4.wbfast=1` (`PANVK_RP4_WBFAST`) reads cached memory
+the GPU cannot have written like write-combined memory: one bulk copy and
+no invalidation. Each allocation records whether the GPU may write it.
+That happens once an image is bound to it, or a buffer with any usage
+besides transfer source, uniform, uniform texel, index, vertex or indirect,
+or once a transfer or storage write to it is recorded. Imported and
+exported allocations never count. Independently of the switch,
+`vkFlushMappedMemoryRanges` now ends with a barrier that completes its
+cache cleans, because the batched barrier at submit can run on another
+thread. With the switch on, the log has `rp4: wbfast on` and
+`rp4: wbfast first read from clean cached memory`.
+
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).

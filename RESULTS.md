@@ -9836,3 +9836,132 @@ bench script's GPU totals. I checked its main claims against this log:
 
 Next on the device: the cached uniform stream, after a review of the
 patches that has not seen this reasoning.
+
+## Kakariko with cached uniforms and the Distinct driver 2026-12-14
+
+Eden RP4 np159, NCE, 1× handheld, the temporary road save on Kakariko's
+main road, one 20-second walk per launch. The GPU clock read 836 MHz in
+every walk. The owner's save was backed up before the first run and
+restored and verified after every launch.
+
+### np159: uniforms in CPU-cached memory
+
+np159 is np158 with the uniform ring that Gemini 4 Neon proposed
+([its reading](#a-second-models-reading-of-the-counters)). It is off
+unless `debug.eden.ubo_cached=1`. When on, Eden copies each uniform
+buffer it streams into a 64 MiB ring in CPU-cached, non-coherent memory
+instead of the write-combined stream buffer. The Vulkan worker cleans
+the written ranges from the CPU cache just before each submission. The
+driver half, [wbfast](panvk/README.md#read-cached-uniforms-without-invalidating-them),
+lets PanVK read those words with one bulk copy and no invalidation when
+the GPU cannot have written that memory. Vertex constant promotion reads
+every promoted word on the CPU while a command is recorded, so the
+question was whether cheaper reads would speed up the Distinct driver.
+
+Before the review I changed one thing in Neon's patch: Vulkan's memory
+allocator could pick PanVK's cached and coherent memory type, which the
+driver cleans in full at every submission. np159 asks only for cached
+types without coherence. A reviewer that had not seen my reasoning read
+both halves and found:
+
+- Cache cleans done on one thread could miss the barrier that completes
+  them, because the driver batches that barrier into the next
+  submission, which may come from another thread.
+  `vkFlushMappedMemoryRanges` now ends with its own barrier.
+- After a refused wrap, the ring could reuse a region the GPU was still
+  reading. Eden's own stream buffer has the same order. np159 checks the
+  first region before it changes any state.
+- It asked for counters, timing of the cleans and a fallback when the
+  ring cannot be allocated. All three were added.
+
+A second pass found the fixes complete and nothing that blocks a run.
+[`test_np159.py`](eden/experiments/test_np159.py) checks the sources and
+runs a model of the ring with long GPU stalls. Over 12 seeds it made
+733 wraps and 813,955 fallbacks without reusing busy memory or leaving
+data uncleaned. The old wrap order reused busy memory 2,895 times.
+
+### np159 and Distinct on the device
+
+The two np158 controls are from [this morning](#np158-write-the-read-backs-a-frame-late).
+The Distinct driver is the [np130 test driver](#kakariko-vertex-shader-tests-on-np130-2026-12-13)
+that puts vertex shader constants in the fast table, rebuilt byte for
+byte.
+
+| Run | Driver and settings | fps | Frames over two refreshes | GPU busy | GPU active per frame |
+|---|---|---|---|---|---|
+| [off-d, np158](results/bench-botw-np158-shops-off-d-r1-113908.json) | Release driver | 27.34 | 19.6% | 92.0% | 32.97 ms |
+| [log-b, np158](results/bench-botw-np158-shops-log-b-r1-110656.json) | Release driver, download logging | 27.29 | 20.1% | 89.2% | 32.83 ms |
+| [dist-a](results/bench-botw-np159-shops-dist-a-r1-145207.json) | Distinct | 27.79 | 18.1% | 83.9% | 29.14 ms |
+| [dist-h](results/bench-botw-np159-shops-dist-h-r1-165053.json) | Distinct, download logging | 27.79 | 17.6% | 83.3% | 29.38 ms |
+| [distlate-f](results/bench-botw-np159-shops-distlate-f-r1-161555.json) | Distinct, download logging and `rp4_late_dl` | 28.06 | 18.1% | 85.0% | 29.19 ms |
+| [wbf-d](results/bench-botw-np159-shops-wbf-d-r1-155417.json) | wbfast driver with the cached ring and wbfast on | 27.09 | 23.8% | 81.5% | 29.60 ms |
+
+Four more launches (two with the cached ring, one late-download control
+and one release control) did not start: the case stayed above the start
+temperature for the 28-minute cool-down limit. The thermal guard paused
+the game right after the wbf-d walk (CPU 89.66 °C) and the distlate-f
+walk (89.73 °C).
+The grass and light matched the release in
+[dist-a](shots/botw-np159-shops-dist-a-r1-pre.png),
+[distlate-f](shots/botw-np159-shops-distlate-f-r1-pre.png) and
+[wbf-d](shots/botw-np159-shops-wbf-d-r1-pre.png). The driver resolved
+every promoted word on the CPU and gathered none on the GPU.
+
+| GPU time per frame at 836 MHz | Release (log-b) | Distinct (dist-a) | Change |
+|---|---|---|---|
+| GPU active | 32.83 ms | 29.14 ms | −11.2% |
+| Vertex and tiler slot | 22.96 ms | 17.62 ms | −23.3% |
+| Tiler active | 18.43 ms | 13.32 ms | −27.7% |
+| Fragment slot | 17.71 ms | 17.84 ms | +0.7% |
+| Compute slot | 4.08 ms | 3.67 ms | −10.0% |
+
+The cached ring did its job. Every two seconds Eden wrote about
+1.12 GB of uniforms in 1.15 million requests with no fallback, and
+cleaned about 1.28 GB in roughly 700 submissions. The cleans took
+28–31 ms of Vulkan worker time per two seconds.
+
+| CPU time per frame | off-d | dist-a | dist-h | distlate-f | wbf-d |
+|---|---|---|---|---|---|
+| Eden GPU thread | 30.5 ms | 31.3 ms | 30.7 ms | 28.0 ms | 27.6 ms |
+| Vulkan worker | 17.4 ms | 22.6 ms | 22.8 ms | 21.3 ms | 16.3 ms |
+| Three game cores together | 76% of a core | 82% | 79% | 78% | 71% |
+
+These are scheduler run times over each walk divided by its frames.
+Distinct moves about 5 ms of work per frame to the Vulkan worker, which
+reads the promoted words. The cached ring takes that back and more.
+
+### Late frames with less GPU and CPU work
+
+Distinct took 3.5–3.7 ms of GPU work out of every frame, and the GPU
+went from about 92% to 84% busy. The frame rate rose about half a frame
+per second: 27.79, 27.79 and 28.06 against 26.91–28.44 for the six
+release walks today (27.39 on average). np130 measured
+[28.21](#kakariko-vertex-shader-tests-on-np130-2026-12-13) with it.
+The cached ring then cut the worker's time per frame by 6.3 ms and the
+GPU thread's by about 3.7 ms, and wbf-d was the slowest walk of the day.
+
+In the six walks above, 17.6–23.8% of frames miss the 33.3 ms slot and
+last 50 ms. The two runs without grass ([ex3nodl-o and reactgw-s](#what-botw-reads-back-each-frame))
+missed 1.5% and 4.3%. Neither the GPU nor any single Eden thread is busy
+all the time in the np159 walks, and the misses did not follow the GPU
+time or the CPU time that each change removed. A one-walk difference of
+0.6 fps is within the spread between launches, so the wbf-d result needs
+a repeat before it counts against the ring.
+
+BotW runs at the Low GPU accuracy, where a guest fence never waits for
+the host GPU: a fence with downloads only forces a submission and makes
+Eden's fence thread wait before it writes the pixels. With `rp4_late_dl`
+on Distinct, about one commit per frame still kept its fence during the
+walk (18–69 per two seconds), against 20–22 per two seconds standing still.
+
+Neither driver nor the ring goes into the release. Next on the device:
+walks with Eden's frame-pipeline trace on the release, Distinct and the
+cached ring, to see which thread each late frame waits on.
+
+| Check | Result |
+|---|---|
+| np159 build | APK SHA-256 starts `84f5342cceef4c38` |
+| [`np159.patch`](eden/experiments/np159.patch) | The difference between the np158 sources and the built sources |
+| [`test_np159.py`](eden/experiments/test_np159.py) | 8 checks pass on the np159 sources; on np158's, 3 fail and 3 error |
+| [wbfast driver](panvk/experiments/6g-wbfast.patch) | Library SHA-256 starts `04856eb9afa10ff4`; the Distinct base rebuilt to its recorded hash `2d8a97b4cbce1310` |
+| Logs | No failed GPU job, lost device or unresolved word |
