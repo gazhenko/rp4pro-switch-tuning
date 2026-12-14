@@ -9329,7 +9329,7 @@ gain will be smaller. How much smaller needs the device counters.
 | `np152.patch` applied to the release sources | Equals the built sources in the 22 files it touches (see the correction under np153). The three files newly touched since np150 were checked against the committed release patch. The patch is now part of [`np154.patch`](eden/experiments/np154.patch). |
 | [`test_np152.py`](eden/experiments/test_np152.py): 2,000 random command streams against a model of the driver with dropped waits, transfers the driver draws, empty dispatches and deferred clears | np152's rules: no reader before a fragment job that wrote its image in 224,845 reads, and 108,128 reads skip the wait. np151's rules on the same streams: 205 reads too early. np149's: 612. |
 | `test_np148.py`, `test_np149.py` on the np152 sources | Pass |
-| Second review of the np152 changes themselves | Not done; they are the two small changes in the table above |
+| Review of the np152 changes themselves | Done on the np154 sources, see [the third pass](#third-review-pass) |
 | Device run | Not done |
 
 Not covered by any test: findings 1, 3 and 4, which are checked by
@@ -9444,9 +9444,49 @@ first run. If there are none, this switch does nothing here and the
 | `test_np148.py`, `test_np149.py`, `test_np152.py` on the np154 sources | Pass, with the same figures |
 | Device run | Not done |
 
-The queued device script is now `botw-fs-ab8.sh` (local), on np154.
-The runs that decide the most come first: release settings, uploads
+#### Third review pass
+
+The same reviewer read the np154 sources against the driver: the
+np152 fixes, which had not been reviewed, and the download changes of
+np153 and np154. Nothing was built or run for it.
+
+| Part | Result |
+|---|---|
+| The two leftovers | Closed |
+| New ways for a slot 2 job to run before a fragment job that wrote what it reads, with `frag_scope_ex` 1, 2 or 3 | None found. Every fragment write is either noted by its attachments or makes every image pending, and the one place that empties the list records its own barrier and a real job. |
+| All three download properties unset | Same as before: three flags are read once and nothing else runs |
+| `debug.eden.dlonce=1` leaves guest memory the same | Could not be broken. Repeats are removed before sizes and offsets are assigned, the kept entry is the last one written back either way, and guest image-to-buffer copies are never touched. |
+| Counters added to the commit | Only touched under the texture cache's lock |
+
+It made one finding, about usefulness and not safety: **under np152's
+rules the download half of `frag_scope_ex` (bit 1) will almost never
+skip a wait.** Every image counts as pending after each presented
+frame, each texture upload, copy or blit and each deferred clear, and
+only a compute dispatch that waits empties the list. A download also
+usually follows the pass that drew its image, which it has to wait
+for in any case: in the trace every one of the 302 downloads waits
+for a fragment job. So the replay's download share of np149's best
+case is mostly not there to be had, and what is left for downloads is
+the wait the next vertex job makes on them (above). The log's count
+of downloads that skipped the wait will show it. Making more of them
+skip safely needs the driver to keep a requested wait when the next
+batch has no vertex job, which is the root of review finding 2.
+
+Not checked by the review: how the kernel treats dependencies across
+slots, whether an image can be deleted while it still has queued
+downloads (unchanged by these builds), and the np146 code.
+
+It also noted something that is in the release driver and not
+changed here: when render passes overlap, a pass's vertex job is not
+ordered after earlier passes' fragment jobs whatever the barrier
+says, so a vertex shader that reads a target the previous pass drew
+is unordered. No game in the library has shown a fault from it.
+
+The queued device script is `botw-fs-ab8.sh` (local), on np154. The
+runs that decide the most come first: release settings, uploads
 only, all three ordering changes, release settings with each image
 copied once, and release settings without the downloads. Then come
-the repeats of the first three, the combinations, the splits and the
-stock-driver walk.
+the repeats of the first three, the combinations, two splits and the
+stock-driver walk. The run with only the download bit is dropped,
+since the log of the runs with all three already shows whether any
+download skipped a wait.
