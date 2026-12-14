@@ -11,8 +11,9 @@ show no run time at all; only sums over many jobs mean anything.
 
 Prints, per frame: run time by slot, the run time on the critical path for three
 schedules, the frame time when one more kind of wait is removed on top of the np149
-schedule, and the frame time for other tiler heap counts (a vertex job waits for the
-fragment job of the pass that last used its heap).
+schedule, the frame time with the image downloads left out, and the frame time for
+other tiler heap counts (a vertex job waits for the fragment job of the pass that last
+used its heap).
 
 Needs llvm-readelf and llvm-symbolizer on PATH."""
 import collections
@@ -103,6 +104,28 @@ def both(first, second):
     return lambda a, x: first(a, x) or second(a, x)
 
 
+def without(order, kind, drop=None, pass_on=True):
+    """End of the last job when the slot 2 jobs of one kind are left out.
+
+    They take no time and wait only for their place in slot 2's order. With pass_on, a job
+    that waited for one waits for the slot 2 work before it instead, which the same wait
+    may also have stood for. Without, such waits go too: a bound, not a schedule."""
+    gone = [a for a in order if a['k'] == 'cmp' and a['cls'] == kind]
+    kept = [a['dur'] for a in gone]
+    rule = lambda a, x: a['k'] == 'cmp' and a['cls'] == kind
+    if not pass_on:
+        rule = both(rule, lambda a, x: x['k'] == 'cmp' and x['cls'] == kind)
+    if drop is not None:
+        rule = both(rule, drop)
+    for a in gone:
+        a['dur'] = 0
+    try:
+        return max(replay['simulate'](order, rule, False).values())
+    finally:
+        for a, dur in zip(gone, kept):
+            a['dur'] = dur
+
+
 NP149 = replay['copies_and']('dispatch', 'download')
 MORE = (
     ('vertex jobs skip waits on image downloads',
@@ -154,6 +177,12 @@ def main():
     for name, extra in MORE:
         end = max(replay['simulate'](order, both(NP149, extra), False).values())
         print(f"{name:56s} {ms(end):8.2f} {100 * (end - base) / base:+6.1f}%")
+    print(f"{'without image downloads':56s} {'ms/frame':>8s} {'change':>7s}")
+    for name, drop in (('as traced', None), ('the last schedule', NP149)):
+        start = max(replay['simulate'](order, drop, False).values())
+        for label, pass_on in ((', waits passed on', True), (', waits removed (bound)', False)):
+            end = without(order, 'download', drop, pass_on)
+            print(f"{name + label:56s} {ms(end):8.2f} {100 * (end - start) / start:+6.1f}%")
     _, _, usual = heap_waits(atoms, order)
     print(f"tiler heaps in the trace: {usual}")
     print(f"{'ms per frame by tiler heap count':34s} " +

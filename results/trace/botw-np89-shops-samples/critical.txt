@@ -13,6 +13,11 @@ vertex jobs skip every slot 2 wait (bound)                  29.82   -5.7%
 buffer copies skip waits on vertex jobs                     30.89   -2.4%
 slot 2 jobs skip every vertex wait (bound)                  30.83   -2.5%
 vertex jobs skip every fragment wait (bound)                30.76   -2.8%
+without image downloads                                  ms/frame  change
+as traced, waits passed on                                  34.34   -5.0%
+as traced, waits removed (bound)                            34.34   -5.0%
+the last schedule, waits passed on                          30.91   -2.3%
+the last schedule, waits removed (bound)                    30.91   -2.3%
 tiler heaps in the trace: 16
 ms per frame by tiler heap count        4      8     16     32     64   none
 as traced                           41.71  39.82  36.15  36.13  36.06  36.06

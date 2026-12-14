@@ -9349,6 +9349,21 @@ pitch-linear, or when the guest read the image's memory through a
 path Eden can see. With reactive flushing off, as here, Eden does not
 see ordinary guest reads, so it keeps downloading in case.
 
+The [replay](results/trace/botw-np89-shops-samples/critical.txt) now
+has a schedule with these downloads left out, which shows what is at
+stake:
+
+| Schedule | With the downloads, ms per frame | Without | Change |
+|---|---|---|---|
+| As traced (the release) | 36.16 | 34.34 | −5.0% |
+| np149's best case | 31.64 | 30.91 | −2.3% |
+
+Like every replay figure these are upper bounds. On the release
+schedule the downloads cost 1.82 ms a frame, against the 2.39 ms that
+np148's best case removes. 30 fps needs 33.33 ms. Whether the game
+needs the downloaded pixels is not known; if it does, the gain
+available is from making them wait less, not from leaving them out.
+
 np153 is np152 plus two things, both off unless a property is set:
 
 | Addition | What it tells |

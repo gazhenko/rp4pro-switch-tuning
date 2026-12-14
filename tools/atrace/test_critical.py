@@ -41,7 +41,56 @@ def traced():
     return jobs
 
 
+def with_download():
+    """Two passes, a long buffer copy and an image download on slot 2.
+
+    Vertex 0 runs 0-10 and fragment 0 10-60. The copy runs 0-65. The download waits for
+    fragment 0 and for the copy before it on slot 2: 65-85. Vertex 1 waits for the
+    download: 85-95. Fragment 1 runs 95-105.
+    Atoms: 1 vertex 0, 2 fragment 0, 3 copy, 4 download, 5 vertex 1, 6 fragment 1.
+    """
+    jobs = driver['read_jobs']([
+        '0 Q 1 16 0 0 0 0 -1',
+        '0 Q 2 1 1 1 0 0 -1',
+        '0 Q 3 2 0 0 0 0 2',
+        '0 Q 4 2 3 1 2 1 2',
+        '0 Q 5 16 1 1 4 1 -1',
+        '0 Q 6 1 5 1 2 1 -1',
+        '0 F 6 0 0 0 0 0 0',
+        '10 C 1 0 0 0 0 0 0',
+        '60 C 2 0 0 0 0 0 0',
+        '65 C 3 0 0 0 0 0 0',
+        '85 C 4 0 0 0 0 0 0',
+        '95 C 5 0 0 0 0 0 0',
+        '105 C 6 0 0 0 0 0 0',
+    ])
+    for job, cls in zip(jobs, ('pass', 'pass', 'bufcopy-early', 'download', 'pass', 'pass')):
+        job['cls'] = cls
+    return jobs
+
+
 class Critical(unittest.TestCase):
+    def test_downloads_left_out(self):
+        jobs = with_download()
+        order = replay['prepare'](jobs)
+        self.assertEqual([j['k'] for j in jobs], ['vtc', 'frag', 'cmp', 'cmp', 'vtc', 'frag'])
+        self.assertEqual([j['dur'] for j in jobs], [10, 50, 65, 20, 10, 10])
+        self.assertEqual(max(replay['simulate'](order, None, False).values()), 105)
+        # Vertex 1 now waits for the copy: 65-75. Fragment 1 runs 75-85.
+        self.assertEqual(tool['without'](order, 'download'), 85)
+        # Vertex 1 waits for nothing on slot 2: 10-20. Fragment 1 follows fragment 0: 60-70.
+        self.assertEqual(tool['without'](order, 'download', None, False), 70)
+        # The run times are put back.
+        self.assertEqual([j['dur'] for j in jobs], [10, 50, 65, 20, 10, 10])
+        # Other kinds stay: leaving out the copy only moves the download up. It still
+        # waits for fragment 0: 60-80, vertex 1 80-90, fragment 1 90-100.
+        self.assertEqual(tool['without'](order, 'bufcopy-early'), 100)
+        # Combined with another rule: the download no longer waits for fragment 0 and
+        # runs 65-85 after the copy either way, so nothing changes.
+        skip = lambda a, x: a['k'] == 'cmp' and x['k'] == 'frag'
+        self.assertEqual(max(replay['simulate'](order, skip, False).values()), 105)
+        self.assertEqual(tool['without'](order, 'download', skip), 85)
+
     def test_run_times(self):
         jobs = traced()
         replay['prepare'](jobs)
