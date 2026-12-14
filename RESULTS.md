@@ -9370,19 +9370,21 @@ not the game needs the pixels: a vertex job does not touch the image
 or the staging buffer. Only the fragment job that next draws into the
 image has to come after the copy.
 
-Getting the middle column needs two changes, neither made yet:
+Getting the middle column needs a change on each side. This was the
+plan; what was built, and how a review changed it, is under
+[np157](#np157-and-a-trial-driver-the-vertex-job-does-not-wait-for-a-download)
+below.
 
 | Where | Change |
 |---|---|
 | Eden | The barrier after a download into a staging buffer names only the stages that can write the image next (fragment, compute, transfer), not every stage. |
 | PanVK | The driver already lets a vertex job run ahead of such a barrier and holds only the fragment job (its rule 6f), but only when the barrier is recorded while a batch is open. This one is recorded after the copy's batch has closed, so the driver treats its scope as unknown. It has to keep the scope until the next batch opens, and to apply the rule when an older wait on the compute slot is also pending, by giving the vertex job the older wait and the fragment job the newer one. |
 
-I have not built these. The replay assumes work on two slots at once
-runs at full speed, and one earlier change that removed slot 2 work,
+The replay assumes work on two slots at once runs at full speed, and
+one earlier change that removed slot 2 work,
 [writing 42% of buffer uploads from the CPU](#writing-buffer-uploads-from-the-cpu-2026-12-13),
 showed no gain outside the spread of walks on the device. The first
-device run of np154 shows how much of a replay gain is real before
-more is built on it.
+device run shows how much of a replay gain is real.
 
 np153 is np152 plus two things, both off unless a property is set:
 
@@ -9438,7 +9440,7 @@ first run. If there are none, this switch does nothing here and the
 | Check | Result |
 |---|---|
 | np154 build | Succeeded. APK SHA-256 starts `9b827cb6a17341b0` |
-| Clean Eden checkout + release patch and the five source files kept beside it + np146.patch + [`np154.patch`](eden/experiments/np154.patch) | Equals the built source tree. np154.patch has 24 files. |
+| Clean Eden checkout + release patch and the five source files kept beside it + np146.patch + `np154.patch` | Equals the built source tree. np154.patch has 24 files and is now part of np157.patch. |
 | np154 sources against np153's | Differ only in the texture cache and its one new header |
 | [`test_np154.py`](eden/experiments/test_np154.py): the removal against a plain reference on 20,000 random queues under ASan and UBSan, with a model of the cache's commit and write-back | Passes. Guest memory is the same with and without the repeats and the staging offsets still match. |
 | `test_np148.py`, `test_np149.py`, `test_np152.py` on the np154 sources | Pass, with the same figures |
@@ -9482,11 +9484,115 @@ ordered after earlier passes' fragment jobs whatever the barrier
 says, so a vertex shader that reads a target the previous pass drew
 is unordered. No game in the library has shown a fault from it.
 
-The queued device script is `botw-fs-ab8.sh` (local), on np154. The
-runs that decide the most come first: release settings, uploads
-only, all three ordering changes, release settings with each image
-copied once, and release settings without the downloads. Then come
-the repeats of the first three, the combinations, two splits and the
-stock-driver walk. The run with only the download bit is dropped,
-since the log of the runs with all three already shows whether any
-download skipped a wait.
+### np157 and a trial driver: the vertex job does not wait for a download
+
+This builds the middle column of the replay table above: the
+downloads stay, and the next render pass's vertex job stops waiting
+for them. It has two parts, each off unless its property is set.
+Nothing here has run on the device.
+
+| Part | Property | What it does |
+|---|---|---|
+| PanVK: [`6g-scope.patch`](panvk/experiments/6g-scope.patch) on the BotW driver | `debug.mesa.panvk.rp4.cmpfrag2=1` | A barrier after slot 2 work normally loses its second scope unless it is recorded inside a pass, and the vertex job waits. With the property, a barrier whose second scope is exactly the fragment, compute and transfer stages keeps it: between batches, across the end of a command buffer and past a slot 2 batch. The next pass's fragment job takes the wait and its vertex job runs. |
+| Eden np157 | `debug.eden.dl_fragdst=1` | The barrier after an image download into a staging buffer uses that mask. No GPU job reads a staging buffer, and only those stages can write the image next. |
+
+The Eden side needed more than the one barrier, because of how Eden
+submits work:
+
+| What Eden does | Why the one barrier is not enough | np157 with the property on |
+|---|---|---|
+| It submits right after committing downloads, and each submission starts with a command buffer for early uploads that always ends with a barrier to every stage | That barrier makes the first vertex job of the next submission wait for the download again | The barrier uses the same mask when the download was the last command of its submission and the new submission has no early uploads |
+| After a fence it submits twice in a row, and the second submission has no commands | The narrowed barrier would be spent on the empty submission and the next real one would get the full barrier | A submission with no commands hands the state on unchanged |
+| It can commit several downloads at one fence | The second download's barrier for earlier slot 2 work would make the vertex job wait for the first copy | A download recorded right after another one with the narrow barrier does not record that barrier again |
+| That barrier is also what orders other slot 2 work of the submission before it, such as a compute dispatch, ahead of the next vertex job | With the mask it no longer does | A download with the narrow barrier first records a barrier from the compute stage to every stage. The driver carries that wait to the next pass's vertex job, which waits for the work before the copy and not for the copy. |
+| A vertex, tessellation or geometry shader that writes images runs in the vertex job | It could write the image while it is copied | The first draw with such a shader records one barrier to every stage, and no barrier is narrowed after it |
+
+What can gain is limited to downloads followed directly by a render
+pass. In the trace the vertex job of a pass waits directly for a
+download 107 times in 110 frames, of 302 downloads. After the others
+comes a buffer copy whose own barrier holds the vertex job, and that
+copy stands behind the download on slot 2, so that wait stays.
+
+#### Review of the trial
+
+A reviewer that had not seen my reasoning read both parts three
+times: the first form (np155), the fixes (np156) and the fixes to
+those (np157). None of the three builds has run. The first pass found
+two faults, both mine:
+
+| Finding | Effect | Fix |
+|---|---|---|
+| The driver kept the scope of every barrier without vertex-side stages. Eden records such barriers after texture uploads, image copies and its compute passes, although a vertex shader can read the result. The BotW driver holds the vertex job for them because the scope is lost. | With the driver property alone, a vertex shader could read a texture before its upload finished | The driver keeps the scope only for the one exact mask, which only the download barriers use. Every other barrier is treated as before. |
+| np155 narrowed only the barrier after the download. The barrier at the start of the next submission names every stage. | The vertex job would have waited as before. Any measured change would have come from the first finding. | The first and the last two rows of the table above |
+
+The second pass found the first fault closed and no job that could
+run too early, and three more things:
+
+| Finding | Effect | Fix |
+|---|---|---|
+| After a fence Eden submits twice, and np156 spent the narrowed barrier on the empty second submission | The vertex job would still have waited, while Eden's own count would have reported every barrier narrowed | The second row of the table above. Eden's log now counts empty submissions apart, and the driver's count of passes freed after a forced wait is the one to trust. |
+| A second download at the same fence recorded its own barrier for earlier slot 2 work | The vertex job would have waited for the first copy | The third row of the table above |
+| A framebuffer batch that ends up with no job at all receives the wait and drops it, so the next pass's fragment job is not ordered behind the copy. The BotW driver drops every wait there too; with the narrow barrier this was the one place a wait it names was lost. | Unlikely in Eden, which records no barrier inside a pass | With the property on, such a batch passes its whole wait on |
+
+Two limits stay. Two downloads that end up in separate slot 2 jobs
+still leave the vertex job waiting for the first one, because the
+driver carries one older wait and not two; by default the driver
+merges them into one job. And the narrowing only helps when the next
+submission starts with a render pass: a query reset or a slot 2 batch
+first takes the wait in a way that holds the vertex job.
+
+The first pass also confirmed that the driver orders jobs as the
+BotW driver does when the property is unset, that the fragment job
+always ends up behind the slot 2 job when the vertex job's wait is
+removed, and that the two flags of the Eden guard are only touched by
+the thread that records commands.
+
+The driver rule is checked by a model,
+[`test_scope.py`](panvk/experiments/test_scope.py), written from the
+patched source (it does not compile the driver). It runs 5,000 random
+streams of 40 commands through the BotW driver's rules, the patch and
+eleven deliberately wrong versions of the patch:
+
+| Check | BotW driver rules | Patch with the property on |
+|---|---|---|
+| Waits missing by the barriers' own words | 5,346, all after a batch with no vertex job; 0 on streams without such a batch | 0 |
+| Jobs that lose a slot 2 job they followed under the BotW driver's rules, on streams that never use the mask | | 0 |
+| Fragment jobs that lose one, on any stream | | 0 |
+| Passes whose vertex job ran without the wait | 35 | 4,961 |
+| Wrong versions caught | | 11 of 11 |
+
+The first row is a gap in the release driver that the model found:
+a batch with no vertex job (a clear with no draws, or a pass that
+drew nothing) that receives a wait ends it, and the next pass's
+vertex job is not ordered behind the slot 2 work. The patch closes it
+when the property is on. The release driver is unchanged, and no game
+has shown a fault from it.
+
+| Check | Result |
+|---|---|
+| BotW driver rebuilt from its patches in a separate tree | Library SHA-256 `c2f16229…`, the same file byte for byte |
+| Trial driver build | Succeeded. Library SHA-256 starts `c976117bcbdc44f5`. The patch reverses to the BotW driver's sources. |
+| `test_scope.py` | Passes, with the figures above |
+| np157 build | Succeeded. APK SHA-256 starts `26c613e4d5e8b6b1` |
+| Clean Eden checkout + release patch and the five source files kept beside it + np146.patch + [`np157.patch`](eden/experiments/np157.patch) | Equals the built source tree. np157.patch has 24 files. |
+| np157 sources against np154's | Differ only in six files of the Vulkan renderer: scheduler, graphics pipeline, texture cache and buffer cache |
+| `test_np148.py`, `test_np149.py`, `test_np152.py`, `test_np154.py` on the np157 sources | Pass, with the same figures |
+| Both switches off | The reviewer found the driver orders jobs as the BotW driver does (also 0 of 120,000 streams differing in its own model) and np156 records the same commands as np154 |
+| Third review pass, on the np157 fixes | Running when this was written. np157 is not to be run before it ends. |
+| Device run | Not done |
+
+Not covered by any of this: how the kernel treats the dependencies,
+real BotW command streams, and whether a replay gain shows up on the
+device at all. The property relies on PanVK doing nothing for an
+image layout change; it must not be set on another driver.
+
+The queued device script is `botw-fs-ab9.sh` (local), on np157. It
+has 18 runs of two walks each. The runs that decide the most come
+first: release settings, uploads only, all three ordering changes,
+then the trial driver with its property off (which must match the
+release settings) and with both properties on. Then come release
+settings with each image copied once and without the downloads, a
+second run of the release settings, the trial driver combined with
+the upload and dispatch changes, repeats, two splits and the
+stock-driver walk. Each run logs how many barriers were narrowed and
+how many passes ran their vertex job without the wait.

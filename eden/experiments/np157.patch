@@ -518,7 +518,7 @@
      if (dst_buffer == VK_NULL_HANDLE || src_buffer == VK_NULL_HANDLE) {
          return;
      }
-@@ -445,8 +507,15 @@
+@@ -445,8 +507,16 @@
      boost::container::small_vector<VkBufferCopy, 8> vk_copies(copies.size());
      std::ranges::transform(copies, vk_copies.begin(), MakeBufferCopy);
      if (src_buffer == staging_pool.StreamBuf() && can_reorder_upload) {
@@ -526,6 +526,7 @@
 +        // rp4_frag_scope: nothing else makes this copy wait for fragment work any more, so ask
 +        // for the wait when a fragment job may still use the destination.
 +        const bool wait_frag = frag_scope == 2;
++        scheduler.Rp4NoteEarlyUpload();
 +        scheduler.RecordWithUploadBuffer([src_buffer, dst_buffer, vk_copies, wait_frag](
                                               vk::CommandBuffer, vk::CommandBuffer upload_cmdbuf) {
 +            if (wait_frag) {
@@ -535,7 +536,7 @@
              upload_cmdbuf.CopyBuffer(src_buffer, dst_buffer, VideoCommon::FixSmallVectorADL(vk_copies));
          });
          return;
-@@ -457,22 +526,33 @@
+@@ -457,22 +527,33 @@
          if (scheduler.rp4_pass_has_draws) Common::Rp4Trace::up_split[1]++;
          Common::Rp4Trace::up_split_site[Common::Rp4Trace::up_site & 15]++;
      }
@@ -574,7 +575,7 @@
          }
      });
  }
-@@ -484,7 +564,7 @@
+@@ -484,7 +565,7 @@
          .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
          .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
      };
@@ -583,7 +584,7 @@
      scheduler.Record([](vk::CommandBuffer cmdbuf) {
          cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                                 0, READ_BARRIER);
-@@ -498,7 +578,7 @@
+@@ -498,7 +579,7 @@
          .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
          .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
      };
@@ -592,7 +593,7 @@
      scheduler.Record([](vk::CommandBuffer cmdbuf) {
          cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                                 0, WRITE_BARRIER);
-@@ -522,7 +602,7 @@
+@@ -522,7 +603,7 @@
          .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
      };
  
@@ -601,7 +602,7 @@
      scheduler.Record([dest_buffer, offset, size, value](vk::CommandBuffer cmdbuf) {
          cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                                 0, READ_BARRIER);
-@@ -704,7 +784,7 @@
+@@ -704,7 +785,7 @@
          ret.SetObjectNameEXT("Null buffer");
      }
  
@@ -763,17 +764,22 @@
  
 --- a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
 +++ b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
-@@ -271,6 +271,9 @@
+@@ -271,6 +271,14 @@
          num_image_elements += Shader::NumDescriptors(info->image_descriptors);
      }
      fragment_has_color0_output = stage_infos[NUM_STAGES - 1].stores_frag_color[0];
 +    rp4_fragment_writes_images =
 +        std::ranges::any_of(stage_infos[NUM_STAGES - 1].image_descriptors,
 +                            [](const auto& desc) { return desc.is_written; });
++    for (size_t stage = 0; stage + 1 < NUM_STAGES; ++stage) {
++        rp4_prerast_writes_images |=
++            std::ranges::any_of(stage_infos[stage].image_descriptors,
++                                [](const auto& desc) { return desc.is_written; });
++    }
      auto func{[this, shader_notify, &render_pass_cache, &descriptor_pool, pipeline_statistics] {
          DescriptorLayoutBuilder builder{MakeBuilder(device, stage_infos)};
          uses_push_descriptor = builder.CanUsePushDescriptor();
-@@ -468,7 +471,7 @@
+@@ -468,7 +476,7 @@
      }
  
      if (regs.transform_feedback_enabled != 0) {
@@ -782,7 +788,7 @@
      }
  
      buffer_cache.UpdateGraphicsBuffers(is_indexed);
-@@ -517,7 +520,7 @@
+@@ -517,7 +525,7 @@
      if (scheduler.HasPendingFragmentBarrier() &&
          texture_cache.ViewsReadRenderTargets(
              std::span<const VideoCommon::ImageViewInOut>{views.data(), views.size()})) {
@@ -791,9 +797,13 @@
      }
      ConfigureDraw(rescaling, render_area);
  
-@@ -527,6 +530,10 @@
+@@ -526,7 +534,14 @@
+ 
  void GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                       const RenderAreaPushConstant& render_area) {
++    if (rp4_prerast_writes_images) {
++        scheduler.Rp4NotePrerastImageWrites();
++    }
      scheduler.RequestRenderpass(texture_cache.GetFramebuffer());
 +    if (rp4_fragment_writes_images) {
 +        // The pass's fragment job may write any image as far as the scheduler knows.
@@ -804,13 +814,14 @@
      if (!is_built.load(std::memory_order::relaxed)) {
 --- a/src/video_core/renderer_vulkan/vk_graphics_pipeline.h
 +++ b/src/video_core/renderer_vulkan/vk_graphics_pipeline.h
-@@ -178,6 +178,9 @@
+@@ -178,6 +178,10 @@
      std::mutex build_mutex;
      std::atomic_bool is_built{false};
      bool uses_push_descriptor{false};
 +    /// rp4_frag_scope: the fragment shader writes a storage image, which the scheduler's record
 +    /// of render pass attachments does not see.
 +    bool rp4_fragment_writes_images{false};
++    bool rp4_prerast_writes_images{false};
  };
  
  } // namespace Vulkan
@@ -1005,7 +1016,7 @@
      Record([clear](vk::CommandBuffer cmdbuf) {
          static constexpr VkAccessFlags ALL_ACCESS =
              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
-@@ -427,9 +438,135 @@
+@@ -427,9 +438,213 @@
      }
  }
  
@@ -1019,6 +1030,84 @@
 +    static const int mask =
 +        static_cast<int>(Common::Rp4Trace::PropInt("debug.eden.frag_scope_ex", 0));
 +    return Rp4FragScope() ? mask : 0;
++}
++
++bool Scheduler::Rp4DownloadFragDst() {
++    static const bool on = Common::Rp4Trace::PropFlag("debug.eden.dl_fragdst", false);
++    return on;
++}
++
++bool Scheduler::Rp4NarrowDownloadBarrier() {
++    if (!Rp4DownloadFragDst() || rp4_prerast_writes_images) {
++        return false;
++    }
++    rp4_narrowed_download = true;
++    static const bool log = Common::Rp4Trace::PropFlag("debug.eden.fslog", false);
++    if (log) {
++        static long n;
++        static auto t0 = std::chrono::steady_clock::now();
++        n++;
++        const auto now = std::chrono::steady_clock::now();
++        if (now - t0 >= std::chrono::seconds(2)) {
++#ifdef __ANDROID__
++            __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                                "narrow download barriers/2s: %ld", n);
++#endif
++            t0 = now;
++            n = 0;
++        }
++    }
++    return true;
++}
++
++void Scheduler::Rp4NarrowTailCount(bool after_narrow, bool narrowed, bool early_uploads,
++                                   bool followed, bool passed_over) {
++    static const bool log = Common::Rp4Trace::PropFlag("debug.eden.fslog", false);
++    if (!log) {
++        return;
++    }
++    static long n_after, n_narrowed, n_uploads, n_followed, n_passed;
++    static auto t0 = std::chrono::steady_clock::now();
++    n_after += after_narrow;
++    n_narrowed += narrowed;
++    n_uploads += after_narrow && !narrowed && early_uploads;
++    n_followed += followed;
++    n_passed += passed_over;
++    const auto now = std::chrono::steady_clock::now();
++    if (now - t0 >= std::chrono::seconds(2)) {
++#ifdef __ANDROID__
++        __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                            "narrow tails/2s: %ld of %ld submissions after one that ended with a "
++                            "narrow download, %ld had early uploads; %ld submissions had "
++                            "commands after their last narrow download; %ld empty submissions "
++                            "passed over",
++                            n_narrowed, n_after, n_uploads, n_followed, n_passed);
++#endif
++        t0 = now;
++        n_after = n_narrowed = n_uploads = n_followed = n_passed = 0;
++    }
++}
++
++void Scheduler::Rp4NotePrerastImageWrites() {
++    if (rp4_prerast_writes_images) {
++        return;
++    }
++    rp4_prerast_writes_images = true;
++    if (!rp4_narrowed_download) {
++        return;
++    }
++    // Put this draw's pass, vertex job included, after every copy recorded so far.
++    RequestOutsideRenderPassOperationContext();
++    Record([](vk::CommandBuffer cmdbuf) {
++        static constexpr VkMemoryBarrier barrier{
++            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
++            .pNext = nullptr,
++            .srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
++            .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
++        };
++        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
++                               VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, barrier);
++    });
 +}
 +
 +void Scheduler::Rp4NoteFragmentWork(const Framebuffer* framebuffer) {
@@ -1142,7 +1231,7 @@
  }
  
  bool Scheduler::UpdateGraphicsPipeline(GraphicsPipeline* pipeline) {
-@@ -542,7 +679,13 @@
+@@ -542,7 +757,35 @@
      InvalidateState();
  
      const u64 signal_value = master_semaphore->NextTick();
@@ -1153,21 +1242,58 @@
 +    // nothing was uploaded early: it is also what makes the first render pass of a submission
 +    // follow slot 2 work of the submission before it, such as a compute dispatch.
 +    const int rp4_tail = !Rp4FragScope() ? 0 : 1;
++    // debug.eden.dl_fragdst: the barrier below is what would make the first vertex job of this
++    // submission wait for a download with the narrow barrier at the end of the submission
++    // before. It names only the stages the narrow barrier names when nothing else needs it:
++    // no early upload in this submission, and no command after that download (which recorded
++    // a barrier to every stage for all slot 2 work before itself).
++    // A submission with no command of its own changes none of this and hands it on: after a
++    // fence the scheduler is flushed twice in a row, and the second flush submits nothing.
++    const bool rp4_nothing = rp4_records == rp4_submit_mark;
++    const bool rp4_ended_narrow =
++        (rp4_nothing ? rp4_prev_ended_narrow : Rp4LastWasNarrowDownload()) &&
++        !rp4_prerast_writes_images;
++    const bool rp4_narrow_tail =
++        rp4_prev_ended_narrow && !rp4_upload_used && !rp4_prerast_writes_images;
++    if (Rp4DownloadFragDst()) {
++        Rp4NarrowTailCount(rp4_prev_ended_narrow && !rp4_nothing,
++                           rp4_narrow_tail && !rp4_nothing, rp4_upload_used,
++                           rp4_narrow_mark != 0 && rp4_narrow_mark != rp4_records,
++                           rp4_prev_ended_narrow && rp4_nothing);
++    }
++    rp4_prev_ended_narrow = rp4_ended_narrow;
++    rp4_narrow_mark = 0;
 +    RecordWithUploadBuffer([signal_semaphore, wait_semaphore, signal_value, rp4_tail,
++                            rp4_narrow_tail,
                              this](vk::CommandBuffer cmdbuf, vk::CommandBuffer upload_cmdbuf) {
          static constexpr VkMemoryBarrier WRITE_BARRIER{
              .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-@@ -550,7 +693,8 @@
+@@ -550,8 +793,12 @@
              .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
              .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
          };
 -        upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+-                                      VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WRITE_BARRIER);
 +        upload_cmdbuf.PipelineBarrier(rp4_tail == 1 ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
 +                                                    : VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WRITE_BARRIER);
++                                      rp4_narrow_tail
++                                          ? RP4_WRITERS
++                                          : VkPipelineStageFlags{VK_PIPELINE_STAGE_ALL_COMMANDS_BIT},
++                                      0, WRITE_BARRIER);
          upload_cmdbuf.End();
          cmdbuf.End();
-@@ -647,9 +791,19 @@
+ 
+@@ -578,6 +825,9 @@
+             break;
+         }
+     });
++    // The command above is the last one of this submission; what follows is the next one's.
++    rp4_upload_used = false;
++    rp4_submit_mark = rp4_records;
+     chunk->MarkSubmit();
+     DispatchWork();
+     return signal_value;
+@@ -647,9 +897,19 @@
          // rp4-tuning: debug.eden.rp_barrier=1 makes the post-pass barrier wait only in fragment, transfer and
          // compute stages, so the next pass's vertex/tiling work can overlap this pass's fragment work on tilers.
          static const bool rp4_narrow_barrier = Common::Rp4Trace::PropFlag("debug.eden.rp_barrier", false);
@@ -1205,7 +1331,7 @@
  #include "video_core/renderer_vulkan/vk_master_semaphore.h"
  #include "video_core/vulkan_common/vulkan_wrapper.h"
  
-@@ -66,7 +68,59 @@
+@@ -66,8 +68,100 @@
  
      /// Requests the current execution context to be able to execute operations only allowed outside
      /// of a renderpass.
@@ -1218,7 +1344,7 @@
 +    /// written by pending fragment work.
 +    void RequestOutsideRenderPassOperationContext(bool rp4_no_frag_sync = false,
 +                                                  bool rp4_no_image_writes = false);
-+
+ 
 +    /// rp4-tuning: debug.eden.frag_scope=1 or the per-game rp4_frag_scope setting.
 +    [[nodiscard]] static bool Rp4FragScope();
 +
@@ -1253,6 +1379,46 @@
 +        return rp4_frag_pending.Pending(image);
 +    }
 +
++    /// debug.eden.dl_fragdst=1, for a driver that keeps the second scope of a barrier recorded
++    /// between batches (PanVK with PANVK_RP4_CMPFRAG2): the barrier after an image download into
++    /// a staging buffer names only the stages that can write the image next, so the next render
++    /// pass's vertex job does not wait for the copy. See Image::DownloadMemory.
++    /// RP4_WRITERS is that second scope. The driver keeps the scope for this exact mask only.
++    static constexpr VkPipelineStageFlags RP4_WRITERS =
++        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
++        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
++        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
++    [[nodiscard]] static bool Rp4DownloadFragDst();
++
++    /// The command just recorded was a download with the narrow barrier. If the submission
++    /// ends with it, the next submission may narrow the barrier after its early uploads too.
++    void Rp4NoteNarrowDownload() {
++        rp4_narrow_mark = rp4_records;
++    }
++
++    /// Nothing has been recorded since a download with the narrow barrier in this submission.
++    [[nodiscard]] bool Rp4LastWasNarrowDownload() const {
++        return rp4_narrow_mark != 0 && rp4_narrow_mark == rp4_records;
++    }
++
++    /// A copy was recorded into the upload command buffer of this submission.
++    void Rp4NoteEarlyUpload() {
++        rp4_upload_used = true;
++    }
++
++    /// Whether the next such download may use the narrow barrier, and note that it does.
++    [[nodiscard]] bool Rp4NarrowDownloadBarrier();
++
++    /// debug.eden.fslog=1: counts for the barrier after the early uploads of a submission.
++    static void Rp4NarrowTailCount(bool after_narrow, bool narrowed, bool early_uploads,
++                                   bool followed, bool passed_over);
++
++    /// A draw is about to use a pipeline whose vertex, tessellation or geometry shader writes
++    /// images. That shader runs in the vertex job, which the narrow barrier does not hold back.
++    /// From the first such draw every download uses the full barrier, and one full barrier is
++    /// recorded first if a narrow one ever was.
++    void Rp4NotePrerastImageWrites();
++
 +    /// rp4_frag_scope: counters for debug.eden.fslog=1. 0-1: image download free, waits.
 +    /// 2-6: dispatch with no pending pass, free, writes an image, samples a pending image,
 +    /// uses a buffer range that a fragment job may use.
@@ -1263,10 +1429,19 @@
 +    /// buffers: two means a guest image-to-buffer copy, one a flush to guest memory). Logging only.
 +    static void Rp4DownloadNote(u32 type, u32 format, u32 width, u32 height, u32 level,
 +                                u32 copy_width, u32 copy_height, u32 buffers);
- 
++
      /// rp4-tuning (lazy WFI): if a render pass is active, keep it open and record the wait-for-idle
      /// event barrier right after the pass ends instead. Returns false (nothing deferred) otherwise.
-@@ -368,6 +422,12 @@
+     bool DeferWfiBarrier(VkEvent event, VkPipelineStageFlags flags) {
+@@ -200,6 +294,7 @@
+     template <typename T>
+         requires std::is_invocable_v<T, vk::CommandBuffer, vk::CommandBuffer>
+     void RecordWithUploadBuffer(T&& command) {
++        ++rp4_records;
+         if (chunk->Record(command)) {
+             return;
+         }
+@@ -368,6 +463,24 @@
      bool rp4_first_draw = false; // rp4-tuning: set by ConfigureDraw for the first draw of a patchable pass
      bool rp4_pass_has_draws = false; // rp4-tuning trace: a draw was recorded in the current pass
  private:
@@ -1276,6 +1451,18 @@
 +    /// rp4_frag_scope: a render pass ended with the narrowed barrier and the rest of that
 +    /// barrier has not been recorded yet.
 +    bool rp4_frag_wait_due = false;
++    /// debug.eden.dl_fragdst: see Rp4NotePrerastImageWrites.
++    bool rp4_prerast_writes_images = false;
++    bool rp4_narrowed_download = false;
++    /// debug.eden.dl_fragdst: commands recorded so far, and that count right after the last
++    /// download with the narrow barrier in this submission (0: none).
++    u64 rp4_records = 0;
++    u64 rp4_narrow_mark = 0;
++    /// rp4_records right after the last submission's own command.
++    u64 rp4_submit_mark = 0;
++    /// The submission before this one ended with such a download; this one has early uploads.
++    bool rp4_prev_ended_narrow = false;
++    bool rp4_upload_used = false;
      VkEvent pending_wfi_event{};
      // rp4-tuning: per-render-pass GPU timestamps (debug.eden.gpuprof=1).
      static constexpr u32 RP4_PROF_PAIRS = 4096;
@@ -1310,7 +1497,7 @@
      const bool is_rescaled = True(flags & ImageFlagBits::Rescaled);
      if (is_rescaled) {
          ScaleDown();
-@@ -2036,9 +2046,22 @@
+@@ -2036,9 +2046,30 @@
              vk_copies.emplace_back(
                  TransformBufferImageCopies(copies, offsets_span[index], aspect_mask));
          }
@@ -1328,20 +1515,43 @@
 +        // A download that waits does not empty the scheduler's record of pending images: the
 +        // driver has paths that make no job for a copy, and then nothing took the wait.
 +        scheduler->RequestOutsideRenderPassOperationContext(rp4_free, true);
++        // debug.eden.dl_fragdst: no GPU job reads a staging buffer, so after the copy only work
++        // that can write the image has to follow it. Vertex-side stages are left out of the
++        // second scope while no shader of those stages writes images.
++        const bool rp4_narrow = rp4_staging && scheduler->Rp4NarrowDownloadBarrier();
++        // A download recorded right after another one with the narrow barrier needs no barrier
++        // of its own for earlier slot 2 work: the first one's covers it, and a second would
++        // make the next vertex job wait for the first copy.
++        const bool rp4_settle = rp4_narrow && !scheduler->Rp4LastWasNarrowDownload();
          scheduler->Record([buffers = std::move(buffers_vector), image = *original_image,
 -                           aspect_mask_ = aspect_mask, vk_copies](vk::CommandBuffer cmdbuf) {
-+                           aspect_mask_ = aspect_mask, vk_copies,
-+                           rp4_free](vk::CommandBuffer cmdbuf) {
++                           aspect_mask_ = aspect_mask, vk_copies, rp4_free, rp4_narrow,
++                           rp4_settle](vk::CommandBuffer cmdbuf) {
              const VkImageMemoryBarrier read_barrier{
                  .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
                  .pNext = nullptr,
-@@ -2057,8 +2080,11 @@
+@@ -2057,8 +2088,26 @@
                      .layerCount = VK_REMAINING_ARRAY_LAYERS,
                  },
              };
 -            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
 -                                   0, read_barrier);
-+            // On PanVK neither first scope below asks for a wait on fragment jobs.
++            if (rp4_settle) {
++                // The barrier after this copy no longer puts slot 2 work recorded before the
++                // copy ahead of later vertex jobs, and the one at the start of the next
++                // submission may not either. This one does. A compute first scope asks the
++                // driver for no wait on fragment jobs.
++                static constexpr VkMemoryBarrier RP4_SETTLE{
++                    .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
++                    .pNext = nullptr,
++                    .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
++                    .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
++                };
++                cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
++                                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, RP4_SETTLE);
++            }
++            // On PanVK the first scope of a free download asks for no wait on fragment jobs.
++            // ALL_COMMANDS does.
 +            cmdbuf.PipelineBarrier(rp4_free ? VkPipelineStageFlags{VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
 +                                                                   VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT}
 +                                            : VkPipelineStageFlags{VK_PIPELINE_STAGE_ALL_COMMANDS_BIT},
@@ -1349,20 +1559,25 @@
  
              for (size_t index = 0; index < buffers.size(); index++) {
                  cmdbuf.CopyImageToBuffer(image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffers[index],
-@@ -2089,8 +2115,10 @@
+@@ -2089,9 +2138,16 @@
                      .layerCount = VK_REMAINING_ARRAY_LAYERS,
                  },
              };
 -            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
--                                   0, memory_write_barrier, nullptr, image_write_barrier);
 +            cmdbuf.PipelineBarrier(rp4_free ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
 +                                            : VK_PIPELINE_STAGE_TRANSFER_BIT,
-+                                   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, memory_write_barrier,
-+                                   nullptr, image_write_barrier);
++                                   rp4_narrow ? Scheduler::RP4_WRITERS
++                                              : VkPipelineStageFlags{
++                                                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT},
+                                    0, memory_write_barrier, nullptr, image_write_barrier);
          });
++        if (rp4_narrow) {
++            scheduler->Rp4NoteNarrowDownload();
++        }
      }
  
-@@ -2106,7 +2134,7 @@
+     if (is_rescaled) {
+@@ -2106,7 +2162,7 @@
      std::array offsets{
          static_cast<size_t>(map.offset),
      };

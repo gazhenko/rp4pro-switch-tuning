@@ -304,6 +304,58 @@ python3 -I panvk/experiments/vs_samples.py LOG START STOP 20 America/New_York --
 
 See the [Kakariko samples](../RESULTS.md#kakariko-vertex-shader-samples-and-tiler-waits-2026-12-13).
 
+### Keep a barrier's scope after slot 2 work
+
+[Scope](experiments/6g-scope.patch) applies to the BotW driver alone, not on
+top of the experiments above. It is a trial for Eden np157 and has not run
+on the device. The tested library's SHA-256 is
+`c976117bcbdc44f560e7fd4f4c036a666e47cfba49a8807db3d7e37aa84c48b1`. Without
+the switch the driver orders jobs as the BotW driver does.
+
+The driver runs compute work and copies on job slot 2. A barrier after such
+work makes later render passes wait for it. When the barrier's second scope
+has no vertex-side stage, only the fragment job has to wait and the vertex
+job can run early (rule 6f). The BotW driver applies that only to a barrier
+recorded straight into the batch of the pass. A barrier recorded between
+batches, which is where an application's barriers after copies land, loses
+its scope, and so does one at the end of a command buffer. The vertex job
+then waits too.
+
+`debug.mesa.panvk.rp4.cmpfrag2=1` (`PANVK_RP4_CMPFRAG2`) keeps the scope of
+a barrier whose second scope is exactly the fragment shader, early and
+late fragment test, color attachment output, compute shader and transfer
+stages. The application uses this one mask to say that no vertex-side stage
+depends on the work before the barrier. Other barriers without vertex-side
+stages are treated as before: Eden records them after texture uploads,
+which a vertex shader can still read.
+
+| Where the wait travels | With the switch |
+|---|---|
+| A barrier recorded with no batch open | The next batch takes the wait with its scope |
+| The end of a command buffer | The first batch of the next one takes it with its scope, if every barrier pending at an end since the last batch had the mask |
+| A slot 2 batch in between | It passes the wait on with its scope, if the wait it passes on and any older one both have it |
+| A render pass with such a wait and an older wait that includes vertex stages | The vertex job keeps the older wait and the fragment job takes the newer one |
+| A batch with no vertex job that receives a wait including vertex stages | It passes the wait on to the next batch. In the BotW driver the wait ends there. |
+| A framebuffer batch with no job at all | It passes its whole wait on. In the BotW driver the wait ends there. |
+
+The process log has `rp4: compute wait scope kept 1` when the switch is
+on. With `debug.mesa.panvk.batch.stats=1` the `rp4 sched:` line ends with
+four counts per 4,096 batches: `cmp-on-frag` (passes whose vertex job ran
+without the wait), and of those `with-carry` (an older wait was pending),
+`forced` (the wait came from the end of a command buffer) and
+`carried-only` (the pass had no wait of its own). Do not combine the switch
+with `panvk.frag.nodep`, which removes the order between fragment jobs that
+later passes rely on to follow the slot 2 job.
+
+```sh
+python3 -I panvk/experiments/test_scope.py
+```
+
+The test is a model of these rules written from the patched source, not a
+build of it. It runs random command streams through the BotW driver's rules,
+the patch and eleven deliberately wrong versions of the patch. See the
+[review and checks](../RESULTS.md#np157-and-a-trial-driver-the-vertex-job-does-not-wait-for-a-download).
+
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).

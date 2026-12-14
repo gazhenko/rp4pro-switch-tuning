@@ -589,7 +589,7 @@ with `debug.eden.fslog=1` it prints every two seconds how many image
 downloads there were by pixel format, image size, mip level, copy
 extent and number of destination buffers. Nothing else changes.
 
-[The np154 patch](experiments/np154.patch) replaces np148 to np153: a
+np154 replaced np148 to np153 and is part of the np157 patch below: a
 [review](../RESULTS.md#review-of-np149-and-the-np151-fixes-2026-12-14)
 found cases where the changes up to np151 could let a job run too
 early. np152 keeps the same settings and fixes them. Downloads skip the wait only
@@ -603,9 +603,30 @@ as well as the two earlier tests. np153 adds two diagnostics to
 np152: the download log prints the image type, and
 `debug.eden.nodl=1` leaves out the downloads queued when a marked
 render target is bound, to measure what they cost. The np148 to
-np154 builds also contain the np146 change, which does nothing
+np157 builds also contain the np146 change, which does nothing
 unless `rp4_all_cores` is set. np154 adds `debug.eden.dlonce=1`: an
 image queued for download several times since the last commit is
 copied once, which leaves guest memory the same
-(`test_np154.py`). np154 is the build queued for the device and has
-not run there.
+(`test_np154.py`).
+
+[The np157 patch](experiments/np157.patch) replaces np154 and adds
+`debug.eden.dl_fragdst=1`, for the
+[trial driver that keeps a barrier's scope](../panvk/README.md#keep-a-barriers-scope-after-slot-2-work).
+The next render pass's vertex job then does not wait for an image
+download. With the property on:
+
+| Where | Change |
+|---|---|
+| After an image download into a staging buffer | The barrier's second scope is the fragment, compute and transfer stages, the mask the driver keeps. No GPU job reads a staging buffer, and only those stages can write the image next. |
+| Before that copy | A barrier from the compute stage to every stage. Slot 2 work recorded earlier is ordered ahead of later vertex jobs by this barrier. A download recorded right after another narrowed one leaves it out. |
+| The barrier that ends the early uploads of the next submission | The same mask instead of every stage, when the download was the last command of its submission and the new submission has no early uploads. Otherwise that barrier would make the vertex job wait again. A submission with no commands, which follows every fence, hands this on to the next one. |
+| The first draw with a vertex, tessellation or geometry shader that writes images | One barrier to every stage, and every later barrier is the full one. Such a shader runs in the vertex job and could write the image during the copy. |
+
+With `debug.eden.fslog=1` the log counts the narrow barriers and how
+many submissions used the mask in their first barrier. The property
+relies on PanVK: the barrier also moves the image back to the general
+layout, which does nothing on that driver, and the Vulkan rules would
+have a later vertex shader that samples the image wait for it. Do not
+set it on another driver. np155 and np156 were earlier forms that
+reviews found had no effect on downloads; do not run them. np157 is
+the build queued for the device and has not run there.

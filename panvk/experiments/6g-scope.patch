@@ -1,0 +1,368 @@
+diff -u -r a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h	2026-12-14 11:26:12.844947000 +0000
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h	2026-12-14 11:26:12.900947000 +0000
+@@ -75,6 +75,21 @@
+    return v;
+ }
+ 
++/* 6h (PANVK_RP4_CMPFRAG2=1, default off): a compute wait that a barrier left
++ * for the next batch keeps its second scope instead of counting as unknown,
++ * and rule 6f also applies when an older compute wait is carried: the
++ * vertex/tiler job takes the carried wait, the fragment job the new one. */
++static inline bool
++panvk_rp4_cmpfrag2(void)
++{
++   static int v = -1;
++   if (v < 0) {
++      const char *e = os_get_option("PANVK_RP4_CMPFRAG2");
++      v = e && e[0] == '1';
++   }
++   return v;
++}
++
+ #ifndef PAN_ARCH
+ #error "PAN_ARCH must be defined"
+ #endif
+@@ -126,6 +141,10 @@
+     * barriers whose second scope has no pre-rasterization stage (fo), or
+     * some did not (nfo). fo && !nfo: the wait can go on the fragment atom. */
+    bool rp4_cmp_fo, rp4_cmp_nfo;
++   /* 6h: one of the fo barriers did not have the second scope that asks for
++    * its scope to be kept (see rp4_barrier_dst_keep). Such a wait is
++    * fragment-only on this batch alone, as before 6h. */
++   bool rp4_cmp_fox;
+    /* rp4 5f: a direct-dispatch batch a following dispatch may join, and
+     * the command buffer's barrier count when it was last closed. */
+    bool rp4_cmp_mergeable;
+@@ -231,7 +250,11 @@
+    bool rp4_xfer_gfx;
+    bool rp4_pending_cmp;
+    bool rp4_pending_cmp_gfx;
++   /* 6h: second scopes of the pending compute waits, as rp4_cmp_fo and
++    * rp4_cmp_nfo of a batch. */
++   bool rp4_pending_cmp_fo, rp4_pending_cmp_nfo;
+    bool rp4_tail_cmp; /* 4f: a compute barrier with no batch after it */
++   bool rp4_tail_cmp_fo; /* 6h: all of them left out pre-rasterization stages */
+    uint32_t rp4_bar_seq; /* 5f: vkCmdPipelineBarrier2() calls recorded */
+    /* 5h: query resets waiting for the next render pass batch */
+    struct {
+diff -u -r a/src/panfrost/vulkan/jm/panvk_queue.h b/src/panfrost/vulkan/jm/panvk_queue.h
+--- a/src/panfrost/vulkan/jm/panvk_queue.h	2026-12-14 11:26:12.865947000 +0000
++++ b/src/panfrost/vulkan/jm/panvk_queue.h	2026-12-14 11:26:12.931947000 +0000
+@@ -52,9 +52,14 @@
+    bool rp4_cmp_ahead;
+    /* The next batch (first of a command buffer) follows the compute chain. */
+    bool rp4_force_cmp;
++   /* 6h: every barrier behind rp4_force_cmp left the pre-rasterization
++    * stages out of its second scope. */
++   bool rp4_force_cmp_fo;
+    /* 4g: newest compute atom a pending compute barrier covers, carried
+     * past compute-only batches to the next batch off the compute chain. */
+    uint64_t rp4_cmp_carry;
++   /* 6h: so did every barrier behind rp4_cmp_carry. */
++   bool rp4_cmp_carry_fo;
+    /* rp4 5s: the newest compute-chain atom was the last atom submitted and
+     * depends on the vertex chain (and, if cov_frag, on the newest fragment
+     * atom), so a render batch waiting on it needs no join atom. */
+diff -u -r a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c	2026-12-14 11:26:12.848947000 +0000
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c	2026-12-14 11:26:12.971947000 +0000
+@@ -405,6 +405,10 @@
+             cmdbuf->rp4_pending_cmp = true;
+          if (batch->rp4_wait_cmp_gfx)
+             cmdbuf->rp4_pending_cmp_gfx = true;
++         /* 6h: its compute waits pass on with their scope, if they asked
++          * for that. */
++         cmdbuf->rp4_pending_cmp_fo |= batch->rp4_cmp_fo;
++         cmdbuf->rp4_pending_cmp_nfo |= batch->rp4_cmp_nfo || batch->rp4_cmp_fox;
+          vk_free(&cmdbuf->vk.pool->alloc, batch);
+       } else {
+          /* Batch has no jobs but is needed for synchronization, let's add a
+@@ -863,10 +867,19 @@
+    }
+    if (cmdbuf->rp4_pending_cmp) {
+       cmdbuf->cur_batch->rp4_wait_cmp = true;
+-      cmdbuf->cur_batch->rp4_cmp_nfo = true; /* 6f: origin unknown */
++      /* 6f: origin unknown. 6h: unless the scope was kept and every pending
++       * wait that reaches graphics stages left out the pre-rasterization
++       * ones. */
++      if (panvk_rp4_cmpfrag2() && cmdbuf->rp4_pending_cmp_fo &&
++          !cmdbuf->rp4_pending_cmp_nfo)
++         cmdbuf->cur_batch->rp4_cmp_fo = true;
++      else
++         cmdbuf->cur_batch->rp4_cmp_nfo = true;
+       cmdbuf->cur_batch->rp4_wait_cmp_gfx = cmdbuf->rp4_pending_cmp_gfx;
+       cmdbuf->rp4_pending_cmp = false;
+       cmdbuf->rp4_pending_cmp_gfx = false;
++      cmdbuf->rp4_pending_cmp_fo = false;
++      cmdbuf->rp4_pending_cmp_nfo = false;
+    }
+    /* jm-v7 106: with per-half indirect varying buffers, every batch takes
+     * its own allocator, in the buffer of its heap half. */
+@@ -887,6 +900,9 @@
+    panvk_per_arch(cmd_flush_pending_resets)(cmdbuf, false);
+    cmdbuf->rp4_tail_wait = cmdbuf->rp4_pending_wait;
+    cmdbuf->rp4_tail_cmp = cmdbuf->rp4_pending_cmp;
++   cmdbuf->rp4_tail_cmp_fo =
++      cmdbuf->rp4_pending_cmp && panvk_rp4_cmpfrag2() &&
++      cmdbuf->rp4_pending_cmp_fo && !cmdbuf->rp4_pending_cmp_nfo;
+ 
+    panvk_pool_flush_maps(&cmdbuf->desc_pool);
+ 
+@@ -1053,6 +1069,40 @@
+    return (dst & ~frag_side) != 0;
+ }
+ 
++/* 6h (PANVK_RP4_CMPFRAG2): is the second scope exactly the fragment-side,
++ * compute and transfer stages? An application uses this one mask to say
++ * that no pre-rasterization stage, now or later, depends on the work before
++ * the barrier. Only then does the fragment-only scope of the wait outlive
++ * the batch the barrier was recorded into. Other barriers without
++ * pre-rasterization stages keep the 6f behaviour: applications leave those
++ * stages out of barriers after work a vertex shader can still read (Eden
++ * does after texture uploads). */
++static bool
++rp4_barrier_dst_keep(const VkDependencyInfo *dep)
++{
++   const uint32_t n = dep->memoryBarrierCount + dep->bufferMemoryBarrierCount +
++                      dep->imageMemoryBarrierCount;
++   if (!n)
++      return false;
++   const VkPipelineStageFlags2 keep =
++      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
++      VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
++      VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
++      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
++      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
++      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
++   for (uint32_t i = 0; i < dep->memoryBarrierCount; i++)
++      if (dep->pMemoryBarriers[i].dstStageMask != keep)
++         return false;
++   for (uint32_t i = 0; i < dep->bufferMemoryBarrierCount; i++)
++      if (dep->pBufferMemoryBarriers[i].dstStageMask != keep)
++         return false;
++   for (uint32_t i = 0; i < dep->imageMemoryBarrierCount; i++)
++      if (dep->pImageMemoryBarriers[i].dstStageMask != keep)
++         return false;
++   return true;
++}
++
+ static bool
+ rp4_barrier_waits_cmp(const VkDependencyInfo *dep)
+ {
+@@ -1242,10 +1292,22 @@
+                cmdbuf->cur_batch->rp4_cmp_nfo = true;
+             else
+                cmdbuf->cur_batch->rp4_cmp_fo = true;
++            if (!rp4_barrier_dst_vtx(pDependencyInfo) &&
++                !rp4_barrier_dst_keep(pDependencyInfo))
++               cmdbuf->cur_batch->rp4_cmp_fox = true;
+          }
+       } else {
+          cmdbuf->rp4_pending_cmp = true;
+          cmdbuf->rp4_pending_cmp_gfx |= rp4_wcmp_gfx;
++         if (rp4_wcmp_gfx) {
++            /* 6h: the scope is kept only for the mask that asks for it;
++             * anything else stays of unknown origin, as before. */
++            if (rp4_barrier_dst_vtx(pDependencyInfo) ||
++                !rp4_barrier_dst_keep(pDependencyInfo))
++               cmdbuf->rp4_pending_cmp_nfo = true;
++            else
++               cmdbuf->rp4_pending_cmp_fo = true;
++         }
+       }
+    }
+ 
+@@ -1292,7 +1354,10 @@
+    cmdbuf->rp4_pending_cmp = false;
+    cmdbuf->rp4_xfer_gfx = true;
+    cmdbuf->rp4_pending_cmp_gfx = false;
++   cmdbuf->rp4_pending_cmp_fo = false;
++   cmdbuf->rp4_pending_cmp_nfo = false;
+    cmdbuf->rp4_tail_cmp = false;
++   cmdbuf->rp4_tail_cmp_fo = false;
+    cmdbuf->rp4_npend_reset = 0;
+    cmdbuf->rp4_opening_render = false;
+    cmdbuf->rp4_in_render = false;
+diff -u -r a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c	2026-12-14 11:26:12.857947000 +0000
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c	2026-12-14 11:26:13.006947000 +0000
+@@ -173,6 +173,7 @@
+ 
+    bool had_batch;
+    bool pass_wait = false, pass_cmp = false, pass_cmp_gfx = false;
++   bool pass_cmp_fo = false, pass_cmp_nfo = false; /* 6h */
+    if (rp4_reset) {
+       /* PANVK_RP4_SCHED: no after_frag. The reset follows the queries ended
+        * in the open batch (their availability is written when it closes),
+@@ -193,6 +194,10 @@
+          pass_wait = cmd->rp4_pending_wait;
+          pass_cmp = cmd->rp4_pending_cmp;
+          pass_cmp_gfx = cmd->rp4_pending_cmp_gfx;
++         pass_cmp_fo = cmd->rp4_pending_cmp_fo;
++         pass_cmp_nfo = cmd->rp4_pending_cmp_nfo;
++         cmd->rp4_pending_cmp_fo = false;
++         cmd->rp4_pending_cmp_nfo = false;
+          cmd->rp4_pending_cmp_gfx = false;
+          cmd->rp4_pending_wait = false;
+          cmd->rp4_pending_cmp = false;
+@@ -222,6 +227,8 @@
+       cmd->rp4_pending_wait |= pass_wait;
+       cmd->rp4_pending_cmp |= pass_cmp;
+       cmd->rp4_pending_cmp_gfx |= pass_cmp_gfx;
++      cmd->rp4_pending_cmp_fo |= pass_cmp_fo;
++      cmd->rp4_pending_cmp_nfo |= pass_cmp_nfo;
+    }
+ }
+ 
+diff -u -r a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c	2026-12-14 11:26:12.860947000 +0000
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c	2026-12-14 11:26:13.037947000 +0000
+@@ -239,8 +239,8 @@
+    static unsigned c[16], n;
+    c[why]++;
+    if (++n == 4096) {
+-      mesa_logi("rp4 sched: free %u serial: after_frag/other %u ts %u barrier %u sticky %u in_dep %u events %u; reset-deps %u; js2-wait-frag %u gfx-wait-cmp %u direct %u direct-nofrag %u",
+-                c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11]);
++      mesa_logi("rp4 sched: free %u serial: after_frag/other %u ts %u barrier %u sticky %u in_dep %u events %u; reset-deps %u; js2-wait-frag %u gfx-wait-cmp %u direct %u direct-nofrag %u cmp-on-frag %u with-carry %u forced %u carried-only %u",
++                c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15]);
+       memset(c, 0, sizeof(c));
+       n = 0;
+    }
+@@ -439,9 +439,30 @@
+    const bool rp4_wcmp_gfx = batch->rp4_wait_cmp_gfx || queue->rp4_force_cmp;
+    bool rp4_cmp_joined = false;
+    const bool rp4_forced_cmp = queue->rp4_force_cmp;
++   const bool rp4_forced_fo = rp4_forced_cmp && queue->rp4_force_cmp_fo;
+    queue->rp4_force_cmp = false;
++   queue->rp4_force_cmp_fo = false;
+    const uint64_t rp4_carry = queue->rp4_cmp_carry;
++   const bool rp4_carry_fo = rp4_carry && queue->rp4_cmp_carry_fo;
+    queue->rp4_cmp_carry = 0;
++   queue->rp4_cmp_carry_fo = false;
++   /* 6f: this batch's own compute waits that reach graphics stages all
++    * left the pre-rasterization stages out. */
++   const bool rp4_own_fo =
++      batch->rp4_wait_cmp && batch->rp4_cmp_fo && !batch->rp4_cmp_nfo;
++   /* 6h: the same for the wait as a whole, with one forced by the end of
++    * an earlier command buffer. rp4_forced_fo is never set without
++    * PANVK_RP4_CMPFRAG2, which leaves the 6f condition. */
++   const bool rp4_wait_fo =
++      rp4_forced_cmp ? rp4_forced_fo && (!batch->rp4_wait_cmp || rp4_own_fo)
++                     : rp4_own_fo;
++   /* 6h: no part of the wait asks a pre-rasterization stage to wait, for
++    * this batch or a later one (a barrier to compute and transfer stages
++    * only asks none either; one that did not ask for its scope to be kept
++    * may). */
++   const bool rp4_gfx_fo =
++      (!rp4_forced_cmp || rp4_forced_fo) &&
++      (!batch->rp4_wait_cmp_gfx || (rp4_own_fo && !batch->rp4_cmp_fox));
+ 
+    /* Reset the batch if it's already been issued */
+    if (batch->issued)
+@@ -494,14 +515,38 @@
+             static int cmpfrag = -1;
+             if (cmpfrag < 0)
+                cmpfrag = debug_get_bool_option("PANVK_RP4_CMPFRAG", true);
+-            if (cmpfrag && rp4_cmp_dep && batch->rp4_wait_cmp && batch->rp4_cmp_fo &&
+-                !batch->rp4_cmp_nfo && !rp4_forced_cmp && !rp4_carry &&
++            /* 6h (PANVK_RP4_CMPFRAG2): with an older compute wait carried
++             * as well, the vertex/tiler job keeps that one (the compute
++             * atoms before the earlier barrier) and the fragment job takes
++             * this batch's own. */
++            static int cmpfrag2 = -1;
++            if (cmpfrag2 < 0) {
++               cmpfrag2 = panvk_rp4_cmpfrag2();
++               mesa_logi("rp4: compute wait scope kept %d", cmpfrag2);
++            }
++            /* 6f as it was: the batch's own fragment-only wait, with
++             * nothing forced or carried. */
++            const bool rp4_6f = rp4_own_fo && !rp4_forced_cmp && !rp4_carry;
++            /* 6h: the wait this batch takes (its own, which covers a carried
++             * one, or else the carried one) is fragment-only with the scope
++             * kept. */
++            const bool rp4_6h = cmpfrag2 && !batch->rp4_cmp_fox &&
++                                (rp4_wcmp ? rp4_wait_fo : rp4_carry_fo);
++            if (cmpfrag && rp4_cmp_dep && (rp4_6f || rp4_6h) &&
+                 batch->fb.desc.gpu && batch->frag_jc.first_job &&
+                 panvk_overlap_enabled() && !queue->in_dep && queue->frag_warmed_up &&
+                 !batch_has_timestamps(batch) && !batch->rp4_reset_only) {
+                rp4_sched_stat(12);
++               if (rp4_carry)
++                  rp4_sched_stat(13);
++               if (rp4_forced_cmp)
++                  rp4_sched_stat(14);
++               if (!rp4_wcmp)
++                  rp4_sched_stat(15);
+                rp4_cmp_frag = rp4_cmp_dep;
+-               rp4_cmp_dep = 0;
++               /* 0 before 6h. The vertex/tiler job keeps a carried wait
++                * unless that one left the pre-rasterization stages out too. */
++               rp4_cmp_dep = rp4_wcmp && !rp4_carry_fo ? rp4_carry : 0;
+                rp4_cmp_joined = false;
+             }
+             /* Built below the compute chain path, which needs less of it. */
+@@ -572,6 +617,12 @@
+                queue->rp4_cmp_carry =
+                   rp4_wcmp_gfx && queue->last_cmp_atom ? queue->last_cmp_atom
+                                                    : rp4_carry;
++               /* 6h: the new carry covers the old one, so it leaves the
++                * pre-rasterization stages out only if both do. */
++               queue->rp4_cmp_carry_fo =
++                  rp4_wcmp_gfx && queue->last_cmp_atom
++                     ? cmpfrag2 && rp4_gfx_fo && (!rp4_carry || rp4_carry_fo)
++                     : rp4_carry_fo;
+                queue->last_cmp_atom = vtc_atom;
+                queue->rp4_cmp_fresh = true;
+                queue->rp4_cmp_cov_frag = wf;
+@@ -713,6 +764,34 @@
+       /* rp4_cmp_ahead stays: a later render batch's vertex job does not
+        * follow this fragment atom. */
+    }
++   /* 6h: a batch without a vertex job cannot take a compute wait for the
++    * vertex jobs after it, and before 6h the wait ended here. With the
++    * second scope kept, the next batch may no longer wait for the compute
++    * chain on its own account, so pass the wait on. */
++   if (panvk_rp4_cmpfrag2() && !batch->vtc_jc.first_job) {
++      if (!batch->frag_jc.first_job) {
++         /* No job at all (a framebuffer batch that drew nothing): nothing
++          * took any of the wait. Pass all of it on, as a slot 2 batch does. */
++         if (rp4_wcmp_gfx && queue->last_cmp_atom) {
++            queue->rp4_cmp_carry = queue->last_cmp_atom;
++            queue->rp4_cmp_carry_fo =
++               rp4_gfx_fo && (!rp4_carry || rp4_carry_fo);
++         } else {
++            queue->rp4_cmp_carry = rp4_carry;
++            queue->rp4_cmp_carry_fo = rp4_carry_fo;
++         }
++      } else if (queue->rp4_cmp_ahead) {
++         /* The fragment job took the wait; the vertex jobs after it still
++          * need the part that includes their stages. */
++         if (rp4_wcmp && !rp4_gfx_fo) {
++            queue->rp4_cmp_carry = queue->last_cmp_atom;
++            queue->rp4_cmp_carry_fo = false;
++         } else if (rp4_carry && !rp4_carry_fo) {
++            queue->rp4_cmp_carry = rp4_carry;
++            queue->rp4_cmp_carry_fo = false;
++         }
++      }
++   }
+ 
+    if (batch->frag_jc.first_job) {
+       /* The fragment job depends on the vertex/tiler job. kbase atoms can't
+@@ -1146,8 +1225,14 @@
+       /* A barrier at the end of the command buffer orders the next ones. */
+       if (cmdbuf->rp4_tail_wait)
+          queue->rp4_force_wait = true;
+-      if (cmdbuf->rp4_tail_cmp && panvk_rp4_js2())
++      if (cmdbuf->rp4_tail_cmp && panvk_rp4_js2()) {
++         /* 6h: only if every wait forced so far left out the
++          * pre-rasterization stages does the whole. */
++         queue->rp4_force_cmp_fo =
++            cmdbuf->rp4_tail_cmp_fo &&
++            (!queue->rp4_force_cmp || queue->rp4_force_cmp_fo);
+          queue->rp4_force_cmp = true;
++      }
+    }
+ 
+ 
