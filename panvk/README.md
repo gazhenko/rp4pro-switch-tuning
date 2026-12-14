@@ -377,3 +377,16 @@ The owner asked for regular checks of upstream PanVK. Two sources:
   MK8D's sparkle is unchanged on `6l` (`shots/mk8d-6l-intro5.png`). Too big to take whole: descriptor buffers and
   push-set rework (conflict with our UBO/push patches), geometry shaders.
 
+
+### Check on 2026-12-14
+
+Nothing new applies to the Mali-G77. This check was made for BotW while device testing is paused.
+
+- **The kbase fork**: `main` is still cf70e02 and the latest release is still v26.3.1. Its newer branches and tags
+  are for the G615, which uses a different job model (CSF) from the G77's.
+- **Mesa main**: 15 Panfrost commits between 67e85cd29 (the 2026-12-11 check) and f8c9e3d52.
+  - `8e6ad97be` pan/nir: fix unified vertex shader block walks. Our base has this code, but it runs only on v12
+    and later GPUs, and the G77 is v9.
+  - `c7769f63f` panvk: advertise VK_EXT_external_semaphore_drm_syncobj. It adds an extension to the advertised
+    list and does not change how jobs are built or queued.
+  - The other 13 are in the new Rust compiler (`kraid`), which our base does not build.
