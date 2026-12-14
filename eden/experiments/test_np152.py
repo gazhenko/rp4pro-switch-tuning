@@ -1,11 +1,12 @@
-"""Check the np151 rules for the pending image record against a model of the driver.
+"""Check the np152 rules for the pending image record against a model of the driver.
 
 The model keeps what np149's test left out: the driver hands a requested wait on fragment
 work to the next batch, and a batch with a fragment job and no vertex job (a pass that only
-clears) drops it. np151 therefore empties the record only when a slot 2 job is known to take
-the wait, and counts every image as pending after work that may draw into an image the
-scheduler does not track. The same streams run with np149's rule to show the model finds the
-hole.
+clears) drops it. It also has what np151's test left out: a dispatch with no work, for which
+the driver makes no job, and a deferred clear written out without the usual request. np152
+empties the record only after a dispatch that waits and is not empty, and counts every image
+as pending after any work that may draw into an image the scheduler does not track. The same
+streams run with np149's and np151's rules to show the model finds their holes.
 
 EDEN_SRC points to the checkout root. Set CXX to override the compiler.
 """
@@ -17,6 +18,7 @@ import unittest
 
 PROGRAM = r"""
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <random>
@@ -30,9 +32,14 @@ struct Result {
     unsigned reads = 0, skips = 0, violations = 0;
 };
 
-// One random command stream. np149_rule: empty the record whenever the wait barrier is
-// recorded and trust transfers' own barriers, as np149 did.
-static Result Run(std::mt19937& rng, bool np149_rule) {
+// One random command stream under the rules of build 149, 151 or 152.
+// 149: empty the record whenever the wait barrier is recorded and trust transfers' own barriers.
+// 151: empty it when a reader that waits records its own barrier; other work outside a pass
+//      that may draw into an image makes every image pending.
+// 152: as 151, but only a dispatch that is not empty empties it, and a deferred clear written
+//      out on its own also makes every image pending.
+static Result Run(std::mt19937& rng, int build) {
+    const bool np149_rule = build == 149;
     constexpr unsigned image_count = 12;
     Result result;
     Images pending;
@@ -73,7 +80,7 @@ static Result Run(std::mt19937& rng, bool np149_rule) {
     };
 
     for (unsigned step = 0; step < 300; ++step) {
-        switch (rng() % 12) {
+        switch (rng() % 16) {
         case 0:
         case 1:
         case 2: { // a tracked render pass with draws
@@ -131,12 +138,34 @@ static Result Run(std::mt19937& rng, bool np149_rule) {
             slot2_batch();
             break;
         }
+        case 8: { // a deferred clear written out on its own: no request, no vertex job
+            if (build >= 152) {
+                pending.NoteUnknown();
+            }
+            asked = true; // its barrier before the clear
+            fragment_only_batch();
+            fragment_job(rng() % image_count);
+            ++frag_jobs;
+            asked = true; // its barrier after the clear
+            break;
+        }
+        case 9: { // a dispatch with no work that reads one image: the driver makes no job
+            if (pending.Pending(rng() % image_count)) {
+                outside(true);
+                if (build == 151) {
+                    pending.Clear();
+                }
+                asked = true;
+            }
+            break;
+        }
         default: { // a slot 2 job that reads one image: a download or a dispatch
             const std::uint32_t image = rng() % image_count;
+            const bool dispatch = rng() % 4 != 0;
             ++result.reads;
             if (pending.Pending(image)) {
                 outside(true);
-                if (!np149_rule) {
+                if (build == 151 || (build >= 152 && dispatch)) {
                     pending.Clear(); // Scheduler::Rp4FragmentWaited
                 }
                 asked = true; // its own barrier with every stage in the first scope
@@ -158,24 +187,25 @@ static Result Run(std::mt19937& rng, bool np149_rule) {
 }
 
 int main() {
-    Result fixed, old;
-    std::mt19937 rng_fixed(151), rng_old(151);
-    for (unsigned run = 0; run < 2000; ++run) {
-        const Result a = Run(rng_fixed, false);
-        fixed.reads += a.reads;
-        fixed.skips += a.skips;
-        fixed.violations += a.violations;
-        const Result b = Run(rng_old, true);
-        old.reads += b.reads;
-        old.skips += b.skips;
-        old.violations += b.violations;
+    constexpr std::array<int, 3> builds{152, 151, 149};
+    std::array<Result, 3> total;
+    for (std::size_t b = 0; b < builds.size(); ++b) {
+        std::mt19937 rng(152);
+        for (unsigned run = 0; run < 2000; ++run) {
+            const Result r = Run(rng, builds[b]);
+            total[b].reads += r.reads;
+            total[b].skips += r.skips;
+            total[b].violations += r.violations;
+        }
+        std::printf("np%d reads %u skips %u violations %u\n", builds[b], total[b].reads,
+                    total[b].skips, total[b].violations);
     }
-    std::printf("np151 reads %u skips %u violations %u\n", fixed.reads, fixed.skips,
-                fixed.violations);
-    std::printf("np149 reads %u skips %u violations %u\n", old.reads, old.skips, old.violations);
-    // The np151 rule never lets a reader run before a fragment job that wrote its image, and
-    // still lets some readers skip the wait. The np149 rule fails in this model.
-    return fixed.violations == 0 && fixed.skips > 0 && old.violations > 0 ? 0 : 1;
+    // The np152 rules never let a reader run before a fragment job that wrote its image, and
+    // still let some readers skip the wait. The np151 and np149 rules fail in this model.
+    return total[0].violations == 0 && total[0].skips > 0 && total[1].violations > 0 &&
+                   total[2].violations > 0
+               ? 0
+               : 1;
 }
 """
 

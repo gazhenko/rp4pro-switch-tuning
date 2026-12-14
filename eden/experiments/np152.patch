@@ -907,7 +907,7 @@
          size_t size = dst_buffers.size();
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
-@@ -889,15 +889,38 @@
+@@ -889,15 +889,39 @@
          return;
      }
      const std::array<u32, 3> dim{qmd.grid_dim_x, qmd.grid_dim_y, qmd.grid_dim_z};
@@ -927,8 +927,9 @@
 +        Scheduler::Rp4FragScopeExCount(kind);
 +    }
 +    scheduler.RequestOutsideRenderPassOperationContext(rp4_free, true);
-+    if (!rp4_free) {
-+        // The barrier below asks for the wait and the dispatch that follows it takes it.
++    if (!rp4_free && dim[0] != 0 && dim[1] != 0 && dim[2] != 0) {
++        // The barrier below asks for the wait and the dispatch that follows it takes it. The
++        // driver makes no job for an empty dispatch, so that one proves nothing.
 +        scheduler.Rp4FragmentWaited();
 +    }
      static constexpr VkMemoryBarrier READ_BARRIER{
@@ -949,7 +950,7 @@
      // rp4-tuning: with debug.eden.gpuprof=1, time each direct dispatch (tagged with its pipeline).
      static const bool rp4_prof_dispatch = Common::Rp4Trace::PropFlag("debug.eden.gpuprof", false);
      if (rp4_prof_dispatch) {
-@@ -1157,7 +1180,8 @@
+@@ -1157,7 +1181,8 @@
          return;
      }
  
@@ -959,7 +960,7 @@
      // rp4-tuning: the wait below has dstStageMask TOP_OF_PIPE and no memory barriers, so it orders nothing; on
      // PanVK the event pair still becomes its own GPU job that the next render pass waits for.
      // rp4_wfi_noevent / debug.eden.wfi_noevent=1 skips recording it (the render pass is still ended above).
-@@ -1191,7 +1215,8 @@
+@@ -1191,7 +1216,8 @@
          return;
      }
      // We already put barriers when a render pass finishes
@@ -991,7 +992,19 @@
  #include "video_core/renderer_vulkan/vk_query_cache.h"
  
  #include "common/settings.h"
-@@ -427,9 +433,135 @@
+@@ -229,6 +235,11 @@
+ 
+ void Scheduler::Rp4RecordClear(const Rp4DeferredClear& clear) {
+     // Must be called outside of a render pass.
++    if (Rp4FragScopeEx() != 0) {
++        // The driver clears with a fragment job. Not every caller comes through
++        // RequestOutsideRenderPassOperationContext.
++        rp4_frag_pending.NoteUnknown();
++    }
+     Record([clear](vk::CommandBuffer cmdbuf) {
+         static constexpr VkAccessFlags ALL_ACCESS =
+             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+@@ -427,9 +438,135 @@
      }
  }
  
@@ -1128,7 +1141,7 @@
  }
  
  bool Scheduler::UpdateGraphicsPipeline(GraphicsPipeline* pipeline) {
-@@ -542,7 +674,13 @@
+@@ -542,7 +679,13 @@
      InvalidateState();
  
      const u64 signal_value = master_semaphore->NextTick();
@@ -1143,7 +1156,7 @@
                              this](vk::CommandBuffer cmdbuf, vk::CommandBuffer upload_cmdbuf) {
          static constexpr VkMemoryBarrier WRITE_BARRIER{
              .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-@@ -550,7 +688,8 @@
+@@ -550,7 +693,8 @@
              .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
              .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
          };
@@ -1153,7 +1166,7 @@
                                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WRITE_BARRIER);
          upload_cmdbuf.End();
          cmdbuf.End();
-@@ -647,9 +786,19 @@
+@@ -647,9 +791,19 @@
          // rp4-tuning: debug.eden.rp_barrier=1 makes the post-pass barrier wait only in fragment, transfer and
          // compute stages, so the next pass's vertex/tiling work can overlap this pass's fragment work on tilers.
          static const bool rp4_narrow_barrier = Common::Rp4Trace::PropFlag("debug.eden.rp_barrier", false);
@@ -1191,7 +1204,7 @@
  #include "video_core/renderer_vulkan/vk_master_semaphore.h"
  #include "video_core/vulkan_common/vulkan_wrapper.h"
  
-@@ -66,8 +68,59 @@
+@@ -66,8 +68,60 @@
  
      /// Requests the current execution context to be able to execute operations only allowed outside
      /// of a renderpass.
@@ -1225,10 +1238,11 @@
 +    }
 +
 +    /// rp4_frag_scope: the caller is about to record a barrier that asks for the wait on
-+    /// fragment work, directly followed by its own slot 2 job (a compute dispatch or an image
-+    /// download). That job follows every fragment job sent so far and later slot 2 jobs follow
-+    /// it, so nothing is pending any more. The record is not emptied anywhere else: the driver
-+    /// drops a requested wait when the next batch has a fragment job and no vertex job.
++    /// fragment work, directly followed by a compute dispatch that is not empty. That job
++    /// follows every fragment job sent so far and later slot 2 jobs follow it, so nothing is
++    /// pending any more. The record is not emptied anywhere else: the driver drops a requested
++    /// wait when the next batch has a fragment job and no vertex job, and it makes no job at
++    /// all for some commands.
 +    void Rp4FragmentWaited() noexcept {
 +        rp4_frag_pending.Clear();
 +    }
@@ -1252,7 +1266,7 @@
      /// rp4-tuning (lazy WFI): if a render pass is active, keep it open and record the wait-for-idle
      /// event barrier right after the pass ends instead. Returns false (nothing deferred) otherwise.
      bool DeferWfiBarrier(VkEvent event, VkPipelineStageFlags flags) {
-@@ -368,6 +421,12 @@
+@@ -368,6 +422,12 @@
      bool rp4_first_draw = false; // rp4-tuning: set by ConfigureDraw for the first draw of a patchable pass
      bool rp4_pass_has_draws = false; // rp4-tuning trace: a draw was recorded in the current pass
  private:
@@ -1294,7 +1308,7 @@
      const bool is_rescaled = True(flags & ImageFlagBits::Rescaled);
      if (is_rescaled) {
          ScaleDown();
-@@ -2036,9 +2044,24 @@
+@@ -2036,9 +2044,22 @@
              vk_copies.emplace_back(
                  TransformBufferImageCopies(copies, offsets_span[index], aspect_mask));
          }
@@ -1309,11 +1323,9 @@
 +            rp4_free = rp4_staging && !scheduler->Rp4FragmentPending(*original_image);
 +            Scheduler::Rp4FragScopeExCount(rp4_free ? 0 : 1);
 +        }
++        // A download that waits does not empty the scheduler's record of pending images: the
++        // driver has paths that make no job for a copy, and then nothing took the wait.
 +        scheduler->RequestOutsideRenderPassOperationContext(rp4_free, true);
-+        if (!rp4_free) {
-+            // The barrier below asks for the wait and the copy that follows it takes it.
-+            scheduler->Rp4FragmentWaited();
-+        }
          scheduler->Record([buffers = std::move(buffers_vector), image = *original_image,
 -                           aspect_mask_ = aspect_mask, vk_copies](vk::CommandBuffer cmdbuf) {
 +                           aspect_mask_ = aspect_mask, vk_copies,
@@ -1321,7 +1333,7 @@
              const VkImageMemoryBarrier read_barrier{
                  .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
                  .pNext = nullptr,
-@@ -2057,8 +2080,11 @@
+@@ -2057,8 +2078,11 @@
                      .layerCount = VK_REMAINING_ARRAY_LAYERS,
                  },
              };
@@ -1335,7 +1347,7 @@
  
              for (size_t index = 0; index < buffers.size(); index++) {
                  cmdbuf.CopyImageToBuffer(image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffers[index],
-@@ -2089,8 +2115,10 @@
+@@ -2089,8 +2113,10 @@
                      .layerCount = VK_REMAINING_ARRAY_LAYERS,
                  },
              };
@@ -1348,7 +1360,7 @@
          });
      }
  
-@@ -2106,7 +2134,7 @@
+@@ -2106,7 +2132,7 @@
      std::array offsets{
          static_cast<size_t>(map.offset),
      };

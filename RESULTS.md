@@ -9117,8 +9117,8 @@ sent and the driver makes the first one after a recorded wait follow
 every fragment job sent before it, and that transfers the driver runs
 as fragment jobs, such as texture uploads, image copies and clears,
 keep their own barriers. A later review found that argument
-incomplete: see [np151](#review-of-np149-and-the-np151-fixes-2026-12-14),
-which replaces np148, np149 and np150. Do not run those three.
+incomplete: see [the review](#review-of-np149-and-the-np151-fixes-2026-12-14).
+np152 replaces np148 to np151. Do not run those four.
 
 An [earlier probe](#kakariko-compute-dispatches-and-the-passes-they-interrupt-2026-12-13)
 found 6.3 of 15.4 pass-ending dispatches per frame sampling a target
@@ -9304,24 +9304,39 @@ builds has run there.
 | 3 | bits 1 and 2 | A fragment shader that writes a storage image writes an image that is not an attachment, so the list missed it. | Yes: the graphics pipeline binds written image descriptors for the fragment stage. | A draw with such a pipeline makes every image count as pending. |
 | 4 | `rp4_frag_scope` itself | np148 left out the barrier at the end of the early-upload command buffer when nothing was uploaded early. That barrier is also what makes the first render pass of a submission follow slot 2 work of the submission before, such as a compute dispatch whose output it reads. | Partly: the release always records it and the driver has a rule for a barrier with no batch after it. I did not trace a guest sequence that needs it. | The barrier is always recorded, with the compute stage as its first scope so it still does not ask for the fragment wait. |
 
-np151 is np150 with these fixes. With `rp4_frag_scope` off it records
-the same commands as the release, as before. With it on, fewer
-downloads and dispatches skip the wait than in np149, so the replay
-figures above remain upper bounds and the real gain will be smaller.
-How much smaller needs the device counters.
+np151 was np150 with these fixes. I then had the same reviewer check
+the fixes. It confirmed all four as closed, that no call site is
+wrongly marked as not drawing into images, that `rp4_frag_scope`
+alone still records the delayed barrier in the same cases, and that
+with the setting off the commands equal the release. It found two
+narrow leftovers of finding 2:
+
+| Leftover | Fix in np152 |
+|---|---|
+| A dispatch with a zero group count that waits emptied the list, but the driver makes no job for it, so nothing took the wait. | Only a dispatch that waits and is not empty empties the list. A download that waits no longer does: the driver has paths that make no job for a copy. |
+| A deferred clear written out because 32 were already waiting does not come through the usual request, so its image was not marked. | Writing out any deferred clear makes every image count as pending. |
+
+np152 is the build to run; it replaces np148 to np151. With
+`rp4_frag_scope` off it records the same commands as the release.
+With it on, fewer downloads and dispatches skip the wait than in
+np149, so the replay figures above remain upper bounds and the real
+gain will be smaller. How much smaller needs the device counters.
 
 | Check | Result |
 |---|---|
-| np151 build | Succeeded. APK SHA-256 starts `bd8c083dc9a7beb0` |
-| [`np151.patch`](eden/experiments/np151.patch) applied to the release sources | Equals the built sources, 22 files. The three files it newly touches were checked against the committed release patch. |
-| [`test_np151.py`](eden/experiments/test_np151.py): 2,000 random command streams against a model of the driver that includes dropped waits and transfers the driver draws | np151's rules: no reader before a fragment job that wrote its image in 200,374 reads, and 102,108 reads skip the wait. np149's rule on the same streams: 516 reads too early. |
-| `test_np148.py`, `test_np149.py` on the np151 sources | Pass |
+| np152 build | Succeeded. APK SHA-256 starts `20a7bcf29b30837d` |
+| [`np152.patch`](eden/experiments/np152.patch) applied to the release sources | Equals the built sources, 22 files. The three files newly touched since np150 were checked against the committed release patch. |
+| [`test_np152.py`](eden/experiments/test_np152.py): 2,000 random command streams against a model of the driver with dropped waits, transfers the driver draws, empty dispatches and deferred clears | np152's rules: no reader before a fragment job that wrote its image in 224,845 reads, and 108,128 reads skip the wait. np151's rules on the same streams: 205 reads too early. np149's: 612. |
+| `test_np148.py`, `test_np149.py` on the np152 sources | Pass |
+| Second review of the np152 changes themselves | Not done; they are the two small changes in the table above |
 | Device run | Not done |
 
 Not covered by any test: findings 1, 3 and 4, which are checked by
-reading only. Still as before: a guest image-to-buffer copy always
-waits, indirect dispatches always wait, and the stage masks are
-specific to this PanVK driver.
+reading only. The root of finding 2 is in the driver, which should
+keep a requested wait when the next batch has no vertex job; that
+change is left for the next driver build. Still as before: a guest
+image-to-buffer copy always waits, indirect dispatches always wait,
+and the stage masks are specific to this PanVK driver.
 
-The queued device script is now `botw-fs-ab5.sh` (local), the same
-matrix on np151.
+The queued device script is now `botw-fs-ab6.sh` (local), the same
+matrix on np152.

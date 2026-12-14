@@ -589,14 +589,15 @@ with `debug.eden.fslog=1` it prints every two seconds how many image
 downloads there were by pixel format, image size, mip level, copy
 extent and number of destination buffers. Nothing else changes.
 
-[The np151 patch](experiments/np151.patch) replaces np148, np149 and
-np150: a [review](../RESULTS.md#review-of-np149-and-the-np151-fixes-2026-12-14)
-found four cases where their changes could let a job run too early.
-np151 keeps the same settings and fixes them. Downloads skip the wait
-only into a staging buffer, the list of pending images is emptied
-only by a download or dispatch that waits itself, a fragment shader
-that writes a storage image makes every image pending, and the
-barrier after the early uploads is always recorded. Test it with
-`python3 -I eden/experiments/test_np151.py` as well as the two
-earlier tests. It is the build queued for the device and has not run
+[The np152 patch](experiments/np152.patch) replaces np148 to np151: a
+[review](../RESULTS.md#review-of-np149-and-the-np151-fixes-2026-12-14)
+found cases where their changes could let a job run too early. np152
+keeps the same settings and fixes them. Downloads skip the wait only
+into a staging buffer, the list of pending images is emptied only by
+a dispatch that waits itself and is not empty, any other work that
+may draw into an image makes every image pending, as does a fragment
+shader that writes a storage image, and the barrier after the early
+uploads is always recorded. Test it with
+`EDEN_SRC=/path/to/eden python3 -I eden/experiments/test_np152.py`
+as well as the two earlier tests. It is the build queued for the device and has not run
 there.
