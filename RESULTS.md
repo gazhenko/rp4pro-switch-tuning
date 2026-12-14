@@ -8700,3 +8700,103 @@ np138 is reinstalled and its hash matches the release APK. The Eden
 source tree matches the [release patch](eden/rp4-tuning.diff). The
 profile, save and shader cache were restored and verified after the
 walk.
+
+## LEGO Horizon socket polling and wake delays 2026-12-13
+
+LEGO Horizon's prologue runs at 27–29 fps with the GPU only 72–83%
+busy, so I ran the [thread capture](#kakariko-thread-sampling-and-game-thread-scheduling-2026-12-13)
+on it. All walks used the [matched prologue walk](#lego-prologue-on-the-saved-driver-2026-12-12),
+PanVK 5m, NCE, 1× handheld and a copy of the save.
+
+### What the capture showed
+
+On release np138 the three game threads each ran for about 25% of a
+core and waited for a CPU for another 27%. Three socket service
+threads used 54% of a core between them in about 5,400 slices per
+second each. Offline, the game should not need them.
+
+The [np143 probe](eden/experiments/np143.patch) counts every emulated
+service call with `debug.eden.ipc_log=1`. The game called the socket
+service's `Poll` between 2,900 and 5,800 times per second, depending
+on the walk. Every sampled call
+asked for one descriptor, number 0, readable, with no timeout, and
+got back "nothing ready" at once.
+
+The cause is in Eden. The game creates two event descriptors at
+startup. Eden's `EventFd` is a stub that reports success with
+descriptor 0, which is never allocated. A game thread then waits on
+it for a wake-up. Eden's `Poll` returns immediately for an
+unallocated descriptor, so the thread calls again without pause.
+
+### Two fixes
+
+np143 also has a simple fix behind `debug.eden.bsd_wait=1`: a poll
+on an unallocated descriptor pauses 4 ms before it returns. Poll
+calls fell to about 205 per second.
+
+The [np144 build](eden/experiments/np144.patch) implements the event
+descriptor behind `debug.eden.eventfd=1`. It is backed by a host
+event descriptor, so the game can poll, read and write it, and the
+waiting thread sleeps until it is signalled. The socket threads
+dropped to 0% and the game played normally in the
+[prologue](shots/lego-np144-ev-o-end.png), as in the
+[release view](shots/lego-np144-off-j-end.png).
+
+"Scheduling options" are Mario Kart's three: game threads at higher
+priority, an 8 µs idle poll and a 16,384 iteration lock wait.
+
+| Build | Setting | fps | p99 ms | Longest ms | GPU busy | Peak CPU °C | Socket threads | Game threads waiting | GPU thread wait per slice µs |
+|---|---|---|---|---|---|---|---|---|---|
+| np138 | Release | [27.01](results/bench-lego-np138-diag-a-191003.json) | 66.65 | 83.30 | 78.5% | 80.0 | 54.4% | 26.9% | 69.4 |
+| np143 | Release, call counter on | [28.79](results/bench-lego-np143-ipc-a-191720.json) | 49.99 | 66.64 | 81.7% | 88.1 | 48.9% | 18.3% | 29.1 |
+| np143 | Release, call counter on | [26.64](results/bench-lego-np143-ipc-b-192346.json) | 66.65 | 83.31 | 73.3% | 82.6 | 54.1% | 26.5% | 70.7 |
+| np143 | Release, call counter on | [27.11](results/bench-lego-np143-ipc-c-193031.json) | 66.64 | 83.32 | 80.2% | 85.7 | 54.6% | 25.7% | 58.0 |
+| np143 | 4 ms wait, call counter on | [28.14](results/bench-lego-np143-wait-d-193646.json) | 49.99 | 66.65 | 81.9% | 83.3 | 6.6% | 16.6% | 34.1 |
+| np143 | 4 ms wait | [24.99](results/bench-lego-np143-wait-e-194226.json) | 66.65 | 83.31 | 71.5% | 81.0 | 6.0% | 28.6% | 129.0 |
+| np143 | Release | [28.84](results/bench-lego-np143-off-f-194805.json) | 49.99 | 50.00 | 81.2% | 87.2 | 61.6% | 17.4% | 25.6 |
+| np143 | 4 ms wait | [26.24](results/bench-lego-np143-wait-g-195409.json) | 66.64 | 83.33 | 79.2% | 80.1 | 6.2% | 24.6% | 82.5 |
+| np143 | Release | [28.56](results/bench-lego-np143-off-h-195959.json) | 49.99 | 50.00 | 80.9% | 90.0 | 49.9% | 17.6% | 28.0 |
+| np144 | Scheduling options | [28.81](results/bench-lego-np144-mk-i-200624.json) | 49.99 | 66.65 | 81.7% | 86.9 | 63.7% | 8.6% | 35.9 |
+| np144 | Release | [29.06](results/bench-lego-np144-off-j-201238.json) | 49.99 | 50.00 | 83.0% | 87.5 | 61.5% | 17.2% | 23.4 |
+| np144 | Working event descriptor | [25.54](results/bench-lego-np144-ev-k-201852.json) | 66.65 | 116.63 | 73.3% | 80.1 | 0% | 23.9% | 103.2 |
+| np144 | Event descriptor and options | [26.41](results/bench-lego-np144-evmk-l-202442.json) | 66.65 | 99.97 | 73.9% | 81.7 | 0% | 9.5% | 108.5 |
+| np144 | Scheduling options | [28.21](results/bench-lego-np144-mk-m-203045.json) | 49.99 | 50.00 | 80.4% | 89.1 | 52.3% | 8.4% | 38.6 |
+| np144 | Release | [28.56](results/bench-lego-np144-off-n-203659.json) | 49.99 | 50.01 | 80.4% | 90.3 | 48.4% | 17.7% | 28.1 |
+| np144 | Working event descriptor | [28.14](results/bench-lego-np144-ev-o-204312.json) | 49.99 | 50.00 | 79.9% | 81.5 | 0% | 17.0% | 38.8 |
+| np144 | Event descriptor and options | [28.21](results/bench-lego-np144-evmk-p-204926.json) | 50.00 | 66.65 | 76.3% | 82.4 | 0% | 7.3% | 53.0 |
+
+The rows are in test order. Socket threads and waits are shares of
+one core, and the game thread figure is the mean of the three.
+
+| Setting | Walks | Mean fps |
+|---|---|---|
+| Release | 5 | 28.41 |
+| Scheduling options | 2 | 28.51 |
+| Event descriptor and options | 2 | 27.31 |
+| Working event descriptor | 2 | 26.84 |
+| 4 ms wait | 2 | 25.61 |
+
+### What decides the frame rate
+
+Neither fix raised the frame rate, and the simple wait lowered it.
+Across all 17 walks the frame rate follows how long Eden's GPU thread
+waits for a CPU each time it wakes. The nine walks at 39 µs or less
+measured 28.1–29.1 fps. The eight at 53 µs or more measured 25.0–28.2,
+and seven of those were at 27.1 or lower.
+
+The busy socket loop costs half a core, and it also keeps the large
+cores awake, so other threads start sooner. Walks with the loop
+peaked at 86.7 °C at the CPU on average and walks without it at
+81.4 °C. The five fastest walks all had the loop. The scheduling options halved the game threads' wait and
+did not change the frame rate, so those threads are not what paces
+the prologue.
+
+**Not adopted.** The release stays on np138, which is reinstalled and
+matches the release APK. The working event descriptor is the correct
+emulation and runs cooler, so the patch is kept for a build that can
+also keep wake-ups short without the loop. The Eden source tree
+matches the [release patch](eden/rp4-tuning.diff), the test
+properties are clear, and the LEGO profile matches the repo copy.
+The profile and save were restored and verified after every walk.
+The [per-walk summary](results/trace/lego-np144-sockets/runs.json)
+has the figures in the table.

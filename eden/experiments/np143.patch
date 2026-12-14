@@ -1,0 +1,217 @@
+--- a/src/core/hle/service/service.cpp
++++ b/src/core/hle/service/service.cpp
+@@ -16,8 +16,67 @@
+ #include "core/hle/service/sm/sm.h"
+ #include "core/reporter.h"
+ 
++#ifdef __ANDROID__
++#include <android/log.h>
++#include <sys/system_properties.h>
++#include <array>
++#include <chrono>
++#include <cstring>
++#include <mutex>
++#endif
++
+ namespace Service {
+ 
++#ifdef __ANDROID__
++namespace {
++// rp4 np143 probe (debug.eden.ipc_log=1): which service commands a game calls most.
++void Rp4CountIpc(const char* service, const char* name, u32 command) {
++    static const bool on = [] {
++        char v[PROP_VALUE_MAX]{};
++        return __system_property_get("debug.eden.ipc_log", v) > 0 && v[0] == '1';
++    }();
++    if (!on) {
++        return;
++    }
++    struct Row {
++        const char* service;
++        const char* name;
++        u32 command;
++        u32 n;
++    };
++    static std::mutex mutex;
++    static std::array<Row, 96> rows{};
++    static auto last = std::chrono::steady_clock::now();
++    std::scoped_lock lock{mutex};
++    for (auto& row : rows) {
++        if (row.service == nullptr) {
++            row = {service, name, command, 1};
++            break;
++        }
++        if (row.command == command && std::strcmp(row.service, service) == 0) {
++            ++row.n;
++            break;
++        }
++    }
++    const auto now = std::chrono::steady_clock::now();
++    if (now - last < std::chrono::seconds{2}) {
++        return;
++    }
++    last = now;
++    for (auto& row : rows) {
++        if (row.service == nullptr) {
++            break;
++        }
++        if (row.n >= 40) {
++            __android_log_print(ANDROID_LOG_INFO, "eden-rp4", "ipc/2s: %s %s (%u) n %u", row.service,
++                                row.name ? row.name : "?", row.command, row.n);
++        }
++        row = {};
++    }
++}
++} // namespace
++#endif
++
+ /// @brief Creates a function string for logging, complete with the name (or header code, depending
+ /// on what's passed in) the port name, and all the cmd_buf arguments.
+ [[maybe_unused]] static std::string MakeFunctionString(std::string_view name, std::string_view port_name, const u32* cmd_buf) {
+@@ -83,6 +142,9 @@
+         return ReportUnimplementedFunction(ctx, info);
+ 
+     LOG_TRACE(Service, "{}", MakeFunctionString(info->name, GetServiceName(), ctx.CommandBuffer()));
++#ifdef __ANDROID__
++    Rp4CountIpc(service_name, info->name, ctx.GetCommand());
++#endif
+     handler_invoker(this, info->handler_callback, ctx);
+ }
+ 
+--- a/src/core/hle/service/sockets/bsd.cpp
++++ b/src/core/hle/service/sockets/bsd.cpp
+@@ -26,10 +26,42 @@
+ using Common::Expected;
+ using Common::Unexpected;
+ 
++#ifdef __ANDROID__
++#include <android/log.h>
++#include <sys/system_properties.h>
++#include <atomic>
++#include <chrono>
++#include <thread>
++#endif
++
+ namespace Service::Sockets {
+ 
++#ifdef __ANDROID__
+ namespace {
++bool Rp4Prop(const char* name) {
++    char v[PROP_VALUE_MAX]{};
++    return __system_property_get(name, v) > 0 && v[0] == '1';
++}
++// rp4 np143 (debug.eden.bsd_wait=1): a wait that finds nothing lasts as long as the game asked,
++// instead of returning at once. Capped so a service thread is never away for long.
++void Rp4EmptyWait(const char* what, s32 nfds, s64 timeout_us, bool infinite) {
++    static const bool log = Rp4Prop("debug.eden.ipc_log");
++    static const bool wait = Rp4Prop("debug.eden.bsd_wait");
++    static std::atomic<u32> shown{0};
++    if (log && shown.fetch_add(1, std::memory_order_relaxed) < 24) {
++        __android_log_print(ANDROID_LOG_INFO, "eden-rp4", "bsd empty wait: %s nfds %d timeout_us %lld infinite %d",
++                            what, nfds, static_cast<long long>(timeout_us), infinite ? 1 : 0);
++    }
++    if (!wait || infinite || timeout_us <= 0) {
++        return;
++    }
++    std::this_thread::sleep_for(std::chrono::microseconds{std::min<s64>(timeout_us, 100'000)});
++}
++} // namespace
++#endif
+ 
++namespace {
++
+ bool IsConnectionBased(Type type) {
+     switch (type) {
+     case Type::STREAM:
+@@ -58,6 +90,24 @@
+ 
+ void BSD::PollWork::Execute(BSD* bsd) {
+     std::tie(ret, bsd_errno) = bsd->PollImpl(write_buffer, read_buffer, nfds, timeout);
++#ifdef __ANDROID__
++    {
++        // rp4 np143 probe: sample every poll, including the ones that return before the host call.
++        static const bool log = Rp4Prop("debug.eden.ipc_log");
++        static std::atomic<u32> calls{0};
++        const u32 call = calls.fetch_add(1, std::memory_order_relaxed);
++        if (log && (call < 16 || call % 4096 == 0)) {
++            PollFD first{};
++            if (nfds > 0 && read_buffer.size() >= sizeof(PollFD)) {
++                std::memcpy(&first, read_buffer.data(), sizeof(PollFD));
++            }
++            __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                                "bsd poll call #%u: nfds %d timeout %d ret %d errno %d fd0 %d events 0x%x in %zu out %zu",
++                                call, nfds, timeout, ret, static_cast<int>(bsd_errno), first.fd,
++                                static_cast<u32>(first.events), read_buffer.size(), write_buffer.size());
++        }
++    }
++#endif
+ }
+ 
+ void BSD::PollWork::Response(HLERequestContext& ctx) {
+@@ -186,6 +236,19 @@
+ 
+ void BSD::Select(HLERequestContext& ctx) {
+     LOG_DEBUG(Service, "(STUBBED) called");
++#ifdef __ANDROID__
++    {
++        // nfds, padding, then a timeval of two 64-bit fields and a flag for a null pointer.
++        IPC::RequestParser rp{ctx};
++        const s32 nfds = rp.Pop<s32>();
++        rp.Pop<u32>();
++        const s64 sec = rp.Pop<s64>();
++        const s64 usec = rp.Pop<s64>();
++        const bool is_null = (rp.Pop<u32>() & 0xff) != 0;
++        const bool sane = sec >= 0 && sec < 3600 && usec >= 0 && usec < 1'000'000;
++        Rp4EmptyWait("select", nfds, sane ? sec * 1'000'000 + usec : -1, is_null);
++    }
++#endif
+ 
+     IPC::ResponseBuilder rb{ctx, 4};
+ 
+@@ -533,6 +596,9 @@
+ std::pair<s32, Errno> BSD::PollImpl(std::vector<u8>& write_buffer, std::span<const u8> read_buffer,
+                                     s32 nfds, s32 timeout) {
+     if (nfds <= 0) {
++#ifdef __ANDROID__
++        Rp4EmptyWait("poll", nfds, static_cast<s64>(timeout) * 1000, timeout < 0);
++#endif
+         // When no entries are provided, -1 is returned with errno zero
+         return {-1, Errno::SUCCESS};
+     }
+@@ -573,6 +639,12 @@
+         if (!descriptor) {
+             LOG_TRACE(Service, "File descriptor handle={} is not allocated", pollfd.fd);
+             pollfd.revents = PollEvents::Nval;
++#ifdef __ANDROID__
++            // rp4 np143: the stubbed EventFd hands out descriptor 0, which is never allocated. A game that
++            // waits on it without a timeout would otherwise call back at once, thousands of times a second.
++            Rp4EmptyWait("poll-unallocated", nfds, timeout < 0 ? 4'000 : static_cast<s64>(timeout) * 1000,
++                         false);
++#endif
+             return {0, Errno::SUCCESS};
+         }
+     }
+@@ -593,6 +665,23 @@
+         fds[i].revents = Translate(host_pollfds[i].revents);
+     }
+     std::memcpy(write_buffer.data(), fds.data(), nfds * sizeof(PollFD));
++#ifdef __ANDROID__
++    {
++        // rp4 np143 probe: sample what the game polls for and what it gets back.
++        static const bool log = Rp4Prop("debug.eden.ipc_log");
++        static std::atomic<u32> calls{0};
++        const u32 call = calls.fetch_add(1, std::memory_order_relaxed);
++        if (log && (call < 16 || call % 4096 == 0)) {
++            __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                                "bsd poll #%u: nfds %d timeout %d ret %d errno %d fd0 %d events 0x%x revents 0x%x "
++                                "fd1 %d events 0x%x revents 0x%x",
++                                call, nfds, timeout, result.first, static_cast<int>(result.second), fds[0].fd,
++                                static_cast<u32>(fds[0].events), static_cast<u32>(fds[0].revents),
++                                nfds > 1 ? fds[1].fd : -1, nfds > 1 ? static_cast<u32>(fds[1].events) : 0,
++                                nfds > 1 ? static_cast<u32>(fds[1].revents) : 0);
++        }
++    }
++#endif
+ 
+     return Translate(result);
+ }
