@@ -96,6 +96,32 @@ def is_bufcopy(a):
     return a['k'] == 'cmp' and a['cls'].startswith('bufcopy')
 
 
+def copies_and(*kinds):
+    """Buffer copies, query copies and the named kinds of slot 2 job skip fragment waits."""
+    def drop(a, x):
+        return (x['k'] == 'frag' and a['k'] == 'cmp' and
+                (is_bufcopy(a) or a['cls'] == 'query' or a['cls'] in kinds))
+    return drop
+
+
+def sent_before_done(atoms, kind):
+    """Jobs of one kind, and how many finished after the CPU had sent a later job."""
+    jobs = [a for a in atoms if a['k'] == 'cmp' and a['cls'] == kind]
+    by_send = sorted(a['f'] for a in atoms)
+    count = 0
+    for a in jobs:
+        # the first send after this job's own
+        lo, hi = 0, len(by_send)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if by_send[mid] <= a['f']:
+                lo = mid + 1
+            else:
+                hi = mid
+        count += lo < len(by_send) and by_send[lo] < a['c']
+    return len(jobs), count
+
+
 SCENARIOS = (
     ('as traced', None),
     ('early buffer copies skip fragment waits',
@@ -103,8 +129,14 @@ SCENARIOS = (
     ('in-order buffer copies skip fragment waits',
      lambda a, x: a['k'] == 'cmp' and a['cls'] == 'bufcopy-inorder' and x['k'] == 'frag'),
     ('all buffer copies skip fragment waits', lambda a, x: is_bufcopy(a) and x['k'] == 'frag'),
-    ('buffer and query copies skip fragment waits',
-     lambda a, x: (is_bufcopy(a) or (a['k'] == 'cmp' and a['cls'] == 'query')) and x['k'] == 'frag'),
+    ('buffer and query copies skip fragment waits', copies_and()),
+    ('those and compute dispatches skip fragment waits', copies_and('dispatch')),
+    ('those and image downloads skip fragment waits', copies_and('download')),
+    ('those, dispatches and downloads skip fragment waits', copies_and('dispatch', 'download')),
+    ('only compute dispatches skip fragment waits',
+     lambda a, x: a['k'] == 'cmp' and a['cls'] == 'dispatch' and x['k'] == 'frag'),
+    ('only image downloads skip fragment waits',
+     lambda a, x: a['k'] == 'cmp' and a['cls'] == 'download' and x['k'] == 'frag'),
     ('every slot 2 job skips fragment waits (bound)', lambda a, x: a['k'] == 'cmp' and x['k'] == 'frag'),
     ('vertex and tiler jobs skip slot 2 waits (bound)', lambda a, x: a['k'] == 'vtc' and x['k'] == 'cmp'),
     ('vertex and tiler jobs skip fragment waits (bound)', lambda a, x: a['k'] == 'vtc' and x['k'] == 'frag'),
@@ -169,6 +201,8 @@ def main():
     print('slot 2 jobs: kind, count, with a fragment dependency, ms held by fragment work alone')
     for kind, (n, nf, ms) in sorted(held.items(), key=lambda x: -x[1][2]):
         print(f"  {kind:16s} {n:6d} {nf:6d} {ms:8.1f}")
+    n, early = sent_before_done(atoms, 'download')
+    print(f"downloads: {n}, of which {early} finished after the CPU had sent a later job")
 
 
 if __name__ == '__main__':

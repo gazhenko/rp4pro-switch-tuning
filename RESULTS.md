@@ -8983,10 +8983,13 @@ has the figures in the table.
 Buffer uploads in Kakariko wait for all earlier fragment work even
 when no fragment shader reads the buffer. A replay of a saved job
 trace puts the most that removing those waits can save at **6.0% of
-GPU time per frame** (36.16 → 34.00 ms; 30 fps needs 33.33). np148
-removes them in Eden behind `rp4_frag_scope`. It is built and tested
-off the device and **has not run on the device**, which has been off
-USB since 23:18 on 2026-12-13.
+GPU time per frame** (36.16 → 34.00 ms; 30 fps needs 33.33). Doing
+the same for image downloads and compute dispatches raises the bound
+to 12.5% (31.64 ms). np148 removes the upload waits in Eden behind
+`rp4_frag_scope`, and np149 adds the downloads and dispatches behind
+a test property. Both are built and tested off the device and
+**neither has run on the device**, which has been off USB since
+23:18 on 2026-12-13.
 
 The lead came from a review I delegated to Gemini 4 Neon. I checked
 each claim it rests on in the sources before building anything.
@@ -9024,6 +9027,9 @@ upper bound. "Bound" marks scenarios no safe change could reach.
 | In-order buffer copies skip fragment waits | 35.27 | −2.4% |
 | All buffer copies skip fragment waits | **34.00** | **−6.0%** |
 | Buffer and query copies skip fragment waits | 33.77 | −6.6% |
+| Those and compute dispatches | 32.83 | −9.2% |
+| Those and image downloads | 32.60 | −9.8% |
+| Those, dispatches and downloads | 31.64 | −12.5% |
 | Every slot 2 job skips fragment waits (bound) | 31.42 | −13.1% |
 | Vertex and tiler jobs skip slot 2 waits (bound) | 29.82 | −17.5% |
 | Vertex and tiler jobs skip fragment waits (bound) | 36.02 | −0.4% |
@@ -9036,14 +9042,21 @@ Slot 2 jobs held by fragment work alone, over the 4 s:
 | In-order buffer copies | 1,624 | 446 | 1,315.9 |
 | Early buffer copies | 361 | 361 | 571.0 |
 | Compute dispatches | 2,199 | 2,199 | 475.7 |
-| Buffer downloads | 302 | 302 | 346.6 |
+| Image downloads | 302 | 302 | 346.6 |
 | Query copies | 443 | 443 | 71.5 |
 | Texture uploads | 96 | 96 | 24.6 |
 
 Buffer copies alone do not reach 30 fps in the replay, and the real
-gain will be smaller. Compute dispatches are the next largest group:
-each records its own barrier from all commands, so every dispatch
-waits for all fragment work. The
+gain will be smaller. Compute dispatches and image downloads are the
+next largest groups. Each dispatch records its own barrier from all
+commands, and each download one from all commands to transfer, so
+every one of them waits for all fragment work. The waits substitute
+for each other: dispatches alone save 0.6% and downloads alone 1.3%,
+because the next buffer copy picks up the same wait.
+
+The downloads do not make the CPU wait. 298 of the 302 finished
+after the CPU had already sent a later job, so removing their GPU
+wait can shorten the frame. The
 [replay output](results/trace/botw-np89-shops-samples/replay.txt) has
 the full figures.
 
@@ -9071,19 +9084,58 @@ The stage masks it uses with the setting on rely on how PanVK maps
 stages to job slots. They are not valid on other drivers.
 
 Still asking for the wait with the setting on: texture uploads,
-buffer downloads, query copies and every compute dispatch.
+image downloads, query copies and every compute dispatch.
 
 | Check | Result |
 |---|---|
 | np148 build | Succeeded. APK SHA-256 `daed10cc65968ded…` |
 | [`np148.patch`](eden/experiments/np148.patch) applied to the release sources | Equals the built sources, 16 files |
 | [`test_np148.py`](eden/experiments/test_np148.py), the usage record under ASan and UBSan with a randomized model | Passes. The model never skips a wait while a fragment use of the range is unfinished. |
-| [`test_replay.py`](tools/atrace/test_replay.py), 6 tests on a hand-built schedule | Pass |
+| [`test_replay.py`](tools/atrace/test_replay.py), 8 tests on a hand-built schedule | Pass |
 | Device run | Not done |
 
-Queued for when the device is back: two walks each of release
-settings and `rp4_frag_scope` on np148 in alternation, then one
-variant where the driver treats transfers as free of fragment work
-and one with the query copy barriers narrowed. Each end screenshot
-needs a check for wrong uniforms, the failure this change could
-cause.
+### np149
+
+np149 is np148 plus the test property `debug.eden.frag_scope_ex`,
+which only applies with `rp4_frag_scope` on. Without the property it
+sends the same commands as np148.
+
+The scheduler keeps a list of the images written by render passes
+that have ended while nothing has waited for their fragment jobs
+yet. Recording that wait empties the list. A pass the scheduler
+does not track makes every image count as written.
+
+- Bit 1, image downloads. A download waits for fragment work only
+  when its source image is on the list.
+- Bit 2, compute dispatches. A dispatch waits when it samples an
+  image on the list, when it writes an image, or when a fragment job
+  may use a buffer range it writes. A range it only reads counts
+  when a fragment shader has ever bound a buffer for writing.
+
+This is safe because slot 2 jobs run in the order they were sent and
+the driver makes the first one after a recorded wait follow every
+fragment job sent before it. I checked both in the 6g driver source.
+Transfers that the driver runs as fragment jobs, such as texture
+uploads, image copies and clears, keep their own barriers.
+
+An [earlier probe](#kakariko-compute-dispatches-and-the-passes-they-interrupt-2026-12-13)
+found 6.3 of 15.4 pass-ending dispatches per frame sampling a target
+of the pass they end. Those must still wait, so dispatches will give
+back less than the replay bound. `debug.eden.fslog=1` logs how many
+downloads and dispatches skip the wait and why the rest do not.
+
+| Check | Result |
+|---|---|
+| np149 build | Succeeded. APK SHA-256 `4fd245e69b9d39eb…` |
+| [`np149.patch`](eden/experiments/np149.patch) applied to the release sources | Equals the built sources, 19 files. It includes np148. |
+| [`test_np149.py`](eden/experiments/test_np149.py), the image list under ASan and UBSan against a model of the driver's ordering | Passes. No reader runs before a fragment job that wrote its image. A deliberately broken list fails the test. |
+| `test_np148.py` on the np149 sources | Passes |
+| Device run | Not done |
+
+Queued for when the device is back, all on np149 with two walks
+each: release settings, `rp4_frag_scope`, and `rp4_frag_scope` with
+downloads and dispatches, in alternation and repeated. Then
+downloads alone, all three with the query copy barriers narrowed,
+and `rp4_frag_scope` with the driver treating transfers as free of
+fragment work. Each end screenshot needs a check for wrong uniforms
+or stale images, the failures these changes could cause.

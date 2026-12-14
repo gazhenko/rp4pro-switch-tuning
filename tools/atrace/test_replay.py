@@ -76,6 +76,32 @@ class Replay(unittest.TestCase):
         self.assertEqual(max(replay['simulate'](order, None, True).values()), 230)
         self.assertEqual(max(replay['simulate'](order, None, False).values()), 95)
 
+    def test_dispatches_join_the_copies(self):
+        jobs = traced()
+        order = replay['prepare'](jobs)
+        scenarios = dict(replay['SCENARIOS'])
+        copies = replay['simulate'](order, scenarios['all buffer copies skip fragment waits'])
+        jobs = traced()
+        jobs[3]['cls'] = 'dispatch'
+        order = replay['prepare'](jobs)
+        only_copies = scenarios['buffer and query copies skip fragment waits']
+        with_dispatches = scenarios['those and compute dispatches skip fragment waits']
+        self.assertEqual(replay['simulate'](order, only_copies)[jobs[5]['i']], 95)
+        self.assertEqual(replay['simulate'](order, with_dispatches)[jobs[5]['i']],
+                         copies[jobs[5]['i']])
+        self.assertLess(copies[jobs[5]['i']], 95)
+
+    def test_sent_before_done(self):
+        jobs = traced()
+        jobs[3]['cls'] = 'download'
+        self.assertEqual(replay['sent_before_done'](jobs, 'download'), (1, 0))
+        for job in jobs[4:]:
+            job['f'] = 30  # pass B was sent while the download, done at 65, was still queued
+        self.assertEqual(replay['sent_before_done'](jobs, 'download'), (1, 1))
+        for job in jobs[4:]:
+            job['f'] = 200
+        self.assertEqual(replay['sent_before_done'](jobs, 'download'), (1, 0))
+
     def test_call_site_kinds(self):
         kind = replay['classify']
         self.assertEqual(kind(None), 'nosite')

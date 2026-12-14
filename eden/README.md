@@ -570,3 +570,16 @@ To test the usage record, set `EDEN_SRC` to the patched checkout and
 run `python3 -I eden/experiments/test_np148.py`. The
 [trace replay](../RESULTS.md#kakariko-fragment-waits-on-buffer-uploads-2026-12-14)
 gives the most it can save. It has not run on the device.
+
+[The np149 patch](experiments/np149.patch) also applies to the np138
+release source and includes np148. It adds the test property
+`debug.eden.frag_scope_ex`, a bit mask that only applies with
+`rp4_frag_scope` on. Bit 1 lets an image download skip the wait when
+no render pass since the last recorded wait wrote its source image.
+Bit 2 does the same for a compute dispatch that writes no image,
+samples no such image and writes no buffer range a fragment job may
+use. The scheduler keeps the list of those images in
+`rp4_pending_images.h`. Test it with
+`python3 -I eden/experiments/test_np149.py`. `debug.eden.fslog=1`
+adds a second log line with the counts for downloads and dispatches.
+It has not run on the device either.
