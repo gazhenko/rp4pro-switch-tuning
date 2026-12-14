@@ -8972,7 +8972,8 @@ hardware: 1.12–1.13 s at 2.6 GHz and 1.84 s under a 1.54 GHz cap.
 **No change to the release.** Two more walks were queued, the
 release with hardware clock sampling and a 2.0 GHz cap on the large
 cores. They did not run: the device dropped off USB at 23:18 during
-the cool-down, idle at 36 °C. The thermal guard paused each run at
+the cool-down, idle at 36 °C. They ran the next morning, see
+[release clocks, a clock cap and RAM](#release-clocks-a-clock-cap-and-ram). The thermal guard paused each run at
 90.7–91.3 °C, 2–3 seconds after its last timed window, and the save
 and profile were restored and verified after all three. The
 [per-walk summary](results/trace/botw-np138-shops-clocks/runs.json)
@@ -9629,7 +9630,7 @@ has shown a fault from it.
 | `test_np148.py`, `test_np149.py`, `test_np152.py`, `test_np154.py` on the np157 sources | Pass, with the same figures |
 | Both switches off | The reviewer found the driver orders jobs as the BotW driver does (also 0 of 120,000 streams differing in its own model) and np156 records the same commands as np154 |
 | Third review pass, on the np157 fixes | No ordering problem. With both properties unset nothing changes: 0 of 120,000 streams differ in its driver model, and Eden records the same commands. |
-| Device run | Not done |
+| Device run | Eden's ordering changes: no gain, see [np157 on the device](#np157-on-the-device). The trial driver has not run. |
 
 Not covered by any of this: how the kernel treats the dependencies,
 real BotW command streams, and whether a replay gain shows up on the
@@ -9646,3 +9647,192 @@ second run of the release settings, the trial driver combined with
 the upload and dispatch changes, repeats, two splits and the
 stock-driver walk. Each run logs how many barriers were narrowed and
 how many passes ran their vertex job without the wait.
+
+## Kakariko image read-backs and late delivery 2026-12-14
+
+Eden RP4 np138 (the release), np157 and np158, NCE, 1× handheld,
+PanVK `6g-afbc-h16`, the temporary road save on Kakariko's main road.
+The GPU clock read 836 MHz in every walk. The thermal guard paused
+BotW near 90 °C right after the first walk in most launches, so from
+the third group of runs on each launch has one 20-second walk. The
+owner's current save was backed up before the first run and restored
+and verified after every launch.
+
+### Release clocks, a clock cap and RAM
+
+These are the two walks [queued yesterday](#kakariko-with-all-cores-in-use-and-cpu-clocks-at-the-top-step-2026-12-13).
+
+| Run | Settings | fps | p99 ms | GPU busy |
+|---|---|---|---|---|
+| [base-b walk 1](results/bench-botw-np138-shops-base-b-r1-081806.json) | Release, hardware clock sampling | 27.24 | 49.99 | 92.0% |
+| [base-b walk 2](results/bench-botw-np138-shops-base-b-r2-081842.json) | Same launch | 26.91 | 50.00 | 93.2% |
+| [cap-c](results/bench-botw-np138-shops-cap-c-r1-084632.json) | All-cores request and a 2.0 GHz cap request for the large cores | 27.46 | 50.00 | 93.0% |
+
+The hardware clock files read the top step, 2.0, 2.6 and 2.6 GHz,
+in every sample of both release walks. Cores were parked in about
+40% of those samples. The cap request did not lower the large cores,
+which read 2.6 GHz throughout, so cap-c only tests the all-cores
+request: no core was parked and the walk measured 27.46 fps. The RAM
+controller's status file, readable without root, reported its top
+step (4266 Mbps at 750 mV) in every sample of three walks, 70–71
+samples each. A run asking for fast RAM did not start because the
+cool-down did not reach its start temperature in 28 minutes while
+the battery charged; it is no longer needed. Neither the CPU clocks
+nor RAM hold this road back.
+
+### np157 on the device
+
+| Run | Settings | fps | p99 ms | GPU busy |
+|---|---|---|---|---|
+| [off-a](results/bench-botw-np157-shops-off-a-r1-090136.json) | Everything off | 27.14 | 50.00 | 91.0% |
+| [off-h](results/bench-botw-np157-shops-off-h-r1-102355.json) | Everything off, a later launch | 28.44 | 66.64 | 93.5% |
+| [ex3-c](results/bench-botw-np157-shops-ex3-c-r1-094707.json) | `rp4_frag_scope` and `debug.eden.frag_scope_ex=3` | 27.46 | 50.00 | 91.9% |
+
+The ordering changes of np148–np157 gave no gain larger than the
+spread between two launches with everything off. The trial driver
+did not run. The bench script built the trial driver's profile from
+the profile as it was before the run's options were written, and the
+run's own check stopped it with "Missing nondefault
+rp4_frag_scope=true". A fixed copy of the script compares the options
+it wrote instead. The trial driver still has no device result.
+
+### What BotW reads back each frame
+
+Eden's log in ex3-c counted 21,718 image downloads in 8,665 commits
+over 122 seconds, about 6.5 downloads and 2.6 commits a frame. Every
+image is pitch-linear:
+
+| Size | Format | Downloads |
+|---|---|---|
+| 16×3 | RGBA16F | 6,448 |
+| 8×1 | RGBA32F | 3,307 |
+| 16×1 | RGBA16F | 3,224 |
+| 8×8 | RGBA32F | 3,121 |
+| 512×512 | RGBA8 | 3,050 |
+| Others | | 945 |
+
+The game binds these images as render targets every frame. Reactive
+flushing is off on Android, so Eden marks pitch-linear images for
+download and queues one at each bind. When the guest then signals a
+fence, the queued downloads make the fence real. Eden submits its
+commands to the host GPU, and its fence thread waits for that
+submission before it writes the pixels into guest memory. np154's
+counter found no repeats in 16,823 queued downloads, so copying each
+image once has nothing to remove on this road.
+
+| Run | Settings | fps | GPU busy | Picture |
+|---|---|---|---|---|
+| [ex3nodl-o](results/bench-botw-np157-shops-ex3nodl-o-r1-092630.json) | ex3-c with the downloads off (`debug.eden.nodl=1`) | 30.01 | 87.6% | [No grass, washed-out light](shots/botw-np157-shops-ex3nodl-o-r1-pre.png) |
+| [reactgw-s](results/bench-botw-np157-shops-reactgw-s-r1-104036.json) | `use_reactive_flushing` and `rp4_nce_gpuwrites` | 29.98 | 88.1% | [No grass, dark shading on people](shots/botw-np157-shops-reactgw-s-r1-pre.png) |
+| nodl-g | Downloads off only | Not measured | | The guard paused the game six seconds into the walk |
+
+Compare the release settings at [the same spot](shots/botw-np157-shops-ex3-c-r1-pre.png).
+The game reads these images back, and one of them feeds its grass.
+With reactive flushing on under NCE, the walk logged 16 guest faults
+and no downloads. NCE handles a guest read of GPU-written memory as a
+write and discards the data instead of downloading it. Neither
+setting can ship, and their 30 fps comes from frames without grass
+rather than from saved waits. The GPU counters over one walk show
+where the time went:
+
+| Per frame at 836 MHz | Release settings (np158 log-b, 546 frames) | Reactive flushing (reactgw-s, 600 frames) | Change |
+|---|---|---|---|
+| GPU active | 32.83 ms | 28.88 ms | −12.0% |
+| Vertex and tiler slot | 22.96 ms | 19.33 ms | −15.8% |
+| Tiler active | 18.43 ms | 15.60 ms | −15.4% |
+| Fragment slot | 17.71 ms | 16.36 ms | −7.6% |
+| Compute slot | 4.08 ms | 2.68 ms | −34.3% |
+| Vertex and tiler jobs | 5,071 | 4,411 | −13.0% |
+| Triangles | 1.379 M | 1.324 M | −4.0% |
+
+About 660 fewer vertex jobs a frame saved 3.6 ms on that slot while
+triangles fell 4%. The cost follows the number of draws, not their
+size.
+
+### np158: write the read-backs a frame late
+
+np158 is np157 with a per-game option, `rp4_late_dl` (or
+`debug.eden.late_dl=1`). When every download queued at a fence is a
+pitch-linear image of at most 1 MiB that has been downloaded in each
+of at least 30 consecutive frames, the fence stays a stub and nothing
+is submitted for it. The copies are recorded as usual. Eden writes
+the pixels into guest memory once the host GPU has finished that
+submission and every older fence-bound commit has been written.
+A pending write is cancelled when the guest writes the memory, the
+image is downloaded directly, unmapped or deleted. Downloads queued
+for a deleted or unmapped image are dropped; that part also applies
+with the option off.
+
+A reviewer that had not seen my reasoning read the patch four times.
+The first pass found five problems: pending writes were not cancelled
+when memory went away or newer pixels arrived, the rule covered more
+images than intended, a late write could land after a newer
+fence-bound one, the completion check never refreshed the GPU's
+progress, and the rule was evaluated twice per fence. All were fixed.
+The second pass asked for queued downloads of deleted images to be
+dropped, and the third for the 30-frame streak. The fourth found
+nothing that blocks a run.
+
+| Run | Settings | fps | GPU active per frame | GPU busy |
+|---|---|---|---|---|
+| [late-a](results/bench-botw-np158-shops-late-a-r1-105311.json) | `rp4_late_dl` with download logging | 27.56 | 32.92 ms | 92.2% |
+| [log-b](results/bench-botw-np158-shops-log-b-r1-110656.json) | Download logging only | 27.29 | 32.83 ms | 89.2% |
+| [late-c](results/bench-botw-np158-shops-late-c-r1-112355.json) | `rp4_late_dl` with download logging | 27.39 | 32.90 ms | 90.6% |
+| [off-d](results/bench-botw-np158-shops-off-d-r1-113908.json) | Nothing | 27.34 | 32.97 ms | 92.0% |
+| [lateq-e](results/bench-botw-np158-shops-lateq-e-r1-115945.json) | `rp4_late_dl` without logging | 26.69 | 33.67 ms | 91.8% |
+
+In late-a, 12,834 downloaded images in 4,868 commits were written
+late and 4,315 images in 1,935 commits kept the fence. late-c had
+12,324 in 4,788 late and 4,499 in 1,957 kept. At most 12 late commits
+waited at once and nothing was cancelled. The first seconds of each
+walk keep every fence while the 30-frame streaks build. The grass
+and light match the control ([late-c](shots/botw-np158-shops-late-c-r1-pre.png),
+[off-d](shots/botw-np158-shops-off-d-r1-pre.png)).
+
+About three quarters of the downloads no longer forced a submission
+and a wait, and the GPU time per frame did not change. The forced
+flushes are not what holds this road below 30 fps. The GPU needs
+about 32.9 ms of work per frame at its top clock. np158 stays out of
+the release.
+
+| Check | Result |
+|---|---|
+| np158 build | Succeeded. APK SHA-256 starts `6cf4d92978e3d460` |
+| [`test_np158.py`](eden/experiments/test_np158.py) | 9 checks pass on the np158 sources; on np157's they give 5 failures and 4 errors |
+| [`np158.patch`](eden/experiments/np158.patch) on a clean checkout with the release patch, np146 and np157 | Equals the built sources |
+| Release on the handheld afterwards | np138 reinstalled, SHA-256 starts `93d0a4fb9367114a` |
+
+### A second model's reading of the counters
+
+Gemini 4 Neon at extra-high thinking read today's counters and the
+Eden and PanVK sources without changing either, and wrote eight
+patches, all off by default. They apply cleanly to the current trees.
+None has been built, reviewed or run. Its decoder reproduces the
+bench script's GPU totals. I checked its main claims against this log:
+
+- In log-b the tiler spends 14.1 M of its 15.4 M active cycles a
+  frame (92%) waiting for position shading. The cost of the 5,071
+  vertex and tiler jobs a frame is mostly vertex shading on the shader
+  cores, not fixed work per job.
+- Its strongest lead builds on [vertex shader constants](#kakariko-vertex-shader-constants-2026-12-12)
+  and [the np130 tests](#kakariko-vertex-shader-tests-on-np130-2026-12-13).
+  Pushing vertex constants into registers cut GPU busy time per frame
+  from 33.6 to 30.8 ms (busy share divided by frame rate). The frame
+  rate gained 1.3 fps in one launch and 0.1 fps after a relaunch
+  because GPU busy fell from 93% to 86%. In an earlier profile, ~30%
+  of the driver's uniform work was spent copying uniforms out of
+  write-combined memory (see the np7 notes above). The proposal puts
+  Eden's uniform stream in CPU-cached memory with one flush per
+  submission and lets the driver skip its clean-and-invalidate for
+  cached memory the GPU never writes.
+- The driver adds a cache-flush job for each of 187 occlusion-query
+  passes a frame, before writing their availability. Eden also
+  resets one query on the GPU 187 times a frame. Removing either
+  might save a few tenths of a millisecond.
+- Weaker claims: its combined estimate of 3.8–5.2 ms adds estimates
+  that were not measured. The query switches it lists as untested
+  were tested on BotW and other games. Relaxing floating-point rules
+  could change the picture.
+
+Next on the device: the cached uniform stream, after a review of the
+patches that has not seen this reasoning.

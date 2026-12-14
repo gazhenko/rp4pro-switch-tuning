@@ -1,0 +1,417 @@
+--- a/src/common/settings.h
++++ b/src/common/settings.h
+@@ -435,6 +435,10 @@
+     // rp4: buffer uploads wait for earlier fragment work only when a fragment shader used the
+     // destination recently; the wait after a render pass is recorded when something first needs it.
+     SwitchableSetting<bool> rp4_frag_scope{linkage, false, "rp4_frag_scope", Category::Renderer};
++    // rp4: per-game; image downloads queued when a linear render target is bound do not hold the
++    // guest's fence back. Their pixels reach guest memory once the host GPU has finished the copy,
++    // so the guest reads them a frame or so late (BotW reads its exposure images this way).
++    SwitchableSetting<bool> rp4_late_dl{linkage, false, "rp4_late_dl", Category::Renderer};
+     SwitchableSetting<bool> rp4_ubo_stream{linkage, false, "rp4_ubo_stream", Category::Renderer};
+     // rp4: per-game; the texture cache makes a new image instead of a format-reinterpreting view
+     // (Mali AFBC render targets reused under another format, e.g. BotW 1.6+).
+--- a/src/video_core/renderer_opengl/gl_texture_cache.h
++++ b/src/video_core/renderer_opengl/gl_texture_cache.h
+@@ -370,6 +370,7 @@
+     static constexpr bool HAS_EMULATED_COPIES = true;
+     static constexpr bool HAS_DEVICE_MEMORY_INFO = true;
+     static constexpr bool IMPLEMENTS_ASYNC_DOWNLOADS = true;
++    static constexpr bool RP4_LATE_DOWNLOADS = false;
+ 
+     using Runtime = OpenGL::TextureCacheRuntime;
+     using Image = OpenGL::Image;
+--- a/src/video_core/renderer_vulkan/vk_texture_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
+@@ -1004,8 +1004,21 @@
+ 
+ void TextureCacheRuntime::Finish() {
+     scheduler.Finish();
++}
++
++u64 TextureCacheRuntime::Rp4CurrentTick() const {
++    return scheduler.CurrentTick();
+ }
+ 
++bool TextureCacheRuntime::Rp4IsFree(u64 tick) const {
++    if (scheduler.IsFree(tick)) {
++        return true;
++    }
++    // With timeline semaphores the known tick only moves when someone asks.
++    scheduler.GetMasterSemaphore().Refresh();
++    return scheduler.IsFree(tick);
++}
++
+ StagingBufferRef TextureCacheRuntime::UploadStagingBuffer(size_t size, bool deferred) {
+     return staging_buffer_pool.Request(size, MemoryUsage::Upload, deferred);
+ }
+--- a/src/video_core/renderer_vulkan/vk_texture_cache.h
++++ b/src/video_core/renderer_vulkan/vk_texture_cache.h
+@@ -59,6 +59,11 @@
+     StagingBufferRef DownloadStagingBuffer(size_t size, bool deferred = false);
+ 
+     void FreeDeferredStagingBuffer(StagingBufferRef& ref);
++
++    /// rp4-tuning (rp4_late_dl): the tick of the submission that will hold commands recorded
++    /// now, and whether the host GPU has finished a tick.
++    u64 Rp4CurrentTick() const;
++    bool Rp4IsFree(u64 tick) const;
+ 
+     void TickFrame();
+ 
+@@ -474,6 +479,7 @@
+     static constexpr bool HAS_EMULATED_COPIES = false;
+     static constexpr bool HAS_DEVICE_MEMORY_INFO = true;
+     static constexpr bool IMPLEMENTS_ASYNC_DOWNLOADS = true;
++    static constexpr bool RP4_LATE_DOWNLOADS = true;
+ 
+     using Runtime = Vulkan::TextureCacheRuntime;
+     using Image = Vulkan::Image;
+--- a/src/video_core/texture_cache/image_base.h
++++ b/src/video_core/texture_cache/image_base.h
+@@ -102,6 +102,11 @@
+     VAddr cpu_addr_end = 0;
+ 
+     u64 modification_tick = 0;
++    /// rp4-tuning (rp4_late_dl): texture cache frame of the last download queued when this image
++    /// was bound as a render target; all ones before the first.
++    u64 rp4_download_frame = ~u64{0};
++    /// rp4-tuning (rp4_late_dl): how many frames in a row (gaps of up to two) had such a download.
++    u32 rp4_download_streak = 0;
+     size_t lru_index = SIZE_MAX;
+ 
+     std::array<u32, MAX_MIP_LEVELS> mip_level_offsets{};
+--- a/src/video_core/texture_cache/texture_cache.h
++++ b/src/video_core/texture_cache/texture_cache.h
+@@ -6,8 +6,10 @@
+ 
+ #pragma once
+ 
++#include <algorithm>
+ #include <limits>
+ #include <optional>
++#include <utility>
+ #include <bit>
+ #include <ankerl/unordered_dense.h>
+ #include <boost/container/small_vector.hpp>
+@@ -786,6 +788,8 @@
+         if (True(image.flags & ImageFlagBits::Tracked)) {
+             UntrackImage(image, image_id);
+         }
++        // rp4_late_dl: the guest's own write is newer than a copy still on its way.
++        Rp4CancelLateDownloads(image_id, Rp4Cancel::GuestWrite);
+     });
+ }
+ 
+@@ -813,6 +817,8 @@
+         runtime.Finish();
+         SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, map.mapped_span,
+                      swizzle_data_buffer);
++        // rp4_late_dl: these pixels are newer than any copy still on its way.
++        Rp4CancelLateDownloads(image_id, Rp4Cancel::DirectDownload);
+     }
+ }
+ 
+@@ -869,6 +875,10 @@
+                 UntrackImage(image, id);
+             }
+         }
++        // rp4_late_dl: the address may be mapped to something else by the time a copy lands.
++        // The same goes for a download that is queued and not yet committed.
++        Rp4CancelLateDownloads(id, Rp4Cancel::Unmapped);
++        Rp4DropQueuedDownloads(id);
+         if (True(image.flags & ImageFlagBits::Remapped)) {
+             continue;
+         }
+@@ -1035,16 +1045,137 @@
+ 
+ template <class P>
+ bool TextureCache<P>::HasUncommittedFlushes() const noexcept {
+-    return !uncommitted_downloads.empty();
++    // rp4_late_dl: late downloads need neither a real fence nor a flush.
++    rp4_late_latched = Rp4LateDownloadsApply();
++    return !uncommitted_downloads.empty() && !rp4_late_latched;
+ }
+ 
+ template <class P>
++void TextureCache<P>::Rp4CancelLateDownloads(ImageId image_id, Rp4Cancel cause) noexcept {
++    for (Rp4LateDownload& late : rp4_late_downloads) {
++        for (Rp4LateItem& item : late.items) {
++            if (item.image_id == image_id && !item.dead) {
++                item.dead = true;
++                ++rp4_late_cancelled[static_cast<size_t>(cause)];
++            }
++        }
++    }
++}
++
++template <class P>
++void TextureCache<P>::Rp4DropQueuedDownloads(ImageId image_id) noexcept {
++    std::erase_if(uncommitted_downloads, [image_id](const PendingDownload& d) {
++        return d.is_swizzle && d.object_id == image_id;
++    });
++}
++
++template <class P>
++bool TextureCache<P>::Rp4LateDownloadsOn() const noexcept {
++    if constexpr (P::RP4_LATE_DOWNLOADS) {
++        static const bool prop = Common::Rp4Trace::PropFlag("debug.eden.late_dl", false);
++        return prop || Settings::values.rp4_late_dl.GetValue();
++    } else {
++        return false;
++    }
++}
++
++template <class P>
++void TextureCache<P>::Rp4LogLateDownloads(bool late, size_t images) {
++    static long n_late_commits, n_late_images, n_fence_commits, n_fence_images;
++    static size_t max_pending;
++    static auto t0 = std::chrono::steady_clock::now();
++    (late ? n_late_commits : n_fence_commits)++;
++    (late ? n_late_images : n_fence_images) += static_cast<long>(images);
++    max_pending = (std::max)(max_pending, rp4_late_downloads.size() + (late ? 1 : 0));
++    const auto now = std::chrono::steady_clock::now();
++    if (now - t0 < std::chrono::seconds(2)) {
++        return;
++    }
++#ifdef __ANDROID__
++    __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                        "late downloads/2s: %ld images in %ld commits late, %ld images in %ld "
++                        "commits kept the fence, at most %zu late commits waiting, cancelled "
++                        "%u write %u unmap %u delete %u direct",
++                        n_late_images, n_late_commits, n_fence_images, n_fence_commits,
++                        max_pending, rp4_late_cancelled[0], rp4_late_cancelled[1],
++                        rp4_late_cancelled[2], rp4_late_cancelled[3]);
++#endif
++    t0 = now;
++    n_late_commits = n_late_images = n_fence_commits = n_fence_images = 0;
++    max_pending = 0;
++    rp4_late_cancelled = {};
++}
++
++template <class P>
++bool TextureCache<P>::Rp4LateDownloadsApply() const noexcept {
++    if constexpr (P::RP4_LATE_DOWNLOADS) {
++        if (!Rp4LateDownloadsOn()) {
++            return false;
++        }
++        // Buffer downloads (is_swizzle false) keep the fence. A full queue means the host GPU
++        // is not finishing work, so fall back to a fence that waits for it.
++        if (uncommitted_downloads.empty() ||
++            rp4_late_downloads.size() >= RP4_LATE_DOWNLOAD_LIMIT) {
++            return false;
++        }
++        // Only small pitch-linear images: the ones queued on every bind because reactive
++        // flushing is off. Anything else keeps the fence.
++        return std::ranges::all_of(uncommitted_downloads, [this](const PendingDownload& d) {
++            if (!d.is_swizzle) {
++                return false;
++            }
++            const ImageBase& image = slot_images[d.object_id];
++            // An image read back every frame can be a frame late. A first download, one after
++            // a pause, or a short burst keeps the fence so a one-off readback is never stale.
++            const bool recent = image.rp4_download_frame != ~u64{0} &&
++                                frame_tick - image.rp4_download_frame <= 2 &&
++                                image.rp4_download_streak >= RP4_LATE_DOWNLOAD_STREAK;
++            return recent && image.info.type == ImageType::Linear &&
++                   image.unswizzled_size_bytes <= RP4_LATE_DOWNLOAD_MAX_BYTES;
++        });
++    } else {
++        return false;
++    }
++}
++
++template <class P>
++void TextureCache<P>::Rp4PopLateDownloads() {
++    if constexpr (P::RP4_LATE_DOWNLOADS) {
++        // An older commit that waits on a fence is written first, so memory never goes back
++        // to older pixels.
++        while (!rp4_late_downloads.empty() &&
++               rp4_normal_popped >= rp4_late_downloads.front().after_normal &&
++               runtime.Rp4IsFree(rp4_late_downloads.front().tick)) {
++            Rp4LateDownload& late = rp4_late_downloads.front();
++            auto& buffer = late.buffer;
++            // The buffer's offset is past the last image; walk back as PopAsyncFlushes does.
++            for (size_t i = late.items.size(); i > 0; i--) {
++                const Rp4LateItem& item = late.items[i - 1];
++                buffer.offset -= item.size;
++                // Another channel's memory may be bound by now; its addresses mean something else.
++                if (!item.dead && gpu_memory &&
++                    late.memory == static_cast<const void*>(gpu_memory)) {
++                    const auto copies = FixSmallVectorADL(FullDownloadCopies(item.info));
++                    std::span<u8> download_span = buffer.mapped_span.subspan(buffer.offset);
++                    SwizzleImage(*gpu_memory, item.gpu_addr, item.info, copies, download_span,
++                                 swizzle_data_buffer);
++                }
++            }
++            async_buffers_death_ring.emplace_back(buffer);
++            rp4_late_downloads.pop_front();
++        }
++    }
++}
++
++template <class P>
+ bool TextureCache<P>::ShouldWaitAsyncFlushes() const noexcept {
+     return !committed_downloads.empty() && !committed_downloads.front().empty();
+ }
+ 
+ template <class P>
+ void TextureCache<P>::CommitAsyncFlushes() {
++    // rp4_late_dl: the decision HasUncommittedFlushes made for this commit's fence.
++    [[maybe_unused]] const bool rp4_late = std::exchange(rp4_late_latched, false);
+     // This is intentionally passing the value by copy
+     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
+         auto& download_ids = uncommitted_downloads;
+@@ -1081,6 +1212,56 @@
+                 }
+             }
+         }
++        if constexpr (P::RP4_LATE_DOWNLOADS) {
++            Rp4PopLateDownloads();
++            size_t rp4_images = 0;
++            for (const PendingDownload& download_info : download_ids) {
++                if (download_info.is_swizzle) {
++                    ImageBase& image = slot_images[download_info.object_id];
++                    if (image.rp4_download_frame != frame_tick) {
++                        const bool follows = image.rp4_download_frame != ~u64{0} &&
++                                             frame_tick - image.rp4_download_frame <= 2;
++                        image.rp4_download_streak = follows ? image.rp4_download_streak + 1 : 0;
++                        image.rp4_download_frame = frame_tick;
++                    }
++                    ++rp4_images;
++                }
++            }
++            if (rp4_log && rp4_images != 0 && Rp4LateDownloadsOn()) {
++                Rp4LogLateDownloads(rp4_late, rp4_images);
++            }
++            if (rp4_late) {
++                size_t late_size_bytes = 0;
++                for (const PendingDownload& download_info : download_ids) {
++                    late_size_bytes += Common::AlignUp(
++                        slot_images[download_info.object_id].unswizzled_size_bytes, 64);
++                }
++                Rp4LateDownload late{};
++                auto download_map = runtime.DownloadStagingBuffer(late_size_bytes, true);
++                for (const PendingDownload& download_info : download_ids) {
++                    Image& image = slot_images[download_info.object_id];
++                    const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
++                    image.DownloadMemory(download_map, copies);
++                    const size_t size = Common::AlignUp(image.unswizzled_size_bytes, 64);
++                    download_map.offset += size;
++                    late.items.push_back(
++                        {download_info.object_id, image.gpu_addr, image.info, size, false});
++                }
++                // Read the tick after recording: a submission made while recording would
++                // leave the copies in the next one.
++                late.tick = runtime.Rp4CurrentTick();
++                late.after_normal = rp4_normal_committed;
++                late.memory = gpu_memory;
++                late.buffer = download_map;
++                rp4_late_downloads.push_back(std::move(late));
++                uncommitted_downloads.clear();
++                // An empty entry keeps these queues in step with the fences.
++                committed_downloads.emplace_back();
++                async_buffers.emplace_back(std::move(uncommitted_async_buffers));
++                uncommitted_async_buffers.clear();
++                return;
++            }
++        }
+         size_t total_size_bytes = 0;
+         size_t last_async_buffer_id = uncommitted_async_buffers.size();
+         bool any_none_dma = false;
+@@ -1108,6 +1289,7 @@
+ 
+         async_buffers.emplace_back(std::move(uncommitted_async_buffers));
+         uncommitted_async_buffers.clear();
++        ++rp4_normal_committed;
+     }
+     committed_downloads.emplace_back(std::move(uncommitted_downloads));
+     uncommitted_downloads.clear();
+@@ -1115,6 +1297,7 @@
+ 
+ template <class P>
+ void TextureCache<P>::PopAsyncFlushes() {
++    Rp4PopLateDownloads();
+     if (committed_downloads.empty()) {
+         return;
+     }
+@@ -1150,6 +1333,8 @@
+         }
+         committed_downloads.pop_front();
+         async_buffers.pop_front();
++        ++rp4_normal_popped;
++        Rp4PopLateDownloads();
+     } else {
+         const auto& download_ids = committed_downloads.front();
+         if (download_ids.empty()) {
+@@ -2641,6 +2826,10 @@
+ 
+ template <class P>
+ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
++    // rp4: a download of this image that is still queued would read the erased slot at the
++    // next commit.
++    Rp4CancelLateDownloads(image_id, Rp4Cancel::Deleted);
++    Rp4DropQueuedDownloads(image_id);
+     ImageBase& image = slot_images[image_id];
+     if (image.HasScaled()) {
+         total_used_memory -= GetScaledImageSizeBytes(image);
+--- a/src/video_core/texture_cache/texture_cache_base.h
++++ b/src/video_core/texture_cache/texture_cache_base.h
+@@ -6,6 +6,7 @@
+ 
+ #pragma once
+ 
++#include <array>
+ #include <atomic>
+ #include <deque>
+ #include <limits>
+@@ -515,6 +516,49 @@
+     std::vector<AsyncBuffer> uncommitted_async_buffers;
+     std::deque<std::vector<AsyncBuffer>> async_buffers;
+     std::deque<AsyncBuffer> async_buffers_death_ring;
++
++    /// rp4-tuning (rp4_late_dl): image downloads that do not hold a fence back. Each entry is one
++    /// commit's copies; it is written to guest memory once the host GPU has finished `tick`.
++    struct Rp4LateItem {
++        ImageId image_id;
++        GPUVAddr gpu_addr;
++        ImageInfo info;
++        size_t size;
++        bool dead; ///< The image went away or newer pixels were written; skip the write.
++    };
++    struct Rp4LateDownload {
++        u64 tick;
++        u64 after_normal; ///< Fence-bound commits made before this one; they are written first.
++        const void* memory;
++        AsyncBuffer buffer;
++        std::vector<Rp4LateItem> items;
++    };
++    static constexpr size_t RP4_LATE_DOWNLOAD_LIMIT = 256;
++    /// Larger images keep the fence: a one-off readback of a full frame should not be late.
++    static constexpr size_t RP4_LATE_DOWNLOAD_MAX_BYTES = 1024 * 1024;
++    /// An image goes late only after this many frames in a row with a download (a second at
++    /// 30 fps), so a short burst of one-off readbacks keeps the fence.
++    static constexpr u32 RP4_LATE_DOWNLOAD_STREAK = 30;
++    std::deque<Rp4LateDownload> rp4_late_downloads;
++    u64 rp4_normal_committed = 0;
++    u64 rp4_normal_popped = 0;
++    /// Set by HasUncommittedFlushes for the CommitAsyncFlushes that follows it, so the fence's
++    /// kind and the commit's path come from one decision.
++    mutable bool rp4_late_latched = false;
++    enum class Rp4Cancel : u32 { GuestWrite, Unmapped, Deleted, DirectDownload };
++    std::array<u32, 4> rp4_late_cancelled{}; ///< Late writes dropped, by cause (fslog).
++    /// The option is on (per-game rp4_late_dl or debug.eden.late_dl=1).
++    [[nodiscard]] bool Rp4LateDownloadsOn() const noexcept;
++    /// True when the downloads queued since the last commit can be delivered late.
++    [[nodiscard]] bool Rp4LateDownloadsApply() const noexcept;
++    /// Writes the late downloads whose copies the host GPU has finished to guest memory.
++    void Rp4PopLateDownloads();
++    /// Drops pending late writes of an image that is going away or just got newer pixels.
++    void Rp4CancelLateDownloads(ImageId image_id, Rp4Cancel cause) noexcept;
++    /// Drops downloads of an image that are queued but not yet committed.
++    void Rp4DropQueuedDownloads(ImageId image_id) noexcept;
++    /// debug.eden.fslog=1: counts a commit of image downloads, late or fence-bound.
++    void Rp4LogLateDownloads(bool late, size_t images);
+ 
+     struct LRUItemParams {
+         using ObjectType = ImageId;
