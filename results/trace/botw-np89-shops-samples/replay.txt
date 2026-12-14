@@ -1,0 +1,20 @@
+jobs 57619 over 4000 ms, 110 present jobs; call sites matched 55598
+jobs by slot and call site: vtc/pass 24730, frag/pass 24730, dep/nosite 2269, cmp/dispatch 2199, cmp/bufcopy-inorder 1624, cmp/query 443, cmp/bufcopy-early 361, cmp/download 302, vtc/present 110, frag/present 110, vtc/other 110, cmp/other 110, vtc/copyimage 109, frag/copyimage 109, vtc/texupload 103, frag/texupload 103, cmp/texupload 96, frag/nosite 1
+scenario                                             queued ahead ms  ms/frame  change  done earlier ms mean  median
+as traced                                                       3977     36.16   +0.0%                  0.00    0.00
+early buffer copies skip fragment waits                         3871     35.19   -2.7%                  3.26    3.09
+in-order buffer copies skip fragment waits                      3880     35.27   -2.4%                  2.84    2.30
+all buffer copies skip fragment waits                           3740     34.00   -6.0%                  5.04    5.12
+buffer and query copies skip fragment waits                     3715     33.77   -6.6%                  5.13    5.21
+every slot 2 job skips fragment waits (bound)                   3456     31.42  -13.1%                  6.13    6.75
+vertex and tiler jobs skip slot 2 waits (bound)                 3281     29.82  -17.5%                  6.31    7.17
+vertex and tiler jobs skip fragment waits (bound)               3962     36.02   -0.4%                  0.49    0.34
+no waits between slots (bound)                                  2878     26.16  -27.6%                  7.38    8.86
+slot 2 jobs: kind, count, with a fragment dependency, ms held by fragment work alone
+  bufcopy-inorder    1624    446   1315.9
+  bufcopy-early       361    361    571.0
+  dispatch           2199   2199    475.7
+  download            302    302    346.6
+  query               443    443     71.5
+  texupload            96     96     24.6
+  other               110    110      0.0

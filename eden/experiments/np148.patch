@@ -1,0 +1,673 @@
+--- a/src/common/settings.h
++++ b/src/common/settings.h
+@@ -430,6 +430,9 @@
+     SwitchableSetting<bool> rp4_query_nopre{linkage, false, "rp4_query_nopre", Category::Renderer};
+     SwitchableSetting<bool> rp4_wfi_noevent{linkage, false, "rp4_wfi_noevent", Category::Renderer};
+     SwitchableSetting<bool> rp4_copy_vtxonly{linkage, false, "rp4_copy_vtxonly", Category::Renderer};
++    // rp4: buffer uploads wait for earlier fragment work only when a fragment shader used the
++    // destination recently; the wait after a render pass is recorded when something first needs it.
++    SwitchableSetting<bool> rp4_frag_scope{linkage, false, "rp4_frag_scope", Category::Renderer};
+     SwitchableSetting<bool> rp4_ubo_stream{linkage, false, "rp4_ubo_stream", Category::Renderer};
+     // rp4: per-game; the texture cache makes a new image instead of a format-reinterpreting view
+     // (Mali AFBC render targets reused under another format, e.g. BotW 1.6+).
+--- a/src/video_core/buffer_cache/buffer_cache.h
++++ b/src/video_core/buffer_cache/buffer_cache.h
+@@ -1090,7 +1090,11 @@
+         SynchronizeBuffer(buffer, binding.device_addr, size);
+ 
+         const u32 offset = buffer.Offset(binding.device_addr);
+-        buffer.MarkUsage(offset, size);
++        if (stage < NUM_STAGES - 1) { // rp4: only stage 4 runs in fragment jobs
++            Rp4MarkNonFragmentUsage(buffer, offset, size);
++        } else {
++            buffer.MarkUsage(offset, size);
++        }
+         const bool is_written = ((channel_state->written_storage_buffers[stage] >> index) & 1) != 0;
+ 
+         if (is_written) {
+@@ -1215,7 +1219,7 @@
+         Common::Rp4Trace::up_site = 11;
+         SynchronizeBuffer(buffer, binding.device_addr, size);
+ 
+-        buffer.MarkUsage(offset, size);
++        Rp4MarkNonFragmentUsage(buffer, offset, size);
+         if constexpr (NEEDS_BIND_UNIFORM_INDEX) {
+             runtime.BindComputeUniformBuffer(binding_index, buffer, offset, size);
+             ++binding_index;
+@@ -1253,7 +1257,7 @@
+         SynchronizeBuffer(buffer, binding.device_addr, size);
+ 
+         const u32 offset = buffer.Offset(binding.device_addr);
+-        buffer.MarkUsage(offset, size);
++        Rp4MarkNonFragmentUsage(buffer, offset, size);
+         const bool is_written =
+             ((channel_state->written_compute_storage_buffers >> index) & 1) != 0;
+ 
+@@ -1287,7 +1291,7 @@
+ 
+         const u32 offset = buffer.Offset(binding.device_addr);
+         const PixelFormat format = binding.format;
+-        buffer.MarkUsage(offset, size);
++        Rp4MarkNonFragmentUsage(buffer, offset, size);
+         if constexpr (SEPARATE_IMAGE_BUFFERS_BINDINGS) {
+             if (((channel_state->image_compute_texture_buffers >> index) & 1) != 0) {
+                 runtime.BindImageBuffer(buffer, offset, size, format);
+@@ -1872,10 +1876,8 @@
+             copy.src_offset += upload_staging.offset;
+         }
+         const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
+-        if constexpr (requires { runtime.Rp4PrepareUpload(buffer, copies); }) {
+-            if (!can_reorder) {
+-                runtime.Rp4PrepareUpload(buffer, copies);
+-            }
++        if constexpr (requires { runtime.Rp4PrepareUpload(buffer, copies, can_reorder); }) {
++            runtime.Rp4PrepareUpload(buffer, copies, can_reorder);
+         }
+         Rp4Up::Count(0, can_reorder, total_size_bytes);
+         runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
+@@ -1921,10 +1923,8 @@
+         u8* const src_pointer = upload_staging.mapped_span.data();
+         std::memcpy(src_pointer, inlined_buffer.data(), copy_size);
+         const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
+-        if constexpr (requires { runtime.Rp4PrepareUpload(buffer, copies); }) {
+-            if (!can_reorder) {
+-                runtime.Rp4PrepareUpload(buffer, copies);
+-            }
++        if constexpr (requires { runtime.Rp4PrepareUpload(buffer, copies, can_reorder); }) {
++            runtime.Rp4PrepareUpload(buffer, copies, can_reorder);
+         }
+         Rp4Up::Count(1, can_reorder, copy_size);
+         runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
+--- a/src/video_core/buffer_cache/buffer_cache_base.h
++++ b/src/video_core/buffer_cache/buffer_cache_base.h
+@@ -373,6 +373,15 @@
+         }
+     }
+ 
++    /// rp4-tuning (rp4_frag_scope): mark a use that no fragment job touches.
++    static void Rp4MarkNonFragmentUsage(Buffer& buffer, u64 offset, u64 size) {
++        if constexpr (requires { buffer.MarkNonFragmentUsage(offset, size); }) {
++            buffer.MarkNonFragmentUsage(offset, size);
++        } else {
++            buffer.MarkUsage(offset, size);
++        }
++    }
++
+     void BindHostDrawIndirectBuffers();
+ 
+     void BindHostGraphicsUniformBuffers(size_t stage);
+--- /dev/null
++++ b/src/video_core/buffer_cache/fragment_usage.h
+@@ -0,0 +1,69 @@
++// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cstddef>
++
++#include "common/common_types.h"
++#include "video_core/buffer_cache/usage_tracker.h"
++
++namespace VideoCommon {
++
++/// rp4-tuning (rp4_frag_scope): which parts of a buffer a fragment job may still touch.
++///
++/// Uses are kept per frame for the current frame and the two before it. When a frame's uses are
++/// dropped, the tick its last commands were recorded at is kept instead, so a caller can check
++/// that the GPU has finished them.
++class FragmentUsage {
++public:
++    static constexpr size_t GENERATIONS = 3;
++
++    explicit FragmentUsage(size_t size)
++        : trackers{UsageTracker{size}, UsageTracker{size}, UsageTracker{size}} {}
++
++    /// A fragment job, or a use of unknown kind, may touch the range.
++    void Track(u64 offset, u64 size) noexcept {
++        trackers[current].Track(offset, size);
++        marked[current] = true;
++    }
++
++    /// True when a tracked frame holds a use that intersects the range.
++    [[nodiscard]] bool IsUsed(u64 offset, u64 size) const noexcept {
++        for (size_t gen = 0; gen < GENERATIONS; ++gen) {
++            if (marked[gen] && trackers[gen].IsUsed(offset, size)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    /// Every use that is no longer tracked was recorded at or before this tick. Zero when
++    /// there was none.
++    [[nodiscard]] u64 StaleTick() const noexcept {
++        return stale_tick;
++    }
++
++    /// Call once per frame with the tick the frame's last commands were recorded at.
++    void EndFrame(u64 tick) noexcept {
++        end_tick[current] = tick;
++        current = (current + 1) % GENERATIONS;
++        // The slot that becomes current holds the oldest frame.
++        if (marked[current]) {
++            stale_tick = (std::max)(stale_tick, end_tick[current]);
++            trackers[current].Reset();
++            marked[current] = false;
++        }
++    }
++
++private:
++    std::array<UsageTracker, GENERATIONS> trackers;
++    std::array<bool, GENERATIONS> marked{};
++    std::array<u64, GENERATIONS> end_tick{};
++    u64 stale_tick = 0;
++    size_t current = 0;
++};
++
++} // namespace VideoCommon
+--- a/src/video_core/renderer_vulkan/blit_image.cpp
++++ b/src/video_core/renderer_vulkan/blit_image.cpp
+@@ -443,8 +443,11 @@
+ void RecordShaderReadBarrier(Scheduler& scheduler, const ImageView& image_view) {
+     const VkImage image = image_view.ImageHandle();
+     const VkImageSubresourceRange subresource_range = SubresourceRangeFromView(image_view);
+-    scheduler.RequestOutsideRenderPassOperationContext();
+-    scheduler.Record([image, subresource_range](vk::CommandBuffer cmdbuf) {
++    // rp4_frag_scope: the reader is the fragment shader of the draw that follows, so the second
++    // scope names only that stage and the wait for work outside render passes stays pending.
++    const bool rp4_frag_scope = Scheduler::Rp4FragScope();
++    scheduler.RequestOutsideRenderPassOperationContext(rp4_frag_scope);
++    scheduler.Record([image, subresource_range, rp4_frag_scope](vk::CommandBuffer cmdbuf) {
+         const VkImageMemoryBarrier barrier{
+             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+             .pNext = nullptr,
+@@ -467,8 +470,9 @@
+                 VK_PIPELINE_STAGE_TRANSFER_BIT |
+                 VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                 VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+-                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
++            rp4_frag_scope ? VkPipelineStageFlags{VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT}
++                           : VkPipelineStageFlags{VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
++                                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT},
+             0,
+             barrier);
+     });
+@@ -591,6 +595,7 @@
+         cmdbuf.Draw(3, 1, 0, 0);
+         cmdbuf.EndRenderPass();
+     });
++    scheduler.Rp4NoteFragmentWork();
+ }
+ 
+ void BlitImageHelper::BlitDepthStencil(const Framebuffer* dst_framebuffer,
+--- a/src/video_core/renderer_vulkan/present/fsr.cpp
++++ b/src/video_core/renderer_vulkan/present/fsr.cpp
+@@ -206,6 +206,7 @@
+ 
+         TransitionImageLayout(cmdbuf, rcas_image, VK_IMAGE_LAYOUT_GENERAL);
+     });
++    scheduler.Rp4NoteFragmentWork(); // rp4_frag_scope: passes the scheduler does not track
+ 
+     return *images.image_views[Rcas];
+ }
+--- a/src/video_core/renderer_vulkan/present/fxaa.cpp
++++ b/src/video_core/renderer_vulkan/present/fxaa.cpp
+@@ -140,6 +140,7 @@
+         cmdbuf.EndRenderPass();
+         TransitionImageLayout(cmdbuf, output_image, VK_IMAGE_LAYOUT_GENERAL);
+     });
++    scheduler.Rp4NoteFragmentWork(); // rp4_frag_scope: passes the scheduler does not track
+ 
+     *inout_image = *image.image;
+     *inout_image_view = *image.image_view;
+--- a/src/video_core/renderer_vulkan/present/smaa.cpp
++++ b/src/video_core/renderer_vulkan/present/smaa.cpp
+@@ -272,6 +272,7 @@
+         cmdbuf.EndRenderPass();
+         TransitionImageLayout(cmdbuf, output_image, VK_IMAGE_LAYOUT_GENERAL);
+     });
++    scheduler.Rp4NoteFragmentWork(); // rp4_frag_scope: passes the scheduler does not track
+ 
+     *inout_image = *images.images[Output];
+     *inout_image_view = *images.image_views[Output];
+--- a/src/video_core/renderer_vulkan/present/window_adapt_pass.cpp
++++ b/src/video_core/renderer_vulkan/present/window_adapt_pass.cpp
+@@ -101,6 +101,7 @@
+ 
+         cmdbuf.EndRenderPass();
+     });
++    scheduler.Rp4NoteFragmentWork(); // rp4_frag_scope: passes the scheduler does not track
+ }
+ 
+ VkDescriptorSetLayout WindowAdaptPass::GetDescriptorSetLayout() {
+--- a/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
+@@ -6,10 +6,15 @@
+ 
+ #include <algorithm>
+ #include <array>
++#include <chrono>
+ #include <cstring>
+ #include <span>
+ #include <vector>
+ 
++#ifdef __ANDROID__
++#include <android/log.h>
++#endif
++
+ #include "common/rp4_trace.h"
+ #include "common/settings.h"
+ #include "video_core/buffer_cache/buffer_cache_base.h"
+@@ -86,7 +91,8 @@
+ } // Anonymous namespace
+ 
+ Buffer::Buffer(BufferCacheRuntime& runtime, VideoCommon::NullBufferParams null_params)
+-    : VideoCommon::BufferBase(null_params), tracker{4096}, tracker_nv{4096} {
++    : VideoCommon::BufferBase(null_params), tracker{4096}, tracker_nv{4096},
++      fragment_usage{4096} {
+     if (runtime.device.HasNullDescriptor()) {
+         return;
+     }
+@@ -97,7 +103,8 @@
+ 
+ Buffer::Buffer(BufferCacheRuntime& runtime, DAddr cpu_addr_, u64 size_bytes_)
+     : VideoCommon::BufferBase(cpu_addr_, size_bytes_), device{&runtime.device},
+-      buffer{CreateBuffer(*device, runtime.memory_allocator, SizeBytes())}, tracker{SizeBytes()}, tracker_nv{SizeBytes()} {
++      buffer{CreateBuffer(*device, runtime.memory_allocator, SizeBytes())}, tracker{SizeBytes()}, tracker_nv{SizeBytes()},
++      fragment_usage{SizeBytes()} {
+     if (runtime.device.HasDebuggingToolAttached()) {
+         buffer.SetObjectNameEXT(fmt::format("Buffer 0x{:x}", CpuAddr()).c_str());
+     }
+@@ -385,8 +392,11 @@
+ }
+ 
+ void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept {
++    // rp4_frag_scope: everything recorded this frame goes out with this tick or an earlier one.
++    const u64 tick = scheduler.CurrentTick();
+     for (auto it = slot_buffers.begin(); it != slot_buffers.end(); it++) {
+         it->ResetUsageTracking();
++        it->RotateFragmentUsage(tick);
+     }
+ }
+ 
+@@ -406,9 +416,55 @@
+     return can_use_upload_cmdbuf;
+ }
+ 
++namespace {
++// rp4_frag_scope counters, logged every 2 s with debug.eden.fslog=1 (logcat tag eden-rp4).
++// [reorderable][0 no fragment job uses the destination, 1 used in the last three frames,
++// 2 older use not finished on the GPU]
++void Rp4FragScopeCount(bool can_reorder, int why) {
++    static const bool on = Common::Rp4Trace::PropFlag("debug.eden.fslog", false);
++    if (!on) {
++        return;
++    }
++    static long n[2][3];
++    static auto t0 = std::chrono::steady_clock::now();
++    n[can_reorder ? 1 : 0][why]++;
++    const auto now = std::chrono::steady_clock::now();
++    if (now - t0 >= std::chrono::seconds(2)) {
++#ifdef __ANDROID__
++        __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                            "frag scope/2s: in-order free %ld recent %ld pending %ld; "
++                            "early free %ld recent %ld pending %ld",
++                            n[0][0], n[0][1], n[0][2], n[1][0], n[1][1], n[1][2]);
++#endif
++        t0 = now;
++        std::memset(n, 0, sizeof(n));
++    }
++}
++} // Anonymous namespace
++
+ void BufferCacheRuntime::Rp4PrepareUpload(Buffer& buffer,
+-                                          std::span<const VideoCommon::BufferCopy> copies) {
++                                          std::span<const VideoCommon::BufferCopy> copies,
++                                          bool can_reorder) {
+     rp4_narrow_next = false;
++    rp4_fs_next = 0;
++    if (Scheduler::Rp4FragScope()) {
++        // A fragment job may still read or write the destination if a fragment-stage binding
++        // (or a use of unknown kind) covered it in the last three frames, or if an older one
++        // has not finished on the GPU. Only then must the copy wait for fragment work.
++        int why = 0;
++        if (std::ranges::any_of(copies, [&](const VideoCommon::BufferCopy& copy) {
++                return buffer.IsRegionUsedFragment(copy.dst_offset, copy.size);
++            })) {
++            why = 1;
++        } else if (!scheduler.IsFree(buffer.FragmentStaleTick())) {
++            why = 2;
++        }
++        rp4_fs_next = why == 0 ? 1 : 2;
++        Rp4FragScopeCount(can_reorder, why);
++    }
++    if (can_reorder) {
++        return;
++    }
+     static const bool prop = Common::Rp4Trace::PropFlag("debug.eden.copy_vtxonly", false);
+     if (!prop && !Settings::values.rp4_copy_vtxonly.GetValue()) {
+         return;
+@@ -425,6 +481,7 @@
+                                     std::span<const VideoCommon::BufferCopy> copies, bool barrier,
+                                     bool can_reorder_upload) {
+     const bool narrow = std::exchange(rp4_narrow_next, false);
++    const u8 frag_scope = std::exchange(rp4_fs_next, u8{0});
+     if (dst_buffer == VK_NULL_HANDLE || src_buffer == VK_NULL_HANDLE) {
+         return;
+     }
+@@ -445,8 +502,16 @@
+     boost::container::small_vector<VkBufferCopy, 8> vk_copies(copies.size());
+     std::ranges::transform(copies, vk_copies.begin(), MakeBufferCopy);
+     if (src_buffer == staging_pool.StreamBuf() && can_reorder_upload) {
+-        scheduler.RecordWithUploadBuffer([src_buffer, dst_buffer, vk_copies](
++        scheduler.rp4_upload_used = true;
++        // rp4_frag_scope: nothing else makes this copy wait for fragment work any more, so ask
++        // for the wait when a fragment job may still use the destination.
++        const bool wait_frag = frag_scope == 2;
++        scheduler.RecordWithUploadBuffer([src_buffer, dst_buffer, vk_copies, wait_frag](
+                                              vk::CommandBuffer, vk::CommandBuffer upload_cmdbuf) {
++            if (wait_frag) {
++                upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
++                                              VK_PIPELINE_STAGE_TRANSFER_BIT, 0, READ_BARRIER);
++            }
+             upload_cmdbuf.CopyBuffer(src_buffer, dst_buffer, VideoCommon::FixSmallVectorADL(vk_copies));
+         });
+         return;
+@@ -457,22 +522,33 @@
+         if (scheduler.rp4_pass_has_draws) Common::Rp4Trace::up_split[1]++;
+         Common::Rp4Trace::up_split_site[Common::Rp4Trace::up_site & 15]++;
+     }
+-    scheduler.RequestOutsideRenderPassOperationContext();
++    // rp4_frag_scope: a copy whose destination no fragment job uses does not ask for the wait
++    // on the render passes before it.
++    const bool no_frag = frag_scope == 1 && barrier;
++    scheduler.RequestOutsideRenderPassOperationContext(no_frag);
+     // rp4-tuning: when the destination was only read by pre-rasterization stages this frame,
+     // only those stages need to finish before the copy (no wait for earlier fragment work).
+     static constexpr VkPipelineStageFlags PRE_RASTER_STAGES =
+         VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+         VK_PIPELINE_STAGE_TESSELLATION_CONTROL_SHADER_BIT |
+         VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT | VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT;
+-    const VkPipelineStageFlags pre_src = narrow ? PRE_RASTER_STAGES : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+-    scheduler.Record([src_buffer, dst_buffer, vk_copies, barrier, pre_src](vk::CommandBuffer cmdbuf) {
++    // rp4_frag_scope: the PanVK RP4 driver runs buffer copies as compute jobs in order on their
++    // own job slot and counts a transfer first scope as possible fragment work. Naming the
++    // compute stage instead keeps the order against vertex, compute and copy work and leaves
++    // fragment jobs out. Other drivers need the transfer stage here.
++    const VkPipelineStageFlags pre_src =
++        no_frag ? (PRE_RASTER_STAGES | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
++                : narrow ? PRE_RASTER_STAGES : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
++    const VkPipelineStageFlags post_src =
++        frag_scope != 0 ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT;
++    scheduler.Record([src_buffer, dst_buffer, vk_copies, barrier, pre_src,
++                      post_src](vk::CommandBuffer cmdbuf) {
+         if (barrier) {
+             cmdbuf.PipelineBarrier(pre_src, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, READ_BARRIER);
+         }
+         cmdbuf.CopyBuffer(src_buffer, dst_buffer, VideoCommon::FixSmallVectorADL(vk_copies));
+         if (barrier) {
+-            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+-                                   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WRITE_BARRIER);
++            cmdbuf.PipelineBarrier(post_src, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WRITE_BARRIER);
+         }
+     });
+ }
+--- a/src/video_core/renderer_vulkan/vk_buffer_cache.h
++++ b/src/video_core/renderer_vulkan/vk_buffer_cache.h
+@@ -6,10 +6,12 @@
+ 
+ #pragma once
+ 
++
+ #include <limits>
+ 
+ #include "video_core/buffer_cache/buffer_cache_base.h"
+ #include "video_core/buffer_cache/memory_tracker_base.h"
++#include "video_core/buffer_cache/fragment_usage.h"
+ #include "video_core/buffer_cache/usage_tracker.h"
+ #include "video_core/engines/maxwell_3d.h"
+ #include "video_core/renderer_vulkan/vk_compute_pass.h"
+@@ -46,8 +48,34 @@
+     void MarkUsage(u64 offset, u64 size) noexcept {
+         tracker.Track(offset, size);
+         tracker_nv.Track(offset, size);
++        fragment_usage.Track(offset, size);
+     }
+ 
++    /// rp4-tuning (rp4_frag_scope): a use that no fragment job touches, such as a compute
++    /// binding or a storage or texture buffer of a pre-rasterization stage.
++    void MarkNonFragmentUsage(u64 offset, u64 size) noexcept {
++        tracker.Track(offset, size);
++        tracker_nv.Track(offset, size);
++    }
++
++    /// rp4-tuning (rp4_frag_scope): a fragment job may have touched the range in the current
++    /// frame or the two before it.
++    [[nodiscard]] bool IsRegionUsedFragment(u64 offset, u64 size) const noexcept {
++        return fragment_usage.IsUsed(offset, size);
++    }
++
++    /// rp4-tuning (rp4_frag_scope): fragment uses older than the tracked frames were all
++    /// recorded at or before this tick.
++    [[nodiscard]] u64 FragmentStaleTick() const noexcept {
++        return fragment_usage.StaleTick();
++    }
++
++    /// rp4-tuning (rp4_frag_scope): call once per frame with the tick the frame's last commands
++    /// were recorded at.
++    void RotateFragmentUsage(u64 tick) noexcept {
++        fragment_usage.EndFrame(tick);
++    }
++
+     /// rp4-tuning: a read by vertex-input / pre-rasterization stages only.
+     void MarkVertexUsage(u64 offset, u64 size) noexcept {
+         tracker.Track(offset, size);
+@@ -85,6 +113,7 @@
+     std::vector<BufferView> views;
+     VideoCommon::UsageTracker tracker;
+     VideoCommon::UsageTracker tracker_nv;
++    VideoCommon::FragmentUsage fragment_usage;
+     bool is_null{};
+ };
+ 
+@@ -127,7 +156,10 @@
+     /// rp4-tuning (rp4_copy_vtxonly): before an upload into `buffer`, note whether its destination was
+     /// only read by pre-rasterization stages this frame; the next CopyBuffer then narrows its pre-copy
+     /// barrier's first scope to those stages. Marks the destination so a later copy orders after it.
+-    void Rp4PrepareUpload(Buffer& buffer, std::span<const VideoCommon::BufferCopy> copies);
++    /// rp4_frag_scope: also note whether a fragment job may still use the destination, for uploads
++    /// of both kinds.
++    void Rp4PrepareUpload(Buffer& buffer, std::span<const VideoCommon::BufferCopy> copies,
++                          bool can_reorder);
+ 
+     void FreeDeferredStagingBuffer(StagingBufferRef& ref);
+ 
+@@ -186,6 +218,9 @@
+ 
+ private:
+     bool rp4_narrow_next = false;
++    /// rp4_frag_scope result for the next CopyBuffer: 0 setting off, 1 no fragment job uses the
++    /// destination, 2 one may.
++    u8 rp4_fs_next = 0;
+ 
+     void BindBuffer(VkBuffer buffer, u32 offset, u32 size) {
+         guest_descriptor_queue.AddBuffer(buffer, offset, size);
+--- a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -468,7 +468,7 @@
+     }
+ 
+     if (regs.transform_feedback_enabled != 0) {
+-        scheduler.RequestOutsideRenderPassOperationContext();
++        scheduler.RequestOutsideRenderPassOperationContext(true); // rp4_frag_scope: ends the pass only
+     }
+ 
+     buffer_cache.UpdateGraphicsBuffers(is_indexed);
+@@ -517,7 +517,7 @@
+     if (scheduler.HasPendingFragmentBarrier() &&
+         texture_cache.ViewsReadRenderTargets(
+             std::span<const VideoCommon::ImageViewInOut>{views.data(), views.size()})) {
+-        scheduler.RequestOutsideRenderPassOperationContext();
++        scheduler.RequestOutsideRenderPassOperationContext(true); // rp4_frag_scope: a draw follows
+     }
+     ConfigureDraw(rescaling, render_area);
+ 
+--- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -1157,7 +1157,8 @@
+         return;
+     }
+ 
+-    scheduler.RequestOutsideRenderPassOperationContext();
++    // rp4_frag_scope: nothing recorded here depends on earlier fragment work.
++    scheduler.RequestOutsideRenderPassOperationContext(true);
+     // rp4-tuning: the wait below has dstStageMask TOP_OF_PIPE and no memory barriers, so it orders nothing; on
+     // PanVK the event pair still becomes its own GPU job that the next render pass waits for.
+     // rp4_wfi_noevent / debug.eden.wfi_noevent=1 skips recording it (the render pass is still ended above).
+@@ -1191,7 +1192,8 @@
+         return;
+     }
+     // We already put barriers when a render pass finishes
+-    scheduler.RequestOutsideRenderPassOperationContext();
++    // rp4_frag_scope: only later fragment work depends on this.
++    scheduler.RequestOutsideRenderPassOperationContext(true);
+ }
+ 
+ void RasterizerVulkan::TiledCacheBarrier() {
+--- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -427,9 +427,34 @@
+     }
+ }
+ 
+-void Scheduler::RequestOutsideRenderPassOperationContext() {
++bool Scheduler::Rp4FragScope() {
++    static const bool prop = Common::Rp4Trace::PropFlag("debug.eden.frag_scope", false);
++    return prop || Settings::values.rp4_frag_scope.GetValue();
++}
++
++void Scheduler::RequestOutsideRenderPassOperationContext(bool rp4_no_frag_sync) {
+     rp4_end_reason = Common::Rp4Trace::CodeOffset(__builtin_return_address(0));
+     EndRenderPass();
++    if (!rp4_frag_dirty || rp4_no_frag_sync) {
++        return;
++    }
++    // rp4_frag_scope: with the setting on, the barrier after a render pass only orders later
++    // fragment work. This is the rest of it, recorded before the first operation outside a pass
++    // that may depend on the attachments: everything after it waits for earlier fragment jobs.
++    rp4_frag_dirty = false;
++    Record([](vk::CommandBuffer cmdbuf) {
++        static constexpr VkMemoryBarrier ATTACHMENT_BARRIER{
++            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
++            .pNext = nullptr,
++            .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
++                             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
++            .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
++        };
++        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
++                                   VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
++                                   VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
++                               VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, ATTACHMENT_BARRIER);
++    });
+ }
+ 
+ bool Scheduler::UpdateGraphicsPipeline(GraphicsPipeline* pipeline) {
+@@ -542,7 +567,13 @@
+     InvalidateState();
+ 
+     const u64 signal_value = master_semaphore->NextTick();
+-    RecordWithUploadBuffer([signal_semaphore, wait_semaphore, signal_value,
++    // rp4_frag_scope: 0 the usual barrier after the early uploads, 1 the same with the compute
++    // stage as its first scope (the PanVK RP4 driver runs buffer copies as compute jobs and
++    // counts a transfer first scope as possible fragment work), 2 none because nothing was
++    // uploaded early.
++    const int rp4_tail = !Rp4FragScope() ? 0 : rp4_upload_used ? 1 : 2;
++    rp4_upload_used = false;
++    RecordWithUploadBuffer([signal_semaphore, wait_semaphore, signal_value, rp4_tail,
+                             this](vk::CommandBuffer cmdbuf, vk::CommandBuffer upload_cmdbuf) {
+         static constexpr VkMemoryBarrier WRITE_BARRIER{
+             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+@@ -550,8 +581,11 @@
+             .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+             .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+         };
+-        upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+-                                      VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WRITE_BARRIER);
++        if (rp4_tail != 2) {
++            upload_cmdbuf.PipelineBarrier(rp4_tail == 1 ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
++                                                        : VK_PIPELINE_STAGE_TRANSFER_BIT,
++                                          VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WRITE_BARRIER);
++        }
+         upload_cmdbuf.End();
+         cmdbuf.End();
+ 
+@@ -647,9 +681,16 @@
+         // rp4-tuning: debug.eden.rp_barrier=1 makes the post-pass barrier wait only in fragment, transfer and
+         // compute stages, so the next pass's vertex/tiling work can overlap this pass's fragment work on tilers.
+         static const bool rp4_narrow_barrier = Common::Rp4Trace::PropFlag("debug.eden.rp_barrier", false);
++        // rp4_frag_scope: only later fragment work waits here. RequestOutsideRenderPassOperationContext
++        // records the wait for everything else when something outside a pass first needs it.
++        const bool rp4_frag_scope = Rp4FragScope();
++        rp4_frag_dirty |= rp4_frag_scope;
++        static constexpr VkPipelineStageFlags RP4_FRAGMENT_STAGES =
++            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
++            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+         const VkPipelineStageFlags rp4_dst_stages =
+-            rp4_narrow_barrier ? (VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+-                                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
++            rp4_frag_scope ? RP4_FRAGMENT_STAGES :
++            rp4_narrow_barrier ? (RP4_FRAGMENT_STAGES |
+                                   VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT)
+                                : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+         Record([num_images = num_renderpass_images,
+--- a/src/video_core/renderer_vulkan/vk_scheduler.h
++++ b/src/video_core/renderer_vulkan/vk_scheduler.h
+@@ -66,8 +66,19 @@
+ 
+     /// Requests the current execution context to be able to execute operations only allowed outside
+     /// of a renderpass.
+-    void RequestOutsideRenderPassOperationContext();
++    /// rp4_frag_scope: rp4_no_frag_sync is for work that does not depend on earlier fragment
++    /// jobs; it leaves the wait on them to the next caller that does.
++    void RequestOutsideRenderPassOperationContext(bool rp4_no_frag_sync = false);
+ 
++    /// rp4-tuning: debug.eden.frag_scope=1 or the per-game rp4_frag_scope setting.
++    [[nodiscard]] static bool Rp4FragScope();
++
++    /// rp4_frag_scope: a render pass was recorded without RequestRenderpass. Work outside render
++    /// passes that follows must wait for its fragment job like for any other pass.
++    void Rp4NoteFragmentWork() {
++        rp4_frag_dirty |= Rp4FragScope();
++    }
++
+     /// rp4-tuning (lazy WFI): if a render pass is active, keep it open and record the wait-for-idle
+     /// event barrier right after the pass ends instead. Returns false (nothing deferred) otherwise.
+     bool DeferWfiBarrier(VkEvent event, VkPipelineStageFlags flags) {
+@@ -366,8 +377,11 @@
+     u64 rp4_begin_serial = 0;
+ public:
+     bool rp4_first_draw = false; // rp4-tuning: set by ConfigureDraw for the first draw of a patchable pass
++    bool rp4_upload_used = false; // rp4_frag_scope: an early upload was recorded in this submission
+     bool rp4_pass_has_draws = false; // rp4-tuning trace: a draw was recorded in the current pass
+ private:
++    // rp4_frag_scope: a render pass ended and nothing has waited for its fragment work yet.
++    bool rp4_frag_dirty = false;
+     VkEvent pending_wfi_event{};
+     // rp4-tuning: per-render-pass GPU timestamps (debug.eden.gpuprof=1).
+     static constexpr u32 RP4_PROF_PAIRS = 4096;
+--- a/src/video_core/renderer_vulkan/vk_texture_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
+@@ -1062,7 +1062,8 @@
+ }
+ 
+ void TextureCacheRuntime::BarrierFeedbackLoop() {
+-    scheduler.RequestOutsideRenderPassOperationContext();
++    // rp4_frag_scope: only later fragment work depends on this.
++    scheduler.RequestOutsideRenderPassOperationContext(true);
+ }
+ 
+ void TextureCacheRuntime::ReinterpretImage(Image& dst, Image& src,

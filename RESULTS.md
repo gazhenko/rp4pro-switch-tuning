@@ -8977,3 +8977,113 @@ the cool-down, idle at 36 °C. The thermal guard paused each run at
 and profile were restored and verified after all three. The
 [per-walk summary](results/trace/botw-np138-shops-clocks/runs.json)
 has the figures in the table.
+
+## Kakariko fragment waits on buffer uploads 2026-12-14
+
+Buffer uploads in Kakariko wait for all earlier fragment work even
+when no fragment shader reads the buffer. A replay of a saved job
+trace puts the most that removing those waits can save at **6.0% of
+GPU time per frame** (36.16 → 34.00 ms; 30 fps needs 33.33). np148
+removes them in Eden behind `rp4_frag_scope`. It is built and tested
+off the device and **has not run on the device**, which has been off
+USB since 23:18 on 2026-12-13.
+
+The lead came from a review I delegated to Gemini 4 Neon. I checked
+each claim it rests on in the sources before building anything.
+
+### Why the uploads wait
+
+| Claim | Where I checked | Result |
+|---|---|---|
+| Eden ends every render pass with a barrier from the fragment stages to all commands | `Scheduler::EndRenderPass` | Confirmed. `debug.eden.rp_barrier=1` narrows it to fragment, transfer and compute, which still asks for the wait. |
+| Every buffer copy records all commands → transfer before and transfer → all commands after | `BufferCacheRuntime::CopyBuffer` | Confirmed. |
+| The upload command buffer ends with transfer → all commands at every submission | `Scheduler::SubmitExecution` | Confirmed. It is recorded even when no upload used the buffer. |
+| The driver turns such a barrier into a wait on the last fragment job, and the request stays set until a slot 2 job takes it | PanVK 6g, `jm/panvk_vX_cmd_buffer.c` and `jm/panvk_vX_gpu_queue.c` | Confirmed. Overlapping render passes never clear it. A transfer source counts as possible fragment work. |
+| BotW runs with `rp4_copy_vtxonly`, `rp4_query_nopre` and `rp4_query_nopost` off | BotW profile | Confirmed. `rp4_copy_vtxonly` ran once in the forest without a gain. The two query options were never tried in Kakariko. |
+
+Buffer copies run as compute jobs on slot 2, so each one that picks
+up the request waits for every fragment job sent before it.
+
+### Replay of the saved trace
+
+[`tools/atrace/replay.py`](tools/atrace/replay.py) rebuilds the GPU
+schedule from a job trace. Every job keeps its traced run time and
+its place in its slot's order. Each scenario removes one kind of
+wait and the schedule is recomputed. The input is the np89 Kakariko
+main road trace: 57,619 jobs and 110 frames in 4.0 s. With nothing
+removed the replay gives 36.16 ms of GPU time per frame, against
+36.36 ms per frame in the trace.
+
+Run times do not grow when slots overlap more, so every figure is an
+upper bound. "Bound" marks scenarios no safe change could reach.
+
+| Scenario | GPU ms per frame | Change |
+|---|---:|---:|
+| As traced | 36.16 | |
+| Early buffer copies skip fragment waits | 35.19 | −2.7% |
+| In-order buffer copies skip fragment waits | 35.27 | −2.4% |
+| All buffer copies skip fragment waits | **34.00** | **−6.0%** |
+| Buffer and query copies skip fragment waits | 33.77 | −6.6% |
+| Every slot 2 job skips fragment waits (bound) | 31.42 | −13.1% |
+| Vertex and tiler jobs skip slot 2 waits (bound) | 29.82 | −17.5% |
+| Vertex and tiler jobs skip fragment waits (bound) | 36.02 | −0.4% |
+| No waits between slots (bound) | 26.16 | −27.6% |
+
+Slot 2 jobs held by fragment work alone, over the 4 s:
+
+| Kind | Jobs | With a fragment wait | Held, ms |
+|---|---:|---:|---:|
+| In-order buffer copies | 1,624 | 446 | 1,315.9 |
+| Early buffer copies | 361 | 361 | 571.0 |
+| Compute dispatches | 2,199 | 2,199 | 475.7 |
+| Buffer downloads | 302 | 302 | 346.6 |
+| Query copies | 443 | 443 | 71.5 |
+| Texture uploads | 96 | 96 | 24.6 |
+
+Buffer copies alone do not reach 30 fps in the replay, and the real
+gain will be smaller. Compute dispatches are the next largest group:
+each records its own barrier from all commands, so every dispatch
+waits for all fragment work. The
+[replay output](results/trace/botw-np89-shops-samples/replay.txt) has
+the full figures.
+
+### np148
+
+np148 is release np138 plus one opt-in setting, `rp4_frag_scope`
+(`debug.eden.frag_scope=1`). The driver is unchanged, so the
+pipeline cache stays warm. With the setting off the commands sent
+to the driver are the same as on the release.
+
+- Each cached buffer records which byte ranges a fragment job may
+  have used in the last three frames. Compute bindings, vertex
+  buffers and the uniform and storage buffers of the stages before
+  rasterization do not count. Every other use does.
+- An upload whose destination has no such use, and whose older
+  fragment uses the GPU has finished, records barriers that do not
+  ask for the fragment wait. Any other upload waits as before.
+- The wait after a render pass is recorded when something first
+  needs it. Pass ends that only switch targets or follow a guest
+  wait-for-idle no longer ask for it.
+- The upload command buffer's closing barrier is skipped when no
+  upload used that buffer.
+
+The stage masks it uses with the setting on rely on how PanVK maps
+stages to job slots. They are not valid on other drivers.
+
+Still asking for the wait with the setting on: texture uploads,
+buffer downloads, query copies and every compute dispatch.
+
+| Check | Result |
+|---|---|
+| np148 build | Succeeded. APK SHA-256 `daed10cc65968ded…` |
+| [`np148.patch`](eden/experiments/np148.patch) applied to the release sources | Equals the built sources, 16 files |
+| [`test_np148.py`](eden/experiments/test_np148.py), the usage record under ASan and UBSan with a randomized model | Passes. The model never skips a wait while a fragment use of the range is unfinished. |
+| [`test_replay.py`](tools/atrace/test_replay.py), 6 tests on a hand-built schedule | Pass |
+| Device run | Not done |
+
+Queued for when the device is back: two walks each of release
+settings and `rp4_frag_scope` on np148 in alternation, then one
+variant where the driver treats transfers as free of fragment work
+and one with the query copy barriers narrowed. Each end screenshot
+needs a check for wrong uniforms, the failure this change could
+cause.

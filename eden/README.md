@@ -551,3 +551,22 @@ showed no gain and a changed picture in LEGO. The G77 PanVK builds
 read uniforms on the CPU from mapped buffers, so a mapped cache buffer
 can be read before a queued copy fills it. Do not ship this option
 without settling that.
+
+### Fragment waits on buffer uploads
+
+[The np148 patch](experiments/np148.patch) applies to the np138 release
+source. It adds `rp4_frag_scope` (or `debug.eden.frag_scope=1`), off by
+default. With it on, a buffer upload asks the driver to wait for
+earlier fragment work only when a fragment job may have used the
+destination in the last three frames, or when an older such use has not
+finished on the GPU. The wait after a render pass is recorded when
+something first needs it, and the upload command buffer's closing
+barrier is skipped when nothing used that buffer.
+`debug.eden.fslog=1` logs the routing every two seconds under the
+`eden-rp4` tag. The stage masks rely on how PanVK maps stages to job
+slots, so do not use the option with another driver.
+
+To test the usage record, set `EDEN_SRC` to the patched checkout and
+run `python3 -I eden/experiments/test_np148.py`. The
+[trace replay](../RESULTS.md#kakariko-fragment-waits-on-buffer-uploads-2026-12-14)
+gives the most it can save. It has not run on the device.
