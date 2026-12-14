@@ -9406,10 +9406,14 @@ keeps the first entry of each image in a commit. Guest memory ends up
 the same. With `debug.eden.fslog=1` the log also counts the repeats,
 with the property on or off. Nothing changes without the properties.
 
-Whether BotW has such repeats is not known. Kakariko has about 228
-render passes and 2.7 downloads a frame, so one image bound two or
-three times a frame would fit, and so would three different images.
-The log answers it on the first run.
+Whether BotW has such repeats is not known, and the saved trace
+suggests few on this road. All 302 download jobs in its 110 frames
+stand alone, each sent right after a render pass, with no two in a
+row. Repeats in one commit would be sent back to back. They could
+still hide inside one job if the driver merges copies that follow
+each other, which the trace cannot show. The log counts them on the
+first run. If there are none, this switch does nothing here and the
+2.7 downloads a frame are 2.7 separate commits.
 
 | Check | Result |
 |---|---|
