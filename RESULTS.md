@@ -9112,11 +9112,13 @@ does not track makes every image count as written.
   may use a buffer range it writes. A range it only reads counts
   when a fragment shader has ever bound a buffer for writing.
 
-This is safe because slot 2 jobs run in the order they were sent and
-the driver makes the first one after a recorded wait follow every
-fragment job sent before it. I checked both in the 6g driver source.
-Transfers that the driver runs as fragment jobs, such as texture
-uploads, image copies and clears, keep their own barriers.
+My argument for this was that slot 2 jobs run in the order they were
+sent and the driver makes the first one after a recorded wait follow
+every fragment job sent before it, and that transfers the driver runs
+as fragment jobs, such as texture uploads, image copies and clears,
+keep their own barriers. A later review found that argument
+incomplete: see [np151](#review-of-np149-and-the-np151-fixes-2026-12-14),
+which replaces np148, np149 and np150. Do not run those three.
 
 An [earlier probe](#kakariko-compute-dispatches-and-the-passes-they-interrupt-2026-12-13)
 found 6.3 of 15.4 pass-ending dispatches per frame sampling a target
@@ -9285,3 +9287,41 @@ each walk, the download log, the driver's own count of how each pass
 was scheduled (`debug.mesa.panvk.batch.stats=1`), and one Kakariko
 walk on the stock driver to compare jobs and tiler cycles per frame in
 the same scene.
+
+## Review of np149 and the np151 fixes 2026-12-14
+
+Before running np149 on the device I had a second agent review the
+patch against the driver source, without my reasoning for why it was
+safe. It reported four ways the changed code could let a job run
+before work it depends on. I checked each against the Eden and driver
+sources. None has been seen on the device, because none of these
+builds has run there.
+
+| # | Affects | What can go wrong | Checked | Fix in np151 |
+|---|---|---|---|---|
+| 1 | `frag_scope_ex` bit 1 | A guest image-to-buffer copy writes a guest buffer. np149 judged the download by its source image only, so it could overwrite a range a pending fragment job still reads. | Yes: the texture cache passes the guest buffer as a destination. | A download skips the wait only when every destination is a download staging buffer, which no GPU job reads. |
+| 2 | bits 1 and 2 | The driver hands a requested wait on fragment work to the next batch, and a batch with a fragment job and no vertex job (a pass that only clears) drops it. np149 emptied its list of pending images when it recorded the wait and relied on the barriers of uploads, copies, blits and clears for images it does not track. After a dropped wait a later download or dispatch could run before the fragment job that wrote its image. | Yes in the driver source: the request reaches the queue only inside the vertex-job branch. Whether BotW produces the sequence is unknown. | The list is emptied only when a download or dispatch that does wait records its own barrier and job, which the driver cannot drop. Any other work outside a pass that may draw into an image makes every image count as pending. Buffer copies, fills and query copies are marked as not doing that. |
+| 3 | bits 1 and 2 | A fragment shader that writes a storage image writes an image that is not an attachment, so the list missed it. | Yes: the graphics pipeline binds written image descriptors for the fragment stage. | A draw with such a pipeline makes every image count as pending. |
+| 4 | `rp4_frag_scope` itself | np148 left out the barrier at the end of the early-upload command buffer when nothing was uploaded early. That barrier is also what makes the first render pass of a submission follow slot 2 work of the submission before, such as a compute dispatch whose output it reads. | Partly: the release always records it and the driver has a rule for a barrier with no batch after it. I did not trace a guest sequence that needs it. | The barrier is always recorded, with the compute stage as its first scope so it still does not ask for the fragment wait. |
+
+np151 is np150 with these fixes. With `rp4_frag_scope` off it records
+the same commands as the release, as before. With it on, fewer
+downloads and dispatches skip the wait than in np149, so the replay
+figures above remain upper bounds and the real gain will be smaller.
+How much smaller needs the device counters.
+
+| Check | Result |
+|---|---|
+| np151 build | Succeeded. APK SHA-256 starts `bd8c083dc9a7beb0` |
+| [`np151.patch`](eden/experiments/np151.patch) applied to the release sources | Equals the built sources, 22 files. The three files it newly touches were checked against the committed release patch. |
+| [`test_np151.py`](eden/experiments/test_np151.py): 2,000 random command streams against a model of the driver that includes dropped waits and transfers the driver draws | np151's rules: no reader before a fragment job that wrote its image in 200,374 reads, and 102,108 reads skip the wait. np149's rule on the same streams: 516 reads too early. |
+| `test_np148.py`, `test_np149.py` on the np151 sources | Pass |
+| Device run | Not done |
+
+Not covered by any test: findings 1, 3 and 4, which are checked by
+reading only. Still as before: a guest image-to-buffer copy always
+waits, indirect dispatches always wait, and the stage masks are
+specific to this PanVK driver.
+
+The queued device script is now `botw-fs-ab5.sh` (local), the same
+matrix on np151.

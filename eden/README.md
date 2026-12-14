@@ -587,5 +587,16 @@ It has not run on the device either.
 [The np150 patch](experiments/np150.patch) is np149 plus logging:
 with `debug.eden.fslog=1` it prints every two seconds how many image
 downloads there were by pixel format, image size, mip level, copy
-extent and number of destination buffers. Nothing else changes. It is
-the build queued for the device.
+extent and number of destination buffers. Nothing else changes.
+
+[The np151 patch](experiments/np151.patch) replaces np148, np149 and
+np150: a [review](../RESULTS.md#review-of-np149-and-the-np151-fixes-2026-12-14)
+found four cases where their changes could let a job run too early.
+np151 keeps the same settings and fixes them. Downloads skip the wait
+only into a staging buffer, the list of pending images is emptied
+only by a download or dispatch that waits itself, a fragment shader
+that writes a storage image makes every image pending, and the
+barrier after the early uploads is always recorded. Test it with
+`python3 -I eden/experiments/test_np151.py` as well as the two
+earlier tests. It is the build queued for the device and has not run
+there.
