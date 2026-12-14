@@ -156,22 +156,22 @@
  
  private:
      template <typename Func>
-@@ -368,6 +374,15 @@
-     static void Rp4MarkVertexUsage(Buffer& buffer, u64 offset, u64 size) {
-         if constexpr (requires { buffer.MarkVertexUsage(offset, size); }) {
-             buffer.MarkVertexUsage(offset, size);
+@@ -373,6 +379,15 @@
+         }
+     }
+ 
++    /// rp4-tuning (rp4_frag_scope): mark a use that no fragment job touches.
++    static void Rp4MarkNonFragmentUsage(Buffer& buffer, u64 offset, u64 size) {
++        if constexpr (requires { buffer.MarkNonFragmentUsage(offset, size); }) {
++            buffer.MarkNonFragmentUsage(offset, size);
 +        } else {
 +            buffer.MarkUsage(offset, size);
 +        }
 +    }
 +
-+    /// rp4-tuning (rp4_frag_scope): mark a use that no fragment job touches.
-+    static void Rp4MarkNonFragmentUsage(Buffer& buffer, u64 offset, u64 size) {
-+        if constexpr (requires { buffer.MarkNonFragmentUsage(offset, size); }) {
-+            buffer.MarkNonFragmentUsage(offset, size);
-         } else {
-             buffer.MarkUsage(offset, size);
-         }
+     void BindHostDrawIndirectBuffers();
+ 
+     void BindHostGraphicsUniformBuffers(size_t stage);
 --- /dev/null
 +++ b/src/video_core/buffer_cache/fragment_usage.h
 @@ -0,0 +1,69 @@
@@ -451,6 +451,8 @@
      return can_use_upload_cmdbuf;
  }
  
+-void BufferCacheRuntime::Rp4PrepareUpload(Buffer& buffer,
+-                                          std::span<const VideoCommon::BufferCopy> copies) {
 +namespace {
 +// rp4_frag_scope counters, logged every 2 s with debug.eden.fslog=1 (logcat tag eden-rp4).
 +// [reorderable][0 no fragment job uses the destination, 1 used in the last three frames,
@@ -482,8 +484,7 @@
 +           !scheduler.IsFree(buffer.FragmentStaleTick());
 +}
 +
- void BufferCacheRuntime::Rp4PrepareUpload(Buffer& buffer,
--                                          std::span<const VideoCommon::BufferCopy> copies) {
++void BufferCacheRuntime::Rp4PrepareUpload(Buffer& buffer,
 +                                          std::span<const VideoCommon::BufferCopy> copies,
 +                                          bool can_reorder) {
      rp4_narrow_next = false;
@@ -697,10 +698,12 @@
          guest_descriptor_queue.AddBuffer(buffer, offset, size);
 --- a/src/video_core/renderer_vulkan/vk_compute_pipeline.cpp
 +++ b/src/video_core/renderer_vulkan/vk_compute_pipeline.cpp
-@@ -110,6 +110,16 @@
+@@ -108,6 +108,16 @@
+     } else {
+         func();
      }
- }
- 
++}
++
 +int ComputePipeline::Rp4ImagesPending(const Scheduler& scheduler) const {
 +    if (!info.image_descriptors.empty()) {
 +        return 1;
@@ -709,16 +712,13 @@
 +        return scheduler.Rp4FragmentPending(image);
 +    });
 +    return pending ? 2 : 0;
-+}
-+
+ }
+ 
  void ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
-                                 Tegra::MemoryManager& gpu_memory, Scheduler& scheduler,
-                                 BufferCache& buffer_cache, TextureCache& texture_cache) {
-@@ -181,6 +191,16 @@
-         add_image(desc, desc.is_written);
+@@ -182,6 +192,16 @@
      }
      texture_cache.FillComputeImageViews(std::span(views.data(), views.size()));
-+
+ 
 +    rp4_sampled_images.clear();
 +    if ((Scheduler::Rp4FragScopeEx() & 2) != 0) {
 +        for (const VideoCommon::ImageViewInOut& view : views) {
@@ -728,9 +728,10 @@
 +            }
 +        }
 +    }
- 
++
      buffer_cache.UnbindComputeTextureBuffers();
      size_t index{};
+     const auto add_buffer{[&](const auto& desc) {
 --- a/src/video_core/renderer_vulkan/vk_compute_pipeline.h
 +++ b/src/video_core/renderer_vulkan/vk_compute_pipeline.h
 @@ -10,6 +10,8 @@
@@ -1054,20 +1055,20 @@
 +    }
 +}
 +
-+void Scheduler::Rp4DownloadNote(u32 format, u32 width, u32 height, u32 level, u32 copy_width,
-+                                u32 copy_height, u32 buffers) {
++void Scheduler::Rp4DownloadNote(u32 type, u32 format, u32 width, u32 height, u32 level,
++                                u32 copy_width, u32 copy_height, u32 buffers) {
 +    static const bool on = Common::Rp4Trace::PropFlag("debug.eden.fslog", false);
 +    if (!on) {
 +        return;
 +    }
 +    struct Row {
-+        u32 key[7];
++        u32 key[8];
 +        long count;
 +    };
 +    static Row rows[8];
 +    static long other;
 +    static auto t0 = std::chrono::steady_clock::now();
-+    const u32 key[7]{format, width, height, level, copy_width, copy_height, buffers};
++    const u32 key[8]{format, width, height, level, copy_width, copy_height, buffers, type};
 +    bool placed = false;
 +    for (Row& row : rows) {
 +        if (row.count == 0) {
@@ -1091,9 +1092,9 @@
 +            }
 +            __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
 +                                "downloads/2s: %ld of format %u image %ux%u level %u copy %ux%u "
-+                                "into %u buffers",
++                                "into %u buffers type %u",
 +                                row.count, row.key[0], row.key[1], row.key[2], row.key[3],
-+                                row.key[4], row.key[5], row.key[6]);
++                                row.key[4], row.key[5], row.key[6], row.key[7]);
 +        }
 +        if (other != 0) {
 +            __android_log_print(ANDROID_LOG_INFO, "eden-rp4", "downloads/2s: %ld of other kinds",
@@ -1204,7 +1205,7 @@
  #include "video_core/renderer_vulkan/vk_master_semaphore.h"
  #include "video_core/vulkan_common/vulkan_wrapper.h"
  
-@@ -66,8 +68,60 @@
+@@ -66,7 +68,59 @@
  
      /// Requests the current execution context to be able to execute operations only allowed outside
      /// of a renderpass.
@@ -1217,7 +1218,7 @@
 +    /// written by pending fragment work.
 +    void RequestOutsideRenderPassOperationContext(bool rp4_no_frag_sync = false,
 +                                                  bool rp4_no_image_writes = false);
- 
++
 +    /// rp4-tuning: debug.eden.frag_scope=1 or the per-game rp4_frag_scope setting.
 +    [[nodiscard]] static bool Rp4FragScope();
 +
@@ -1257,15 +1258,14 @@
 +    /// uses a buffer range that a fragment job may use.
 +    static void Rp4FragScopeExCount(int kind);
 +
-+    /// debug.eden.fslog=1: every two seconds, log which images were downloaded (pixel format,
-+    /// image size, mip level and extent of the first copy, number of destination buffers: two
-+    /// means a guest image-to-buffer copy, one a flush to guest memory). Logging only.
-+    static void Rp4DownloadNote(u32 format, u32 width, u32 height, u32 level, u32 copy_width,
-+                                u32 copy_height, u32 buffers);
-+
++    /// debug.eden.fslog=1: every two seconds, log which images were downloaded (image type,
++    /// pixel format, image size, mip level and extent of the first copy, number of destination
++    /// buffers: two means a guest image-to-buffer copy, one a flush to guest memory). Logging only.
++    static void Rp4DownloadNote(u32 type, u32 format, u32 width, u32 height, u32 level,
++                                u32 copy_width, u32 copy_height, u32 buffers);
+ 
      /// rp4-tuning (lazy WFI): if a render pass is active, keep it open and record the wait-for-idle
      /// event barrier right after the pass ends instead. Returns false (nothing deferred) otherwise.
-     bool DeferWfiBarrier(VkEvent event, VkPipelineStageFlags flags) {
 @@ -368,6 +422,12 @@
      bool rp4_first_draw = false; // rp4-tuning: set by ConfigureDraw for the first draw of a patchable pass
      bool rp4_pass_has_draws = false; // rp4-tuning trace: a draw was recorded in the current pass
@@ -1291,7 +1291,7 @@
  }
  
  void TextureCacheRuntime::ReinterpretImage(Image& dst, Image& src,
-@@ -1923,8 +1924,15 @@
+@@ -1923,8 +1924,17 @@
  }
  
  void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> offsets_span,
@@ -1300,7 +1300,9 @@
 +                            bool rp4_staging) {
      Rp4FlushDeferredClear();
 +    if (!copies.empty()) {
-+        Scheduler::Rp4DownloadNote(static_cast<u32>(info.format), info.size.width, info.size.height,
++        // type 3 is a pitch-linear image
++        Scheduler::Rp4DownloadNote(static_cast<u32>(info.type), static_cast<u32>(info.format),
++                                   info.size.width, info.size.height,
 +                                   static_cast<u32>(copies[0].image_subresource.base_level),
 +                                   copies[0].image_extent.width, copies[0].image_extent.height,
 +                                   static_cast<u32>(buffers_span.size()));
@@ -1308,7 +1310,7 @@
      const bool is_rescaled = True(flags & ImageFlagBits::Rescaled);
      if (is_rescaled) {
          ScaleDown();
-@@ -2036,9 +2044,22 @@
+@@ -2036,9 +2046,22 @@
              vk_copies.emplace_back(
                  TransformBufferImageCopies(copies, offsets_span[index], aspect_mask));
          }
@@ -1333,7 +1335,7 @@
              const VkImageMemoryBarrier read_barrier{
                  .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
                  .pNext = nullptr,
-@@ -2057,8 +2078,11 @@
+@@ -2057,8 +2080,11 @@
                      .layerCount = VK_REMAINING_ARRAY_LAYERS,
                  },
              };
@@ -1347,7 +1349,7 @@
  
              for (size_t index = 0; index < buffers.size(); index++) {
                  cmdbuf.CopyImageToBuffer(image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffers[index],
-@@ -2089,8 +2113,10 @@
+@@ -2089,8 +2115,10 @@
                      .layerCount = VK_REMAINING_ARRAY_LAYERS,
                  },
              };
@@ -1360,7 +1362,7 @@
          });
      }
  
-@@ -2106,7 +2132,7 @@
+@@ -2106,7 +2134,7 @@
      std::array offsets{
          static_cast<size_t>(map.offset),
      };
@@ -1383,3 +1385,21 @@
  
      void DownloadMemory(const StagingBufferRef& map,
                          std::span<const VideoCommon::BufferImageCopy> copies);
+--- a/src/video_core/texture_cache/texture_cache.h
++++ b/src/video_core/texture_cache/texture_cache.h
+@@ -2998,8 +2998,13 @@
+     if (new_id) {
+         const ImageViewBase& old_view = slot_image_views[new_id];
+         if (True(old_view.flags & ImageViewFlagBits::PreemtiveDownload)) {
+-            const PendingDownload new_download{true, 0, old_view.image_id};
+-            uncommitted_downloads.emplace_back(new_download);
++            // rp4 diagnostic (debug.eden.nodl=1): leave out these downloads to measure what they
++            // cost. The guest may then read stale pixels.
++            static const bool rp4_nodl = Common::Rp4Trace::PropFlag("debug.eden.nodl", false);
++            if (!rp4_nodl) {
++                const PendingDownload new_download{true, 0, old_view.image_id};
++                uncommitted_downloads.emplace_back(new_download);
++            }
+         }
+     }
+     *old_id = new_id;

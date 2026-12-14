@@ -9316,8 +9316,9 @@ narrow leftovers of finding 2:
 | A dispatch with a zero group count that waits emptied the list, but the driver makes no job for it, so nothing took the wait. | Only a dispatch that waits and is not empty empties the list. A download that waits no longer does: the driver has paths that make no job for a copy. |
 | A deferred clear written out because 32 were already waiting does not come through the usual request, so its image was not marked. | Writing out any deferred clear makes every image count as pending. |
 
-np152 is the build to run; it replaces np148 to np151. With
-`rp4_frag_scope` off it records the same commands as the release.
+np152 has the ordering rules to test; it replaces np148 to np151.
+The build queued for the device is np153 below, which is np152 with
+two diagnostics. With `rp4_frag_scope` off it records the same commands as the release.
 With it on, fewer downloads and dispatches skip the wait than in
 np149, so the replay figures above remain upper bounds and the real
 gain will be smaller. How much smaller needs the device counters.
@@ -9325,7 +9326,7 @@ gain will be smaller. How much smaller needs the device counters.
 | Check | Result |
 |---|---|
 | np152 build | Succeeded. APK SHA-256 starts `20a7bcf29b30837d` |
-| [`np152.patch`](eden/experiments/np152.patch) applied to the release sources | Equals the built sources, 22 files. The three files newly touched since np150 were checked against the committed release patch. |
+| `np152.patch` applied to the release sources | Equals the built sources in the 22 files it touches (see the correction under np153). The three files newly touched since np150 were checked against the committed release patch. The patch is now part of [`np153.patch`](eden/experiments/np153.patch). |
 | [`test_np152.py`](eden/experiments/test_np152.py): 2,000 random command streams against a model of the driver with dropped waits, transfers the driver draws, empty dispatches and deferred clears | np152's rules: no reader before a fragment job that wrote its image in 224,845 reads, and 108,128 reads skip the wait. np151's rules on the same streams: 205 reads too early. np149's: 612. |
 | `test_np148.py`, `test_np149.py` on the np152 sources | Pass |
 | Second review of the np152 changes themselves | Not done; they are the two small changes in the table above |
@@ -9338,5 +9339,43 @@ change is left for the next driver build. Still as before: a guest
 image-to-buffer copy always waits, indirect dispatches always wait,
 and the stage masks are specific to this PanVK driver.
 
-The queued device script is now `botw-fs-ab6.sh` (local), the same
-matrix on np152.
+### np153: np152 with two download diagnostics
+
+The trace has 2.7 image downloads a frame on this road, taking
+1.62 ms a frame on the compute slot, and what is downloaded is still
+unknown. Eden queues one each time it binds a render target whose
+view is marked for it. A view gets the mark when its image is
+pitch-linear, or when the guest read the image's memory through a
+path Eden can see. With reactive flushing off, as here, Eden does not
+see ordinary guest reads, so it keeps downloading in case.
+
+np153 is np152 plus two things, both off unless a property is set:
+
+| Addition | What it tells |
+|---|---|
+| The download log (`debug.eden.fslog=1`) also prints the image type. Type 3 is pitch-linear. | Which of the two causes marks the images |
+| `debug.eden.nodl=1` leaves these downloads out. Diagnostic only: the guest may read stale pixels. | What the downloads cost in total, which bounds any change to them, and from the end screenshot whether the game visibly needs them |
+
+No ordering rule changed from np152.
+
+| Check | Result |
+|---|---|
+| np153 build | Succeeded. APK SHA-256 starts `eafd494b3f90fe8b` |
+| Clean Eden checkout + release patch and the five source files kept beside it + [`np146.patch`](eden/experiments/np146.patch) + [`np153.patch`](eden/experiments/np153.patch) | Equals the built source tree. np153.patch has 23 files. |
+| np153 sources against np152's | Differ only in the four files of the two additions |
+| `test_np148.py`, `test_np149.py`, `test_np152.py` on the np153 sources | Pass, with the same figures |
+| Device run | Not done |
+
+**Correction to the rows above for np148 to np152.** Those builds, and
+np153, also contain the np146 change: the `rp4_all_cores` setting and
+the code that asks the power service to keep every core in use. It
+was left in the source tree after the LEGO work. The rows saying a
+patch "applied to the release sources equals the built sources"
+compared only the files that patch touches, with the `rp4_all_cores`
+line left out. With the setting off, which is the default and what
+every queued run uses, that code checks the setting every five
+seconds and does nothing else.
+
+The queued device script is now `botw-fs-ab7.sh` (local): the np152
+matrix on np153, then release settings and all three changes with
+`debug.eden.nodl=1`, then the stock-driver walk.
