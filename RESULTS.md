@@ -8905,3 +8905,75 @@ not run on the device. np138 is reinstalled and matches the release
 APK. The profile and save were restored after every walk. The
 [per-walk summary](results/trace/lego-np145-cores/runs.json) has the
 figures in the table.
+
+## Kakariko with all cores in use and CPU clocks at the top step 2026-12-13
+
+Keeping every core in use and holding every CPU clock at its top
+step did not change Kakariko's main road: **27.44 fps** against 27.34
+and 27.14 on the release in the same hour. CPU speed is not what
+limits this road.
+
+I tested it because [LEGO Horizon](#lego-horizon-parked-cores-and-the-all-cores-request-2026-12-13)
+slows down when the kernel parks cores 6 and 7, and the earlier
+[Kakariko capture](#kakariko-thread-sampling-and-game-thread-scheduling-2026-12-13)
+had core 6 in its deepest idle state for 30% of the walk.
+
+All walks ran release np138 with the release profile, 1× handheld,
+after a cool-down. The requests went to the power service from adb
+when Eden started and were released at the end.
+[`harness/power_request.sh`](harness/power_request.sh) makes the
+same requests.
+
+| Request | fps | Frames at two refreshes | GPU busy | GPU time per frame ms | Peak CPU °C | Samples with a core parked | GPU thread busy | GPU thread wait per slice µs | Game threads waiting |
+|---|---|---|---|---|---|---|---|---|---|
+| All cores requested | [27.36](results/bench-botw-np138-shops-cores-v-r1-224931.json) | 78.6% | 92.6% | 33.8 | 88.2 | 0 of 136 | 81.0% | 15.1 | 8.2% |
+| All cores requested | [26.99](results/bench-botw-np138-shops-cores-v-r2-225006.json) | 75.9% | 90.1% | 33.4 | 88.8 | 0 of 136 | 74.6% | 12.1 | 7.8% |
+| Release | [27.34](results/bench-botw-np138-shops-base-w-r1-230252.json) | 78.4% | 91.1% | 33.3 | 88.6 | 42 of 137 | 82.6% | 27.7 | 12.6% |
+| Release | [27.14](results/bench-botw-np138-shops-base-w-r2-230328.json) | 77.3% | 92.5% | 34.1 | 91.0 | 49 of 137 | 73.1% | 25.0 | 11.1% |
+| All cores requested, clocks held at the top step | [27.44](results/bench-botw-np138-shops-floor-x-r1-231425.json) | 79.3% | 92.7% | 33.8 | 86.4 | 0 of 136 | 78.5% | 16.6 | 8.8% |
+
+The rows are in test order. Each run sampled the parked cores four
+times a second. GPU time per frame is GPU busy share divided by the
+frame rate. Thread figures are shares of one core over the 28-second
+capture, and the game thread figure is the mean of the three.
+
+The requests did what they should. No core was parked in 408
+samples across the three walks that held them, against 91 of 274 on
+the release. The GPU thread's wait per slice fell from 25–28 µs to
+12–17 µs and the game threads' wait from 11–13% to 8–9%. The frame
+rate and the share of frames at two refreshes stayed where they
+were.
+
+In every walk the GPU needed 33.3–34.1 ms per frame at its top clock
+of 836 MHz. The budget for 30 fps is 33.3 ms. The road is limited by
+GPU work, and faster or more available CPU cores cannot help until
+that falls.
+
+### Reading the CPU clocks
+
+`scaling_cur_freq` is not the clock on this device. During the walk
+with floors, the hardware nodes
+(`/proc/cpufreq/MT_CPU_DVFS_LL`, `_L` and `_B`, file `cpufreq_freq`)
+read 2.0, 2.6 and 2.6 GHz in all 136 samples.
+`scaling_cur_freq` averaged 0.66, 1.38 and 1.58 GHz over the same
+samples. It shows what the governor last asked for.
+
+Without floors it also misled. With only the all-cores request it
+read 659 MHz for core 7 in 684 of 686 samples, and on the release it
+read 2.6 GHz, yet Eden's GPU thread was busy for 81.0% and 82.6% of
+a core in the two first walks. The low readings in the
+[SMB Wonder note](#stock-driver--big-core-pinning-toolsstockpin-2026-12-07)
+and my 1.8 GHz average for Kakariko earlier today came from this
+file and are not evidence of slow clocks.
+
+A fixed loop pinned to one core confirms that the requests reach the
+hardware: 1.12–1.13 s at 2.6 GHz and 1.84 s under a 1.54 GHz cap.
+
+**No change to the release.** Two more walks were queued, the
+release with hardware clock sampling and a 2.0 GHz cap on the large
+cores. They did not run: the device dropped off USB at 23:18 during
+the cool-down, idle at 36 °C. The thermal guard paused each run at
+90.7–91.3 °C, 2–3 seconds after its last timed window, and the save
+and profile were restored and verified after all three. The
+[per-walk summary](results/trace/botw-np138-shops-clocks/runs.json)
+has the figures in the table.
