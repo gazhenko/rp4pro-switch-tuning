@@ -583,3 +583,9 @@ use. The scheduler keeps the list of those images in
 `python3 -I eden/experiments/test_np149.py`. `debug.eden.fslog=1`
 adds a second log line with the counts for downloads and dispatches.
 It has not run on the device either.
+
+[The np150 patch](experiments/np150.patch) is np149 plus logging:
+with `debug.eden.fslog=1` it prints every two seconds how many image
+downloads there were by pixel format, image size, mip level, copy
+extent and number of destination buffers. Nothing else changes. It is
+the build queued for the device.

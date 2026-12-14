@@ -9247,7 +9247,30 @@ Not usable from this trace: a floor for one job's time. The driver
 reads completions in groups, so half of all vertex jobs show no run
 time and only sums are meaningful.
 
-Queued for the device with the np149 walks
-(`botw-fs-ab3.sh`, local): hardware counters during each walk, and one
-Kakariko walk on the stock driver to compare jobs and tiler cycles per
-frame in the same scene.
+**What the image downloads are.** The trace has 2.7 image downloads
+per frame. They take 1.62 ms of slot 2 time per frame and sit on the
+critical path in every schedule above (1.21 ms in np149's best case).
+The CPU does not wait for them, so they are not flushes for a guest
+read. In Eden's texture cache that leaves two sources. One is a guest
+image-to-buffer copy, which copies the image twice, into the
+destination buffer and into a staging buffer for guest memory. The
+other is the download Eden queues each time a render target is bound
+that the guest has read before or that has a pitch-linear layout,
+which happens while reactive flushing is off (the default here and
+this profile's setting). The trace does not say which, nor how large
+the images are.
+
+np150 is np149 plus a log line for that: with `debug.eden.fslog=1` it
+prints every two seconds how many downloads there were by pixel
+format, image size, mip level, copy extent and number of destination
+buffers (two for the guest copy, one for a queued download). It is
+logging only and has not run on the device.
+[Patch](eden/experiments/np150.patch); it applies to the np138 release
+sources, the patched copy equals the built sources, and
+`test_np148.py` and `test_np149.py` pass on them. The build's SHA-256
+starts `e29aea55a0e98055`.
+
+Queued for the device with the np150 walks
+(`botw-fs-ab4.sh`, local): the np149 matrix, hardware counters during
+each walk, the download log, and one Kakariko walk on the stock driver
+to compare jobs and tiler cycles per frame in the same scene.
