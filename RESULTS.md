@@ -9517,8 +9517,9 @@ copy stands behind the download on slot 2, so that wait stays.
 
 A reviewer that had not seen my reasoning read both parts three
 times: the first form (np155), the fixes (np156) and the fixes to
-those (np157). None of the three builds has run. The first pass found
-two faults, both mine:
+those (np157). None of the three builds has run. The third pass found
+no ordering problem in np157 and the driver as they are now. The
+first pass found two faults, both mine:
 
 | Finding | Effect | Fix |
 |---|---|---|
@@ -9540,6 +9541,31 @@ driver carries one older wait and not two; by default the driver
 merges them into one job. And the narrowing only helps when the next
 submission starts with a render pass: a query reset or a slot 2 batch
 first takes the wait in a way that holds the vertex job.
+
+The third pass read the np157 fixes and found each sound, with no
+job that can run before work it needs. It replayed the streams the
+fixes are for on its own model of the driver:
+
+| Stream, after slot 2 work U and a narrowed download D | Vertex job waits for | Fragment job waits for |
+|---|---|---|
+| One or three empty submissions, then a pass | U | U, D |
+| Two downloads in one slot 2 job | U | U, both |
+| Two downloads in separate slot 2 jobs | U, the first | U, both |
+| The first download's copy made no job | U | U, the second |
+| A batch with no job first, older wait present | U, D | U, D |
+| A batch with no job first, nothing before D | nothing | D |
+
+It also ran 60,000 random streams through its driver model (no wait
+a barrier asks for is missing with the property on) and 11,500
+random programs through a model of Eden and the driver together (no
+violation; four deliberately broken Eden versions were all caught).
+It made three notes, none of them about this change being wrong:
+
+| Note | Kind | What I did |
+|---|---|---|
+| A batch with no vertex job also drops a pending wait on fragment jobs, so a compute batch after it does not wait for the earlier pass's fragment job unless a new barrier comes first. This is in the release driver and the trial does not change it. | Gap in the release driver | Nothing. Eden normally records its own barrier before each copy or dispatch; the reviewer did not check every path, and neither did I. |
+| The narrowed barrier at the start of the next submission is still lost when the buffer or query cache records anything after the download at the fence, and a narrowed barrier does not prove the vertex job ran free (a query reset, compute batch, early upload or present can come first) | Limits what can gain; safe | Nothing. Eden's log counts submissions with commands after their last narrowed download, and the driver's count of passes freed after a forced wait is the real check. |
+| Two of the wrong versions of the model were caught by only 11 and 4 jobs in 5,000 random streams | Test could fail falsely if the weights change | Each now has a fixed stream in `test_scope.py` |
 
 The first pass also confirmed that the driver orders jobs as the
 BotW driver does when the property is unset, that the fragment job
@@ -9572,13 +9598,13 @@ has shown a fault from it.
 |---|---|
 | BotW driver rebuilt from its patches in a separate tree | Library SHA-256 `c2f16229…`, the same file byte for byte |
 | Trial driver build | Succeeded. Library SHA-256 starts `c976117bcbdc44f5`. The patch reverses to the BotW driver's sources. |
-| `test_scope.py` | Passes, with the figures above |
+| `test_scope.py` | 12 tests pass, with the figures above |
 | np157 build | Succeeded. APK SHA-256 starts `26c613e4d5e8b6b1` |
 | Clean Eden checkout + release patch and the five source files kept beside it + np146.patch + [`np157.patch`](eden/experiments/np157.patch) | Equals the built source tree. np157.patch has 24 files. |
 | np157 sources against np154's | Differ only in six files of the Vulkan renderer: scheduler, graphics pipeline, texture cache and buffer cache |
 | `test_np148.py`, `test_np149.py`, `test_np152.py`, `test_np154.py` on the np157 sources | Pass, with the same figures |
 | Both switches off | The reviewer found the driver orders jobs as the BotW driver does (also 0 of 120,000 streams differing in its own model) and np156 records the same commands as np154 |
-| Third review pass, on the np157 fixes | Running when this was written. np157 is not to be run before it ends. |
+| Third review pass, on the np157 fixes | No ordering problem. With both properties unset nothing changes: 0 of 120,000 streams differ in its driver model, and Eden records the same commands. |
 | Device run | Not done |
 
 Not covered by any of this: how the kernel treats the dependencies,

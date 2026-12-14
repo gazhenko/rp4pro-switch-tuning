@@ -15,8 +15,8 @@ before it ahead of later work named by its second scope:
 
 Random command streams (barriers, slot 2 batches, render passes, work that continues in the
 open batch, passes without a vertex job, framebuffer batches with no job, query resets, empty
-open batches, command buffer ends) run through the model with the 6g rules, with the patch on, and with deliberately wrong
-versions of the patch. Two checks:
+open batches, command buffer ends) run through the model with the 6g rules, with the patch
+on, and with deliberately wrong versions of the patch. Two checks:
 
   * By the barriers' own words: for every frag, keep or vtx barrier and every render pass
     submitted after it, the jobs that must wait have the newest slot 2 job from before the
@@ -27,11 +27,18 @@ versions of the patch. Two checks:
     job behind that work whenever the barrier was recorded between batches. Fragment jobs
     never lose one, on any stream.
 
-What the model leaves out: fragment waits (rp4_wait_frag), events, timestamps, the first
-batches of a queue, serial (not overlapped) submission, the direct dependency path, the heap
-dependency of vertex jobs, dispatch merging and compute batches that do not go to slot 2.
-Every render pass in it meets the conditions rule 6f has besides the wait itself. It models
-the driver only: when Eden records which barrier is checked by review, not here.
+What the model leaves out: fragment waits (rp4_wait_frag), timestamps, the first batches of
+a queue, serial (not overlapped) submission, the direct dependency path, the heap dependency
+of vertex jobs, dispatch merging and compute batches that do not go to slot 2. The op
+'compute-in' is slot 2 work that lands in the open batch. A dispatch never does that (it
+closes the open batch first); it stands in for an event or query batch, which the model does
+not tell apart otherwise. Every render pass in it meets the conditions rule 6f has besides
+the wait itself. It models the driver only: when Eden records which barrier is checked by
+review, not here.
+
+Two of the wrong versions ('wrong-fox-carry', 'wrong-fox-6h') are rare in the random streams
+(11 and 4 jobs in 5,000). Each also has a fixed stream below, so that seeing them does not
+depend on the weights in OPS.
 """
 import random
 import unittest
@@ -435,6 +442,33 @@ class KeptScope(unittest.TestCase):
         self.assertTrue(d.anc[vtx] >> upload & 1)
         self.assertFalse(d.anc[vtx] >> copy & 1)
         self.assertTrue(d.anc[frag] >> copy & 1)
+
+    def test_a_plain_barrier_in_the_open_batch_does_not_free_a_later_vertex_job(self):
+        """A barrier without the keep mask recorded into an open batch, then slot 2 work in
+        that batch. The wait it passes on must hold the next pass's vertex job as under 6g."""
+        for mode, waits in (('6g', True), ('kept', True), ('wrong-fox-carry', False)):
+            d = Driver(mode)
+            upload = d.submit_compute(d.take_batch())
+            d.open_batch()
+            d.barrier('frag')
+            d.submit_compute(d.take_batch(True))
+            vtx, frag = d.submit_render(d.take_batch(), True)
+            self.assertEqual(bool(d.anc[vtx] >> upload & 1), waits, mode)
+            self.assertTrue(d.anc[frag] >> upload & 1, mode)
+
+    def test_a_plain_barrier_in_a_pass_with_an_older_wait_holds_its_vertex_job(self):
+        """An older wait is carried (so rule 6f is off), then a barrier without the keep mask
+        is recorded into the batch the pass uses. Its vertex job waits as under 6g."""
+        for mode, waits in (('6g', True), ('kept', True), ('wrong-fox-6h', False)):
+            d = Driver(mode)
+            d.submit_compute(d.take_batch())
+            d.barrier('vtx')
+            upload = d.submit_compute(d.take_batch())
+            d.open_batch()
+            d.barrier('frag')
+            vtx, frag = d.submit_render(d.take_batch(True), True)
+            self.assertEqual(bool(d.anc[vtx] >> upload & 1), waits, mode)
+            self.assertTrue(d.anc[frag] >> upload & 1, mode)
 
     def test_a_clear_only_pass_passes_a_vertex_wait_on(self):
         ops = [('compute', None), ('barrier', 'vtx'), ('fragonly', None), ('barrier', 'keep'),
