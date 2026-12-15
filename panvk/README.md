@@ -431,3 +431,12 @@ Nothing new applies to the Mali-G77. This check was made for BotW while device t
   - `c7769f63f` panvk: advertise VK_EXT_external_semaphore_drm_syncobj. It adds an extension to the advertised
     list and does not change how jobs are built or queued.
   - The other 13 are in the new Rust compiler (`kraid`), which our base does not build.
+
+
+### Check on 2026-12-15
+
+Nothing new applies to the Mali-G77.
+
+- **The kbase fork**: `main` is still cf70e02 and the latest release is still v26.3.1.
+- **Mesa main**: 6 Panfrost commits between f8c9e3d52 (the 2026-12-14 check) and 3d86b093c. All six add support
+  for v15 GPUs (register counts, preload registers, kernel interface fields) or rename model macros. The G77 is v9.
