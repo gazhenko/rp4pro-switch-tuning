@@ -1,10 +1,10 @@
 # Shareable 720p Gameplay Demos (RP4 Pro)
 
-Short (up to ~35 s), shareable **< 10 MB** 60 fps H.264 MP4 captures of gameplay and labeled story scenes (`1334×750`, `+faststart`, live Eden FPS + Retroid Pocket 4 Pro SoC overlay visible) for every title passing our 720p target bar in [STATUS.md](../STATUS.md).
+Short (11–36 s), shareable **< 10 MB** 60 fps H.264 MP4 captures of gameplay and labeled story scenes (`1334×750`, `+faststart`, live Eden FPS + Retroid Pocket 4 Pro SoC overlay visible) for every title passing our 720p target bar in [STATUS.md](../STATUS.md).
 
 Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash harness/pack_demo.sh results/rec/<raw>.mp4 <slug>`).
 
-## Recorded Demos (33 / 36 passing titles)
+## Recorded Demos (36 / 36 passing titles)
 
 | Title | Video | Size | App / Driver | Recorded FPS (`bench.py`) | Target FPS (unrecorded) | Scene |
 |---|---|---:|---|---:|---:|---|
@@ -21,7 +21,6 @@ Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash 
 | **The Legend of Zelda: Breath of the Wild** | [botw.mp4](botw.mp4) | 8.6 MB | `Eden RP4` np162 (`rp4_dl_cached` + render-pass switches) + PanVK `6g-afbc-h16-distinct` | **29.76** *(30 fps game; p50 33.32 ms, p90 33.34 ms)* | 29.9 | Kakariko Village (Impa's house, campfire, shops, and Goddess Statue pond). Recorded 2026-12-15 |
 | **Metroid Prime Remastered** | [metroid-prime-remastered.mp4](metroid-prime-remastered.mp4) | 8.8 MB | Official Eden + PanVK `5m` | **59.07*** *(p50 16.68 ms, p90 16.69 ms)* | 59.97 | Frigate Orpheon entrance in first person. The separate Morph Ball benchmark used Eden RP4 np162 with PanVK `distinct-ta` |
 | **LEGO Horizon Adventures** | [lego-horizon.mp4](lego-horizon.mp4) | 8.2 MB | Eden RP4 np162 + PanVK `6g-afbc-h16-distinct` | **30.63** *(p50 33.32 ms, p99 49.99 ms)* | 30.76 | Aloy explores the snowy prologue village. Recorded 2026-12-15 |
-| **Mario Kart 8 Deluxe** | [mk8d.mp4](mk8d.mp4) | 8.3 MB | Eden RP4 np162 + PanVK 5m | **59.96** *(p50 16.66 ms, p99 16.68 ms)* | 59.77 | Grand Prix lap one at Mario Kart Stadium with Smart Steering. Recorded 2026-12-15 |
 | **FINAL FANTASY I** | [ff1.mp4](ff1.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **60.02** *(p50 16.66 ms, p99 16.67 ms)* | 59.96 | Exploring Castle Cornelia. Recorded 2026-12-15 |
 | **FINAL FANTASY VI** | [ff6.mp4](ff6.mp4) | 8.0 MB | Eden RP4 np162 + PanVK 5m | **59.11** *(p50 16.66 ms, p99 16.67 ms)* | 59.96 | Magitek march and battle in Narshe. Recorded 2026-12-15 |
 | **FINAL FANTASY III** | [ff3.mp4](ff3.mp4) | 5.6 MB | Eden RP4 np162 + PanVK 5m | **60.02** *(p50 16.66 ms, p99 16.67 ms)* | 59.96 | Altar Cave exploration (16-second excerpt from a 33-second measurement). Recorded 2026-12-15 |
@@ -35,20 +34,17 @@ Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash 
 | **The Alto Collection** | [alto-collection.mp4](alto-collection.mp4) | 8.0 MB | Eden RP4 np162 + PanVK 5m | **60.02** *(p50 16.66 ms, p99 16.67 ms)* | 59.96 | Alto’s Adventure downhill tutorial and jumps. Recorded 2026-12-15 |
 | **Stardew Valley** | [stardew-valley.mp4](stardew-valley.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **59.75** *(p50 16.66 ms, p99 16.67 ms)* | 59.99 | Walking from the farm to the spring bus stop and back. Recorded 2026-12-15 |
 | **Little Kitty, Big City** | [little-kitty-big-city.mp4](little-kitty-big-city.mp4) | 7.8 MB | Official Eden + PanVK 5m | **29.99** *(p50 33.32 ms, p99 50.00 ms)* | 29.93 | Opening fall (cutscene). The next shot stalled on the trash can in repeat tests, so gameplay still needs verification. Recorded 2026-12-15 |
-| **BLANC** | [blanc.mp4](blanc.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **56.11** *(p50 16.66 ms, p99 33.33 ms)* | 51.6 | Snowstorm and wolf cub in the opening cutscene. Recorded 2026-12-15 |
+| **BLANC** | [blanc.mp4](blanc.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **56.11** *(p50 16.66 ms, p99 33.33 ms)* | 51.6 | Snowstorm and wolf cub (cutscene). Recorded 2026-12-15 |
 | **Hollow Knight: Silksong** | [silksong.mp4](silksong.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **59.81** *(p50 16.66 ms, p99 16.68 ms)* | 59.54 | Running and jumping in Moss Grotto. Recorded 2026-12-15 |
 | **Octopath Traveler** | [octopath-traveler.mp4](octopath-traveler.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **29.96** *(p50 33.32 ms, p99 50.00 ms)* | 29.98 | Exploring the traveler selection map (menu). Recorded 2026-12-15 |
 | **FINAL FANTASY VII** | [ff7.mp4](ff7.mp4) | 1.5 MB | Eden RP4 np162 + PanVK 5m | **29.59** *(p50 33.32 ms, p99 49.99 ms)* | 30 | Midgar train arrival (intro). 13-second excerpt from a 33-second measurement. Recorded 2026-12-15 |
 | **Sea of Stars** | [sea-of-stars.mp4](sea-of-stars.mp4) | 6.3 MB | Eden RP4 np162 + PanVK 5m | **59.93** *(p50 16.66 ms, p99 16.68 ms)* | 59.8 | Finishing the Mountain Trail encounter (11-second excerpt from a 33-second measurement). Recorded 2026-12-15 |
 | **Animal Crossing: New Horizons** | [acnh.mp4](acnh.mp4) | 2.4 MB | Eden RP4 np162 + PanVK 5m | **30.01** *(p50 33.32 ms, p99 50.00 ms)* | 29.96 | Timmy and Tommy welcome the player at Nook Inc. (intro). 18-second excerpt from a 33-second measurement. Recorded 2026-12-15 |
+| **Paper Mario: The Origami King** | [paper-mario-origami-king.mp4](paper-mario-origami-king.mp4) | 8.2 MB | Eden RP4 np162 + stockpin 4 | **30.02** *(p50 33.32 ms, p99 66.64 ms)* | 29.96 | Walking and jumping with Luigi outside Peach’s Castle. Recorded 2026-12-15 |
+| **FINAL FANTASY VIII Remastered** | [ff8.mp4](ff8.mp4) | 7.4 MB | Eden RP4 np162 + PanVK 5m | **30.75** *(p50 33.32 ms, p99 49.99 ms)* | 30.79 | Infirmary dialogue after naming Squall (intro). Recorded 2026-12-15 |
+| **Pokémon: Let's Go, Pikachu!** | [pokemon-lets-go-pikachu.mp4](pokemon-lets-go-pikachu.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m with a single right Joy-Con | **29.99** *(p50 33.32 ms, p99 50.00 ms)* | 29.98 | Walking around the bedroom in Pallet Town. Recorded 2026-12-15 |
+| **Mario Kart 8 Deluxe** | [mk8d.mp4](mk8d.mp4) | 8.3 MB | Eden RP4 np162 + PanVK 5m | **59.96** *(p50 16.66 ms, p99 16.68 ms)* | 59.77 | Grand Prix lap one at Mario Kart Stadium with Smart Steering. Recorded 2026-12-15 |
 
-*\*16 Mbps on-device `screenrecord` adds ~1–4 fps overhead on GPU-bound scenes; 90%+ of frames during capture still hit 16.68 ms.*
+\* Recording on the device can lower performance by 1–4 fps in GPU-heavy scenes. The 24 clips added in the December 15 gallery update use a 33-second measurement within a 35-second capture. Shorter excerpts retain the rate for the measured window. Each clip describes its scene and setup. The separate [benchmarks](../STATUS.md) can use different scenes or driver builds.
 
-## Passing Titles Queued for Demo Capture (3 remaining)
-
-High-priority showcase titles (tuned / fixed / beaten vs Reddit):
-- [ ] **Paper Mario: The Origami King** (`29.96 fps` cap, `Eden RP4` np162 (`dev.eden.eden_emulator.rp4`) + stock `pin-4`, castle courtyard) → `demos/paper-mario-origami-king.mp4`
-- [ ] **Pokémon: Let's Go, Pikachu!** (`29.98 fps` cap, PanVK `5m`) → `demos/pokemon-lets-go-pikachu.mp4`
-
-Remaining passing titles:
-- [ ] **FINAL FANTASY VIII Remastered** (`30.79` cap) → `demos/ff8.mp4`
+The [gallery](https://rp4p.gazhenko.dev/#demos) covers all 36 games. Its **Story & menus** filter groups cutscenes, introductions and the Octopath Traveler selection map. Those clips are candidates for future gameplay recordings. Little Kitty, Big City also needs a fresh check after the opening fall.
