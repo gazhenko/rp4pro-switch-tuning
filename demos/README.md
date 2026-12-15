@@ -4,7 +4,7 @@ Short (up to ~35 s), shareable **< 10 MB** 60 fps H.264 MP4 captures of gameplay
 
 Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash harness/pack_demo.sh results/rec/<raw>.mp4 <slug>`).
 
-## Recorded Demos (28 / 36 passing titles)
+## Recorded Demos (33 / 36 passing titles)
 
 | Title | Video | Size | App / Driver | Recorded FPS (`bench.py`) | Target FPS (unrecorded) | Scene |
 |---|---|---:|---|---:|---:|---|
@@ -36,19 +36,19 @@ Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash 
 | **Stardew Valley** | [stardew-valley.mp4](stardew-valley.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **59.75** *(p50 16.66 ms, p99 16.67 ms)* | 59.99 | Walking from the farm to the spring bus stop and back. Recorded 2026-12-15 |
 | **Little Kitty, Big City** | [little-kitty-big-city.mp4](little-kitty-big-city.mp4) | 7.8 MB | Official Eden + PanVK 5m | **29.99** *(p50 33.32 ms, p99 50.00 ms)* | 29.93 | Opening fall (cutscene). The next shot stalled on the trash can in repeat tests, so gameplay still needs verification. Recorded 2026-12-15 |
 | **BLANC** | [blanc.mp4](blanc.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **56.11** *(p50 16.66 ms, p99 33.33 ms)* | 51.6 | Snowstorm and wolf cub in the opening cutscene. Recorded 2026-12-15 |
+| **Hollow Knight: Silksong** | [silksong.mp4](silksong.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **59.81** *(p50 16.66 ms, p99 16.68 ms)* | 59.54 | Running and jumping in Moss Grotto. Recorded 2026-12-15 |
+| **Octopath Traveler** | [octopath-traveler.mp4](octopath-traveler.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **29.96** *(p50 33.32 ms, p99 50.00 ms)* | 29.98 | Exploring the traveler selection map (menu). Recorded 2026-12-15 |
+| **FINAL FANTASY VII** | [ff7.mp4](ff7.mp4) | 1.5 MB | Eden RP4 np162 + PanVK 5m | **29.59** *(p50 33.32 ms, p99 49.99 ms)* | 30 | Midgar train arrival (intro). 13-second excerpt from a 33-second measurement. Recorded 2026-12-15 |
+| **Sea of Stars** | [sea-of-stars.mp4](sea-of-stars.mp4) | 6.3 MB | Eden RP4 np162 + PanVK 5m | **59.93** *(p50 16.66 ms, p99 16.68 ms)* | 59.8 | Finishing the Mountain Trail encounter (11-second excerpt from a 33-second measurement). Recorded 2026-12-15 |
+| **Animal Crossing: New Horizons** | [acnh.mp4](acnh.mp4) | 2.4 MB | Eden RP4 np162 + PanVK 5m | **30.01** *(p50 33.32 ms, p99 50.00 ms)* | 29.96 | Timmy and Tommy welcome the player at Nook Inc. (intro). 18-second excerpt from a 33-second measurement. Recorded 2026-12-15 |
 
 *\*16 Mbps on-device `screenrecord` adds ~1–4 fps overhead on GPU-bound scenes; 90%+ of frames during capture still hit 16.68 ms.*
 
-## Passing Titles Queued for Demo Capture (8 remaining)
+## Passing Titles Queued for Demo Capture (3 remaining)
 
 High-priority showcase titles (tuned / fixed / beaten vs Reddit):
 - [ ] **Paper Mario: The Origami King** (`29.96 fps` cap, `Eden RP4` np162 (`dev.eden.eden_emulator.rp4`) + stock `pin-4`, castle courtyard) → `demos/paper-mario-origami-king.mp4`
-- [ ] **Hollow Knight: Silksong** (`59.5 fps`, `Eden RP4` + PanVK `5m`, Moss Grotto) → `demos/silksong.mp4`
-- [ ] **Animal Crossing: New Horizons** (`29.96 fps` island cap, PanVK `5m`) → `demos/acnh.mp4`
-- [ ] **Sea of Stars** (`59.8 fps`, PanVK `5m`) → `demos/sea-of-stars.mp4`
 - [ ] **Pokémon: Let's Go, Pikachu!** (`29.98 fps` cap, PanVK `5m`) → `demos/pokemon-lets-go-pikachu.mp4`
 
 Remaining passing titles:
-- [ ] **FINAL FANTASY VII** (`30` / `~15` native) → `demos/ff7.mp4`
 - [ ] **FINAL FANTASY VIII Remastered** (`30.79` cap) → `demos/ff8.mp4`
-- [ ] **Octopath Traveler** (`29.98` cap) → `demos/octopath-traveler.mp4`

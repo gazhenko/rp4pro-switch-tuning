@@ -958,6 +958,15 @@ small a {
   gap: 38px 22px;
   margin-top: 42px;
 }
+#demos .filters {
+  margin-top: 22px;
+}
+#demos .clips {
+  margin-top: 12px;
+}
+.clip[hidden] {
+  display: none;
+}
 #queue {
   color: var(--gold);
   text-decoration: underline;

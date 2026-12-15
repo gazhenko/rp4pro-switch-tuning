@@ -199,11 +199,22 @@ try {
     assert.equal(await p.locator('dialog video').evaluate((v) => v.videoWidth > 0), true)
     await p.click('#close')
   }
-  await p.click('#queue')
+  const types = p.locator('#demos .filters button')
+  await types.nth(2).click()
+  const stories = await p.locator('.clip:visible').count()
+  await types.nth(1).click()
+  assert.equal(await p.locator('.clip:visible').count(), demos.length - stories)
+  await types.first().click()
   const recorded = new Set(demos.map((d) => d.name))
-  assert.equal(await p.inputValue('#benchmarks input'), '')
-  assert.ok((await p.textContent('#matches')).endsWith('of ' + (games.length - recorded.size) + ' games'))
-  assert.equal(await p.locator('.game [data-demo]').count(), 0)
+  if (recorded.size < games.length) {
+    await p.click('#queue')
+    assert.equal(await p.inputValue('#benchmarks input'), '')
+    assert.ok((await p.textContent('#matches')).endsWith('of ' + (games.length - recorded.size) + ' games'))
+    assert.equal(await p.locator('.game [data-demo]').count(), 0)
+  } else {
+    assert.equal(await p.locator('#queue').count(), 0)
+    await p.click('nav a[href="#benchmarks"]')
+  }
   await p.getByRole('button', { name: /With demo/ }).click()
   await p.fill('#benchmarks input', demos[0].name)
   await p.click('.game summary.row')

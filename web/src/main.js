@@ -68,10 +68,17 @@ dialog.addEventListener('click', (e) => {
 })
 
 const recorded = new Set(demos.map((d) => d.name))
+const missing = games.length - recorded.size
 function gallery() {
+  const queue = missing ? `<a href="#benchmarks" id="queue">See the ${missing} ${missing === 1 ? 'game' : 'games'} awaiting demos</a>` : ''
+  const kinds = ['All clips', 'Gameplay', 'Story & menus']
+  const kind = (d) => /\((cutscene|menu|intro)\)/i.test(d.scene) ? 2 : 1
   $('#demos').innerHTML = `
-    <h2>Gameplay demos</h2>
-    <p><strong>${recorded.size} of ${games.length} games</strong> have handheld footage. Recording can cost 1–4 FPS in GPU-heavy scenes. <a href="#benchmarks" id="queue">See the ${games.length - recorded.size} games awaiting demos</a></p>
+    <h2>On-device demos</h2>
+    <p><strong>${recorded.size} of ${games.length} games</strong> have handheld footage. Recording can cost 1–4 FPS in GPU-heavy scenes. ${queue}</p>
+    <div class="filters" role="group" aria-label="Demo type">
+      ${kinds.map((label, i) => `<button aria-pressed="${!i}">${label} <span>${demos.filter((d) => !i || kind(d) === i).length}</span></button>`).join('')}
+    </div>
     <div class="clips">${demos
       .map(
         (d) => `
@@ -84,7 +91,15 @@ function gallery() {
       )
       .join('')}
     </div>`
-  $$('.clip').forEach((button, i) => (button.onclick = () => play(demos[i])))
+  const cards = $$('.clip')
+  cards.forEach((button, i) => (button.onclick = () => play(demos[i])))
+  const buttons = $$('#demos .filters button')
+  buttons.forEach((button, i) => {
+    button.onclick = () => {
+      buttons.forEach((item, j) => item.setAttribute('aria-pressed', i === j))
+      cards.forEach((card, j) => { card.hidden = i !== 0 && kind(demos[j]) !== i })
+    }
+  })
 }
 
 function chart({ avg, p99, seconds, peaks, file }) {
@@ -137,7 +152,7 @@ const filters = [
   ['At target', (g) => g.passed],
   ['In progress', (g) => !g.passed],
   ['With demo', (g) => recorded.has(g.name)],
-  ['Needs demo', (g) => !recorded.has(g.name)],
+  ...(missing ? [['Needs demo', (g) => !recorded.has(g.name)]] : []),
 ]
 const norm = (value) =>
   value
@@ -225,10 +240,10 @@ function benchmarks() {
         render()
       }),
   )
-  $('#queue').onclick = () => {
+  $('#queue')?.addEventListener('click', () => {
     input.value = ''
     tabs.at(-1).click()
-  }
+  })
   input.oninput = () => {
     page = 0
     render()
