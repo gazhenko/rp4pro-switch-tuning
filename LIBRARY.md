@@ -2,8 +2,9 @@
 
 Every Switch title and update found on the laptop and on the Nextcloud server is on the device.
 **Re-checked 2026-12-11:** the laptop has nothing new beyond Super Mario Odyssey (12-09), Silksong and Tears of the Kingdom
-(12-10), all on the device. The Nextcloud server still holds the same 3 Switch files, none added since 12-07. Status and
-fps for each title are in `STATUS.md`.
+(12-10), all on the device. The Nextcloud server still holds the same 3 Switch files, none added since 12-07.
+**Re-checked 2026-12-15:** no Switch file on the laptop is newer than 12-11, and the Nextcloud server still holds the
+same 3 Switch files. Status and fps for each title are in `STATUS.md`.
 
 Sources scanned:
 - Laptop: `find ~ -maxdepth 5` for `*.nsp/*.xci/*.nsz/*.xcz` (`~/Downloads`, `~/Documents/Tor/Final Fantasy Pixel

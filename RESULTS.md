@@ -10326,3 +10326,53 @@ BotW now holds its 30 fps target at all three places measured: the
 main road (29.78 and 29.91), Impa's gate (29.98 and 29.98) and the
 forest (29.98). The gate walks use `bench-gt10.sh`, which is
 `bench-fs10.sh` without the camera turns.
+
+## Link's Awakening on np162 2026-12-15
+
+Link's Awakening ran on the np162 release with its saved profile:
+PanVK `6g-afbc-sc10-h16`, NCE, 1× handheld and automatic pacing. Each
+launch loaded a verified copy of the Mabe Village autosave and made
+two 30-second walks with the stick pattern from
+[`run_la_bench.sh`](harness/run_la_bench.sh). Two other setups
+alternated with the release:
+- Distinct: BotW's driver, with LA's cache skip mask of 10 set by
+  property.
+- Cached read-backs: np162's `rp4_dl_cached` on.
+
+| Launch | Setup | Walks in fps | GPU busy |
+|---|---|---|---|
+| rrel-a | Release | [58.95](results/bench-la-np162-rrel-a-r1-001932.json) / [59.42](results/bench-la-np162-rrel-a-r2-002005.json) | 86.7% / 90.5% |
+| dst-b | Distinct | [59.45](results/bench-la-np162-dst-b-r1-003041.json) / [59.12](results/bench-la-np162-dst-b-r2-003114.json) | 88.5% / 85.8% |
+| rel-c | Release | [59.79](results/bench-la-np162-rel-c-r1-004023.json) / [59.59](results/bench-la-np162-rel-c-r2-004056.json) | 91.2% / 88.4% |
+| dst-d | Distinct | [59.79](results/bench-la-np162-dst-d-r1-005028.json) / [59.99](results/bench-la-np162-dst-d-r2-005102.json) | 91.3% / 90.5% |
+| rel-e | Release | [59.89](results/bench-la-np162-rel-e-r1-010010.json) / [59.62](results/bench-la-np162-rel-e-r2-010042.json) | 89.9% / 89.1% |
+| dlc-f | Cached read-backs | [59.55](results/bench-la-np162-dlc-f-r1-010939.json) / [59.69](results/bench-la-np162-dlc-f-r2-011012.json) | 90.5% / 91.5% |
+
+| Setup | Pooled fps | Frames | At one refresh | Frames of two refreshes or more | P99 ms | Longest ms |
+|---|---|---|---|---|---|---|
+| Release | **59.54** | 10,720 | 99.21% | 85 | 16.70 | 49.98 |
+| Distinct | 59.59 | 7,152 | 99.29% | 51 | 16.69 | 49.99 |
+| Cached read-backs | 59.62 | 3,578 | 99.39% | 22 | 16.69 | 49.99 |
+
+On np62 the same walk measured 59.07 fps with 98.4% of frames at one
+refresh. The three setups are within the spread between launches.
+
+Mali counters over 20 seconds of each second walk show why. The GPU
+was active about 15.0 ms of each 16.7 ms frame, and fragment work used
+12.4–12.6 ms of each shader core's time. Vertex shading used 2.5–2.6 ms
+on the release driver and 2.2–2.3 ms on Distinct. The vertex and tiler
+slot needed only 3.9–4.5 ms. Distinct cuts vertex shader time as it
+did in BotW, but in Link's Awakening the fragment slot sets the pace,
+so total GPU time did not change. The shader cores issue arithmetic in
+about 22% of their active cycles. Each frame shades about 28 million
+fragment threads across many full-screen passes, including the
+tilt-shift blur. Neither trial is kept.
+
+The first launch screen-recorded a third walk:
+`tools/flashcount.py` found **0 flashes in 1,469 frames**, and
+`tools/magenta.py` found 0 frames with magenta or blue blocks. That
+walk measured [58.69 fps](results/bench-la-np162-rrel-a-r3-002038.json)
+while recording. The recording stays local. The village, tilt-shift
+blur and water look right ([rel-e end](shots/la-np162-rel-e-r2-end.png),
+[recorded walk end](shots/la-np162-rrel-a-r3-end.png)). Every launch
+restored the original save and profile and verified their hashes.
