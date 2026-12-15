@@ -1,10 +1,10 @@
 # Shareable 720p Gameplay Demos (RP4 Pro)
 
-Short (~35 s), shareable **< 10 MB** 60 fps H.264 MP4 gameplay captures (`1334×750`, `+faststart`, live Eden FPS + Retroid Pocket 4 Pro SoC overlay visible) for every title passing our 720p target bar in [STATUS.md](../STATUS.md).
+Short (up to ~35 s), shareable **< 10 MB** 60 fps H.264 MP4 captures of gameplay and labeled story scenes (`1334×750`, `+faststart`, live Eden FPS + Retroid Pocket 4 Pro SoC overlay visible) for every title passing our 720p target bar in [STATUS.md](../STATUS.md).
 
 Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash harness/pack_demo.sh results/rec/<raw>.mp4 <slug>`).
 
-## Recorded Demos (14 / 36 passing titles)
+## Recorded Demos (20 / 36 passing titles)
 
 | Title | Video | Size | App / Driver | Recorded FPS (`bench.py`) | Target FPS (unrecorded) | Scene |
 |---|---|---:|---|---:|---:|---|
@@ -22,10 +22,16 @@ Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash 
 | **Metroid Prime Remastered** | [metroid-prime-remastered.mp4](metroid-prime-remastered.mp4) | 8.8 MB | Official Eden + PanVK `5m` | **59.07*** *(p50 16.68 ms, p90 16.69 ms)* | 59.97 | Frigate Orpheon entrance in first person. The separate Morph Ball benchmark used Eden RP4 np162 with PanVK `distinct-ta` |
 | **LEGO Horizon Adventures** | [lego-horizon.mp4](lego-horizon.mp4) | 8.2 MB | Eden RP4 np162 + PanVK `6g-afbc-h16-distinct` | **30.63** *(p50 33.32 ms, p99 49.99 ms)* | 30.76 | Aloy explores the snowy prologue village. Recorded 2026-12-15 |
 | **Mario Kart 8 Deluxe** | [mk8d.mp4](mk8d.mp4) | 8.3 MB | Eden RP4 np162 + PanVK 5m | **59.96** *(p50 16.66 ms, p99 16.68 ms)* | 59.77 | Grand Prix lap one at Mario Kart Stadium with Smart Steering. Recorded 2026-12-15 |
+| **FINAL FANTASY I** | [ff1.mp4](ff1.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **60.02** *(p50 16.66 ms, p99 16.67 ms)* | 59.96 | Exploring Castle Cornelia. Recorded 2026-12-15 |
+| **FINAL FANTASY VI** | [ff6.mp4](ff6.mp4) | 8.0 MB | Eden RP4 np162 + PanVK 5m | **59.11** *(p50 16.66 ms, p99 16.67 ms)* | 59.96 | Magitek march and battle in Narshe. Recorded 2026-12-15 |
+| **FINAL FANTASY III** | [ff3.mp4](ff3.mp4) | 5.6 MB | Eden RP4 np162 + PanVK 5m | **60.02** *(p50 16.66 ms, p99 16.67 ms)* | 59.96 | Altar Cave exploration (16-second excerpt from a 33-second measurement). Recorded 2026-12-15 |
+| **FINAL FANTASY II** | [ff2.mp4](ff2.mp4) | 6.8 MB | Eden RP4 np162 + PanVK 5m | **59.93** *(p50 16.66 ms, p99 16.67 ms)* | 59.11 | Opening story sequence in Fynn (cutscene). Recorded 2026-12-15 |
+| **FINAL FANTASY IV** | [ff4.mp4](ff4.mp4) | 7.9 MB | Eden RP4 np162 + PanVK 5m | **59.90** *(p50 16.66 ms, p99 16.67 ms)* | 59.83 | Red Wings airship flight and the opening flashback (cutscene). Recorded 2026-12-15 |
+| **FINAL FANTASY V** | [ff5.mp4](ff5.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **59.93** *(p50 16.66 ms, p99 16.67 ms)* | 59.96 | Opening flight over Castle Tycoon (cutscene). Recorded 2026-12-15 |
 
 *\*16 Mbps on-device `screenrecord` adds ~1–4 fps overhead on GPU-bound scenes; 90%+ of frames during capture still hit 16.68 ms.*
 
-## Passing Titles Queued for Demo Capture (22 remaining)
+## Passing Titles Queued for Demo Capture (16 remaining)
 
 High-priority showcase titles (tuned / fixed / beaten vs Reddit):
 - [ ] **Paper Mario: The Origami King** (`29.96 fps` cap, `Eden RP4` np162 (`dev.eden.eden_emulator.rp4`) + stock `pin-4`, castle courtyard) → `demos/paper-mario-origami-king.mp4`
@@ -42,12 +48,6 @@ Remaining passing titles:
 - [ ] **Celeste** (`59.99`) → `demos/celeste.mp4`
 - [ ] **Stardew Valley** (`59.99`) → `demos/stardew-valley.mp4`
 - [ ] **The Alto Collection** (`59.96` / `59.89`) → `demos/alto-collection.mp4`
-- [ ] **FINAL FANTASY I** (`59.96`) → `demos/ff1.mp4`
-- [ ] **FINAL FANTASY II** (`59.96` / `59.11`) → `demos/ff2.mp4`
-- [ ] **FINAL FANTASY III** (`59.96` / `59.05`) → `demos/ff3.mp4`
-- [ ] **FINAL FANTASY IV** (`59.83`) → `demos/ff4.mp4`
-- [ ] **FINAL FANTASY V** (`59.96`) → `demos/ff5.mp4`
-- [ ] **FINAL FANTASY VI** (`59.96`) → `demos/ff6.mp4`
 - [ ] **FINAL FANTASY VII** (`30` / `~15` native) → `demos/ff7.mp4`
 - [ ] **FINAL FANTASY VIII Remastered** (`30.79` cap) → `demos/ff8.mp4`
 - [ ] **Cat Quest** (`59.96`) → `demos/cat-quest.mp4`
