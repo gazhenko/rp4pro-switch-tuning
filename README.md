@@ -13,13 +13,13 @@ We check each game against three requirements.
 - **60 fps average** for games that run at 60 on a real Switch. Games built for 30 fps need a steady 30.
 - **Check timing and visuals.** Measure frame times in gameplay and inspect screenshots for rendering errors.
 
-*Last updated 2026-12-15, 03:30 EST. The snapshot below is from 2026-12-15, 03:30 EST and includes Link’s Awakening reaching 60 fps on the np162 release. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
+*Last updated 2026-12-15, 06:45 EST. The snapshot below is from 2026-12-15, 06:45 EST and includes Paper Mario, Mario Kart 8 Deluxe and LEGO Horizon reaching their targets, plus a new Link’s Awakening demo. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
 
-![Benchmark snapshot from 03:30 EST on 2026-12-15](shots/status-table.png)
+![Benchmark snapshot from 06:45 EST on 2026-12-15](shots/status-table.png)
 
 ## Where things stand
 
-**32 of 36 games** hit their target at 720p in the scenes tested. The other **4** remain below target.
+**35 of 36 games** hit their target at 720p in the scenes tested. The one left, **Metroid Prime Remastered**, is still below target in morph ball.
 Every game on the device has a gameplay benchmark.
 
 For comparison, Reddit and the community compatibility sheets mostly report this device running heavy Switch games
@@ -36,6 +36,7 @@ better here, at full 720p.
 | Super Mario Odyssey | **59.9** | 59.9 on first run | Nothing; ran at 60 out of the box (opening kingdom so far) |
 | Hades | **60.0** | 36.0 | Fixes in our own Eden build, plus its game update (now applied) |
 | Zelda: Link's Awakening | **59.5** (59.54 over three launches in Mabe Village, 0 flashes) | 43.7 with light flashes | Our Eden build (now [np162](RESULTS.md#links-awakening-on-np162-2026-12-15)) with deferred clears and a copy fence wait, plus a game-specific PanVK driver |
+| Mario Kart 8 Deluxe | **59.8** (59.77 over five minutes of Grand Prix, 99.6% of frames on time) | wouldn't decrypt (needed newer keys) | Our Eden build ([np138](RESULTS.md#grand-prix-on-eden-rp4-np138-2026-12-13)) queues shared-memory requests and runs the game threads at higher priority. A full cup is still untested |
 | Hollow Knight: Silksong | **59.5** | 59.5 on first run | Nothing; new on the device, ran at 60 on our Eden build and current driver |
 | Pokémon Brilliant Diamond | **59.7** | 30 (game's own cap) | Lifted the cap with the speed-limit trick (below), then Eden fixes |
 | Tinykin | **59.8** | didn't boot, then 30 | Installed its update; speed-limit trick |
@@ -55,6 +56,8 @@ better here, at full 720p.
 | Little Kitty, Big City | **29.9** | 29.9 | Nothing needed for 30 |
 | Zelda: Tears of the Kingdom | **29.8** | 25.4 (21.9 on the very first walk) | Our Eden fixes switched on for it (streamed uniform buffers, skipped GPU syncs, and the render-pass switches that cut how often the GPU reloads its render targets); it stays at 30 apart from rare hitches |
 | Zelda: Breath of the Wild | **29.9** (29.78 and 29.91 on Kakariko’s main road, 29.98 at Impa’s gate and in the forest) | 15.6 | [Our Eden build np162](RESULTS.md#np162-as-the-release) keeps the pixels BotW reads back each frame in memory the CPU can cache, and a tuned driver build (Distinct) cuts GPU work per frame. The device runs warmer in Kakariko |
+| Paper Mario: The Origami King | **30.0** (29.96 over three walks in the castle courtyard) | 12 with black frames on our driver; crashed on an earlier build | Arm's stock driver with our shim and cached memory fix, then [our Eden build np162](RESULTS.md#paper-mario-castle-courtyard-on-np162-2026-12-15) with fixes to the native CPU mode |
+| LEGO Horizon Adventures | **30.8** (30.36 and 31.16 on the saved profile; 31.07 over five walks) | wouldn't decrypt (needed newer keys), then ~27.6 | [The Distinct driver build](RESULTS.md#lego-horizon-on-the-distinct-driver-2026-12-15) that BotW uses; frames taking three refreshes fell from 18.4% to 3.6%. Only the prologue is tested |
 | Pokémon: Let's Go, Pikachu! | **30.0** | stuck at the controller screen | Set the controller to a single right Joy-Con |
 | Octopath Traveler · FINAL FANTASY VIII Remastered | **30** | 30 | Nothing |
 | FINAL FANTASY VII | native rates | same | Runs at the original game's rates (30 field, ~15 battle) |
@@ -63,10 +66,7 @@ better here, at full 720p.
 
 | Game | Now (720p) | Target | What's in the way |
 |---|---|---|---|
-| Metroid Prime Remastered | **60** walking, **~53** in morph ball (was 31) | 60 | The out-of-memory restarts are fixed in our Eden build. The morph ball's glow uses a GPU feature (transform feedback) the Mali driver has to emulate; a new driver variant (`6i`) spreads that work across the whole GPU. The last ~7 fps are extra waits the driver adds around each use of it. A re-check on a fresh save gave the same 52.7–53. Further driver and Eden switches aimed at those waits stayed within run-to-run noise, so none were kept. Play it in the RP4 build. |
-| Mario Kart 8 Deluxe | **59.77** in Grand Prix, **58.62** in a staff ghost replay on previous settings | 60 | [Five minutes across four launches](RESULTS.md#grand-prix-on-eden-rp4-np138-2026-12-13) on Mario Kart Stadium with 12 karts. Queuing requests for shared memory raised the average from 59.45 to 59.77 fps. Missed refreshes fell from 170 to 75. The longest frame fell from 633 to 67 ms. The CPU averaged 1.48 °C warmer. The reflection fix remains enabled. |
-| Paper Mario: The Origami King | **29.88** on the castle approach | 30 | The [castle route](RESULTS.md#paper-mario-courtyard-and-native-stores-2026-12-12) on np66 averaged 29.88 fps. The stationary text box measured 29.98 fps separately. The native CPU interpreter now handles two store instructions that failed on this route. |
-| LEGO Horizon Adventures | **28.41** in the prologue | 30 | [Five walks on the current release](RESULTS.md#lego-horizon-socket-polling-and-wake-delays-2026-12-13) averaged 28.41 fps, ranging from 27.01 to 29.06. The frame rate follows how quickly Eden’s GPU thread gets a CPU after it wakes. Eden’s placeholder event descriptor makes a game thread poll a socket thousands of times a second. A working one removed that busy loop and ran about 5 °C cooler but averaged 26.84 fps over two walks, so it stays out of the release. [Sixteen more walks](RESULTS.md#lego-horizon-parked-cores-and-the-all-cores-request-2026-12-13) tied the slow ones to the kernel parking two CPU cores. Asking the device to keep all cores on gave 28.71–29.06 fps over three walks, and with that request the working event descriptor no longer costs frame rate. [On np163](RESULTS.md#lego-horizon-with-the-all-cores-request-from-eden-2026-12-15) Eden made that request itself; it worked, but walks measured 28.34–28.71 fps against 28.46 and 28.71 without, so it is not adopted. Highlights were lost with the faster compressed render targets, so this game stays on PanVK 5m. |
+| Metroid Prime Remastered | **60** walking, **~53** in morph ball (was 31) | 60 | The out-of-memory restarts are fixed in our Eden build. The morph ball's glow uses a GPU feature (transform feedback) the Mali driver has to emulate; a new driver variant (`6i`) spreads that work across the whole GPU. The last ~7 fps are extra waits the driver adds around each use of it. A re-check on a fresh save gave the same 52.7–53. Further driver and Eden switches aimed at those waits stayed within run-to-run noise, so none were kept. Play it in the RP4 build. Next test, once a save with the Morph Ball is available: the Distinct driver build that BotW and LEGO now use. |
 
 ## Demo videos
 
@@ -95,6 +95,10 @@ Click a thumbnail to open the video.
 <tr>
 <td align="center" width="50%"><a href="demos/totk.mp4"><img src="demos/thumbs/totk.jpg" width="400" alt="Zelda: Tears of the Kingdom gameplay on the RP4 Pro"></a><br><b>Zelda: Tears of the Kingdom</b><br>30.0 fps (30 fps game) while recording · <a href="demos/totk.mp4">▶ watch</a></td>
 <td align="center" width="50%"><a href="demos/untitled-goose-game.mp4"><img src="demos/thumbs/untitled-goose-game.jpg" width="400" alt="Untitled Goose Game gameplay on the RP4 Pro"></a><br><b>Untitled Goose Game</b><br>58.8 fps while recording · <a href="demos/untitled-goose-game.mp4">▶ watch</a></td>
+</tr>
+<tr>
+<td align="center" width="50%"><a href="demos/links-awakening.mp4"><img src="demos/thumbs/links-awakening.jpg" width="400" alt="Zelda: Link's Awakening gameplay on the RP4 Pro"></a><br><b>Zelda: Link's Awakening</b><br>59.4 fps while recording · <a href="demos/links-awakening.mp4">▶ watch</a></td>
+<td></td>
 </tr>
 </table>
 
