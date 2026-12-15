@@ -4,7 +4,7 @@ Short (~35 s), shareable **< 10 MB** 60 fps H.264 MP4 gameplay captures (`1334×
 
 Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash harness/pack_demo.sh results/rec/<raw>.mp4 <slug>`).
 
-## Recorded Demos (9 / 30 passing titles, plus Metroid Prime Remastered ⚠️)
+## Recorded Demos (9 / 31 passing titles, plus Metroid Prime Remastered ⚠️)
 
 | Title | Video | Size | App / Driver | Recorded FPS (`bench.py`) | Target FPS (unrecorded) | Scene |
 |---|---|---:|---|---:|---:|---|
@@ -21,9 +21,10 @@ Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash 
 
 *\*16 Mbps on-device `screenrecord` adds ~1–4 fps overhead on GPU-bound scenes; 90%+ of frames during capture still hit 16.68 ms.*
 
-## Passing Titles Queued for Demo Capture (21 remaining)
+## Passing Titles Queued for Demo Capture (22 remaining)
 
 High-priority showcase titles (tuned / fixed / beaten vs Reddit):
+- [ ] **The Legend of Zelda: Breath of the Wild** (`~30 fps` cap, `Eden RP4` np162 (`dev.eden.eden_emulator.rp4`) + PanVK `6g-h16` Distinct, Kakariko road 29.78 / 29.91, Impa's gate 29.98) → `demos/botw.mp4`
 - [ ] **Hollow Knight: Silksong** (`59.5 fps`, `Eden RP4` + PanVK `5m`, Moss Grotto) → `demos/silksong.mp4`
 - [ ] **Animal Crossing: New Horizons** (`29.96 fps` island cap, PanVK `5m`) → `demos/acnh.mp4`
 - [ ] **Tinykin** (`59.80 fps`, stock + `stockpin`, 200% limit) → `demos/tinykin.mp4`
