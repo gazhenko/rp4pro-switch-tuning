@@ -67,16 +67,19 @@ dialog.addEventListener('click', (e) => {
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close()
 })
 
+const recorded = new Set(demos.map((d) => d.name))
 function gallery() {
   $('#demos').innerHTML = `
     <h2>Gameplay demos</h2>
-    <p>Recorded on the handheld. Capturing video can cost 1–4 FPS in GPU-heavy scenes.</p>
+    <p><strong>${recorded.size} of ${games.length} games</strong> have handheld footage. Recording can cost 1–4 FPS in GPU-heavy scenes. <a href="#benchmarks" id="queue">See the ${games.length - recorded.size} games awaiting demos</a></p>
     <div class="clips">${demos
       .map(
         (d) => `
       <button class="clip" aria-label="Play ${escape(d.name)}">
         <span class="thumb"><img fetchpriority="low" width="400" height="225" src="${thumbnail(d) || './worlds/land-0.png'}" alt="">${icon('play')}</span>
-        <strong>${escape(d.name)}</strong><span>${d.fps} FPS during capture</span>
+        <strong>${escape(d.name)}</strong>
+        <span>${escape(d.scene)}</span>
+        <span class="capture">${d.fps} FPS during capture${d.date ? ' · ' + fmtDate(d.date) : ''}</span>
       </button>`,
       )
       .join('')}
@@ -129,7 +132,13 @@ function notes(game) {
 }
 
 const count = games.filter((g) => g.passed).length
-const filters = ['All games', 'At target', 'In progress']
+const filters = [
+  ['All games', () => true],
+  ['At target', (g) => g.passed],
+  ['In progress', (g) => !g.passed],
+  ['With demo', (g) => recorded.has(g.name)],
+  ['Needs demo', (g) => !recorded.has(g.name)],
+]
 const norm = (value) =>
   value
     .normalize('NFD')
@@ -140,8 +149,8 @@ function benchmarks() {
     <h2>Benchmarks</h2>
     <p><strong>${count} of ${games.length} games</strong> reach their target at 720p in the scenes tested.</p>
     <div class="controls">
-      <div class="filters" role="group" aria-label="Benchmark status">
-        ${filters.map((f, i) => '<button aria-pressed="' + (i === 0) + '">' + f + ' <span>' + [games.length, count, games.length - count][i] + '</span></button>').join('')}
+      <div class="filters" role="group" aria-label="Benchmark and demo filters">
+        ${filters.map(([f, matches], i) => '<button aria-pressed="' + (i === 0) + '">' + f + ' <span>' + games.filter(matches).length + '</span></button>').join('')}
       </div>
       <label class="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none"/><path d="m15 15 6 6"/></svg>
@@ -172,7 +181,7 @@ function benchmarks() {
   function render() {
     const query = norm(input.value.trim())
     const results = games.filter(
-      (g) => (!filter || g.passed === (filter === 1)) && norm(g.name).includes(query),
+      (g) => filters[filter][1](g) && norm(g.name).includes(query),
     )
     const start = page * limit
     const visible = results.slice(start, start + limit)
@@ -216,6 +225,10 @@ function benchmarks() {
         render()
       }),
   )
+  $('#queue').onclick = () => {
+    input.value = ''
+    tabs.at(-1).click()
+  }
   input.oninput = () => {
     page = 0
     render()
@@ -282,9 +295,9 @@ function header() {
   addEventListener('resize', update)
   update()
 }
+gallery()
 benchmarks()
 const openTuning = tuning(data, { escape, icon, source, norm, fmtDate })
-gallery()
 log()
 header()
 const player = start(

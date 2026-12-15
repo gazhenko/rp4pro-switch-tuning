@@ -34,7 +34,7 @@ const samples = {
   'Stardew Valley': 'stardew-farm-g77-3q',
   'Super Mario Bros. Wonder': 'smbw45',
   'The Alto Collection': 'alto-adv-4t',
-  "The Legend of Zelda: Link's Awakening": 'la-np62-control-a-r1',
+  "The Legend of Zelda: Link's Awakening": 'la-np162-rel-c-r2',
   Tinykin: 'tinykin-pg200-stock-walk',
   'Untitled Goose Game': 'goose-stockpin-2',
   'FINAL FANTASY I': 'ff1-map',
@@ -48,14 +48,14 @@ const samples = {
   'Hollow Knight: Silksong': 'silksong-5m-r1',
   'Kirby and the Forgotten Land': 'kirby45',
   'Super Mario Odyssey': 'sv-new2-smo',
-  'Metroid Prime Remastered': 'mpr-6i-ball',
-  'The Legend of Zelda: Breath of the Wild': 'botw-np81-shops-frame-c-r1',
+  'Metroid Prime Remastered': 'mpr-np162-distinct-ta-rel-ball2',
+  'The Legend of Zelda: Breath of the Wild': 'botw-np162-shops-krel-c-r1',
   'The Legend of Zelda: Tears of the Kingdom': 'totk-np46-knobs-b',
-  'Paper Mario: The Origami King': 'pm-np66-control-a-castle-r1',
+  'Paper Mario: The Origami King': 'pm-np162-x-c-walk',
   "Pokémon: Let's Go, Pikachu!": 'lgp-room',
   'Octopath Traveler': 'sv-1-octo',
   'Animal Crossing: New Horizons': 'acnh-island',
-  'LEGO Horizon Adventures': 'lego-np66-control-a',
+  'LEGO Horizon Adventures': 'lego-np162-rel-m',
 }
 
 function sampleRun(name, files) {
@@ -154,10 +154,13 @@ export function demosFrom(markdown) {
     if (!file) continue
     if (!existsSync(resolve(root, 'demos/' + file + '.mp4'))) throw Error('Missing demo ' + file)
     const fps = clean(rate).match(/[\d.]+/)?.[0]
-    demos.push({ name: clean(name), file, setup: clean(setup), fps, scene: clean(scene) })
+    const recorded = scene.match(/\. Recorded (\d{4}-\d{2}-\d{2})$/)
+    const description = recorded ? scene.slice(0, recorded.index) : scene
+    demos.push({ name: clean(name), file, setup: clean(setup), fps, scene: clean(description), date: recorded?.[1] })
   }
   if (!demos.length) throw Error('No recordings found in demos/README.md')
-  return demos
+  // New rows are appended. Older, undated clips follow the dated recordings.
+  return demos.reverse().sort((a, b) => (b.date || '').localeCompare(a.date || ''))
 }
 
 export function project() {

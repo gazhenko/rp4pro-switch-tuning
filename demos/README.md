@@ -19,7 +19,7 @@ Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash 
 | **Untitled Goose Game** | [untitled-goose-game.mp4](untitled-goose-game.mp4) | 8.6 MB | Official Eden + stock driver + `stockpin` | **58.82*** *(p50 16.66 ms, p90 16.67 ms)* | 59.96 | Garden start (walking the goose). Recorded 2026-12-14 |
 | **The Legend of Zelda: Link's Awakening** | [links-awakening.mp4](links-awakening.mp4) | 8.6 MB | `Eden RP4` np162 + PanVK `6g-afbc-sc10-h16` | **59.43** *(p99 16.72 ms, 1% low 59.79)* | 59.54 | Mabe Village walk along the hedge. Recorded 2026-12-15 |
 | **The Legend of Zelda: Breath of the Wild** | [botw.mp4](botw.mp4) | 8.6 MB | `Eden RP4` np162 (`rp4_dl_cached` + render-pass switches) + PanVK `6g-afbc-h16-distinct` | **29.76** *(30 fps game; p50 33.32 ms, p90 33.34 ms)* | 29.9 | Kakariko Village (Impa's house, campfire, shops, and Goddess Statue pond). Recorded 2026-12-15 |
-| **Metroid Prime Remastered** | [metroid-prime-remastered.mp4](metroid-prime-remastered.mp4) | 8.8 MB | Official Eden + PanVK `5m` (now `Eden RP4` np162 + PanVK `6g-afbc-h16-distinct-ta`) | **59.07*** *(p50 16.68 ms, p90 16.69 ms)* | 59.97 | Frigate Orpheon entrance (walking, strafing & firing); Morph Ball now locks at 59.97 fps on `distinct-ta` |
+| **Metroid Prime Remastered** | [metroid-prime-remastered.mp4](metroid-prime-remastered.mp4) | 8.8 MB | Official Eden + PanVK `5m` | **59.07*** *(p50 16.68 ms, p90 16.69 ms)* | 59.97 | Frigate Orpheon entrance in first person. The separate Morph Ball benchmark used Eden RP4 np162 with PanVK `distinct-ta` |
 
 *\*16 Mbps on-device `screenrecord` adds ~1–4 fps overhead on GPU-bound scenes; 90%+ of frames during capture still hit 16.68 ms.*
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { gamesFrom, project, root } from '../scripts/project.js'
 
 const dataset = project()
@@ -14,6 +14,18 @@ test('each status row appears exactly once and keeps the recorded verdict', () =
   assert.equal(new Set(dataset.games.map((g) => g.name)).size, rows.length)
   assert.ok(dataset.games.length > 0)
   assert.ok(dataset.demos.every((d) => Number(d.fps) > 0))
+})
+
+test('dated recordings lead the playlist and each demo has a game and poster', () => {
+  const titles = new Set(dataset.games.map((g) => g.name))
+  let previous = '9999-12-31'
+  for (const demo of dataset.demos) {
+    assert.ok(titles.has(demo.name), demo.name)
+    assert.ok(existsSync(root + 'demos/thumbs/' + demo.file + '.jpg'), demo.file)
+    assert.ok((demo.date || '') <= previous)
+    previous = demo.date || ''
+  }
+  assert.ok(dataset.demos.some((d) => d.date))
 })
 
 test('the dashboard includes the current status update', () => {

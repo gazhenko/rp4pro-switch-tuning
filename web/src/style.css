@@ -706,7 +706,9 @@ dialog h2 {
   scroll-margin-top: 28px;
 }
 .filters {
-  gap: clamp(16px, 2.8vw, 48px);
+  flex-wrap: wrap;
+  row-gap: 0;
+  column-gap: clamp(16px, 2.8vw, 48px);
 }
 .filters button {
   color: var(--muted);
@@ -955,6 +957,16 @@ small a {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 38px 22px;
   margin-top: 42px;
+}
+#queue {
+  color: var(--gold);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.capture {
+  margin-top: auto;
+  padding-top: 8px;
+  color: var(--gold);
 }
 .clip {
   display: flex;

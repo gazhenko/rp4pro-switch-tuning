@@ -199,6 +199,17 @@ try {
     assert.equal(await p.locator('dialog video').evaluate((v) => v.videoWidth > 0), true)
     await p.click('#close')
   }
+  await p.click('#queue')
+  const recorded = new Set(demos.map((d) => d.name))
+  assert.equal(await p.inputValue('#benchmarks input'), '')
+  assert.ok((await p.textContent('#matches')).endsWith('of ' + (games.length - recorded.size) + ' games'))
+  assert.equal(await p.locator('.game [data-demo]').count(), 0)
+  await p.getByRole('button', { name: /With demo/ }).click()
+  await p.fill('#benchmarks input', demos[0].name)
+  await p.click('.game summary.row')
+  await p.click('.game [data-demo]')
+  assert.equal(await p.textContent('#demo-name'), demos[0].name)
+  await p.click('#close')
   await p.click('nav a[href="#overview"]')
   for (const [width, height] of [
     [320, 640],
