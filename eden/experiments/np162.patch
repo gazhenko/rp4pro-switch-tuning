@@ -1,0 +1,448 @@
+--- a/src/common/settings.h
++++ b/src/common/settings.h
+@@ -412,6 +412,9 @@
+     SwitchableSetting<bool> rp4_present_wait{linkage, false, "rp4_present_wait", Category::Renderer};
+     // RP4. Present using a completed copy fence. Requires rp4_present_wait.
+     SwitchableSetting<bool> rp4_fence_only{linkage, false, "rp4_fence_only", Category::Renderer};
++    // rp4-tuning: download staging buffers in CPU-cached, non-coherent memory, invalidated
++    // before every CPU read (also debug.eden.dl_cached=1).
++    SwitchableSetting<bool> rp4_dl_cached{linkage, false, "rp4_dl_cached", Category::Renderer};
+     // RP4. Maximum adjacent CPU-dirty pages to upload with a single page.
+     SwitchableSetting<u32> rp4_upload_pages{linkage, 0, "rp4_upload_pages", Category::Renderer};
+     SwitchableSetting<bool> rp4_lazy_dontcare{linkage, false, "rp4_lazy_dontcare", Category::Renderer};
+--- a/src/video_core/vulkan_common/vulkan_memory_allocator.h
++++ b/src/video_core/vulkan_common/vulkan_memory_allocator.h
+@@ -25,6 +25,8 @@
+         Upload,      ///< Requires a host visible memory type optimized for CPU to GPU uploads
+         Download,    ///< Requires a host visible memory type optimized for GPU to CPU readbacks
+         Stream,      ///< Requests device local host visible buffer, falling back host memory.
++        CachedNonCoherent, ///< rp4-tuning: dedicated HOST_VISIBLE|HOST_CACHED, not HOST_COHERENT;
++                           ///< the user invalidates before CPU reads (rp4_dl_cached downloads).
+     };
+ 
+     template<typename F>
+@@ -105,6 +107,9 @@
+ 
+         vk::Image CreateImage(const VkImageCreateInfo &ci) const;
+ 
++        /// rp4-tuning: memory types that are host cached and not host coherent (0 if none).
++        [[nodiscard]] u32 CachedNonCoherentTypes() const;
++
+         vk::Buffer CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage) const;
+ 
+         /**
+--- a/src/video_core/vulkan_common/vulkan_memory_allocator.cpp
++++ b/src/video_core/vulkan_common/vulkan_memory_allocator.cpp
+@@ -62,12 +62,18 @@
+                     return VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
++                case MemoryUsage::CachedNonCoherent:
++                    return VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                           VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+             }
+             ASSERT_MSG(false, "Invalid memory usage={}", usage);
+             return VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+         }
+ 
+         [[nodiscard]] VkMemoryPropertyFlags MemoryUsagePreferredVmaFlags(MemoryUsage usage) {
++            if (usage == MemoryUsage::CachedNonCoherent) {
++                return VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++            }
+             if (usage == MemoryUsage::Download) {
+                 return VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+             }
+@@ -84,6 +90,11 @@
+                 case MemoryUsage::Download:
+                     return VMA_ALLOCATION_CREATE_MAPPED_BIT |
+                            VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
++                case MemoryUsage::CachedNonCoherent:
++                    // A dedicated allocation keeps every cache clean or invalidate to this buffer.
++                    return VMA_ALLOCATION_CREATE_MAPPED_BIT |
++                           VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT |
++                           VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+                 case MemoryUsage::DeviceLocal:
+                     return {};
+             }
+@@ -97,6 +108,7 @@
+                     return VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                 case MemoryUsage::Upload:
+                 case MemoryUsage::Download:
++                case MemoryUsage::CachedNonCoherent:
+                     return VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+             }
+             return VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+@@ -273,17 +285,39 @@
+ 
+         return vk::Image(handle, ci.usage, *device.GetLogical(), allocator, allocation,
+                          device.GetDispatchLoader());
++    }
++
++    u32 MemoryAllocator::CachedNonCoherentTypes() const
++    {
++        // rp4-tuning: CPU-cached memory whose cache the application maintains itself.
++        u32 mask = 0;
++        for (u32 t = 0; t < properties.memoryTypeCount; ++t) {
++            const VkMemoryPropertyFlags f = properties.memoryTypes[t].propertyFlags;
++            if ((f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) ==
++                        (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT) &&
++                !(f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
++                mask |= 1u << t;
++            }
++        }
++        return mask & valid_memory_types;
+     }
+ 
+     vk::Buffer
+     MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage) const
+     {
++        const VkMemoryPropertyFlags required_flags =
++                usage == MemoryUsage::CachedNonCoherent
++                        ? VkMemoryPropertyFlags{VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                                                VK_MEMORY_PROPERTY_HOST_CACHED_BIT}
++                        : VkMemoryPropertyFlags{0};
+         const VmaAllocationCreateInfo alloc_ci = {
+                 .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT | MemoryUsageVmaFlags(usage),
+                 .usage = MemoryUsageVma(usage),
+-                .requiredFlags = 0,
++                .requiredFlags = required_flags,
+                 .preferredFlags = MemoryUsagePreferredVmaFlags(usage),
+-                .memoryTypeBits = usage == MemoryUsage::Stream ? 0u : valid_memory_types,
++                .memoryTypeBits = usage == MemoryUsage::Stream              ? 0u
++                                  : usage == MemoryUsage::CachedNonCoherent ? CachedNonCoherentTypes()
++                                                                            : valid_memory_types,
+                 .pool = VK_NULL_HANDLE,
+                 .pUserData = nullptr,
+                 .priority = 0.f,
+--- a/src/video_core/vulkan_common/vulkan_wrapper.h
++++ b/src/video_core/vulkan_common/vulkan_wrapper.h
+@@ -779,6 +779,20 @@
+     }
+ 
+     void Flush() const;
++
++    /// rp4-tuning: whether the memory backing this buffer is host coherent.
++    [[nodiscard]] bool IsHostCoherent() const noexcept {
++        return is_coherent;
++    }
++
++    /// rp4-tuning: the VMA handles, so a copy of a staging reference can invalidate this memory
++    /// on another thread without touching the pool's buffer list.
++    [[nodiscard]] VmaAllocator Rp4Allocator() const noexcept {
++        return allocator;
++    }
++    [[nodiscard]] VmaAllocation Rp4Allocation() const noexcept {
++        return allocation;
++    }
+ 
+     void Invalidate() const;
+ 
+--- a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h
++++ b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h
+@@ -23,8 +23,16 @@
+     MemoryUsage usage;
+     u32 log2_level;
+     u64 index;
++    /// rp4-tuning (rp4_dl_cached): set when the buffer sits in CPU-cached, non-coherent memory.
++    VmaAllocator rp4_allocator = nullptr;
++    VmaAllocation rp4_allocation = nullptr;
+ };
+ 
++/// rp4-tuning (rp4_dl_cached): drop the CPU's cached copy of a download buffer. Call after the GPU
++/// work that wrote it has finished and before the first CPU read. Does nothing for buffers in
++/// coherent memory. Safe from any thread.
++void Rp4InvalidateDownload(const StagingBufferRef& ref);
++
+ class StagingBufferPool {
+ public:
+     static constexpr size_t NUM_SYNCS = 16;
+@@ -56,9 +64,10 @@
+         u64 index;
+         u64 tick = 0;
+         bool deferred{};
++        bool rp4_cached{};
+ 
+         StagingBufferRef Ref() const noexcept {
+-            return {
++            StagingBufferRef ref{
+                 .buffer = *buffer,
+                 .offset = 0,
+                 .mapped_span = mapped_span,
+@@ -66,6 +75,11 @@
+                 .log2_level = log2_level,
+                 .index = index,
+             };
++            if (rp4_cached) {
++                ref.rp4_allocator = buffer.Rp4Allocator();
++                ref.rp4_allocation = buffer.Rp4Allocation();
++            }
++            return ref;
+         }
+     };
+ 
+@@ -119,6 +133,11 @@
+     size_t current_delete_level = 0;
+     u64 buffer_index = 0;
+     u64 unique_ids{};
++
++    /// rp4-tuning: download buffers go to CPU-cached memory (per-game rp4_dl_cached or
++    /// debug.eden.dl_cached=1), read when the pool is created.
++    bool rp4_dl_cached = false;
++    bool rp4_dl_logged = false;
+ };
+ 
+ } // namespace Vulkan
+--- a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
++++ b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
+@@ -5,9 +5,15 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+ #include <algorithm>
++#include <atomic>
++#include <chrono>
+ #include <utility>
+ #include <vector>
+ 
++#ifdef __ANDROID__
++#include <android/log.h>
++#endif
++
+ #include <fmt/ranges.h>
+ 
+ #include "common/alignment.h"
+@@ -15,8 +21,11 @@
+ #include "common/bit_util.h"
+ #include "common/common_types.h"
+ #include "common/literals.h"
++#include "common/rp4_trace.h"
++#include "common/settings.h"
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
+ #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
++#include "video_core/vulkan_common/vma.h"
+ #include "video_core/vulkan_common/vulkan_device.h"
+ #include "video_core/vulkan_common/vulkan_wrapper.h"
+ 
+@@ -54,6 +63,8 @@
+     : device{device_}, memory_allocator{memory_allocator_}, scheduler{scheduler_},
+       stream_buffer_size{GetStreamBufferSize(device)}, region_size{stream_buffer_size /
+                                                                    StagingBufferPool::NUM_SYNCS} {
++    rp4_dl_cached = Settings::values.rp4_dl_cached.GetValue() ||
++                    Common::Rp4Trace::PropFlag("debug.eden.dl_cached", false);
+     VkBufferCreateInfo stream_ci = {
+         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+         .pNext = nullptr,
+@@ -197,7 +208,39 @@
+     if (device.IsExtTransformFeedbackSupported()) {
+         buffer_ci.usage |= VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT;
+     }
+-    vk::Buffer buffer = memory_allocator.CreateBuffer(buffer_ci, usage);
++    // rp4-tuning (rp4_dl_cached): put download buffers in CPU-cached, non-coherent memory. Eden
++    // prefers cached and coherent memory for downloads; PanVK on the G77 has no such type, the
++    // allocator then picks the coherent one, which PanVK maps write-combined, and every CPU read
++    // of downloaded data goes to DRAM. Readers call Rp4InvalidateDownload first.
++    bool rp4_cached = false;
++    vk::Buffer buffer;
++    if (usage == MemoryUsage::Download && rp4_dl_cached &&
++        memory_allocator.CachedNonCoherentTypes() != 0) {
++        try {
++            buffer = memory_allocator.CreateBuffer(buffer_ci, MemoryUsage::CachedNonCoherent);
++            rp4_cached = !buffer.IsHostCoherent();
++            if (rp4_cached) {
++                // The driver or kernel may zero new memory through a cached mapping. Clean those
++                // lines now, before the GPU writes the buffer; otherwise the first invalidate
++                // after a download would write the zeros back over the GPU's data.
++                vmaInvalidateAllocation(buffer.Rp4Allocator(), buffer.Rp4Allocation(), 0,
++                                        VK_WHOLE_SIZE);
++            }
++        } catch (const vk::Exception&) {
++            buffer = vk::Buffer{};
++        }
++    }
++    if (!buffer) {
++        buffer = memory_allocator.CreateBuffer(buffer_ci, usage);
++    }
++    if (usage == MemoryUsage::Download && !rp4_dl_logged) {
++        rp4_dl_logged = true;
++#ifdef __ANDROID__
++        __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                            "rp4: download staging memory: coherent=%d cached-switch=%d",
++                            buffer.IsHostCoherent() ? 1 : 0, rp4_dl_cached ? 1 : 0);
++#endif
++    }
+     if (device.HasDebuggingToolAttached()) {
+         ++buffer_index;
+         buffer.SetObjectNameEXT(fmt::format("Staging Buffer {}", buffer_index).c_str());
+@@ -211,10 +254,37 @@
+         .index = unique_ids++,
+         .tick = deferred ? (std::numeric_limits<u64>::max)() : scheduler.CurrentTick(),
+         .deferred = deferred,
++        .rp4_cached = rp4_cached,
+     });
+     return entry.Ref();
+ }
+ 
++void Rp4InvalidateDownload(const StagingBufferRef& ref) {
++    if (!ref.rp4_allocation) {
++        return;
++    }
++    const auto t0 = std::chrono::steady_clock::now();
++    vmaInvalidateAllocation(ref.rp4_allocator, ref.rp4_allocation, 0, VK_WHOLE_SIZE);
++    static std::atomic<u64> n, bytes, ns;
++    static std::atomic<s64> last{0};
++    const auto t1 = std::chrono::steady_clock::now();
++    n.fetch_add(1, std::memory_order_relaxed);
++    bytes.fetch_add(ref.mapped_span.size(), std::memory_order_relaxed);
++    ns.fetch_add(static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count()),
++                 std::memory_order_relaxed);
++    const s64 now_s = std::chrono::duration_cast<std::chrono::seconds>(t1.time_since_epoch()).count();
++    s64 prev = last.load(std::memory_order_relaxed);
++    if (now_s - prev >= 2 && last.compare_exchange_strong(prev, now_s)) {
++#ifdef __ANDROID__
++        __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                            "cached download invalidates/2s: %llu buffers, %llu KiB, %.2f ms",
++                            static_cast<unsigned long long>(n.exchange(0)),
++                            static_cast<unsigned long long>(bytes.exchange(0) >> 10),
++                            static_cast<double>(ns.exchange(0)) / 1e6);
++#endif
++    }
++}
++
+ StagingBufferPool::StagingBuffersCache& StagingBufferPool::GetCache(MemoryUsage usage) {
+     switch (usage) {
+     case MemoryUsage::DeviceLocal:
+--- a/src/video_core/renderer_vulkan/vk_texture_cache.h
++++ b/src/video_core/renderer_vulkan/vk_texture_cache.h
+@@ -60,6 +60,11 @@
+ 
+     void FreeDeferredStagingBuffer(StagingBufferRef& ref);
+ 
++    /// rp4-tuning (rp4_dl_cached): see Vulkan::Rp4InvalidateDownload.
++    void Rp4InvalidateDownload(const StagingBufferRef& ref) const {
++        Vulkan::Rp4InvalidateDownload(ref);
++    }
++
+     void TickFrame();
+ 
+     u64 GetDeviceLocalMemory() const;
+--- a/src/video_core/renderer_vulkan/vk_buffer_cache.h
++++ b/src/video_core/renderer_vulkan/vk_buffer_cache.h
+@@ -131,6 +131,11 @@
+ 
+     void FreeDeferredStagingBuffer(StagingBufferRef& ref);
+ 
++    /// rp4-tuning (rp4_dl_cached): see Vulkan::Rp4InvalidateDownload.
++    void Rp4InvalidateDownload(const StagingBufferRef& ref) const {
++        Vulkan::Rp4InvalidateDownload(ref);
++    }
++
+     void PreCopyBarrier();
+ 
+     void CopyBuffer(VkBuffer src_buffer, VkBuffer dst_buffer,
+--- a/src/video_core/renderer_vulkan/vk_query_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_query_cache.cpp
+@@ -901,6 +901,7 @@
+             download_buffers.pop_front();
+             pending_flush_sets.pop_front();
+         }
++        Rp4InvalidateDownload(staging_ref);
+ 
+         size_t offset_base = staging_ref.offset;
+         for (auto q : flushed_queries) {
+--- a/src/video_core/texture_cache/texture_cache.h
++++ b/src/video_core/texture_cache/texture_cache.h
+@@ -24,6 +24,7 @@
+ #include "video_core/engines/kepler_compute.h"
+ #include "video_core/guest_memory.h"
+ #include "video_core/host1x/gpu_device_memory_manager.h"
++#include "video_core/rp4_invalidate_download.h"
+ #include "video_core/rp4_rt_alias.h"
+ #include "video_core/texture_cache/image_view_base.h"
+ #include "video_core/texture_cache/samples_helper.h"
+@@ -148,6 +149,7 @@
+             const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
+             image.DownloadMemory(map, copies);
+             runtime.Finish();
++            Rp4InvalidateDownload(runtime, map);
+             SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, map.mapped_span, swizzle_data_buffer);
+         }
+         if (True(image.flags & ImageFlagBits::Tracked)) {
+@@ -220,6 +222,7 @@
+                     const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
+                     image.DownloadMemory(map, copies);
+                     runtime.Finish();
++                    Rp4InvalidateDownload(runtime, map);
+                     const auto name = fmt::format("{}/d{}-img{}-gpu{:x}-f{}-{}x{}-L{}-A{}.bin", dir, v, id.index,
+                                                   image.gpu_addr, static_cast<u32>(image.info.format),
+                                                   image.info.size.width, image.info.size.height,
+@@ -806,6 +809,7 @@
+         const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
+         image.DownloadMemory(map, copies);
+         runtime.Finish();
++        Rp4InvalidateDownload(runtime, map);
+         SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, map.mapped_span,
+                      swizzle_data_buffer);
+     }
+@@ -1095,6 +1099,9 @@
+             return;
+         }
+         auto download_map = std::move(async_buffers.front());
++        for (const auto& download_buffer : download_map) {
++            Rp4InvalidateDownload(runtime, download_buffer);
++        }
+         for (size_t i = download_ids.size(); i > 0; i--) {
+             auto& download_info = download_ids[i - 1];
+             auto& download_buffer = download_map[download_info.async_buffer_id];
+@@ -1144,6 +1151,7 @@
+         }
+         // Wait for downloads to finish
+         runtime.Finish();
++        Rp4InvalidateDownload(runtime, download_map);
+         download_map.offset = original_offset;
+         std::span<u8> download_span = download_map.mapped_span;
+         for (const PendingDownload& download_info : download_ids) {
+--- a/src/video_core/buffer_cache/buffer_cache.h
++++ b/src/video_core/buffer_cache/buffer_cache.h
+@@ -19,6 +19,7 @@
+ #include <android/log.h>
+ #endif
+ #include "video_core/buffer_cache/buffer_cache_base.h"
++#include "video_core/rp4_invalidate_download.h"
+ #include "video_core/guest_memory.h"
+ #include "video_core/host1x/gpu_device_memory_manager.h"
+ #include "video_core/texture_cache/util.h"
+@@ -734,6 +735,7 @@
+     }
+     auto& downloads = pending_downloads.front();
+     auto& async_buffer = async_buffers.front();
++    Rp4InvalidateDownload(runtime, *async_buffer);
+     u8* base = async_buffer->mapped_span.data();
+     const size_t base_offset = async_buffer->offset;
+     for (const auto& copy : downloads) {
+@@ -1980,6 +1982,7 @@
+         }
+         runtime.CopyBuffer(download_staging.buffer, buffer, copies_span, true);
+         runtime.Finish();
++        Rp4InvalidateDownload(runtime, download_staging);
+         for (const BufferCopy& copy : copies) {
+             const DAddr copy_device_addr = buffer.CpuAddr() + copy.src_offset;
+             // Undo the modified offset
+--- /dev/null
++++ b/src/video_core/rp4_invalidate_download.h
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// rp4-tuning (debug.eden.dl_cached): download staging buffers may sit in CPU-cached, non-coherent
++// memory. A reader of downloaded data calls this after the GPU finished writing it and before the
++// first CPU read. Runtimes without the hook (OpenGL) do nothing.
++
++#pragma once
++
++namespace VideoCommon {
++
++template <typename Runtime, typename Map>
++inline void Rp4InvalidateDownload(Runtime& runtime, const Map& map) {
++    if constexpr (requires { runtime.Rp4InvalidateDownload(map); }) {
++        runtime.Rp4InvalidateDownload(map);
++    }
++}
++
++} // namespace VideoCommon

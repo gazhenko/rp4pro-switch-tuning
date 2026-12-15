@@ -10166,3 +10166,108 @@ change on np138, with BotW's profile on the Distinct driver.
 | [`np161.patch`](eden/experiments/np161.patch) | The difference between the np160 sources and the built sources |
 | [`test_np161.py`](eden/experiments/test_np161.py) | 8 checks pass on the np161 sources; on np160's, 2 fail and 6 error |
 | Logs | No failed GPU job, lost device or unresolved word in any walk |
+
+## np162: cached read-backs as a release candidate 2026-12-14
+
+### The np162 build
+
+[`np162.patch`](eden/experiments/np162.patch) carries only np161's
+change, applied to the np138 release sources without the np159 and
+np160 experiments. It adds a per-game setting, `rp4_dl_cached`
+(Renderer, off by default). When the setting is on, Eden puts the
+buffers that GPU results are copied into for the CPU (download staging)
+in memory the CPU can cache. On PanVK that memory is not coherent, so
+Eden invalidates a buffer's cache lines before each CPU read, after the
+GPU has finished the copy. That covers the texture cache, the buffer
+cache and the query cache: eight places in all. A new buffer is
+invalidated once when it is created, so no dirty zero-filled lines can
+later be written over the GPU's data. If the driver has no cached,
+non-coherent memory type, or allocating it fails, Eden uses the old
+coherent memory. Eden logs which memory it chose once per game boot,
+and with the setting off it behaves exactly as the release does.
+
+The first np162 build was made from v0.2.1 plus the release diff. That
+left out the `rp4-tuning` branch's three commits, so the APK had the
+official app's package name. Android refused to install it because
+the signatures differ, and the official app was not changed (it still
+shows its 5 December install). The build was redone from the branch
+head. The [eden README](eden/README.md) now says that the release diff
+applies to the branch head, not to v0.2.1. The test script now checks
+the package name before installing.
+
+A fresh review of the port found nothing blocking. It confirmed that
+the per-game setting is loaded before the staging pool is created, that
+every download request is covered, and that the patch changes nothing
+when the setting is off. It noted three things that were already true
+of the release:
+- Android keeps one game's per-game settings for the next game launched
+  in the same process.
+- Download copies end with barriers that do not name host reads (PanVK
+  makes the data visible anyway).
+- Calling VMA's invalidate from the fence thread relies on the vendored
+  VMA 3.3.0 taking no lock.
+
+### np162 at Kakariko
+
+BotW's release profile was used with two changes: the Distinct driver
+(`Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct.zip`) and
+`rp4_dl_cached` on. That combination is labelled "Candidate" below. The
+release walk used np162 with the setting off and the release driver.
+
+| Run | Setup | fps | Frames over two refreshes | GPU busy | GPU active per frame | Triangles per frame |
+|---|---|---|---|---|---|---|
+| [rel-b](results/bench-botw-np162-shops-rel-b-r1-220455.json) | Release driver, setting off | 27.11 | 22.7% | 92.1% | 33.07 ms | 1.39 million |
+| [rcon-e](results/bench-botw-np162-shops-rcon-e-r1-221444.json) | Candidate | **29.91** | 4.2% | 84.8% | 28.44 ms | 1.40 million |
+| [rcon-h](results/bench-botw-np162-shops-rcon-h-r1-224247.json) | Candidate | **29.96** | 1.5% | 86.0% | 29.06 ms | 1.40 million |
+
+These match np161 on the Distinct driver (29.39–29.96 fps). With the
+setting off the log reads `coherent=1 cached-switch=0`, and rel-b
+matches the np138 release walks (27.2–27.4). With the setting on, the
+log reads `coherent=0 cached-switch=1`. On the road the fence thread
+invalidated 355–444 buffers every 2 seconds, about 6 to 7 per frame,
+covering 70–140 MB, and spent 2.1–3.9 ms doing it. That is under 2 ms
+of CPU per second. The guard paused the game after rcon-e and rcon-h
+had been recorded. In rcon-e the CPU peaked at 92.0 °C.
+
+Pictures:
+- rel-b: [start](shots/botw-np162-shops-rel-b-r1-pre.png), [end](shots/botw-np162-shops-rel-b-r1-end.png)
+- rcon-h: [start](shots/botw-np162-shops-rcon-h-r1-pre.png), [end](shots/botw-np162-shops-rcon-h-r1-end.png)
+
+### np162 in the forest
+
+The forest walk starts from the plateau save, walks the same path every
+time and does not turn the camera. The game holds 30 fps there on the
+release, so these walks check that the candidate does not make anything
+worse. Release and candidate walks alternated.
+
+| Run | Setup | fps | Frames over two refreshes | GPU busy | GPU active per frame | CPU peak |
+|---|---|---|---|---|---|---|
+| [frel-f](results/bench-botw-np162-forest-frel-f-r1-222500.json) | Release | 29.98 | 0.3% | 86.1% | 29.24 ms | 83.8 °C |
+| [fcon-g](results/bench-botw-np162-forest-fcon-g-r1-223333.json) | Candidate | 29.98 | 0.8% | 87.5% | 27.77 ms | 86.9 °C |
+| [fcon-i](results/bench-botw-np162-forest-fcon-i-r1-225230.json) | Candidate | 29.98 | 4.3% | 81.8% | 25.73 ms | 79.5 °C |
+| [frel-j](results/bench-botw-np162-forest-frel-j-r1-230101.json) | Release | 29.98 | 8.2% | 88.8% | 29.13 ms | 79.4 °C |
+| [fcon-k](results/bench-botw-np162-forest-fcon-k-r1-230958.json) | Candidate | 30.01 | 1.0% | 85.1% | 27.07 ms | 82.1 °C |
+| [frel-l](results/bench-botw-np162-forest-frel-l-r1-231830.json) | Release | 30.01 | 0.8% | 90.4% | 29.11 ms | 80.4 °C |
+| [fcon-m](results/bench-botw-np162-forest-fcon-m-r1-232643.json) | Candidate | 29.98 | 1.0% | 78.9% | 25.92 ms | 82.2 °C |
+
+Every walk held 30 fps. A frame over two refreshes here is almost
+always one 50 ms frame followed by a 16.7 ms one, so the average stays
+at 30. How often that happens depends on the launch more than on the
+build: the worst walk was a release walk (frel-j, 49 such frames) and
+the candidate walks had 5–26. In the 13 seconds of Eden's trace, 0–3
+guest frames came more than 40 ms apart in the release walks and 3–7
+in the candidate walks. That is far fewer than the displayed frames
+show, so most of the uneven display comes from where Eden's frames
+land relative to the display's refresh, not from late frames. The
+candidate used 1.4–3.5 ms less GPU time per frame for the same 0.85
+million triangles, and the forest looked the same
+([frel-l](shots/botw-np162-forest-frel-l-r1-pre.png),
+[fcon-m](shots/botw-np162-forest-fcon-m-r1-pre.png)).
+
+| Check | Result |
+|---|---|
+| np162 build | APK SHA-256 starts `dde358cfdad45c24`, package `dev.eden.eden_emulator.rp4` |
+| [`np162.patch`](eden/experiments/np162.patch) | The difference between the np138 release sources and the built sources |
+| [`test_np162.py`](eden/experiments/test_np162.py) | 8 checks pass on the np162 sources; on the release sources, 2 fail and 6 error |
+| Driver | The Distinct driver's `IDVS distinct stage mode 1` line appears in every candidate walk and in no release walk |
+| Logs | No failed GPU job, lost device or unresolved word in any walk |

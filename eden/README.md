@@ -67,8 +67,11 @@ Source: `git clone --filter=blob:none --branch v0.2.1 https://git.eden-emu.dev/e
     next render pass waited for (~9 per frame in SMB Wonder). The render pass still ends at the WFI as before.
     **SMB Wonder 55 → 59.9 (p99 16.71 ms).**
 
-`rp4-tuning.diff` is the full diff of the tree against v0.2.1 (new files listed above are copied in separately;
-etcpak is cloned into `externals/etcpak`).
+`rp4-tuning.diff` is the diff of the release tree against the head of the `rp4-tuning` branch, which is
+v0.2.1 plus three commits: the `.rp4` package suffix and `-PRP4_CPU` build option (`build.gradle.kts`), the np35
+HID boot-crash guard (`npad.cpp`) and np37 `tfb_inpass` (`vk_query_cache.cpp`). New files listed above are copied
+in separately and etcpak is cloned into `externals/etcpak`. To rebuild the release, start from the branch head
+(not from v0.2.1, which installs over the official app's package name) and apply the diff.
 
 Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.13676358, CMake 3.22.1, Homebrew
 `pkgconf` and `glslang`): `eden/build_eden.sh` → `src/android/app/build/outputs/apk/mainline/release/`.
@@ -687,3 +690,18 @@ time. Check it with
 On the release driver it cut the fence thread's lock time by four
 fifths
 ([runs](../RESULTS.md#np161-read-backs-in-memory-the-cpu-can-cache)).
+
+[The np162 patch](experiments/np162.patch) applies to the np138
+release on its own and is the candidate for the next release. It
+carries np161's change as the per-game setting `rp4_dl_cached`
+(Renderer, off by default; `debug.eden.dl_cached=1` still forces it
+on). The memory type is named `CachedNonCoherent`: dedicated, mapped,
+CPU-cached and not coherent. The setting is read when the renderer is
+created at game boot. Check it with
+`EDEN_SRC=/path/to/eden python3 -I eden/experiments/test_np162.py`.
+A review of the port found nothing blocking and noted three things
+that were already true of the release: Android keeps one game's
+per-game settings for the next game launched in the same process,
+download copies end with barriers that do not name host reads (PanVK
+makes the data visible anyway), and calling VMA's invalidate from the
+fence thread relies on the vendored VMA 3.3.0 taking no lock.
