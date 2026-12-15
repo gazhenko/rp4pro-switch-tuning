@@ -4,7 +4,7 @@ Short (~35 s), shareable **< 10 MB** 60 fps H.264 MP4 gameplay captures (`1334×
 
 Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash harness/pack_demo.sh results/rec/<raw>.mp4 <slug>`).
 
-## Recorded Demos (12 / 36 passing titles)
+## Recorded Demos (14 / 36 passing titles)
 
 | Title | Video | Size | App / Driver | Recorded FPS (`bench.py`) | Target FPS (unrecorded) | Scene |
 |---|---|---:|---|---:|---:|---|
@@ -20,15 +20,15 @@ Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash 
 | **The Legend of Zelda: Link's Awakening** | [links-awakening.mp4](links-awakening.mp4) | 8.6 MB | `Eden RP4` np162 + PanVK `6g-afbc-sc10-h16` | **59.43** *(p99 16.72 ms, 1% low 59.79)* | 59.54 | Mabe Village walk along the hedge. Recorded 2026-12-15 |
 | **The Legend of Zelda: Breath of the Wild** | [botw.mp4](botw.mp4) | 8.6 MB | `Eden RP4` np162 (`rp4_dl_cached` + render-pass switches) + PanVK `6g-afbc-h16-distinct` | **29.76** *(30 fps game; p50 33.32 ms, p90 33.34 ms)* | 29.9 | Kakariko Village (Impa's house, campfire, shops, and Goddess Statue pond). Recorded 2026-12-15 |
 | **Metroid Prime Remastered** | [metroid-prime-remastered.mp4](metroid-prime-remastered.mp4) | 8.8 MB | Official Eden + PanVK `5m` | **59.07*** *(p50 16.68 ms, p90 16.69 ms)* | 59.97 | Frigate Orpheon entrance in first person. The separate Morph Ball benchmark used Eden RP4 np162 with PanVK `distinct-ta` |
+| **LEGO Horizon Adventures** | [lego-horizon.mp4](lego-horizon.mp4) | 8.2 MB | Eden RP4 np162 + PanVK `6g-afbc-h16-distinct` | **30.63** *(p50 33.32 ms, p99 49.99 ms)* | 30.76 | Aloy explores the snowy prologue village. Recorded 2026-12-15 |
+| **Mario Kart 8 Deluxe** | [mk8d.mp4](mk8d.mp4) | 8.3 MB | Eden RP4 np162 + PanVK 5m | **59.96** *(p50 16.66 ms, p99 16.68 ms)* | 59.77 | Grand Prix lap one at Mario Kart Stadium with Smart Steering. Recorded 2026-12-15 |
 
 *\*16 Mbps on-device `screenrecord` adds ~1–4 fps overhead on GPU-bound scenes; 90%+ of frames during capture still hit 16.68 ms.*
 
-## Passing Titles Queued for Demo Capture (24 remaining)
+## Passing Titles Queued for Demo Capture (22 remaining)
 
 High-priority showcase titles (tuned / fixed / beaten vs Reddit):
 - [ ] **Paper Mario: The Origami King** (`29.96 fps` cap, `Eden RP4` np162 (`dev.eden.eden_emulator.rp4`) + stock `pin-4`, castle courtyard) → `demos/paper-mario-origami-king.mp4`
-- [ ] **LEGO Horizon Adventures** (`30.76 fps` cap, `Eden RP4` np162 (`dev.eden.eden_emulator.rp4`) + PanVK `6g-afbc-h16-distinct`, prologue walk) → `demos/lego-horizon.mp4`
-- [ ] **Mario Kart 8 Deluxe** (`59.77 fps` Grand Prix, `Eden RP4` np138 + PanVK `5m`, Mario Kart Stadium) → `demos/mk8d.mp4`
 - [ ] **Hollow Knight: Silksong** (`59.5 fps`, `Eden RP4` + PanVK `5m`, Moss Grotto) → `demos/silksong.mp4`
 - [ ] **Animal Crossing: New Horizons** (`29.96 fps` island cap, PanVK `5m`) → `demos/acnh.mp4`
 - [ ] **Tinykin** (`59.80 fps`, stock + `stockpin`, 200% limit) → `demos/tinykin.mp4`
