@@ -1,0 +1,134 @@
+diff -ruN a/src/common/rp4_trace.h b/src/common/rp4_trace.h
+--- a/src/common/rp4_trace.h	2026-12-14 18:34:26
++++ b/src/common/rp4_trace.h	2026-12-14 18:46:35
+@@ -41,6 +41,14 @@
+     GpuPassTime = 26,  // readback: preceded by GpuPassIdx with the index; arg = end - begin in ns
+     GpuDispatch = 27,  // compute dispatch timed by the gpuprof (instant, just before its GpuPassIdx), arg = pipeline id
+     GpuDispatchDim = 28, // with GpuDispatch: arg = groups x | y << 11 | z << 22 (each clamped to 11/11/10 bits)
++    FenceForced = 29,  // ReleaseFences with force (B/E) on the calling thread. At Low GPU accuracy it does not
++                       // wait for the fence thread (SignalFence runs the completion at once); the span covers one
++                       // more SignalFence: CommitAsyncFlushes under the cache locks and, with flushes pending, a
++                       // submit. arg = 1 fence acquire, 2 semaphore trigger acquire, 3 semaphore acquire method,
++                       // 4 query cache host sync (any thread); instant arg 5 = a fence acquire that
++                       // debug.eden.acquire_nowait let through without signalling a fence
++    PopFlushes = 30,   // fence thread: PopAsyncFlushes (B/E), arg 0 = texture and buffer caches with both cache
++                       // locks held, 1 = query cache
+ };
+ 
+ void Emit(Ev ev, uint16_t phase, uint32_t arg);
+diff -ruN a/src/video_core/engines/puller.cpp b/src/video_core/engines/puller.cpp
+--- a/src/video_core/engines/puller.cpp	2026-12-14 18:34:26
++++ b/src/video_core/engines/puller.cpp	2026-12-14 18:46:35
+@@ -6,6 +6,7 @@
+ 
+ #include "common/assert.h"
+ #include "common/logging.h"
++#include "common/rp4_trace.h"
+ #include "common/settings.h"
+ #include "core/core.h"
+ #include "video_core/control/channel_state.h"
+@@ -62,11 +63,25 @@
+ 
+ void Puller::ProcessFenceActionMethod() {
+     switch (regs.fence_action.op) {
+-    case Puller::FenceOperation::Acquire:
++    case Puller::FenceOperation::Acquire: {
+         // UNIMPLEMENTED_MSG("Channel Scheduling pending.");
+         // WaitFence(regs.fence_action.syncpoint_id, regs.fence_value);
++        // rp4: debug.eden.acquire_nowait=1 (experiment): at Low GPU accuracy ReleaseFences() does
++        // not wait (SignalFence runs its completion at once), but it signals one more fence:
++        // CommitAsyncFlushes under the cache locks and, with flushes pending, a submit that ends the
++        // render pass. With the switch a fence acquire skips that fence; queued downloads and query
++        // results go with the next one. Read once, so set it before the game starts.
++        static const bool rp4_nowait =
++            Common::Rp4Trace::PropFlag("debug.eden.acquire_nowait", false);
++        if (rp4_nowait && Settings::IsGPULevelLow()) {
++            Common::Rp4Trace::Instant(Common::Rp4Trace::Ev::FenceForced, 5);
++            rasterizer->ReleaseFences(false);
++            break;
++        }
++        Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::FenceForced, 1};
+         rasterizer->ReleaseFences();
+         break;
++    }
+     case Puller::FenceOperation::Increment:
+         rasterizer->SignalSyncPoint(regs.fence_action.syncpoint_id);
+         break;
+@@ -94,19 +109,28 @@
+                 regs.acquire_active = true;
+                 regs.acquire_mode = false;
+                 if (word != regs.acquire_value) {
+-                    rasterizer->ReleaseFences();
++                    {
++                        Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::FenceForced, 2};
++                        rasterizer->ReleaseFences();
++                    }
+                     continue;
+                 }
+             } else if (op == GpuSemaphoreOperation::AcquireGequal) {
+                 regs.acquire_active = true;
+                 regs.acquire_mode = true;
+                 if (word < regs.acquire_value) {
+-                    rasterizer->ReleaseFences();
++                    {
++                        Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::FenceForced, 2};
++                        rasterizer->ReleaseFences();
++                    }
+                     continue;
+                 }
+             } else if (op == GpuSemaphoreOperation::AcquireMask) {
+                 if (word && regs.semaphore_sequence == 0) {
+-                    rasterizer->ReleaseFences();
++                    {
++                        Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::FenceForced, 2};
++                        rasterizer->ReleaseFences();
++                    }
+                     continue;
+                 }
+             } else {
+@@ -129,7 +153,10 @@
+     while (word != value) {
+         regs.acquire_active = true;
+         regs.acquire_value = value;
+-        rasterizer->ReleaseFences();
++        {
++            Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::FenceForced, 3};
++            rasterizer->ReleaseFences();
++        }
+         word = memory_manager.Read<u32>(regs.semaphore_address.SemaphoreAddress());
+         // TODO(kemathe73) figure out how to do the acquire_timeout
+         regs.acquire_mode = false;
+diff -ruN a/src/video_core/fence_manager.h b/src/video_core/fence_manager.h
+--- a/src/video_core/fence_manager.h	2026-12-14 18:34:26
++++ b/src/video_core/fence_manager.h	2026-12-14 18:46:35
+@@ -16,6 +16,7 @@
+ #include <queue>
+ 
+ #include "common/common_types.h"
++#include "common/rp4_trace.h"
+ #include "common/settings.h"
+ #include "common/thread.h"
+ #include "video_core/delayed_destruction_ring.h"
+@@ -239,9 +240,11 @@
+     void PopAsyncFlushes() {
+         {
+             std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
++            Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::PopFlushes, 0};
+             texture_cache.PopAsyncFlushes();
+             buffer_cache.PopAsyncFlushes();
+         }
++        Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::PopFlushes, 1};
+         query_cache.PopAsyncFlushes();
+     }
+ 
+diff -ruN a/src/video_core/query_cache/query_cache.h b/src/video_core/query_cache/query_cache.h
+--- a/src/video_core/query_cache/query_cache.h	2026-12-14 18:34:26
++++ b/src/video_core/query_cache/query_cache.h	2026-12-14 18:46:35
+@@ -608,6 +608,7 @@
+ 
+ template <typename Traits>
+ void QueryCacheBase<Traits>::RequestGuestHostSync() {
++    Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::FenceForced, 4};
+     impl->rasterizer.ReleaseFences();
+ }
+ 

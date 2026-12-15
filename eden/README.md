@@ -661,3 +661,29 @@ Check it with `EDEN_SRC=/path/to/eden python3 -I eden/experiments/test_np159.py`
 On Kakariko's road the ring served every request and cut the driver
 thread's time, but the walk did not run faster
 ([runs](../RESULTS.md#np159-and-distinct-on-the-device)).
+
+[The np160 patch](experiments/np160.patch) applies on top of np159 and
+adds two spans to Eden's frame-pipeline trace (`debug.eden.trace=1`).
+`FenceForced` (29) covers a guest fence wait that makes Eden release
+its own fences, and `PopFlushes` (30) covers the fence thread's writes
+of finished read-backs into guest memory: argument 0 is the part that
+holds the texture and buffer cache locks, argument 1 the query part.
+It also adds `debug.eden.acquire_nowait=1`, which lets a guest fence
+wait pass without signalling an extra host fence at the Low GPU
+accuracy. On Kakariko's road no fence wait forced a release, and the
+fence thread held both cache locks for 68–70 ms of every second
+([runs](../RESULTS.md#np160-trace-spans-for-fences-and-the-fence-thread)).
+
+[The np161 patch](experiments/np161.patch) applies on top of np160 and
+adds `debug.eden.dl_cached=1`. Download staging buffers then come from
+memory the CPU caches but that is not coherent, instead of the
+uncached memory that Vulkan's allocator picks on PanVK. Every reader of
+downloaded data invalidates the buffer after the GPU has finished and
+before its first read, and a new cached buffer is cleaned once when it
+is created. The log line `download staging memory` reports the memory
+in use, and `cached download invalidates/2s` counts buffers, bytes and
+time. Check it with
+`EDEN_SRC=/path/to/eden python3 -I eden/experiments/test_np161.py`.
+On the release driver it cut the fence thread's lock time by four
+fifths
+([runs](../RESULTS.md#np161-read-backs-in-memory-the-cpu-can-cache)).

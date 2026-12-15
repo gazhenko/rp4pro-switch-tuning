@@ -9965,3 +9965,154 @@ cached ring, to see which thread each late frame waits on.
 | [`test_np159.py`](eden/experiments/test_np159.py) | 8 checks pass on the np159 sources; on np158's, 3 fail and 3 error |
 | [wbfast driver](panvk/experiments/6g-wbfast.patch) | Library SHA-256 starts `04856eb9afa10ff4`; the Distinct base rebuilt to its recorded hash `2d8a97b4cbce1310` |
 | Logs | No failed GPU job, lost device or unresolved word |
+
+## Kakariko frame-pipeline traces 2026-12-14
+
+Eden RP4 np159 to np161, NCE, 1× handheld, the temporary road save on
+Kakariko's main road, one 20-second walk per launch. Eden's
+frame-pipeline trace recorded 13 seconds of each walk. The GPU clock
+read 836 MHz in every walk. The owner's save was backed up before the
+first run and restored and verified after every launch.
+
+### What the GPU thread waits on
+
+In the traced [wbfast walk](results/bench-botw-np159-shops-twbf-b-r1-174322.json)
+(27.24 fps), Eden's GPU thread was inside a GPU command for 985 ms of
+every second, and the trace showed no wait of its own. Presents came
+36.8 ms apart on average. Yet the scheduler counted the thread running
+only 75–80% of the time.
+
+An Android scheduler trace of a release-driver walk showed where the
+rest went. It ran for 5 seconds; the trace broke the frame capture, so
+that walk has no frame rate. The GPU thread ran for 827 ms of every
+second and fell asleep 7,353 times, 153 ms per second in all. Eden's
+fence thread ended 640 of those sleeps, which took 92 ms per second,
+with a median of 0.22 ms and a mean of 0.72 ms. Nothing else came close.
+Switch services ended about 8 ms per second of sleep, kernel workers
+about 12 ms and the game's CPU cores about 7 ms. After each host fence
+the fence thread takes the texture and buffer cache locks and writes
+the finished read-backs into guest memory. The GPU thread needs the
+same locks for its draws.
+
+### np160: trace spans for fences and the fence thread
+
+np160 is np159 with two more trace spans. One covers every guest fence
+wait that makes Eden release its own fences. The other covers the fence
+thread's writes into guest memory, split into the part that holds both
+cache locks and the query part. np160 also adds
+`debug.eden.acquire_nowait=1`, which lets a guest fence wait pass
+without signalling an extra host fence at the Low GPU accuracy. A
+reviewer confirmed that at Low accuracy releasing fences never waits for
+the GPU, so the switch only saves that extra signal.
+
+| Run | Settings | fps | Frames over two refreshes | Fence thread holding both cache locks |
+|---|---|---|---|---|
+| [toff-a](results/bench-botw-np160-shops-toff-a-r1-184902.json) | Release driver | 27.39 | 19.2% | 67.8 ms per second; p95 1.53 ms, longest 2.95 ms |
+| [tnw-b](results/bench-botw-np160-shops-tnw-b-r1-190003.json) | Release driver, `acquire_nowait` | 27.64 | 17.2% | 70.5 ms per second |
+
+No guest fence wait forced a release on the GPU thread in either walk,
+so `acquire_nowait` had nothing to skip. The two walks differ by the
+spread between launches.
+
+The frames of toff-a by length:
+
+| Frames | Count | Length | GPU thread inside commands | Of that, waiting for a free present image | Fence thread holding the cache locks |
+|---|---|---|---|---|---|
+| On time (under 40 ms) | 307 | 33.8 ms | 33.4 ms | 0.1 ms | 2.1 ms |
+| Late (40–58 ms) | 32 | 44.1 ms | 43.4 ms | 5.5 ms | 3.3 ms |
+| Very late (58 ms or more) | 16 | 74.6 ms | 74.4 ms | 35.2 ms | 7.9 ms |
+
+The very late frames spend half their length waiting for an earlier
+frame's image to come free, so they are waiting on the GPU or the
+display. The late frames are mostly GPU thread work. The fence thread
+held both cache locks for 68–70 ms of every second, about 2.5 ms per
+frame and longer in late frames. That time goes into reading the
+downloaded pixels.
+
+### np161: read-backs in memory the CPU can cache
+
+PanVK on this GPU offers two kinds of memory the CPU can see: coherent
+memory that the CPU maps uncached and write-combined, and memory the
+CPU caches but that is not coherent. Eden asks for downloads in memory
+that is both cached and coherent. No such type exists here, so Vulkan's
+allocator falls back to the coherent, uncached type, and every CPU read
+of a read-back goes to DRAM.
+
+np161 is np160 plus `debug.eden.dl_cached=1`. With the switch on,
+download staging buffers come from the cached type. After the GPU has
+finished writing a buffer and before the first CPU read, Eden
+invalidates that buffer's lines in the CPU cache. This happens in the
+texture cache (eviction, the debug dump, direct downloads, queued and
+late read-backs, and the synchronous flush), in the buffer cache (queued
+and direct downloads) and in the query cache.
+
+A reviewer that had not seen my reasoning checked:
+
+- every read site and the order of each invalidate against the GPU's
+  completion;
+- CPU writes into download buffers, threads and buffer lifetimes;
+- the fallback when the cached type is missing.
+
+It found one hazard. The driver or the kernel may zero new memory
+through a cached mapping. This driver's invalidate cleans each line
+before it drops it, so the first invalidate after a download would have
+written those zeros over the GPU's pixels. np161 now cleans each new
+cached download buffer once, when it is created. A second review found
+that fix complete.
+[`test_np161.py`](eden/experiments/test_np161.py) checks the read sites
+in the source.
+
+| Run | Download memory | fps | Frames over two refreshes | GPU busy | GPU active per frame | Fence thread holding both cache locks |
+|---|---|---|---|---|---|---|
+| [don-a](results/bench-botw-np161-shops-don-a-r1-193431.json) | Cached | 27.64 | 17.7% | 91.8% | 32.76 ms | 14.2 ms per second |
+| [doff-b](results/bench-botw-np161-shops-doff-b-r1-194128.json) | Uncached | 27.51 | 19.4% | 90.9% | 32.65 ms | 68.9 ms per second |
+| [don-c](results/bench-botw-np161-shops-don-c-r1-194938.json) | Cached | 27.74 | 18.4% | 93.8% | 32.69 ms | 14.1 ms per second |
+| [doff-d](results/bench-botw-np161-shops-doff-d-r1-195812.json) | Uncached | 27.24 | 20.9% | 90.6% | 32.75 ms | 69.5 ms per second |
+
+All four walks ran the release driver. With cached memory the fence
+thread's lock holds fell by four fifths. Per on-time frame they went
+from 2.2 ms to 0.45 ms. A single hold at the 95th percentile went from
+1.55 ms to 0.16 ms, and the longest from 2.9 ms to 0.39 ms. Every two seconds Eden invalidated
+about 345 buffers and 84 MiB, which took 2.3 ms in total. The grass and
+light matched in [don-c](shots/botw-np161-shops-don-c-r1-pre.png) and
+[doff-b](shots/botw-np161-shops-doff-b-r1-pre.png).
+
+| CPU time per frame | don-a | doff-b | don-c | doff-d |
+|---|---|---|---|---|
+| Eden GPU thread | 30.0 ms | 30.2 ms | 29.8 ms | 29.8 ms |
+| Vulkan worker | 17.1 ms | 17.2 ms | 17.1 ms | 17.3 ms |
+| Fence thread | 2.0 ms | 3.8 ms | 2.0 ms | 3.9 ms |
+
+The fence thread saved 1.8 ms of CPU time per frame. The GPU thread's
+own CPU time did not change. Its waits for a free present image grew
+instead: 102–107 ms per second with cached memory, against 36–61 ms
+uncached. Without the lock waits, the GPU thread reaches the end of a
+frame sooner and then waits for the GPU. On the release driver the GPU
+is busy for 32.7 ms of every frame, nearly the whole 33.3 ms slot.
+
+The cached walks averaged 27.69 fps against 27.38 uncached, and missed
+18.0% of frames against 20.1%. Both cached walks beat both uncached
+walks, but the gap is smaller than the spread between launches: 26.91
+to 28.44 for the six release walks earlier today.
+
+### np161 on the Distinct driver
+
+The Distinct driver takes about 3.7 ms of GPU work out of each frame, so
+it leaves room for the time np161 gives back. Two Distinct walks without
+the switch measured
+[27.66](results/bench-botw-np161-shops-xoff-b-r1-201358.json) and
+[27.84](results/bench-botw-np161-shops-xoff-d-r1-202900.json) fps. The
+thermal guard pressed Home in both walks with the switch on: the CPU
+read 90.1 °C in each before the walk ended. The off walks reached
+90.5 °C just after theirs, and on the release driver the walks with the
+switch ran cooler than those without it. A repeat with a cooler start is
+running.
+
+| Check | Result |
+|---|---|
+| np160 build | APK SHA-256 starts `94ddb42862ab3537` |
+| np161 build | APK SHA-256 starts `b1413ba11331e08a` |
+| [`np160.patch`](eden/experiments/np160.patch) | The difference between the np159 sources and the built sources |
+| [`np161.patch`](eden/experiments/np161.patch) | The difference between the np160 sources and the built sources |
+| [`test_np161.py`](eden/experiments/test_np161.py) | 8 checks pass on the np161 sources; on np160's, 2 fail and 6 error |
+| Logs | No failed GPU job, lost device or unresolved word in any walk |

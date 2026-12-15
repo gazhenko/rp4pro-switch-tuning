@@ -27,9 +27,13 @@ def sh(cmd):
 
 
 def layer():
-    for l in sh("dumpsys SurfaceFlinger --list").splitlines():
-        if l.startswith("SurfaceView[" + os.environ.get("EDEN_PKG", "dev.eden.eden_emulator")) and "(BLAST)" in l:
-            return l.strip()
+    # The layer list occasionally comes back without Eden's layer while the game is running
+    # (seen twice on 2026-12-14), so look a few times before giving up.
+    for attempt in range(4):
+        for l in sh("dumpsys SurfaceFlinger --list").splitlines():
+            if l.startswith("SurfaceView[" + os.environ.get("EDEN_PKG", "dev.eden.eden_emulator")) and "(BLAST)" in l:
+                return l.strip()
+        time.sleep(0.5)
     raise SystemExit("Eden SurfaceView layer not found")
 
 
