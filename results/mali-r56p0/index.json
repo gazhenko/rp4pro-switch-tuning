@@ -64,5 +64,55 @@
     "fps_1pct_low": 30.0,
     "gpu_load_pct_avg": 75.7,
     "seconds": 20.0
+  },
+  {
+    "name": "Hades",
+    "key": "hades",
+    "kind": "Gameplay",
+    "scene": "Tartarus opening chamber, running and attacking.",
+    "fps_avg": 56.72,
+    "ft_ms_p99": 16.69,
+    "fps_1pct_low": 59.9,
+    "gpu_load_pct_avg": 52.2,
+    "seconds": 20.0
+  },
+  {
+    "name": "Pokémon Brilliant Diamond",
+    "key": "pbd",
+    "kind": "Gameplay",
+    "scene": "Walking outdoors in Twinleaf Town. Saved 200% limit.",
+    "fps_avg": 44.68,
+    "ft_ms_p99": 49.99,
+    "fps_1pct_low": 20.01,
+    "gpu_load_pct_avg": 70.9,
+    "seconds": 20.0
+  },
+  {
+    "name": "LEGO Horizon Adventures",
+    "key": "lego",
+    "kind": "Gameplay",
+    "scene": "Snowy prologue village. The camera passed behind foreground scenery during the walk.",
+    "fps_avg": 28.66,
+    "ft_ms_p99": 50.01,
+    "fps_1pct_low": 20.0,
+    "gpu_load_pct_avg": 75.7,
+    "seconds": 20.0
+  },
+  {
+    "name": "Octopath Traveler",
+    "key": "octo",
+    "kind": "Menu",
+    "scene": "Traveler selection map, panning between regions.",
+    "fps_avg": 29.96,
+    "ft_ms_p99": 49.99,
+    "fps_1pct_low": 20.01,
+    "gpu_load_pct_avg": 27.8,
+    "seconds": 20.0
+  },
+  {
+    "name": "Animal Crossing: New Horizons",
+    "key": "acnh",
+    "kind": "Stall",
+    "scene": "Black screen at startup with repeated Unmapped InvalidateNCE errors. Stopped after about 45 seconds. No playable frames measured."
   }
 ]
