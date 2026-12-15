@@ -114,5 +114,60 @@
     "key": "acnh",
     "kind": "Stall",
     "scene": "Black screen at startup with repeated Unmapped InvalidateNCE errors. Stopped after about 45 seconds. No playable frames measured."
+  },
+  {
+    "name": "BLANC",
+    "key": "blanc",
+    "kind": "Intro",
+    "scene": "Animated snowstorm in the opening movie. This does not establish the wolf cub gameplay rate.",
+    "fps_avg": 43.23,
+    "ft_ms_p99": 49.99,
+    "fps_1pct_low": 20.0,
+    "gpu_load_pct_avg": 78.5,
+    "seconds": 20.0
+  },
+  {
+    "name": "The Alto Collection",
+    "key": "alto",
+    "kind": "Intro",
+    "scene": "Alto’s Adventure title into the downhill tutorial, including the first jump prompt.",
+    "fps_avg": 60.02,
+    "ft_ms_p99": 16.68,
+    "fps_1pct_low": 59.96,
+    "gpu_load_pct_avg": 10.0,
+    "seconds": 20.0
+  },
+  {
+    "name": "FINAL FANTASY IV",
+    "key": "ff4",
+    "kind": "Intro",
+    "scene": "Opening Red Wings airship flight and deck scene.",
+    "fps_avg": 59.77,
+    "ft_ms_p99": 16.67,
+    "fps_1pct_low": 59.97,
+    "gpu_load_pct_avg": 22.2,
+    "seconds": 20.0
+  },
+  {
+    "name": "FINAL FANTASY V",
+    "key": "ff5",
+    "kind": "Intro",
+    "scene": "Opening castle sequence, including the fade in.",
+    "fps_avg": 60.02,
+    "ft_ms_p99": 16.67,
+    "fps_1pct_low": 59.97,
+    "gpu_load_pct_avg": 23.7,
+    "seconds": 20.0
+  },
+  {
+    "name": "FINAL FANTASY II",
+    "key": "ff2",
+    "kind": "Intro",
+    "scene": "Opening story, from the invasion through the throne room.",
+    "fps_avg": 58.47,
+    "ft_ms_p99": 33.32,
+    "fps_1pct_low": 30.01,
+    "gpu_load_pct_avg": 19.7,
+    "seconds": 20.0
   }
 ]
