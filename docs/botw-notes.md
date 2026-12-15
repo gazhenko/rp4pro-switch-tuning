@@ -1,7 +1,87 @@
 # Breath of the Wild on the RP4 Pro: everything tried so far
 
-Status as of 2026-12-11: **20 fps of a 30 fps target**, at 720p (1.0x handheld). Up from 15.6–17 at the start.
-Raw numbers, traces and profiles are in [RESULTS.md](../RESULTS.md) (sections "Breath of the Wild …") and `results/`.
+**Status as of 2026-12-15: ~30 of 30 fps at 720p (1.0x handheld), BotW v1.9.0, on Eden RP4 np162.**
+Measured at three spots: 29.78 / 29.91 on Kakariko's main road (the hardest scene we found), 29.98 / 29.98 at
+Impa's gate, and 29.98 in the Great Plateau forest.
+
+> **Read this first: most of the "stuck at 20" analysis further down was measuring the wrong game version.**
+> The Eden RP4 app wasn't applying updates, so every BotW number before 2026-12-11 is the base game v1.0.0.
+> v1.0.0 uses a 36-bit address space, which forces Eden onto the Dynarmic JIT. From v1.6 on, BotW uses a 39-bit
+> address space and runs natively (NCE). That's the biggest single change below. The sections after "How it got to
+> 30" are kept as history for v1.0.0.
+
+Raw numbers, traces and profiles are in [RESULTS.md](../RESULTS.md) and `results/`. The current per-game config is
+[`configs/per-game-rp4/01007EF00011E000.ini`](../configs/per-game-rp4/01007EF00011E000.ini).
+
+## How it got to 30 (2026-12-11 → 12-14)
+
+| Step | Scene | fps |
+|---|---|---|
+| v1.0.0, uniform-buffer streaming (history below) | Shrine of Resurrection | 20 |
+| **1. Applied update 1.9.0 and fixed its corrupt rendering** (+ present wait) | Shrine | 23 → 24 |
+| **2. 1.9.0 runs natively (NCE)**: the CPU stops being the limit, the GPU becomes it | Shrine | (24, now GPU-bound) |
+| **3. Render-pass switches from the other games + AFBC driver** | Shrine | 24 → ~29.3 |
+| Moved to harder scenes: forest, then Kakariko's main road as the stress test | Kakariko road | ~25 |
+| **4. Fewer redundant copies/uploads** (cube-map faces, upload ranges, draw copies) | Kakariko road | 25 → ~27.5 |
+| **5. "Distinct" PanVK build**: vertex-shader constants in the fast uniform table | Kakariko road | ~27.8 (GPU 32.8 → 29.1 ms/frame) |
+| **6. Read-back buffers in CPU-cached memory (`rp4_dl_cached`, np161/np162)** | Kakariko road | 27.8 → **29.8–29.96** |
+
+**1. Update 1.9.0 and its corruption.** With the update applied, the world rendered as coloured ~16 px blocks.
+- The cause: the G-buffer pass binds the same image to two colour slots and masks one of them off. On the Switch's
+  immediate-mode GPU the masked slot is a no-op. On a tiler, both attachments write their tiles back and race, so
+  each tile comes out new, stale, or torn (one write's AFBC header with the other's payload).
+- v1.0.0 had the same bug. That's why its shrine always looked dark and hazy.
+- The fix (`eden/rp4_rt_alias.h`) doesn't attach the masked duplicate slot. Upstream Eden has the same bug.
+- Then `rp4_present_wait` took 23.0 → 24.0.
+
+**2. NCE.** An in-process profile shows `Core::ArmNce::RunThread` with no Dynarmic frames. Guest cores are now only
+~20 % busy. The limit moved to the host GPU (~44 ms of GPU work per frame, 163 render passes per frame).
+
+**3. Render-pass switches** built earlier for Link's Awakening and SMB Wonder had never been tried on BotW while it was
+CPU-bound. Each step's fps:
+- `rp4_lazy_wfi`: keep the render pass open across guest wait-for-idle. 24.1 → 25.0.
+- `rp4_lazy_clear` + `rp4_defer_clear`: clear when the pass begins instead of as a separate pass. → 26.1.
+- `rp4_wfi_noevent` + `rp4_wfi_noquery`: drop no-op event and query sync at wait-for-idle. → 28.3.
+- PanVK `6g-afbc-sc10-h16`: AFBC compression on storage-flagged targets, fewer end-of-job cache flushes and 16 tiler
+  heaps. → ~29.3.
+
+**4. Kakariko's main road** started at ~25. These got it to ~27.5:
+- `rp4_cube_rt`: render matching cube-map faces directly instead of making ~60 redundant face copies per frame.
+- Fixed Vulkan upload ranges (`rp4_upload_pages`).
+- Draw-based image copies (`rp4_drawcopy`).
+- `rp4_fence_only`.
+
+**5. The Distinct driver** is a PanVK test build that promotes vertex-shader constants into the G77's fast uniform
+table (FAU), with a distinct table per shader variant. It cut GPU work from 32.8 to 29.1 ms per frame, but fps only
+rose to ~27.8. About 18 % of frames still missed the 33 ms slot, so something else was holding frames.
+
+**6. Cached read-backs: the last 2 fps.**
+- BotW reads five small images back to the CPU every frame. Eden asks for download memory that is both cached and
+  coherent. PanVK on this GPU has no such type, so the allocator fell back to uncached write-combined memory, and
+  every CPU read of a read-back went to DRAM.
+- Eden's fence thread held the texture and buffer cache locks for ~74 ms of every second doing those reads, and the
+  GPU thread stalled behind it.
+- `rp4_dl_cached` allocates download staging from the cached, non-coherent type instead. Eden invalidates the CPU
+  cache lines after the GPU finishes and before the first CPU read. New buffers are cleaned once at creation, so
+  zero-filled dirty lines can't overwrite GPU data.
+- Lock time dropped 74 → 17 ms/s. Frames over two refreshes went from 18–20 % to 4–7 %, and fps from 27.8 to 29.8–29.96.
+- The two final changes need each other. The cached read-backs alone on the old driver gave only 27.6–27.7, because
+  GPU work was still 32.7 ms per frame. Distinct alone gave 27.8. Together they give 30.
+
+**Tried in this stretch with no gain** (details in RESULTS.md):
+- Submitting fewer, larger batches (`flush_draws`, `lazy_flush`).
+- Writing read-backs a frame late (np158). It fixed nothing, and skipping read-backs entirely hits 30 but the grass
+  disappears.
+- Letting vertex jobs skip waits on image downloads (np154/np157).
+- A CPU-cached uniform ring + `wbfast` driver (np159): 27.1.
+- Other vertex-constant policies.
+- Pinning CPU clocks and RAM at their top steps.
+
+## History: v1.0.0 analysis (2026-12-09 → 12-11)
+
+Everything below was measured on the base game v1.0.0 (36-bit address space, so the Dynarmic JIT), Shrine of
+Resurrection. It's kept because the Dynarmic arm64 changes and the uniform-streaming finding still apply. The
+conclusions about NCE and the CPU limit do not apply to v1.6+.
 
 ## Setup
 
@@ -15,7 +95,7 @@ Raw numbers, traces and profiles are in [RESULTS.md](../RESULTS.md) (sections "B
 - **Bench:** `harness/run_botw_bench.sh` boots with no save and makes 12 A presses through the Shrine of Resurrection
   wake-up. It then walks for 20 s and measures with SurfaceFlinger present timestamps (`bench.py`). Runs alternate
   A/B, two rounds minimum.
-- **Current config:** Eden RP4 + per-game `rp4_ubo_stream=true` + PanVK `5m`
+- **Config at the time:** Eden RP4 + per-game `rp4_ubo_stream=true` + PanVK `5m`
   (`configs/per-game-rp4/01007EF00011E000.ini`).
 
 ## Results
