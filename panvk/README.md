@@ -402,6 +402,86 @@ cache cleans, because the batched barrier at submit can run on another
 thread. With the switch on, the log has `rp4: wbfast on` and
 `rp4: wbfast first read from clean cached memory`.
 
+### Metroid Prime Remastered on the Frigate
+
+For a driver comparison, load a new Normal game in a verified empty slot.
+Use a copy of the save directory and the same initial cache for each
+launch. Wait for the visor and 99 energy on the Frigate Orpheon landing
+pad. Leave the camera in its starting orientation. With the device
+reserved and the thermal monitor active, run the following from the repo.
+Set `PYTHON` to an interpreter with Pillow and use a fresh output path.
+
+```sh
+bash harness/bench_mpr_pad.sh mpr-trial /path/to/new-output
+```
+
+The [benchmark](../harness/bench_mpr_pad.sh) starts after manual menu
+navigation. It checks the game ID and [HUD](../harness/mpr_frigate_hud.py),
+enters ball mode and warms up with four circuits of the stick. It records
+three 20-second rolls and a first-person control, with screenshots before
+and after each. Check the ball, trail, background and motion by eye.
+Keep the raw SurfaceFlinger captures private. The game stays open at the
+end. The caller handles monitoring, closing Eden and restoring the save,
+driver and shader cache.
+
+The [Scan4 patch](experiments/6g-scan4.patch) applies directly to the
+[Distinct build](#breath-of-the-wild-on-eden-rp4) (radix-4 prefix sum for
+geometry capture, host-tested in `panvk/experiments/test_scan4.py`; built
+as `8ed7beb0e64b04850293aa9d0b93f94d2201d9f8a865b6957251a7d0a5f6ccd7` but
+superseded before device benchmarking by `distinct-ta` below).
+
+#### Multi-core Valhall v9 JM compute task splitting (`distinct-ta`)
+
+64-counter Mali-G77 captures on `Distinct` showed that Morph Ball spent
+7.67 ms/frame on `JS2` (compute) with only 108.5 tasks/frame (0.94
+effective cores out of 9) because Valhall v9 JM hardcoded
+`task_axis = MALI_TASK_AXIS_Z, task_increment = 1` at all three
+`COMPUTE_JOB` packing sites (`jm/panvk_vX_cmd_draw.c`,
+`jm/panvk_vX_cmd_precomp.c`, `jm/panvk_vX_cmd_dispatch.c`), packing
+every 1D/2D dispatch (`Z == 1`) onto a single shader core, and
+`kbase_kmod.c` misdecoded `RAW_THREAD_FEATURES = 0x00048000` via
+`>> 24` (`1` task/core instead of `4`).
+
+The [v9 task-axis + GS-direct patch](experiments/6g-v9-taskaxis-gsdirect.patch)
+applies cleanly (`--fuzz=0`) on top of the Distinct build and delivers
+`Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct-ta.zip`
+(archive SHA-256 `65469fb0512444e90bc323d75861b4565d5ae1a92f85217f5a76671e699489b5`,
+`libvulkan_panfrost.so` SHA-256 `e4dfa60e18d28d194ca79f92c9e21ba62784697708679d7b548b112d122a4f90`):
+
+- **`kbase_kmod.c`:** Queries kernel-decoded `KBASE_GPUPROP_MAX_TASK_QUEUE`
+  and `KBASE_GPUPROP_MAX_REGISTERS` first, with JM/CSF-aware bitfield
+  fallbacks (`[23:16]` / `[15:0]` on JM vs `[31:24]` / `[21:0]` on CSF)
+  and `max_tasks_per_core` capped by `min(255, max_threads_per_core)`.
+- **`PANVK_RP4_TASK_AXIS` (default `1`, `0` disables):** Ports CSF's
+  `calculate_task_axis_and_increment()` to direct Valhall v9 JM compute
+  jobs so 1D/2D workgroups spread across all 9 shader cores while
+  respecting `pan_calc_workgroups_per_task()` WLS bounds and 14-bit
+  `Task increment` (`[1, 16383]`). Indirect compute jobs and
+  `PANLIB_XFB_GS_COUNT_SCAN` keep `(MALI_TASK_AXIS_Z, 1)`.
+- **`rp4_wls_bar` (`jm/panvk_vX_cmd_dispatch.c`):** Inserts a `JM_BARRIER`
+  when `PANVK_RP4_CMP_MERGE` merges two shared-memory (`wls_size > 0`)
+  compute dispatches without a pipeline barrier so they cannot share
+  `batch->tls` (`wls_base_pointer`) concurrently across cores.
+- **`PANVK_RP4_GS_DIRECT` (default `1`, `0` disables):** Skips the
+  redundant `panlib_fill_scalar` and indirect-patch barrier jobs for
+  non-empty direct non-conditional GS draws whose output count is known
+  on the CPU.
+
+```sh
+python3 -I panvk/experiments/test_v9_task_axis.py
+python3 -I panvk/experiments/test_scan4.py
+python3 -I harness/test_mpr_frigate_hud.py
+```
+
+`test_v9_task_axis.py` builds and runs an ASan/UBSan C test suite
+covering JM/CSF `RAW_THREAD_FEATURES` decoding, 1D/2D/3D task-axis
+splitting and WLS bounds, overflow-safe `GS_DIRECT` count math, and
+8-thread atomic initialization stress. On the [Frigate landing pad](../RESULTS.md#metroid-prime-remastered-on-the-frigate-2026-12-15),
+`distinct-ta` cut `JS2_ACTIVE` 4.5× (`7.67 → 1.70 ms/f`) and raised
+Morph Ball from 52.92 fps (`6i`) / 55.24 fps (`Distinct`) to **59.97 fps**
+across all three zero-prop rolls (1% low 59.93, p99 16.69 ms).
+
+
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).

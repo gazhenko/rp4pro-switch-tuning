@@ -4,7 +4,7 @@ Short (~35 s), shareable **< 10 MB** 60 fps H.264 MP4 gameplay captures (`1334×
 
 Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash harness/pack_demo.sh results/rec/<raw>.mp4 <slug>`).
 
-## Recorded Demos (10 / 35 passing titles, plus Metroid Prime Remastered ⚠️)
+## Recorded Demos (12 / 36 passing titles)
 
 | Title | Video | Size | App / Driver | Recorded FPS (`bench.py`) | Target FPS (unrecorded) | Scene |
 |---|---|---:|---|---:|---:|---|
@@ -18,14 +18,14 @@ Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash 
 | **The Legend of Zelda: Tears of the Kingdom** | [totk.mp4](totk.mp4) | 8.6 MB | `Eden RP4` (per-game `ubo_stream`+`noevent`+`cubo_stream` + render-pass switches) + PanVK | **30.00** *(30 fps game; p50 33.32 ms)* | 29.8 | Opening cave (walking & climbing the wall). Recorded 2026-12-14 |
 | **Untitled Goose Game** | [untitled-goose-game.mp4](untitled-goose-game.mp4) | 8.6 MB | Official Eden + stock driver + `stockpin` | **58.82*** *(p50 16.66 ms, p90 16.67 ms)* | 59.96 | Garden start (walking the goose). Recorded 2026-12-14 |
 | **The Legend of Zelda: Link's Awakening** | [links-awakening.mp4](links-awakening.mp4) | 8.6 MB | `Eden RP4` np162 + PanVK `6g-afbc-sc10-h16` | **59.43** *(p99 16.72 ms, 1% low 59.79)* | 59.54 | Mabe Village walk along the hedge. Recorded 2026-12-15 |
-| **Metroid Prime Remastered** | [metroid-prime-remastered.mp4](metroid-prime-remastered.mp4) | 8.8 MB | Official Eden + PanVK `5m` | **59.07*** *(p50 16.68 ms, p90 16.69 ms)* | 59.5 | Frigate Orpheon entrance (walking, strafing & firing). Recorded before PanVK `6i`; MPR is now ⚠️ (walking 60, morph ball ~53) |
+| **The Legend of Zelda: Breath of the Wild** | [botw.mp4](botw.mp4) | 8.6 MB | `Eden RP4` np162 (`rp4_dl_cached` + render-pass switches) + PanVK `6g-afbc-h16-distinct` | **29.76** *(30 fps game; p50 33.32 ms, p90 33.34 ms)* | 29.9 | Kakariko Village (Impa's house, campfire, shops, and Goddess Statue pond). Recorded 2026-12-15 |
+| **Metroid Prime Remastered** | [metroid-prime-remastered.mp4](metroid-prime-remastered.mp4) | 8.8 MB | Official Eden + PanVK `5m` (now `Eden RP4` np162 + PanVK `6g-afbc-h16-distinct-ta`) | **59.07*** *(p50 16.68 ms, p90 16.69 ms)* | 59.97 | Frigate Orpheon entrance (walking, strafing & firing); Morph Ball now locks at 59.97 fps on `distinct-ta` |
 
 *\*16 Mbps on-device `screenrecord` adds ~1–4 fps overhead on GPU-bound scenes; 90%+ of frames during capture still hit 16.68 ms.*
 
-## Passing Titles Queued for Demo Capture (25 remaining)
+## Passing Titles Queued for Demo Capture (24 remaining)
 
 High-priority showcase titles (tuned / fixed / beaten vs Reddit):
-- [ ] **The Legend of Zelda: Breath of the Wild** (`~30 fps` cap, `Eden RP4` np162 (`dev.eden.eden_emulator.rp4`) + PanVK `6g-h16` Distinct, Kakariko road 29.78 / 29.91, Impa's gate 29.98) → `demos/botw.mp4`
 - [ ] **Paper Mario: The Origami King** (`29.96 fps` cap, `Eden RP4` np162 (`dev.eden.eden_emulator.rp4`) + stock `pin-4`, castle courtyard) → `demos/paper-mario-origami-king.mp4`
 - [ ] **LEGO Horizon Adventures** (`30.76 fps` cap, `Eden RP4` np162 (`dev.eden.eden_emulator.rp4`) + PanVK `6g-afbc-h16-distinct`, prologue walk) → `demos/lego-horizon.mp4`
 - [ ] **Mario Kart 8 Deluxe** (`59.77 fps` Grand Prix, `Eden RP4` np138 + PanVK `5m`, Mario Kart Stadium) → `demos/mk8d.mp4`

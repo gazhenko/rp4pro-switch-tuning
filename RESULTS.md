@@ -10532,3 +10532,96 @@ refreshes. Both logged `rp4: IDVS distinct stage mode 1`
 ([rel-m end](shots/lego-np162-rel-m-end.png)). LEGO Horizon meets its
 30 fps target in the prologue. The tested scene is the prologue only.
 Later areas and co-op are untested.
+
+## Metroid Prime Remastered on the Frigate (2026-12-15)
+
+Metroid Prime Remastered was the final title below its 60 fps target
+(first-person walking was already locked at 59.97 fps, while Morph Ball
+rolling on the Frigate Orpheon landing pad ran ~53 fps on `6i`). Testing
+moved to a new Normal game in slot 2 on the Frigate Orpheon landing pad
+using [bench_mpr_pad.sh](harness/bench_mpr_pad.sh) (three 20-second Morph
+Ball rolls plus a 20-second first-person check, with temporary copies of
+the save and shader cache so the owner's Tallon IV slot-1 save stayed
+untouched and verified byte-for-byte).
+
+### Baselines and 64-counter Mali-G77 diagnosis
+
+On `np162`, the saved `6i` driver averaged **52.92 fps** across three
+rolls (`51.98 / 54.07 / 52.72`, 1% low 20.01 fps, p99 49.98 ms, GPU
+81.0%), and the `Distinct` driver averaged **55.24 fps** (`55.27 /
+55.02 / 55.42`, 1% low 30.00 fps, p99 33.34 ms, GPU 79.2%).
+
+Decoding all 64 Mali-G77 hardware counters on `Distinct` (`malicnt`,
+200 ms periods at 836 MHz) showed that the entire Morph Ball slowdown was
+on **Job Slot 2 (compute)**, not fragment or vertex shading:
+
+- `GPU_ACTIVE`: **14.82 ms/frame** (Morph Ball) vs **10.23 ms/frame**
+  (first person), +4.59 ms/frame.
+- `JS0_ACTIVE` (fragment): **5.61 ms/frame** (Morph Ball) vs **6.69 ms/frame**
+  (first person).
+- `JS2_ACTIVE` (compute): **7.67 ms/frame** (`178.5 jobs/f`, `108.5 tasks/f`)
+  vs **1.09 ms/frame** in first person — a **+6.58 ms/frame (+604%)** spike.
+- Summing extra per-core `COMP_ACT` across `SC0..SC8` gave `7.20 core-ms/f`
+  against `7.67 wall-clock ms/f` (**0.94 effective cores out of 9**).
+
+Two PanVK v9 JM bugs caused every 1D/2D compute job (`v9_prerast_vs`,
+`v9_prerast_gs`, `panlib_xfb_gs_count`, `panlib_xfb_gs_emit`, and game
+`vkCmdDispatch` with `Z == 1`) to run as a single hardware task on one
+shader core:
+
+1. All three Valhall v9 JM `COMPUTE_JOB` packing sites hardcoded
+   `task_axis = MALI_TASK_AXIS_Z, task_increment = 1`.
+2. `kbase_kmod.c` extracted `max_tasks_per_core` from `RAW_THREAD_FEATURES >> 24`
+   (the CSF bit offset), while Mali-G77 JM reports `thread_features = 0x00048000`
+   (`max_task_queue = 4` in bits `[23:16]`, `max_registers = 32768` in bits
+   `[15:0]`), misdecoding `max_tasks_per_core = 1`.
+
+[6g-v9-taskaxis-gsdirect.patch](panvk/experiments/6g-v9-taskaxis-gsdirect.patch)
+fixes `kbase_kmod.c` to prefer kernel-decoded `KBASE_GPUPROP_MAX_TASK_QUEUE`
+and `KBASE_GPUPROP_MAX_REGISTERS` (with JM/CSF-aware fallbacks), ports CSF's
+`calculate_task_axis_and_increment()` to direct Valhall v9 JM compute jobs
+(keeping indirect jobs and `PANLIB_XFB_GS_COUNT_SCAN` at `(Z, 1)`), adds a
+`JM_BARRIER` (`rp4_wls_bar`) when `PANVK_RP4_CMP_MERGE` merges two
+shared-memory (`wls_size > 0`) compute dispatches without an intervening
+pipeline barrier (caught during independent pre-device review), and skips
+the redundant `panlib_fill_scalar` / indirect-patch jobs for direct
+non-empty GS draws (`PANVK_RP4_GS_DIRECT`).
+
+### Diagnostic counter A/B (`Distinct` vs `distinct-ta1`, with counters + profiler)
+
+| Run | Mode | fps | 1% low | p99 ms | GPU load | `GPU_ACTIVE` | `JS2_ACTIVE` | `JS2_TASKS/f` | `alloc-stalls` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `mpr-diag-distinct-1` | Morph Ball | 54.32 | 30.00 | 33.35 | 80.8% | 14.82 ms/f | 7.67 ms/f | 108.5 | 312–471/s |
+| `mpr-diag-ta1-1` (`TASK_AXIS=2`) | Morph Ball | **59.97** | **59.93** | **16.69** | **57.8%** | **9.47 ms/f** | **1.70 ms/f** | **1,354.9** | **7–79/s** |
+| `mpr-diag-distinct-1` | First Person | 59.97 | 59.91 | 16.69 | 65.0% | 10.23 ms/f | 1.09 ms/f | 58.6 | — |
+| `mpr-diag-ta1-1` (`TASK_AXIS=2`) | First Person | **59.97** | **59.91** | **16.69** | **44.3%** | **6.73 ms/f** | **0.54 ms/f** | **274.7** | — |
+
+Spreading compute workgroups across all 9 cores cut `JS2_ACTIVE` by
+**-5.97 ms/frame (-77.8%, 4.5×)** and total `GPU_ACTIVE` by
+**-5.35 ms/frame (-36.1%)**, while eliminating the `JS1_WAIT_ISSUE` stall
+(`0.95 -> 0.04 ms/f`) and cutting kbase `alloc-stalls` ~15×.
+
+### Full 3-roll Frigate benchmark and promoted `distinct-ta` release check
+
+| Build / Driver | `ball1` | `ball2` | `ball3` | **Ball Avg** | **Ball 1% Low** | **Ball p99** | **Ball GPU** | First Person |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `6i` (old saved profile, [run](results/bench-mpr-np162-6i-a-ball1-085154.json)) | 51.98 | 54.07 | 52.72 | **52.92** | 20.01 | 49.98 ms | 81.0% | 59.97 (GPU 47.8%) |
+| `Distinct` (baseline) | 55.27 | 55.02 | 55.42 | **55.24** | 30.00 | 33.34 ms | 79.2% | — |
+| `distinct-ta1` (`TASK_AXIS=1 + GS_DIRECT=1`, [ball1](results/bench-mpr-np162-ta1-gsd-full-ball1-103033.json) / [ball2](results/bench-mpr-np162-ta1-gsd-full-ball2-103110.json) / [ball3](results/bench-mpr-np162-ta1-gsd-full-ball3-103148.json) / [fp](results/bench-mpr-np162-ta1-gsd-full-fp-103223.json)) | 59.82 | 59.92 | 59.77 | **59.84** | 59.91 | 16.69 ms | 57.4% | 59.72 (GPU 69.4%, facing barrier) |
+| **`distinct-ta` (default-on release, zero debug props**, [ball1](results/bench-mpr-np162-distinct-ta-rel-ball1-104212.json) / [ball2](results/bench-mpr-np162-distinct-ta-rel-ball2-104251.json) / [ball3](results/bench-mpr-np162-distinct-ta-rel-ball3-104328.json)) | **59.97** | **59.97** | **59.97** | **59.97** | **59.93** | **16.69 ms** | **58.8%** | — |
+
+On the promoted default-on profile ([010012101468C000.ini](configs/per-game-rp4/010012101468C000.ini),
+`Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct-ta.zip`, zero `debug.*`
+properties), all three 20-second Morph Ball rolls delivered **1,200 of 1,200
+frames** (`59.97 fps`, 1% low `59.92–59.94 fps`, p99 `16.68–16.69 ms`).
+Visual inspection confirmed intact Morph Ball glow, cyan ribbon trail,
+translucent blue/orange energy barriers, lighting, visor HUD, and Morph Ball
+bomb detonations with zero GPU faults
+([ball1](shots/mpr-np162-distinct-ta-rel-ball1-end.png),
+[ball3](shots/mpr-np162-distinct-ta-rel-ball3-end.png),
+[fp](shots/mpr-np162-ta1-gsd-full-fp-end.png),
+[bomb](shots/mpr-np162-ta1-gsd-full-bomb-1.png)).
+All 172 other device files and the owner's Tallon IV save verified
+byte-for-byte unchanged. Metroid Prime Remastered now meets its 60 fps
+target in both first person and Morph Ball (**36 of 36 games passing**).
+

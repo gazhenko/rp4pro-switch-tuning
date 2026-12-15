@@ -1,0 +1,76 @@
+--- a/src/panfrost/libpan/draw_helper.cl
++++ b/src/panfrost/libpan/draw_helper.cl
+@@ -1113,11 +1113,45 @@
+    return c;
+ }
+
++/* Each pass combines four adjacent, disjoint partial sums. All lanes
++ * read one bank and write the other, so a single local barrier separates
++ * passes. The entry barrier keeps a subsequent chunk from overwriting
++ * the last total while other lanes still read it. As in xfb_scan, every
++ * lane participates, including zero-filled lanes at the end of a draw.
++ */
++static uint32_t
++xfb_gs_scan4(uint32_t v, local uint32_t *tmp, uint32_t *total)
++{
++   const uint32_t tid = cl_local_id.x;
++   uint32_t sum = v;
++   uint32_t bank = 0;
++
++   barrier(CLK_LOCAL_MEM_FENCE);
++   tmp[tid] = v;
++   barrier(CLK_LOCAL_MEM_FENCE);
++
++   for (uint32_t step = 1; step < XFB_WG; step *= 4) {
++      if (tid >= step)
++         sum += tmp[bank + tid - step];
++      if (tid >= 2 * step)
++         sum += tmp[bank + tid - 2 * step];
++      if (tid >= 3 * step)
++         sum += tmp[bank + tid - 3 * step];
++
++      bank ^= XFB_WG;
++      tmp[bank + tid] = sum;
++      barrier(CLK_LOCAL_MEM_FENCE);
++   }
++
++   *total = tmp[bank + XFB_WG - 1];
++   return sum - v;
++}
++
+ KERNEL(XFB_WG)
+ panlib_xfb_gs_count(constant struct panlib_xfb_params *x,
+                     global uint32_t *scratch, uint32_t nwg, uint32_t s0)
+ {
+-   local uint32_t tmp[XFB_WG];
++   local uint32_t tmp[2 * XFB_WG];
+    uint32_t slot = cl_global_id.x;
+    uint32_t k = xfb_prim_verts(x->prim);
+    uint32_t c = 0, sum = 0;
+@@ -1130,7 +1164,7 @@
+    if (slot < slots)
+       c = xfb_gs_walk_s0(x, slot, k, s0, false, 0, 0, scratch);
+
+-   uint32_t pre = xfb_scan(c, tmp, &sum);
++   uint32_t pre = xfb_gs_scan4(c, tmp, &sum);
+    if (slot < slots)
+       scratch[8 + nwg + slot] = pre;
+    if (cl_local_id.x == 0)
+@@ -1142,7 +1176,7 @@
+                    global uint32_t *scratch, uint32_t nwg, uint32_t s0)
+ {
+    global uint32_t *offsets = (global uint32_t *)x->offsets;
+-   local uint32_t tmp[XFB_WG];
++   local uint32_t tmp[2 * XFB_WG];
+    uint32_t tid = cl_local_id.x;
+    uint32_t k = xfb_prim_verts(x->prim);
+    uint32_t running = 0;
+@@ -1154,7 +1188,7 @@
+    for (uint32_t base = 0; base < nwg; base += XFB_WG) {
+       uint32_t i = base + tid, sum = 0;
+       uint32_t v = i < nwg ? scratch[8 + i] : 0;
+-      uint32_t pre = xfb_scan(v, tmp, &sum);
++      uint32_t pre = xfb_gs_scan4(v, tmp, &sum);
+       if (i < nwg)
+          scratch[8 + i] = running + pre;
+       running += sum;

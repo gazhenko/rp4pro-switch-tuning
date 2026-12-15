@@ -1,0 +1,398 @@
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -623,8 +623,29 @@
+ 
+    uint32_t thread_features = (uint32_t)kbase_gpuprop_get(
+       buf, buf_size, KBASE_GPUPROP_RAW_THREAD_FEATURES, 0);
+-   props->max_tasks_per_core = MAX2(thread_features >> 24, 1);
+-   props->num_registers_per_core = thread_features & 0xffff;
++   uint32_t prop_tasks = (uint32_t)kbase_gpuprop_get(
++      buf, buf_size, KBASE_GPUPROP_MAX_TASK_QUEUE, 0);
++   uint32_t prop_regs = (uint32_t)kbase_gpuprop_get(
++      buf, buf_size, KBASE_GPUPROP_MAX_REGISTERS, 0);
++
++   /* Prefer kernel-decoded MAX_TASK_QUEUE / MAX_REGISTERS properties; JM
++    * THREAD_FEATURES puts MAX_TASK_QUEUE in [23:16] and IMPL_TECH in [31:30],
++    * whereas CSF uses [31:24] for MAX_TASK_QUEUE and [21:0] for registers. */
++   uint32_t max_tasks = prop_tasks;
++   if (!max_tasks) {
++      max_tasks = kbase_dev->is_csf ? (thread_features >> 24)
++                                    : ((thread_features >> 16) & 0xffu);
++   }
++   const uint32_t max_tasks_cap =
++      MIN2(255u, MAX2(props->max_threads_per_core, 1u));
++   props->max_tasks_per_core = (uint8_t)CLAMP(max_tasks, 1u, max_tasks_cap);
++
++   uint32_t max_regs = prop_regs;
++   if (!max_regs) {
++      max_regs = kbase_dev->is_csf ? (thread_features & 0x3fffffu)
++                                   : (thread_features & 0xffffu);
++   }
++   props->num_registers_per_core = max_regs;
+ 
+    props->max_tls_instance_per_core = (uint32_t)kbase_gpuprop_get(
+       buf, buf_size, KBASE_GPUPROP_TLS_ALLOC, 0);
+@@ -648,6 +669,12 @@
+       }
+    }
+ 
++   mesa_logi("kbase: thread_features=0x%08x (prop tasks=%u regs=%u) -> "
++             "thr/core=%u wg=%u tasks/core=%u regs/core=%u",
++             thread_features, prop_tasks, prop_regs,
++             props->max_threads_per_core, props->max_threads_per_wg,
++             props->max_tasks_per_core, props->num_registers_per_core);
++
+    /* Coherency: KBASE_GPUPROP_RAW_COHERENCY_MODE is the coherency mode kbase
+     * selected (base_gpu_props::coherency_mode), not the supported ones, in
+     * the COHERENCY_ENABLE encoding panthor and panfrost report too:
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -362,4 +362,17 @@
+                                       const mesa_shader_stage *stages,
+                                       struct vk_shader **const shaders);
+ 
++#if PAN_ARCH == 9
++struct panvk_physical_device;
++struct pan_compute_dim;
++
++int panvk_rp4_task_axis_mode(void);
++bool panvk_rp4_gs_direct(void);
++void panvk_v9_calc_task_axis_and_increment(
++   const struct panvk_shader_variant *shader,
++   struct panvk_physical_device *phys_dev,
++   const struct pan_compute_dim *wg_dim, bool indirect, bool is_game_dispatch,
++   enum mali_task_axis *task_axis, unsigned *task_increment);
++#endif
++
+ #endif
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -18,9 +18,11 @@
+ #include "panvk_cmd_buffer.h"
+ #include "panvk_device_memory.h"
+ #include "panvk_v7_knobs.h"
++#include <limits.h>
+ #include "util/log.h"
+ #include "util/os_time.h"
+ #include "util/os_misc.h"
++#include "util/u_atomic.h"
+ #include "panvk_cmd_desc_state.h"
+ #include "panvk_cmd_draw.h"
+ #include "panvk_cmd_frame_shaders.h"
+@@ -1449,3 +1451,125 @@
+ 
+    return VK_SUCCESS;
+ }
++
++#if PAN_ARCH == 9
++int
++panvk_rp4_task_axis_mode(void)
++{
++   static int v = INT_MIN;
++   int cur = p_atomic_read_relaxed(&v);
++   if (cur == INT_MIN) {
++      const char *e = os_get_option("PANVK_RP4_TASK_AXIS");
++      long raw = (e && e[0]) ? strtol(e, NULL, 10) : 1;
++      int parsed = (int)CLAMP(raw, (long)(INT_MIN + 1), (long)INT_MAX);
++      p_atomic_set(&v, parsed);
++      cur = parsed;
++   }
++   return cur;
++}
++
++bool
++panvk_rp4_gs_direct(void)
++{
++   static int v = -1;
++   int cur = p_atomic_read_relaxed(&v);
++   if (cur < 0) {
++      const char *e = os_get_option("PANVK_RP4_GS_DIRECT");
++      int parsed = (e && e[0]) ? (e[0] == '1' ? 1 : 0) : 1;
++      p_atomic_set(&v, parsed);
++      cur = parsed;
++   }
++   return cur != 0;
++}
++
++/* rp4pro (PANVK_RP4_TASK_AXIS): port CSF's calculate_task_axis_and_increment()
++ * to Valhall v9 JM direct COMPUTE_JOB payloads so 1D/2D dispatches (Z == 1)
++ * split workgroups across all shader cores instead of packing the whole
++ * dispatch into a single task on 1 core (task_axis = Z, task_increment = 1).
++ * Indirect dispatches keep (Z, 1) so task_increment never exceeds the runtime
++ * workgroup count written by GPU indirect-patch kernels. */
++void
++panvk_v9_calc_task_axis_and_increment(
++   const struct panvk_shader_variant *shader,
++   struct panvk_physical_device *phys_dev,
++   const struct pan_compute_dim *wg_dim, bool indirect, bool is_game_dispatch,
++   enum mali_task_axis *task_axis, unsigned *task_increment)
++{
++   const int mode = panvk_rp4_task_axis_mode();
++   if (mode <= 0 || indirect || (mode == 4 && is_game_dispatch)) {
++      *task_axis = MALI_TASK_AXIS_Z;
++      *task_increment = 1;
++      return;
++   }
++
++   if (!wg_dim->x || !wg_dim->y || !wg_dim->z) {
++      *task_axis = MALI_TASK_AXIS_X;
++      *task_increment = 1;
++      return;
++   }
++
++   const uint64_t xy = (uint64_t)wg_dim->x * (uint64_t)wg_dim->y;
++   const uint64_t total_wgs =
++      (xy > UINT64_MAX / (uint64_t)wg_dim->z) ? UINT64_MAX
++                                              : xy * (uint64_t)wg_dim->z;
++
++   const struct pan_kmod_dev_props *props = &phys_dev->kmod.dev->props;
++   const uint64_t max_tasks = MAX2(props->max_tasks_per_core, 1u);
++   const uint64_t max_thread_cnt = MAX2(
++      pan_compute_max_thread_count(props, shader->info.work_reg_count), 1u);
++   const uint64_t local_x = MAX2(shader->cs.local_size.x, 1u);
++   const uint64_t local_y = MAX2(shader->cs.local_size.y, 1u);
++   const uint64_t local_z = MAX2(shader->cs.local_size.z, 1u);
++   const uint64_t threads_per_wg = local_x * local_y * local_z;
++   const uint64_t threads_per_task = DIV_ROUND_UP(max_thread_cnt, max_tasks);
++   /* Cap wgs per task by pan_calc_workgroups_per_task()'s WLS bound without
++    * triggering debug asserts on synthetic/unusual local sizes. */
++   const uint64_t wls_threads_per_task =
++      MAX2((uint64_t)props->max_threads_per_core / max_tasks, 1ull);
++   const uint64_t wls_wg_cap =
++      MAX2(DIV_ROUND_UP(wls_threads_per_task, threads_per_wg), 1ull);
++   uint64_t base_wgs_per_task = MAX2(threads_per_task / threads_per_wg, 1ull);
++   base_wgs_per_task = MIN2(base_wgs_per_task, wls_wg_cap);
++
++   const uint64_t total_cores =
++      MAX2(util_bitcount64(phys_dev->compute_core_mask), 1u);
++   const uint64_t wgs_per_core = MAX2(total_wgs / total_cores, 1ull);
++   const uint64_t wgs_per_task = MAX2(MIN2(base_wgs_per_task, wgs_per_core), 1ull);
++
++   const uint32_t wg_count[3] = {wg_dim->x, wg_dim->y, wg_dim->z};
++   unsigned axis = MALI_TASK_AXIS_X;
++   uint64_t inc = wgs_per_task;
++   for (unsigned i = 0; i < 2; i++) {
++      if (inc <= wg_count[i])
++         break;
++      axis++;
++      inc /= wg_count[i];
++      if (inc < 1)
++         inc = 1;
++   }
++   inc = MIN2(inc, (uint64_t)wg_count[axis]);
++
++   *task_axis = (enum mali_task_axis)axis;
++   *task_increment = (unsigned)CLAMP(inc, 1ull, 16383ull);
++
++   if (unlikely(mode >= 2 && mode != 4) && total_wgs > 1) {
++      static int logged;
++      if (p_atomic_read_relaxed(&logged) < 30 &&
++          p_atomic_fetch_add(&logged, 1) < 30) {
++         mesa_logi("rp4 task_axis: dim=%ux%ux%u local=%llux%llux%llu "
++                   "regs=%u max_thr=%llu tasks=%llu cores=%llu game=%d "
++                   "-> axis=%u inc=%u",
++                   wg_dim->x, wg_dim->y, wg_dim->z,
++                   (unsigned long long)local_x,
++                   (unsigned long long)local_y,
++                   (unsigned long long)local_z,
++                   shader->info.work_reg_count,
++                   (unsigned long long)max_thread_cnt,
++                   (unsigned long long)max_tasks,
++                   (unsigned long long)total_cores,
++                   (int)is_game_dispatch,
++                   (unsigned)*task_axis, *task_increment);
++      }
++   }
++}
++#endif
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+@@ -294,6 +294,7 @@
+       cmp_merge = debug_get_num_option("PANVK_RP4_CMP_MERGE", 64);
+    struct panvk_batch *batch = NULL;
+    bool rp4_bar = false;
++   bool rp4_wls_bar = false;
+    int rp4_why = 8;
+    /* why: 0 merged, 1 indirect, 2 fragment wait, 3 no batch, 4 prev render
+     * pass, 5 prev other compute/transfer, 6 prev with events/queries, 7 cap */
+@@ -367,6 +368,11 @@
+             }
+          }
+          if (prev) {
++            /* Two merged WLS dispatches share batch->tls (wls_base_pointer).
++             * Serialize them with a JM barrier when no pipeline barrier already
++             * separates them so they cannot corrupt each other's shared mem. */
++            if (!rp4_bar && prev->tlsinfo.wls.size > 0 && cs->info.wls_size > 0)
++               rp4_wls_bar = true;
+             if (cmdbuf->rp4_pending_wait) {
+                /* 5u: satisfied by prev's own fragment wait (see above). */
+                cmdbuf->rp4_pending_wait = false;
+@@ -524,9 +530,13 @@
+       cfg.workgroup_count_z = wg_count.z;
+       cfg.allow_merging_workgroups =
+          PANVK_PERF(V9_JM_MERGE_WG) && cs->info.cs.allow_merging_workgroups;
+-      /* Same as panfrost (Valhall JM). */
+-      cfg.task_increment = 1;
+-      cfg.task_axis = MALI_TASK_AXIS_Z;
++      enum mali_task_axis task_axis = MALI_TASK_AXIS_Z;
++      unsigned task_increment = 1;
++      panvk_v9_calc_task_axis_and_increment(
++         cs, to_panvk_physical_device(cmdbuf->vk.base.device->physical),
++         &wg_count, indirect, true, &task_axis, &task_increment);
++      cfg.task_increment = task_increment;
++      cfg.task_axis = task_axis;
+       cfg.compute.resources = cs_desc_state->res_table;
+       cfg.compute.shader = panvk_priv_mem_dev_addr(cs->spd);
+       cfg.compute.thread_storage = tsd;
+@@ -597,15 +607,16 @@
+ 
+    util_dynarray_append(&batch->jobs, job.cpu);
+ 
++   const bool job_bar = rp4_bar || rp4_wls_bar;
+    unsigned copy_desc_dep =
+       copy_desc_job.gpu
+-         ? pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_COMPUTE, rp4_bar,
++         ? pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_COMPUTE, job_bar,
+                           indirect, 0, indirect_dep, &copy_desc_job, false)
+          : indirect_dep;
+ 
+    pan_jc_add_job(&batch->vtc_jc,
+                   indirect ? MALI_JOB_TYPE_NOT_STARTED : MALI_JOB_TYPE_COMPUTE,
+-                  rp4_bar && !copy_desc_job.gpu, false, 0, copy_desc_dep, &job,
++                  job_bar && !copy_desc_job.gpu, false, 0, copy_desc_dep, &job,
+                   false);
+ 
+    batch->rp4_cmp_mergeable =
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -5229,8 +5229,13 @@
+       cfg.workgroup_count_z = z;
+       cfg.allow_merging_workgroups =
+          PANVK_PERF(V9_JM_MERGE_WG) && cs->info.cs.allow_merging_workgroups;
+-      cfg.task_increment = 1;
+-      cfg.task_axis = MALI_TASK_AXIS_Z;
++      enum mali_task_axis task_axis = MALI_TASK_AXIS_Z;
++      unsigned task_increment = 1;
++      panvk_v9_calc_task_axis_and_increment(
++         cs, to_panvk_physical_device(cmdbuf->vk.base.device->physical),
++         &dim, indirect, false, &task_axis, &task_increment);
++      cfg.task_increment = task_increment;
++      cfg.task_axis = task_axis;
+       cfg.compute.resources = res_table;
+       cfg.compute.shader = panvk_priv_mem_dev_addr(cs->spd);
+       cfg.compute.thread_storage = tsd;
+@@ -5514,10 +5519,18 @@
+    /* The VS job, added just before. */
+    const uint16_t vs_idx = cmdbuf->cur_batch->vtc_jc.job_index;
+ 
+-   panlib_fill_scalar(&ctx, panlib_1d(sizeof(VkDrawIndexedIndirectCommand) / 4),
+-                      (rp4_gsdep() & 1) ? PANLIB_BARRIER_NONE
+-                                        : PANLIB_BARRIER_JM_BARRIER,
+-                      gs->draw, 0);
++   /* rp4pro (PANVK_RP4_GS_DIRECT=1): for non-empty direct GS draws, GS
++    * invocation (0,0,0) unconditionally overwrites all 5 dwords of gs->draw,
++    * so the barrier fill job is redundant. */
++   const bool skip_draw_fill =
++      panvk_rp4_gs_direct() && !src->indirect.buffer_dev_addr &&
++      src->vertex.count > 0 && src->instance.count > 0 &&
++      cmdbuf->state.gfx.gs.shader->gpu_prerast.gs.invocations > 0 && !cmdbuf->state.cond_render.enabled;
++   if (!skip_draw_fill)
++      panlib_fill_scalar(&ctx, panlib_1d(sizeof(VkDrawIndexedIndirectCommand) / 4),
++                         (rp4_gsdep() & 1) ? PANLIB_BARRIER_NONE
++                                           : PANLIB_BARRIER_JM_BARRIER,
++                         gs->draw, 0);
+ 
+    if (src->gpu_prerast_prim_base_addr)
+       panlib_v9_copy32(
+@@ -5830,8 +5843,6 @@
+    generated.indirect.count_buffer_dev_addr = 0;
+    generated.indirect.draw_index = 0;
+    generated.gpu_prerast_generated = true;
+-   cmdbuf->state.gfx.sysvals.gpu_prerast_records =
+-      arena + PANVK_GPU_PRERAST_RECORD_OFFSET;
+ 
+    /* The GS strips: one instance, restart-separated, the count the kernel
+     * appended in gen_draw. */
+@@ -5855,20 +5866,47 @@
+       generated.vertex.count = 1;
+       generated.instance.base = 0;
+       generated.instance.count = 1;
++      /* rp4pro (PANVK_RP4_GS_DIRECT=1): for direct single-viewport GS draws,
++       * the GS kernel writes a deterministic index count known on the CPU,
++       * avoiding panlib_v9_draw_indirect_patch (JM_BARRIER|SUPPRESS_PREFETCH). */
++      if (panvk_rp4_gs_direct() && !src->indirect.buffer_dev_addr &&
++          !cmdbuf->state.cond_render.enabled &&
++          poly == PANVK_GPU_PRERAST_POLY_NONE) {
++         const struct panvk_gpu_prerast_gs_info *gsi = &gs->gpu_prerast.gs;
++         const uint64_t cap = panvk_gpu_prerast_gs_cap_slots(gsi);
++         const uint64_t vi =
++            (uint64_t)src->vertex.count * (uint64_t)src->instance.count;
++         const uint64_t total =
++            !gsi->invocations
++               ? 0
++               : (vi <= cap / gsi->invocations ? vi * gsi->invocations : cap);
++         if (!total) {
++            gfx_state_set_dirty(cmdbuf, VS);
++            gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
++            return;
++         }
++         generated.indirect.buffer_dev_addr = 0;
++         generated.vertex.count = (uint32_t)(total * gsi->index_stride);
++      }
+       cmdbuf->state.gfx.sysvals.gpu_prerast_records =
+          arena + PANVK_GPU_PRERAST_GS_RECORD_OFFSET;
+-   } else if (poly != PANVK_GPU_PRERAST_POLY_NONE) {
+-      generated.prim = poly == PANVK_GPU_PRERAST_POLY_POINT ? MESA_PRIM_POINTS
+-                                                            : MESA_PRIM_LINES;
+-      generated.index.buffer_dev_addr =
+-         arena + PANVK_GPU_PRERAST_POLY_INDEX_OFFSET;
+-      generated.index.buffer_size = PANVK_GPU_PRERAST_MAX_INVOCATIONS *
+-                                    PANVK_GPU_PRERAST_POLY_INDICES_PER_PRIM *
+-                                    sizeof(uint32_t);
+-      generated.index.restart_enable = true;
+-      generated.vertex.count = 1;
+-      generated.instance.base = 0;
+-      generated.instance.count = 1;
++   } else {
++      cmdbuf->state.gfx.sysvals.gpu_prerast_records =
++         arena + PANVK_GPU_PRERAST_RECORD_OFFSET;
++      if (poly != PANVK_GPU_PRERAST_POLY_NONE) {
++         generated.prim = poly == PANVK_GPU_PRERAST_POLY_POINT
++                             ? MESA_PRIM_POINTS
++                             : MESA_PRIM_LINES;
++         generated.index.buffer_dev_addr =
++            arena + PANVK_GPU_PRERAST_POLY_INDEX_OFFSET;
++         generated.index.buffer_size = PANVK_GPU_PRERAST_MAX_INVOCATIONS *
++                                       PANVK_GPU_PRERAST_POLY_INDICES_PER_PRIM *
++                                       sizeof(uint32_t);
++         generated.index.restart_enable = true;
++         generated.vertex.count = 1;
++         generated.instance.base = 0;
++         generated.instance.count = 1;
++      }
+    }
+    gfx_state_set_dirty(cmdbuf, VS);
+    gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_precomp.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_precomp.c
+@@ -87,9 +87,17 @@
+       cfg.allow_merging_workgroups =
+          PANVK_PERF(V9_JM_MERGE_WG) &&
+          shader->info.cs.allow_merging_workgroups;
+-      /* Same as panfrost (Valhall JM). */
+-      cfg.task_increment = 1;
+-      cfg.task_axis = MALI_TASK_AXIS_Z;
++      enum mali_task_axis task_axis = MALI_TASK_AXIS_Z;
++      unsigned task_increment = 1;
++      /* panlib_xfb_gs_count_scan (experimental XFBMW=1/7) uses relaxed
++       * cross-WG atomics without explicit fences; keep it serialized. */
++      if (idx != PANLIB_XFB_GS_COUNT_SCAN) {
++         panvk_v9_calc_task_axis_and_increment(
++            shader, to_panvk_physical_device(cmdbuf->vk.base.device->physical),
++            &dim, false, false, &task_axis, &task_increment);
++      }
++      cfg.task_increment = task_increment;
++      cfg.task_axis = task_axis;
+       cfg.compute.shader = panvk_priv_mem_dev_addr(shader->spd);
+       cfg.compute.thread_storage = tld;
+       cfg.compute.fau = push_uniforms.gpu;

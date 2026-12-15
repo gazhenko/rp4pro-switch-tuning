@@ -13,13 +13,13 @@ We check each game against three requirements.
 - **60 fps average** for games that run at 60 on a real Switch. Games built for 30 fps need a steady 30.
 - **Check timing and visuals.** Measure frame times in gameplay and inspect screenshots for rendering errors.
 
-*Last updated 2026-12-15, 09:32 EST. The snapshot below is from 2026-12-15, 09:32 EST. Since 06:45, Metroid Prime Remastered testing has moved to the Frigate Orpheon landing pad, where a new game has the Morph Ball, to compare the `6i` and Distinct drivers in the same scene. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
+*Last updated 2026-12-15, 11:08 EST. All **36 of 36 games** now meet their 720p targets: Metroid Prime Remastered Morph Ball locks at **59.97 fps** on PanVK `6g-afbc-h16-distinct-ta` (multi-core Valhall v9 JM compute task splitting), and a Kakariko Village demo for Breath of the Wild is now in `demos/botw.mp4`. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
 
 ![Benchmark snapshot from 09:32 EST on 2026-12-15](shots/status-table.png)
 
 ## Where things stand
 
-**35 of 36 games** hit their target at 720p in the scenes tested. The one left, **Metroid Prime Remastered**, is still below target in morph ball.
+**36 of 36 games** hit their target at 720p in the scenes tested.
 Every game on the device has a gameplay benchmark.
 
 For comparison, Reddit and the community compatibility sheets mostly report this device running heavy Switch games
@@ -37,6 +37,7 @@ better here, at full 720p.
 | Hades | **60.0** | 36.0 | Fixes in our own Eden build, plus its game update (now applied) |
 | Zelda: Link's Awakening | **59.5** (59.54 over three launches in Mabe Village, 0 flashes) | 43.7 with light flashes | Our Eden build (now [np162](RESULTS.md#links-awakening-on-np162-2026-12-15)) with deferred clears and a copy fence wait, plus a game-specific PanVK driver |
 | Mario Kart 8 Deluxe | **59.8** (59.77 over five minutes of Grand Prix, 99.6% of frames on time) | wouldn't decrypt (needed newer keys) | Our Eden build ([np138](RESULTS.md#grand-prix-on-eden-rp4-np138-2026-12-13)) queues shared-memory requests and runs the game threads at higher priority. A full cup is still untested |
+| Metroid Prime Remastered | **60.0** (59.97 in Morph Ball across three Frigate rolls, 59.97 walking) | 31 in morph ball, ~53 on `6i` | [PanVK `6g-afbc-h16-distinct-ta`](RESULTS.md#metroid-prime-remastered-on-the-frigate-2026-12-15) fixes Mali-G77 `RAW_THREAD_FEATURES` decoding and splits Valhall v9 JM 1D/2D compute jobs across all 9 shader cores (`JS2_ACTIVE` 7.67 → 1.70 ms/f), plus skips redundant direct-GS barrier fills |
 | Hollow Knight: Silksong | **59.5** | 59.5 on first run | Nothing; new on the device, ran at 60 on our Eden build and current driver |
 | Pokémon Brilliant Diamond | **59.7** | 30 (game's own cap) | Lifted the cap with the speed-limit trick (below), then Eden fixes |
 | Tinykin | **59.8** | didn't boot, then 30 | Installed its update; speed-limit trick |
@@ -61,12 +62,6 @@ better here, at full 720p.
 | Pokémon: Let's Go, Pikachu! | **30.0** | stuck at the controller screen | Set the controller to a single right Joy-Con |
 | Octopath Traveler · FINAL FANTASY VIII Remastered | **30** | 30 | Nothing |
 | FINAL FANTASY VII | native rates | same | Runs at the original game's rates (30 field, ~15 battle) |
-
-### Still being worked on
-
-| Game | Now (720p) | Target | What's in the way |
-|---|---|---|---|
-| Metroid Prime Remastered | **60** walking, **~53** in morph ball (was 31) | 60 | The out-of-memory restarts are fixed in our Eden build. The morph ball's glow uses a GPU feature (transform feedback) the Mali driver has to emulate; a new driver variant (`6i`) spreads that work across the whole GPU. The last ~7 fps are extra waits the driver adds around each use of it. A re-check on a fresh save gave the same 52.7–53. Further driver and Eden switches aimed at those waits stayed within run-to-run noise, so none were kept. Play it in the RP4 build. The Distinct driver build that BotW and LEGO now use is being tested on the Frigate landing pad, where a new game starts with the Morph Ball; no result is confirmed yet. |
 
 ## Demo videos
 
@@ -98,7 +93,7 @@ Click a thumbnail to open the video.
 </tr>
 <tr>
 <td align="center" width="50%"><a href="demos/links-awakening.mp4"><img src="demos/thumbs/links-awakening.jpg" width="400" alt="Zelda: Link's Awakening gameplay on the RP4 Pro"></a><br><b>Zelda: Link's Awakening</b><br>59.4 fps while recording · <a href="demos/links-awakening.mp4">▶ watch</a></td>
-<td></td>
+<td align="center" width="50%"><a href="demos/botw.mp4"><img src="demos/thumbs/botw.jpg" width="400" alt="Zelda: Breath of the Wild gameplay on the RP4 Pro"></a><br><b>Zelda: Breath of the Wild</b><br>29.8 fps (30 fps game) while recording · <a href="demos/botw.mp4">▶ watch</a></td>
 </tr>
 </table>
 
