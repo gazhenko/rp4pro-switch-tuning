@@ -10414,3 +10414,39 @@ changed nothing. The request is not adopted. LEGO stays at about
 28.5 fps with the GPU 81–83% busy, so the limit is still on the CPU
 side. The next suspect is how quickly Eden's GPU thread gets a core
 after it wakes ([socket polling and wake delays](#lego-horizon-socket-polling-and-wake-delays-2026-12-13)).
+
+## Paper Mario castle courtyard on np162 2026-12-15
+
+The castle approach that gave Paper Mario's earlier 29.88 fps is not
+gameplay. Its 20-second window [starts on a black loading
+screen](shots/pm-np162-rel-b-castle-r1-pre.png) and ends at the
+[arrival dialogue](shots/pm-np162-rel-b-castle-r1-end.png). The load
+stalls for 233–350 ms, so the average falls short of 30. On np162 the
+approach measured 29.24–29.49 fps in six launches (29.39 pooled, longest
+frame 350 ms). Held dialogue measured 29.98–30.01. The first window of
+each launch measured 60 fps with the GPU 7% busy. It recorded a menu
+screen and is excluded.
+
+The game becomes playable right after that dialogue. Three launches
+went on with spaced A presses (2.5 seconds apart). The HUD appeared
+[by the 16th press](shots/pm-np162-x-a-x16.png), with Mario in control
+in the castle courtyard. The script then walked Mario up, right, down
+and left for 20 seconds while timing. All launches used the saved
+profile (stock Mali with `pin-4`, NCE, automatic pacing, 1× handheld)
+and a copy of the save, and restored the save and profile afterwards.
+
+| Launch | Courtyard walk fps | Longest frame ms | Frames over 100 ms |
+|---|---|---|---|
+| [x-a](results/bench-pm-np162-x-a-walk-021049.json) | 29.88 | 133.28 | 2 |
+| [x-b](results/bench-pm-np162-x-b-walk-032535.json) | 30.03 | 66.65 | 0 |
+| [x-c](results/bench-pm-np162-x-c-walk-034240.json) | 29.96 | 66.64 | 0 |
+
+Pooled over 1,800 frames the walk averaged **29.96 fps** with p99 50 ms.
+86.5% of frames lasted exactly two refreshes (33.3 ms). Most of the rest
+came in 16.7/50 ms pairs, which keep the 30 fps average. The two stalls
+over 100 ms came in the first launch, which pressed A 36 times before
+the walk instead of 24. Mario and Luigi moved and drew correctly
+([x-b start](shots/pm-np162-x-b-walk-pre.png),
+[x-b end](shots/pm-np162-x-b-walk-end.png)). The GPU was 69–75% busy.
+Paper Mario meets its 30 fps target in gameplay. The loading stall
+before the castle is the remaining blemish.
