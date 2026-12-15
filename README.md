@@ -13,9 +13,9 @@ We check each game against three requirements.
 - **60 fps average** for games that run at 60 on a real Switch. Games built for 30 fps need a steady 30.
 - **Check timing and visuals.** Measure frame times in gameplay and inspect screenshots for rendering errors.
 
-*Last updated 2026-12-15, 06:45 EST. The snapshot below is from 2026-12-15, 06:45 EST and includes Paper Mario, Mario Kart 8 Deluxe and LEGO Horizon reaching their targets, plus a new Link’s Awakening demo. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
+*Last updated 2026-12-15, 09:32 EST. The snapshot below is from 2026-12-15, 09:32 EST. Since 06:45, Metroid Prime Remastered testing has moved to the Frigate Orpheon landing pad, where a new game has the Morph Ball, to compare the `6i` and Distinct drivers in the same scene. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
 
-![Benchmark snapshot from 06:45 EST on 2026-12-15](shots/status-table.png)
+![Benchmark snapshot from 09:32 EST on 2026-12-15](shots/status-table.png)
 
 ## Where things stand
 
@@ -66,7 +66,7 @@ better here, at full 720p.
 
 | Game | Now (720p) | Target | What's in the way |
 |---|---|---|---|
-| Metroid Prime Remastered | **60** walking, **~53** in morph ball (was 31) | 60 | The out-of-memory restarts are fixed in our Eden build. The morph ball's glow uses a GPU feature (transform feedback) the Mali driver has to emulate; a new driver variant (`6i`) spreads that work across the whole GPU. The last ~7 fps are extra waits the driver adds around each use of it. A re-check on a fresh save gave the same 52.7–53. Further driver and Eden switches aimed at those waits stayed within run-to-run noise, so none were kept. Play it in the RP4 build. Next test, once a save with the Morph Ball is available: the Distinct driver build that BotW and LEGO now use. |
+| Metroid Prime Remastered | **60** walking, **~53** in morph ball (was 31) | 60 | The out-of-memory restarts are fixed in our Eden build. The morph ball's glow uses a GPU feature (transform feedback) the Mali driver has to emulate; a new driver variant (`6i`) spreads that work across the whole GPU. The last ~7 fps are extra waits the driver adds around each use of it. A re-check on a fresh save gave the same 52.7–53. Further driver and Eden switches aimed at those waits stayed within run-to-run noise, so none were kept. Play it in the RP4 build. The Distinct driver build that BotW and LEGO now use is being tested on the Frigate landing pad, where a new game starts with the Morph Ball; no result is confirmed yet. |
 
 ## Demo videos
 
