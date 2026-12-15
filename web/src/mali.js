@@ -28,7 +28,9 @@ export function maliResults(games, { escape, source, norm }) {
   const group = (r) => r.kind === 'Gameplay' ? 1 : ['Intro', 'Menu'].includes(r.kind) ? 2 : 3
   function render() {
     const query = norm(input.value.trim())
-    const matches = samples.filter((r) => (!filter || group(r) === filter) && norm(r.name + ' ' + r.scene).includes(query))
+    const matches = samples
+      .filter((r) => (!filter || group(r) === filter) && norm(r.name + ' ' + r.scene).includes(query))
+      .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }))
     list.innerHTML = matches.map((r) => {
       const game = games.find((g) => g.name === r.name)
       const measured = r.fps_avg != null
@@ -42,7 +44,7 @@ export function maliResults(games, { escape, source, norm }) {
           ${measured ? `<p>${r.seconds} s · ${r.gpu_load_pct_avg}% average GPU load · p99 is the frame time that 99% of frames stayed at or below.</p>` : ''}
           <p>Earlier library result · ${escape(String(game.fps))} FPS. The scene and emulator settings may differ.</p>
           <div class="links">${source(path + r.key + '.json', measured ? 'Frame times' : 'Test record')}
-          ${measured ? source(path + r.key + '.jpg', 'Start and end frames') : ''}</div>
+          ${measured || r.framesAvailable ? source(path + r.key + '.jpg', 'Start and end frames') : ''}</div>
         </div>
       </details>`
     }).join('') || '<p class="empty">No matching tests.</p>'

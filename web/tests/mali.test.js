@@ -18,6 +18,7 @@ test('Mali samples have matching driver reports and raw timing evidence', () => 
     assert.equal(e.scene, r.scene)
     assert.equal(e.driver, 'Mali-G77 56.0.0')
     assert.match(e.titleId, /^[0-9A-F]{16}$/)
+    if (r.framesAvailable) assert.ok(existsSync(base + r.key + '.jpg'))
     if (!e.measurement) {
       assert.equal(r.fps_avg, undefined)
       assert.ok(!['Gameplay', 'Intro', 'Menu'].includes(r.kind))

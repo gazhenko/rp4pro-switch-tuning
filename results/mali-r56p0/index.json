@@ -213,5 +213,34 @@
     "fps_1pct_low": 59.96,
     "gpu_load_pct_avg": 21.4,
     "seconds": 20.0
+  },
+  {
+    "name": "Celeste",
+    "key": "celeste",
+    "kind": "Intro",
+    "scene": "Snowy prologue transition into the first playable platforms. The timer includes the fade.",
+    "fps_avg": 59.57,
+    "ft_ms_p99": 16.68,
+    "fps_1pct_low": 59.94,
+    "gpu_load_pct_avg": 25.8,
+    "seconds": 20.0
+  },
+  {
+    "name": "Little Kitty, Big City",
+    "key": "kitty",
+    "kind": "Stall",
+    "scene": "Opening fall reached the same bin shot seen with the previous drivers. The surface presented 29.98 FPS but controls did not produce visible gameplay during the sample.",
+    "framesAvailable": true
+  },
+  {
+    "name": "Super Mario 3D World",
+    "key": "world",
+    "kind": "Gameplay",
+    "scene": "World 1-1, moving and jumping near the opening path.",
+    "fps_avg": 60.02,
+    "ft_ms_p99": 16.68,
+    "fps_1pct_low": 59.94,
+    "gpu_load_pct_avg": 71.9,
+    "seconds": 20.0
   }
 ]
