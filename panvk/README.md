@@ -140,6 +140,11 @@ It promotes vertex and fragment constants by default and logs
 `2d8a97b4cbce13104e7e06c13d799d6152a3a6ec785fd27bed2cdc35ffa2dad8`; zip SHA-256
 `0d084eb53a2f602d766d09f12ecdbf11f73f6ca716e6341979801b7054e0360d` as installed. The older zip stays in `gpu_drivers/`.
 
+Since 2026-12-15 the [LEGO Horizon profile](../configs/per-game-rp4/010073C01AF34000.ini) uses the same Distinct
+zip instead of the global `5m`, without `rp4_dl_cached`. In the prologue it measured 31.07 fps over five walks
+against 27.61 over four on `5m`, with the bloom intact
+([LEGO Horizon on the Distinct driver](../RESULTS.md#lego-horizon-on-the-distinct-driver-2026-12-15)).
+
 ### Kakariko driver experiments
 
 Apply each experiment separately to the BotW driver above. Use a separate

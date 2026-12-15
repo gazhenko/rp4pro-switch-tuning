@@ -1,6 +1,6 @@
 # Library settings
 
-Eden RP4 np162 · 2026-12-14 · Global driver PanVK 5m
+Eden RP4 np162 · 2026-12-15 · Global driver PanVK 5m
 
 These are the saved RP4 overrides, including frame_pacing_mode=1 for 30 fps and fast_gpu_time for GPU timing.
 The global emulation speed limit is 100%. A local speed_limit=200 doubles the limit. Check game speed separately from frame rate.
@@ -45,4 +45,4 @@ See the [shared optimization tracker](../OPTIMIZATIONS.md) for evidence and limi
 | Pokémon: Let's Go, Pikachu! | PanVK 5m | — |
 | Octopath Traveler | PanVK 5m | — |
 | Animal Crossing: New Horizons | PanVK 5m | — |
-| LEGO Horizon Adventures | PanVK 5m | rp4_cubo_stream=true · rp4_defer_clear=true · rp4_lazy_clear=true · rp4_lazy_wfi=true · rp4_ubo_stream=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true |
+| LEGO Horizon Adventures | PanVK 6g-afbc-h16-distinct | rp4_cubo_stream=true · rp4_defer_clear=true · rp4_lazy_clear=true · rp4_lazy_wfi=true · rp4_ubo_stream=true · rp4_wfi_noevent=true · rp4_wfi_noquery=true |

@@ -10450,3 +10450,85 @@ the walk instead of 24. Mario and Luigi moved and drew correctly
 [x-b end](shots/pm-np162-x-b-walk-end.png)). The GPU was 69–75% busy.
 Paper Mario meets its 30 fps target in gameplay. The loading stall
 before the castle is the remaining blemish.
+
+## LEGO Horizon on the Distinct driver 2026-12-15
+
+LEGO had stayed at about 28.5 fps on PanVK `5m`. The 6g drivers
+[cost it about 1.5 fps on 12-11](#lego-horizon-adventures-2026-12-10-night).
+The faster AFBC build [blew out its bloom](#same-recipe-on-lego-horizon-2026-12-12).
+The Distinct build that BotW now uses had not been tried on it. That
+build is `6g-afbc-h16` plus the separate stage modes, Reuse, Group and
+Distinct patches ([PanVK](panvk/README.md)). It promotes vertex and
+fragment constants by default.
+
+All launches ran the np162 release (`dde358cfdad45c24`). Each used a
+copy of the prologue save and the saved LEGO profile (NCE, automatic
+pacing, 1× handheld), and walked the same 20-second route. The
+saved profile and save were restored and verified after every launch.
+
+### Distinct driver and cached read-backs
+
+"Distinct" sets the profile's driver to
+`Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct.zip`. "Cached
+read-backs" turns on np162's `rp4_dl_cached`, which helps BotW. The
+three settings ran in turn across two batches. The second batch also
+captured the driver's log. Each of those Distinct launches logged
+`rp4: IDVS distinct stage mode 1`.
+
+| Run | Setting | fps | Frames at one / two / three refreshes | p99 ms | Longest ms | GPU busy | Peak CPU °C | Samples with a core parked |
+|---|---|---|---|---|---|---|---|---|
+| [off-a](results/bench-lego-np162-off-a-035515.json) | Saved (`5m`) | 28.49 | 17 / 478 / 73 | 49.99 | 83.31 | 81.4% | 79.3 | 12 of 80 |
+| [dst-b](results/bench-lego-np162-dst-b-040632.json) | Distinct | 31.08 | 61 / 544 / 16 | 49.98 | 66.65 | 85.4% | 82.4 | 9 of 80 |
+| [dlc-c](results/bench-lego-np162-dlc-c-041813.json) | Cached read-backs | 26.86 | 9 / 396 / 131 | 50.00 | 66.65 | 74.7% | 79.2 | 48 of 80 |
+| [dst-d](results/bench-lego-np162-dst-d-042918.json) | Distinct | 30.23 | 68 / 489 / 40 | 66.64 | 99.97 | 84.5% | 78.8 | 41 of 80 |
+| [off-e](results/bench-lego-np162-off-e-044010.json) | Saved (`5m`) | 28.56 | 13 / 489 / 69 | 49.99 | 66.65 | 82.5% | 76.5 | 11 of 80 |
+| [dlc-f](results/bench-lego-np162-dlc-f-045051.json) | Cached read-backs | 26.89 | 12 / 400 / 118 | 66.65 | 99.97 | 76.6% | 78.2 | 53 of 80 |
+| [dst-g](results/bench-lego-np162-dst-g-050125.json) | Distinct | 31.61 | 79 / 540 / 13 | 49.98 | 66.64 | 85.9% | 82.6 | 9 of 80 |
+| [off-h](results/bench-lego-np162-off-h-051253.json) | Saved (`5m`) | 26.31 | 10 / 367 / 144 | 66.65 | 83.32 | 75.1% | 76.4 | 57 of 80 |
+| [dst-i](results/bench-lego-np162-dst-i-052335.json) | Distinct | 30.81 | 67 / 515 / 35 | 49.99 | 50.00 | 83.2% | 78.5 | 38 of 80 |
+| [off-j](results/bench-lego-np162-off-j-053428.json) | Saved (`5m`) | 27.09 | 15 / 402 / 121 | 50.01 | 99.98 | 81.2% | 78.2 | 44 of 80 |
+| [dst-k](results/bench-lego-np162-dst-k-054509.json) | Distinct | 31.63 | 72 / 554 / 7 | 49.97 | 50.00 | 86.1% | 86.1 | 7 of 80 |
+
+The rows are in test order. Frame counts use 25 ms and 41.7 ms
+as the bounds between one, two and three refreshes. The 5 Distinct
+walks averaged **31.07 fps**. Across 3,110 frames, 85.0% took two
+refreshes, 3.6% took three, and 0.3% took longer. The four
+saved-profile walks averaged 27.61 fps. Across 2,211 frames, 18.4%
+took three refreshes. No walk had a frame over 100 ms. The average is
+above 30 because the game sometimes delivers frames one refresh apart.
+On the saved driver that happens less often.
+
+The kernel's parking of cores 6 and 7 still costs speed. The saved
+walks with 44 and 57 parked samples measured 27.09 and 26.31. The
+Distinct walks with 38 and 41 measured 30.81 and 30.23, still above
+30. Cached read-backs made LEGO slower: 26.86 and 26.89 fps, with a
+core parked in 48 and 53 of 80 samples. It logged one 1 MiB read-back
+buffer, invalidated in 0.02 ms per 2 seconds, so LEGO has little
+read-back work for it to speed up. It stays off for LEGO.
+
+The pictures match the saved driver. The walk's start and end
+([dst-k start](shots/lego-np162-dst-k-pre.png),
+[dst-k end](shots/lego-np162-dst-k-end.png),
+[saved driver end](shots/lego-np162-off-a-end.png)) show the snow,
+lanterns and light shafts with no bloom blow-out. The mean brightness
+of the start view was 58.0–61.3 on Distinct and 56.8–58.3 on `5m`.
+Near-white pixels were 0.10–0.12% on Distinct and 0.09–0.11% on `5m`.
+The [12-12 blow-out](shots/lego-np46-both-a-end.png) was 21.6% near
+white. Which of Distinct's four patches gives the gain is not isolated.
+
+### LEGO release check on the Distinct profile
+
+LEGO's profile now uses the Distinct driver
+([profile](configs/per-game-rp4/010073C01AF34000.ini)); nothing else
+in it changed. Two launches on the saved profile afterwards:
+
+| Run | fps | Frames at one / two / three refreshes | p99 ms | Longest ms | GPU busy | Peak CPU °C | Samples with a core parked |
+|---|---|---|---|---|---|---|---|
+| [rel-l](results/bench-lego-np162-rel-l-055640.json) | 30.36 | 53 / 517 / 37 | 49.99 | 66.65 | 84.6% | 78.9 | 38 of 80 |
+| [rel-m](results/bench-lego-np162-rel-m-060745.json) | 31.16 | 61 / 548 / 15 | 49.98 | 50.00 | 85.4% | 82.8 | 7 of 80 |
+
+Pooled they measured **30.76 fps**, with 4.2% of frames at three
+refreshes. Both logged `rp4: IDVS distinct stage mode 1`
+([rel-m end](shots/lego-np162-rel-m-end.png)). LEGO Horizon meets its
+30 fps target in the prologue. The tested scene is the prologue only.
+Later areas and co-op are untested.
