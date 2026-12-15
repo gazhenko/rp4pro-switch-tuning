@@ -1,0 +1,68 @@
+[
+  {
+    "name": "ANIMAL WELL",
+    "key": "aw",
+    "kind": "Gameplay",
+    "scene": "First room, running and jumping.",
+    "fps_avg": 58.97,
+    "ft_ms_p99": 33.32,
+    "fps_1pct_low": 30.01,
+    "gpu_load_pct_avg": 44.0,
+    "seconds": 20.0
+  },
+  {
+    "name": "Mario Kart 8 Deluxe",
+    "key": "mk8",
+    "kind": "Gameplay",
+    "scene": "Mario Kart Stadium, lap one with Smart Steering. The kart started this sample in 12th place.",
+    "fps_avg": 41.63,
+    "ft_ms_p99": 49.99,
+    "fps_1pct_low": 20.01,
+    "gpu_load_pct_avg": 61.1,
+    "seconds": 20.0
+  },
+  {
+    "name": "FINAL FANTASY I",
+    "key": "ff1",
+    "kind": "Gameplay",
+    "scene": "World map into Castle Cornelia, including the area transition.",
+    "fps_avg": 59.92,
+    "ft_ms_p99": 16.68,
+    "fps_1pct_low": 59.96,
+    "gpu_load_pct_avg": 23.4,
+    "seconds": 20.0
+  },
+  {
+    "name": "FINAL FANTASY III",
+    "key": "ff3",
+    "kind": "Gameplay",
+    "scene": "Loaded into Altar Cave. This sample includes the end of the loading screen and a 267 ms frame.",
+    "fps_avg": 57.02,
+    "ft_ms_p99": 33.33,
+    "fps_1pct_low": 30.01,
+    "gpu_load_pct_avg": 20.4,
+    "seconds": 20.0
+  },
+  {
+    "name": "Tinykin",
+    "key": "tiny",
+    "kind": "Gameplay",
+    "scene": "Walking in the room around the desk. Saved 200% speed limit.",
+    "fps_avg": 59.97,
+    "ft_ms_p99": 16.68,
+    "fps_1pct_low": 59.95,
+    "gpu_load_pct_avg": 48.5,
+    "seconds": 20.0
+  },
+  {
+    "name": "Untitled Goose Game",
+    "key": "goose",
+    "kind": "Gameplay",
+    "scene": "Emerging from the bushes and walking at the garden entrance.",
+    "fps_avg": 52.98,
+    "ft_ms_p99": 33.34,
+    "fps_1pct_low": 30.0,
+    "gpu_load_pct_avg": 75.7,
+    "seconds": 20.0
+  }
+]

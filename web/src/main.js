@@ -1,3 +1,4 @@
+import { maliResults } from './mali.js'
 import data from 'virtual:project'
 import { tuning } from './optimizations.js'
 import { start } from './world.js'
@@ -310,6 +311,7 @@ function header() {
   addEventListener('resize', update)
   update()
 }
+maliResults(games, { escape, source, norm })
 gallery()
 benchmarks()
 const openTuning = tuning(data, { escape, icon, source, norm, fmtDate })

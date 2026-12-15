@@ -1691,3 +1691,44 @@ footer {
   .change-body { grid-template-columns: 1fr; gap: 20px; padding: 8px 12px 22px; }
   .tune-profile span { display: block; margin: 2px 0 0; }
 }
+
+/* App-local driver trial */
+#mali h2 span, .mali-grid b { color: var(--gold); }
+.mali-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, minmax(60px, 13%));
+  align-items: center;
+  text-align: right;
+  padding: 15px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.mali-grid > :first-child { text-align: left; }
+.mali-grid small { display: block; color: var(--muted); margin-top: 3px; }
+.mali-grid strong { font-weight: 550; }
+.mali-head { color: var(--muted); font-size: 14px; }
+.mali-list {
+  max-height: min(70svh, 680px);
+  overflow-y: auto;
+  border-block: 1px solid var(--line);
+}
+.mali-list details + details { border-top: 1px solid var(--line); }
+.mali-list summary { cursor: pointer; }
+.mali-list summary:hover, .mali-list details[open] { background: #211d45; }
+.mali-list summary strong::before { content: '+ '; color: var(--gold); }
+.mali-list details[open] summary strong::before { content: '− '; }
+.mali-detail { padding: 0 12px 22px; }
+.mali-detail p + p, #mali .mali-foot { margin-top: 8px; color: var(--muted); font-size: 15px; }
+@media (max-width: 760px) {
+  .mali-grid {
+    grid-template-columns: minmax(0, 1fr) repeat(3, 17%);
+    font-size: 13px;
+    padding-inline: 0;
+  }
+  .mali-grid > :first-child { padding-right: 6px; }
+}
+@media (min-width: 841px) and (max-width: 1150px) {
+  nav { gap: 13px; font-size: 15px; }
+}
+@media (min-width: 841px) {
+  nav a { white-space: nowrap; }
+}
