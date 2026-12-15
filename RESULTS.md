@@ -10376,3 +10376,41 @@ while recording. The recording stays local. The village, tilt-shift
 blur and water look right ([rel-e end](shots/la-np162-rel-e-r2-end.png),
 [recorded walk end](shots/la-np162-rrel-a-r3-end.png)). Every launch
 restored the original save and profile and verified their hashes.
+
+## LEGO Horizon with the all-cores request from Eden 2026-12-15
+
+np163 is the np162 release plus the [np146 patch](eden/experiments/np146.patch)
+unchanged. That patch adds the per-game setting `Cpu.rp4_all_cores`.
+While a game with the setting runs and is not paused, Eden asks
+MediaTek's power service to keep every core in use. The request
+holds for 20 seconds and is renewed every 5 seconds. Eden releases it
+on pause and when the activity closes. The service accepted the
+request from inside the app: each launch with the setting logged
+`cpu-active: holding all cores`, and no sample found a parked core.
+The APK SHA-256 starts `fb240a5dfe20423d` and the package is
+`dev.eden.eden_emulator.rp4`.
+
+Each launch used a copy of the prologue save, the saved LEGO profile
+(NCE, PanVK `5m`, automatic pacing) and the same 20-second walk. The
+script sampled `sched_isolated` four times a second during the walk.
+The first launch without the setting stopped during its checks right
+after the APK install, before it changed anything. The other five ran
+in alternating order.
+
+| Run | `rp4_all_cores` | fps | Frames over two refreshes | GPU busy | Peak CPU °C | Samples with a core parked |
+|---|---|---|---|---|---|---|
+| [acr-b](results/bench-lego-np163-acr-b-022403.json) | On | 28.71 | 10.6% | 82.0% | 80.8 | 0 of 80 |
+| [off-c](results/bench-lego-np163-off-c-023608.json) | Off | 28.46 | 12.8% | 81.0% | 80.8 | 11 of 80 |
+| [acr-d](results/bench-lego-np163-acr-d-024749.json) | On | 28.34 | 11.8% | 83.1% | 84.2 | 0 of 80 |
+| [off-e](results/bench-lego-np163-off-e-025918.json) | Off | 28.71 | 9.4% | 83.2% | 80.4 | 11 of 80 |
+| [acr-f](results/bench-lego-np163-acr-f-031022.json) | On | 28.61 | 11.3% | 81.6% | 78.2 | 0 of 80 |
+
+With the request the walks averaged 28.55 fps, and without it 28.59.
+The kernel parked a core in 14% of the samples without the request.
+On 12-13 it had parked one in 17–52% of samples, and the slowest walks
+then were the ones with the most parking. On the saved profile,
+parking was light in this session, and keeping the cores in use
+changed nothing. The request is not adopted. LEGO stays at about
+28.5 fps with the GPU 81–83% busy, so the limit is still on the CPU
+side. The next suspect is how quickly Eden's GPU thread gets a core
+after it wakes ([socket polling and wake delays](#lego-horizon-socket-polling-and-wake-delays-2026-12-13)).
