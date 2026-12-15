@@ -10304,5 +10304,25 @@ expect the Distinct driver in the profile. The release diff in
 to the `rp4-tuning` branch head, it gives the same tree as the old diff
 followed by [`np162.patch`](eden/experiments/np162.patch). The helper
 [`rp4_invalidate_download.h`](eden/rp4_invalidate_download.h) is copied
-in like the other new files. Impa's gate has not been measured on this
-release.
+in like the other new files.
+
+### np162 at Impa's gate
+
+The village save loads facing Impa's gate. With no camera turn, Link
+walks back and forth in front of it. This is the view that measured
+[26.40 fps on np74](#botw-in-kakariko-village-2026-12-12). Two walks
+on the released profile, from separate launches:
+
+| Run | fps | Frames over two refreshes | GPU busy | GPU active per frame | Triangles per frame | CPU peak |
+|---|---|---|---|---|---|---|
+| [grel-a](results/bench-botw-np162-gate-grel-a-r1-000259.json) | **29.98** | 3.5% | 90.4% | 28.64 ms | 1.20 million | 80.6 °C |
+| [grel-b](results/bench-botw-np162-gate-grel-b-r1-001113.json) | **29.98** | 2.3% | 85.0% | 28.32 ms | 1.21 million | 79.9 °C |
+
+The longest frame in either walk was 50 ms, and the guard did not
+pause either one. In the traced 13 seconds, 12 and 2 of 389 guest
+frames came more than 40 ms apart. The village, villagers and HUD
+look as before ([grel-b end](shots/botw-np162-gate-grel-b-r1-end.png)).
+BotW now holds its 30 fps target at all three places measured: the
+main road (29.78 and 29.91), Impa's gate (29.98 and 29.98) and the
+forest (29.98). The gate walks use `bench-gt10.sh`, which is
+`bench-fs10.sh` without the camera turns.
