@@ -169,5 +169,49 @@
     "fps_1pct_low": 30.01,
     "gpu_load_pct_avg": 19.7,
     "seconds": 20.0
+  },
+  {
+    "name": "The Legend of Zelda: Link's Awakening",
+    "key": "la",
+    "kind": "Gameplay",
+    "scene": "Mabe Village hedge walk. The scene is heavily blurred in the end frame. Two screenshots cannot rule out flashing.",
+    "fps_avg": 42.14,
+    "ft_ms_p99": 49.99,
+    "fps_1pct_low": 20.0,
+    "gpu_load_pct_avg": 62.1,
+    "seconds": 20.0
+  },
+  {
+    "name": "Super Mario Bros. Wonder",
+    "key": "wonder",
+    "kind": "Intro",
+    "scene": "Flower Kingdom welcome dialogue into the opening stage.",
+    "fps_avg": 44.53,
+    "ft_ms_p99": 66.65,
+    "fps_1pct_low": 15.0,
+    "gpu_load_pct_avg": 69.0,
+    "seconds": 20.0
+  },
+  {
+    "name": "The Legend of Zelda: Tears of the Kingdom",
+    "key": "totk",
+    "kind": "Gameplay",
+    "scene": "Opening cave, walking and climbing the wall.",
+    "fps_avg": 24.99,
+    "ft_ms_p99": 83.31,
+    "fps_1pct_low": 12.0,
+    "gpu_load_pct_avg": 66.0,
+    "seconds": 20.0
+  },
+  {
+    "name": "FINAL FANTASY III",
+    "key": "ff3-b",
+    "kind": "Gameplay",
+    "scene": "Altar Cave repeat after loading finished, walking toward the treasure chests.",
+    "fps_avg": 59.92,
+    "ft_ms_p99": 16.68,
+    "fps_1pct_low": 59.96,
+    "gpu_load_pct_avg": 21.4,
+    "seconds": 20.0
   }
 ]
