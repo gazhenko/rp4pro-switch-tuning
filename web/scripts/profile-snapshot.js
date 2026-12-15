@@ -9,7 +9,7 @@ export function driverName(text, fallback) {
   if (fallback && !/^driver_path\\use_global=false\r?$/m.test(text)) return fallback
   const path = text.match(/^driver_path=(.*)$/m)?.[1].trim().split('/').pop()
   if (path === '' || /^driver_path\\default=true\r?$/m.test(text)) return 'Arm'
-  const panvk = path?.match(/^Mesa-PanVK-[\d.]+-rp4-g77-(\d+[a-z](?:-(?:afbc|sc\d+|h\d+))*)\.zip$/)
+  const panvk = path?.match(/^Mesa-PanVK-[\d.]+-rp4-g77-(\d+[a-z](?:-(?:afbc|sc\d+|h\d+|distinct))*)\.zip$/)
   if (panvk) return 'PanVK ' + panvk[1]
   const stock = path?.match(/^Stock-Mali-bigcore-pin-(\d+)\.zip$/)
   if (stock) return 'Arm + stockpin ' + stock[1]

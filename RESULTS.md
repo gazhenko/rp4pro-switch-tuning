@@ -10271,3 +10271,38 @@ million triangles, and the forest looked the same
 | [`test_np162.py`](eden/experiments/test_np162.py) | 8 checks pass on the np162 sources; on the release sources, 2 fail and 6 error |
 | Driver | The Distinct driver's `IDVS distinct stage mode 1` line appears in every candidate walk and in no release walk |
 | Logs | No failed GPU job, lost device or unresolved word in any walk |
+
+### np162 as the release
+
+np162 became the release at 23:33. The RP4 app is now np162, APK
+SHA-256 `dde358cfdad45c24`. The Distinct zip is in `gpu_drivers/`, and
+[BotW's profile](configs/per-game-rp4/01007EF00011E000.ini) selects it
+and turns `rp4_dl_cached` on. The new profile is the old one with
+those four lines changed or added. The official app still shows its
+5 December install. These three walks used the profile exactly as
+released, with no test settings.
+
+| Run | Place | fps | Frames over two refreshes | GPU busy | GPU active per frame | CPU peak |
+|---|---|---|---|---|---|---|
+| [krel-a](results/bench-botw-np162-shops-krel-a-r1-233612.json) | Kakariko road | **29.78** | 3.0% | 89.5% | 29.29 ms | 87.3 °C |
+| [frel-b](results/bench-botw-np162-forest-frel-b-r1-234532.json) | Forest | **29.98** | 1.8% | 80.3% | 26.43 ms | 79.2 °C |
+| [krel-c](results/bench-botw-np162-shops-krel-c-r1-235354.json) | Kakariko road | **29.91** | 3.2% | 91.4% | 28.89 ms | 89.0 °C |
+
+Each walk logged the Distinct driver and `coherent=0 cached-switch=1`.
+The guard paused the game 10 seconds after each road walk had been
+recorded, at 89.9 and 90.4 °C. In the 13 traced seconds of the road
+walks, 9 and 12 of about 388 guest frames came more than 40 ms apart.
+The fence thread spent 2.6–2.8 ms every 2 seconds on average invalidating
+download buffers. Pictures:
+[krel-c start](shots/botw-np162-shops-krel-c-r1-pre.png),
+[krel-c end](shots/botw-np162-shops-krel-c-r1-end.png),
+[frel-b start](shots/botw-np162-forest-frel-b-r1-pre.png).
+
+Run the release checks with `bench-fs10.sh` and `bench-pl10.sh`, which
+expect the Distinct driver in the profile. The release diff in
+[`eden/rp4-tuning.diff`](eden/rp4-tuning.diff) now includes np162. Applied
+to the `rp4-tuning` branch head, it gives the same tree as the old diff
+followed by [`np162.patch`](eden/experiments/np162.patch). The helper
+[`rp4_invalidate_download.h`](eden/rp4_invalidate_download.h) is copied
+in like the other new files. Impa's gate has not been measured on this
+release.

@@ -489,6 +489,19 @@ Build (macOS host, JDK 21, Android SDK platform 36, build-tools 36, NDK 28.2.136
     to the release checkout on an ARM64 host, run
     `python3 -I eden/experiments/test_np136.py`.
 
+72. **np162, read-backs in CPU-cached memory** (released 2026-12-14).
+    The per-game setting `rp4_dl_cached` (Renderer, off by default;
+    `debug.eden.dl_cached=1` forces it on) puts download staging
+    buffers in memory the CPU caches. On PanVK that memory is not
+    coherent, so Eden invalidates a buffer before each CPU read,
+    after the GPU finished the copy, and once when the buffer is
+    created. Without such memory Eden keeps the coherent kind. Copy
+    [`rp4_invalidate_download.h`](rp4_invalidate_download.h) to
+    `src/video_core/`. On for BotW with the Distinct driver:
+    [Kakariko and forest walks](../RESULTS.md#np162-cached-read-backs-as-a-release-candidate-2026-12-14).
+    With `EDEN_SRC` set to the release checkout, run
+    `python3 -I eden/experiments/test_np162.py`.
+
 ### Shared memory lock experiments
 
 [Direct ARM64 locking](experiments/np132.patch) is an experiment against
@@ -692,7 +705,7 @@ fifths
 ([runs](../RESULTS.md#np161-read-backs-in-memory-the-cpu-can-cache)).
 
 [The np162 patch](experiments/np162.patch) applies to the np138
-release on its own and is the candidate for the next release. It
+release on its own and became the release on 2026-12-14 (item 72 above). It
 carries np161's change as the per-game setting `rp4_dl_cached`
 (Renderer, off by default; `debug.eden.dl_cached=1` still forces it
 on). The memory type is named `CachedNonCoherent`: dedicated, mapped,

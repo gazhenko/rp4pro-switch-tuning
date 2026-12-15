@@ -128,6 +128,18 @@ and choose it only in the [BotW profile](../configs/per-game-rp4/01007EF00011E00
 The Android defaults and other profiles stay unchanged.
 The tested library's SHA-256 is `c2f16229014a4257944727c9e349b2e5feda0d5dbc93c1aeee85a9d719fdebb4`.
 
+Since 2026-12-14 the BotW profile uses the Distinct build instead,
+`Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct.zip`, together with
+Eden np162's `rp4_dl_cached`. It is the BotW driver above with the
+[separate stage modes](experiments/6g-ubo-stages.patch),
+[Reuse](experiments/6g-idvs-reuse.patch), [Group](experiments/6g-group.patch)
+and [Distinct](experiments/6g-distinct.patch) patches applied in that
+order (see [Kakariko vertex shader tests on np130](#kakariko-vertex-shader-tests-on-np130)).
+It promotes vertex and fragment constants by default and logs
+`rp4: IDVS distinct stage mode 1` at startup. Library SHA-256
+`2d8a97b4cbce13104e7e06c13d799d6152a3a6ec785fd27bed2cdc35ffa2dad8`; zip SHA-256
+`0d084eb53a2f602d766d09f12ecdbf11f73f6ca716e6341979801b7054e0360d` as installed. The older zip stays in `gpu_drivers/`.
+
 ### Kakariko driver experiments
 
 Apply each experiment separately to the BotW driver above. Use a separate

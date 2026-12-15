@@ -53,7 +53,7 @@ index 04f3a6577..fdefc8632 100644
  }
  
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..eefbb720d 100644
+index e10f5105a..188f97dcf 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
 @@ -258,6 +258,12 @@ struct Values {
@@ -69,7 +69,7 @@ index e10f5105a..eefbb720d 100644
      SwitchableSetting<CpuAccuracy, true> cpu_accuracy{linkage, CpuAccuracy::Auto,
                                                        "cpu_accuracy", Category::Cpu};
      SwitchableSetting<CpuClock> fast_cpu_time{linkage,
-@@ -395,6 +401,40 @@ struct Values {
+@@ -395,6 +401,43 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
@@ -84,6 +84,9 @@ index e10f5105a..eefbb720d 100644
 +    SwitchableSetting<bool> rp4_present_wait{linkage, false, "rp4_present_wait", Category::Renderer};
 +    // RP4. Present using a completed copy fence. Requires rp4_present_wait.
 +    SwitchableSetting<bool> rp4_fence_only{linkage, false, "rp4_fence_only", Category::Renderer};
++    // rp4-tuning: download staging buffers in CPU-cached, non-coherent memory, invalidated
++    // before every CPU read (also debug.eden.dl_cached=1).
++    SwitchableSetting<bool> rp4_dl_cached{linkage, false, "rp4_dl_cached", Category::Renderer};
 +    // RP4. Maximum adjacent CPU-dirty pages to upload with a single page.
 +    SwitchableSetting<u32> rp4_upload_pages{linkage, 0, "rp4_upload_pages", Category::Renderer};
 +    SwitchableSetting<bool> rp4_lazy_dontcare{linkage, false, "rp4_lazy_dontcare", Category::Renderer};
@@ -243,7 +246,7 @@ index 63d5638fc..cfe14eb01 100644
      // We couldn't handle the access.
      return HandleFailedGuestFault(guest_ctx, raw_info, raw_context);
 @@ -189,8 +234,9 @@ void ArmNce::LockThread(Kernel::KThread* thread) {
-
+ 
  void ArmNce::UnlockThread(Kernel::KThread* thread) {
      auto* thread_params = &thread->GetNativeExecutionParameters();
 -    m_guest_ctx.tpidr_el0 = thread_params->tpidr_el0;
@@ -266,7 +269,7 @@ index 63d5638fc..cfe14eb01 100644
 +        }
          return hr;
      }
-
+ 
 diff --git a/src/core/arm/nce/interpreter_visitor.cpp b/src/core/arm/nce/interpreter_visitor.cpp
 index 2ccc17632..ffcd99ca5 100644
 --- a/src/core/arm/nce/interpreter_visitor.cpp
@@ -274,16 +277,16 @@ index 2ccc17632..ffcd99ca5 100644
 @@ -5,6 +5,8 @@
  // SPDX-FileCopyrightText: Copyright 2023 merryhime <https://mary.rs>
  // SPDX-License-Identifier: GPL-2.0-or-later
-
+ 
 +#include <array>
 +#include <cstring>
  #include <numeric>
  #include "core/arm/nce/interpreter_visitor.h"
-
+ 
 @@ -150,6 +152,47 @@ u128 InterpreterVisitor::GetVec(Vec v) {
      return m_fpsimd_regs[static_cast<u32>(v)];
  }
-
+ 
 +bool InterpreterVisitor::STx_mult_1(bool Q, Imm<4> opcode, Imm<2> size, Reg Rn, Vec Vt) {
 +    // ST4 without writeback. Other structure stores have different layouts.
 +    if (opcode != 0 || (!Q && size == 0b11)) {
@@ -333,9 +336,9 @@ index 131b69cd7..9decdee96 100644
 --- a/src/core/arm/nce/interpreter_visitor.h
 +++ b/src/core/arm/nce/interpreter_visitor.h
 @@ -47,6 +47,12 @@ public:
-
+ 
      u64 ExtendReg(size_t bitsize, Reg reg, Imm<3> option, u8 shift);
-
+ 
 +    // Advanced SIMD store multiple structures, no writeback.
 +    bool STx_mult_1(bool Q, Imm<4> opcode, Imm<2> size, Reg Rn, Vec Vt) override;
 +
@@ -352,7 +355,7 @@ index 10fdcdf8a..0e005ca7b 100644
 @@ -4,6 +4,10 @@
  // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
  // SPDX-License-Identifier: GPL-2.0-or-later
-
+ 
 +#if defined(__ANDROID__) && defined(__aarch64__)
 +#include <sys/resource.h>
 +#endif
@@ -433,7 +436,7 @@ index 1a7431df0..f34cfcaa4 100644
 @@ -4,6 +4,9 @@
  // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
  // SPDX-License-Identifier: GPL-2.0-or-later
-
+ 
 +#include <algorithm>
 +#include <atomic>
 +#include "common/settings.h"
@@ -441,9 +444,9 @@ index 1a7431df0..f34cfcaa4 100644
  #include "core/core.h"
  #include "core/hle/kernel/k_condition_variable.h"
 @@ -21,6 +24,37 @@ namespace Kernel {
-
+ 
  namespace {
-
+ 
 +#if defined(__ANDROID__) && defined(__aarch64__)
 +// A guest mutex can be released before a sleeping host thread could wake up.
 +// A release only hints that the bounded delay can end. The scheduler still
@@ -481,7 +484,7 @@ index 1a7431df0..f34cfcaa4 100644
 @@ -142,6 +176,11 @@ Result KConditionVariable::SignalToAddress(KernelCore& kernel, KProcessAddress a
              result = ResultInvalidCurrentMemory;
          }
-
+ 
 +#if defined(__ANDROID__) && defined(__aarch64__)
 +        if (Settings::values.rp4_guest_spins.GetValue() != 0) {
 +            HintFor(addr).epoch.fetch_add(1, std::memory_order_relaxed);
@@ -498,7 +501,7 @@ index 1a7431df0..f34cfcaa4 100644
 +    WaitForReleaseHint(addr);
 +#endif
      ThreadQueueImplForKConditionVariableWaitForAddress wait_queue(kernel);
-
+ 
      // Wait for the address.
 diff --git a/src/core/hle/kernel/k_process.cpp b/src/core/hle/kernel/k_process.cpp
 index 70e578f22..4c1871164 100644
@@ -550,7 +553,7 @@ index f39412276..0d1835d56 100644
 @@ -4,6 +4,8 @@
  // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
  // SPDX-License-Identifier: GPL-2.0-or-later
-
+ 
 +#include <algorithm>
 +#include <chrono>
  #include "common/scope_exit.h"
@@ -558,7 +561,7 @@ index f39412276..0d1835d56 100644
  #include "core/core.h"
 @@ -221,8 +223,24 @@ void PhysicalCore::LogBacktrace() {
  }
-
+ 
  void PhysicalCore::Idle() {
 +#if defined(__ANDROID__) && defined(__aarch64__)
 +    // A short idle period can cost less than parking and waking the host thread.
@@ -580,16 +583,16 @@ index f39412276..0d1835d56 100644
 -    m_on_interrupt.wait(lk, [this] { return m_is_interrupted; });
 +    m_on_interrupt.wait(lk, [this] { return m_is_interrupted.load(); });
  }
-
+ 
  bool PhysicalCore::IsInterrupted() const {
 diff --git a/src/core/hle/kernel/physical_core.h b/src/core/hle/kernel/physical_core.h
 index bae4fe5b8..a647669d1 100644
 --- a/src/core/hle/kernel/physical_core.h
 +++ b/src/core/hle/kernel/physical_core.h
 @@ -3,6 +3,7 @@
-
+ 
  #pragma once
-
+ 
 +#include <atomic>
  #include <condition_variable>
  #include <cstddef>
@@ -602,7 +605,7 @@ index bae4fe5b8..a647669d1 100644
 +    std::atomic<bool> m_is_interrupted{};
      bool m_is_single_core{};
  };
-
+ 
 diff --git a/src/core/hle/service/nvdrv/devices/nvdisp_disp0.cpp b/src/core/hle/service/nvdrv/devices/nvdisp_disp0.cpp
 index f26f5347e..30e3363e6 100644
 --- a/src/core/hle/service/nvdrv/devices/nvdisp_disp0.cpp
@@ -642,13 +645,13 @@ index be3fab68b..456483b3c 100644
  #include "core/hle/service/nvdrv/devices/nvmap.h"
  #include "core/memory.h"
 +#include "video_core/gpu.h"
-
+ 
  using Core::Memory::YUZU_PAGESIZE;
-
+ 
 @@ -242,6 +244,13 @@ NvResult nvmap::IocFree(IocFreeParams& params, DeviceFD fd) {
          return NvResult::Success;
      }
-
+ 
 +#if defined(__ANDROID__) && defined(__aarch64__)
 +    // A boosted guest can release geometry while the GPU thread is still reading it.
 +    // Give already submitted work a chance to finish before taking NvMap locks.
@@ -1289,7 +1292,7 @@ index fba199aef..cf03d5506 100644
 -    ankerl::unordered_dense::map<IR::LocationDescriptor, ankerl::unordered_dense::set<CodePtr>> block_references;
 +    // Keep existing reference sets in place when compiling more blocks.
 +    ankerl::unordered_dense::segmented_map<IR::LocationDescriptor, ankerl::unordered_dense::set<CodePtr>> block_references;
-
+ 
      ExceptionHandler exception_handler;
      FastmemManager fastmem_manager;
 diff --git a/src/dynarmic/src/dynarmic/common/spin_lock.h b/src/dynarmic/src/dynarmic/common/spin_lock.h
@@ -1297,16 +1300,16 @@ index e97ba2897..c1a7af009 100644
 --- a/src/dynarmic/src/dynarmic/common/spin_lock.h
 +++ b/src/dynarmic/src/dynarmic/common/spin_lock.h
 @@ -5,12 +5,23 @@
-
+ 
  #pragma once
-
+ 
 +#if defined(__ANDROID__) && defined(__aarch64__)
 +#include <atomic>
 +#include <cstdint>
 +#endif
 +
  namespace Dynarmic {
-
+ 
  struct SpinLock {
      void Lock() noexcept;
      void Unlock() noexcept;
@@ -1318,7 +1321,7 @@ index e97ba2897..c1a7af009 100644
      volatile int storage = 0;
 +#endif
  };
-
+ 
  }  // namespace Dynarmic
 diff --git a/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp b/src/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
 index 7833b6540..85cfd9152 100644
@@ -1327,7 +1330,7 @@ index 7833b6540..85cfd9152 100644
 @@ -35,6 +35,34 @@ void EmitSpinLockUnlock(oaknut::CodeGenerator& code, oaknut::XReg ptr) {
      code.STLR(WZR, ptr);
  }
-
+ 
 +#if defined(__ANDROID__) && defined(__aarch64__)
 +// Preserve a single global reservation lock. Once another core has queued,
 +// the releasing core cannot repeatedly reacquire ahead of that waiter.
@@ -1357,14 +1360,14 @@ index 7833b6540..85cfd9152 100644
 +}
 +#else
  namespace {
-
+ 
  struct SpinLockImpl {
 @@ -82,5 +110,6 @@ void SpinLock::Unlock() noexcept {
      std::call_once(flag, &SpinLockImpl::Initialize, impl);
      impl.unlock(&storage);
  }
 +#endif
-
+ 
  }  // namespace Dynarmic
 diff --git a/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h b/src/dynarmic/src/dynarmic/frontend/A32/decoder/arm.h
 index a9309ef5a..5783c56a7 100644
@@ -1463,10 +1466,10 @@ index be53b7139..39428f2a8 100644
  target_link_libraries(video_core PRIVATE ${FFmpeg_LIBRARIES})
  target_link_options(video_core PRIVATE ${FFmpeg_LDFLAGS})
 diff --git a/src/video_core/buffer_cache/buffer_cache.h b/src/video_core/buffer_cache/buffer_cache.h
-index b36dd4617..6b1aeef90 100644
+index b36dd4617..d4ee88009 100644
 --- a/src/video_core/buffer_cache/buffer_cache.h
 +++ b/src/video_core/buffer_cache/buffer_cache.h
-@@ -11,11 +11,47 @@
+@@ -11,11 +11,48 @@
  #include <numeric>
  
  #include "common/range_sets.inc"
@@ -1478,6 +1481,7 @@ index b36dd4617..6b1aeef90 100644
 +#include <android/log.h>
 +#endif
  #include "video_core/buffer_cache/buffer_cache_base.h"
++#include "video_core/rp4_invalidate_download.h"
  #include "video_core/guest_memory.h"
  #include "video_core/host1x/gpu_device_memory_manager.h"
  #include "video_core/texture_cache/util.h"
@@ -1514,7 +1518,7 @@ index b36dd4617..6b1aeef90 100644
  namespace VideoCommon {
  
  using Core::DEVICE_PAGESIZE;
-@@ -95,6 +131,14 @@ void BufferCache<P>::TickFrame() {
+@@ -95,6 +132,14 @@ void BufferCache<P>::TickFrame() {
  
      const bool skip_preferred = hits * 256 < shots * 251;
      channel_state->uniform_buffer_skip_cache_size = skip_preferred ? DEFAULT_SKIP_CACHE_SIZE : 0;
@@ -1529,7 +1533,7 @@ index b36dd4617..6b1aeef90 100644
  
      // If we can obtain the memory info, use it instead of the estimate.
      if (runtime.CanReportMemoryUsage()) {
-@@ -213,6 +257,7 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
+@@ -213,6 +258,7 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
      } while (channel_state->has_deleted_buffers);
      auto& src_buffer = slot_buffers[buffer_a];
      auto& dest_buffer = slot_buffers[buffer_b];
@@ -1537,7 +1541,7 @@ index b36dd4617..6b1aeef90 100644
      SynchronizeBuffer(src_buffer, *cpu_src_address, static_cast<u32>(amount));
      SynchronizeBuffer(dest_buffer, *cpu_dest_address, static_cast<u32>(amount));
      std::array copies{BufferCopy{
-@@ -293,6 +338,7 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainCPUBuffer(
+@@ -293,6 +339,7 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainCPUBuffer(
      // synchronize op
      switch (sync_info) {
      case ObtainBufferSynchronize::FullSynchronize:
@@ -1545,10 +1549,10 @@ index b36dd4617..6b1aeef90 100644
          SynchronizeBuffer(buffer, device_addr, size);
          break;
      default:
-@@ -315,7 +361,13 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainCPUBuffer(
+@@ -315,7 +362,13 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainCPUBuffer(
          break;
      }
-
+ 
 -    return {&buffer, buffer.Offset(device_addr)};
 +    const u32 offset = buffer.Offset(device_addr);
 +    if constexpr (!IS_OPENGL) {
@@ -1558,9 +1562,17 @@ index b36dd4617..6b1aeef90 100644
 +    }
 +    return {&buffer, offset};
  }
-
+ 
  template <class P>
-@@ -742,6 +794,7 @@ void BufferCache<P>::BindHostIndexBuffer() {
+@@ -682,6 +735,7 @@ void BufferCache<P>::PopAsyncBuffers() {
+     }
+     auto& downloads = pending_downloads.front();
+     auto& async_buffer = async_buffers.front();
++    Rp4InvalidateDownload(runtime, *async_buffer);
+     u8* base = async_buffer->mapped_span.data();
+     const size_t base_offset = async_buffer->offset;
+     for (const auto& copy : downloads) {
+@@ -742,6 +796,7 @@ void BufferCache<P>::BindHostIndexBuffer() {
      const u32 size = channel_state->index_buffer.size;
      const auto& draw_state = maxwell3d->draw_manager.draw_state;
      if (draw_state.inline_index_draw_indexes.empty()) {
@@ -1568,7 +1580,7 @@ index b36dd4617..6b1aeef90 100644
          SynchronizeBuffer(buffer, channel_state->index_buffer.device_addr, size);
      } else {
          if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
-@@ -827,15 +880,20 @@ void BufferCache<P>::BindHostVertexBuffers() {
+@@ -827,15 +882,20 @@ void BufferCache<P>::BindHostVertexBuffers() {
              const Binding& binding = VertexBufferSlot(index);
              Buffer& buffer = slot_buffers[binding.buffer_id];
              TouchBuffer(buffer, binding.buffer_id);
@@ -1590,7 +1602,7 @@ index b36dd4617..6b1aeef90 100644
              if (!bindings.buffers.empty() && index != last_index + 1) {
                  flush_bindings();
              }
-@@ -855,10 +913,23 @@ void BufferCache<P>::BindHostVertexBuffers() {
+@@ -855,10 +915,23 @@ void BufferCache<P>::BindHostVertexBuffers() {
          auto& flags = maxwell3d->dirty.flags;
          for (u32 index = 0; index < NUM_VERTEX_BUFFERS; ++index) {
              const Binding& binding = channel_state->vertex_buffers[index];
@@ -1614,7 +1626,7 @@ index b36dd4617..6b1aeef90 100644
                  continue;
              }
              flags[Dirty::VertexBuffer0 + index] = false;
-@@ -878,7 +949,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
+@@ -878,7 +951,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
  
                  const u32 stride = maxwell3d->regs.vertex_streams[index].stride;
                  const u32 offset = buffer.Offset(binding.device_addr);
@@ -1623,7 +1635,7 @@ index b36dd4617..6b1aeef90 100644
  
                  host_bindings.buffers.push_back(&buffer);
                  host_bindings.offsets.push_back(offset);
-@@ -895,7 +966,11 @@ void BufferCache<P>::BindHostDrawIndirectBuffers() {
+@@ -895,7 +968,11 @@ void BufferCache<P>::BindHostDrawIndirectBuffers() {
      const auto bind_buffer = [this](const Binding& binding) {
          Buffer& buffer = slot_buffers[binding.buffer_id];
          TouchBuffer(buffer, binding.buffer_id);
@@ -1635,7 +1647,7 @@ index b36dd4617..6b1aeef90 100644
      };
      if (current_draw_indirect->include_count) {
          bind_buffer(channel_state->count_buffer_binding);
-@@ -969,6 +1044,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
+@@ -969,6 +1046,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
          return;
      }
      // Classic cached path
@@ -1643,7 +1655,7 @@ index b36dd4617..6b1aeef90 100644
      if (SynchronizeBuffer(buffer, device_addr, size)) {
          ++channel_state->uniform_cache_hits[0];
      }
-@@ -989,7 +1065,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
+@@ -989,7 +1067,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
      if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
          channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
      }
@@ -1656,7 +1668,7 @@ index b36dd4617..6b1aeef90 100644
      if constexpr (NEEDS_BIND_UNIFORM_INDEX) {
          runtime.BindUniformBuffer(stage, binding_index, buffer, offset, size);
      } else {
-@@ -1006,6 +1086,7 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
+@@ -1006,6 +1088,7 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
          Buffer& buffer = slot_buffers[binding.buffer_id];
          TouchBuffer(buffer, binding.buffer_id);
          const u32 size = binding.size;
@@ -1664,7 +1676,7 @@ index b36dd4617..6b1aeef90 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const u32 offset = buffer.Offset(binding.device_addr);
-@@ -1031,6 +1112,7 @@ void BufferCache<P>::BindHostGraphicsTextureBuffers(size_t stage) {
+@@ -1031,6 +1114,7 @@ void BufferCache<P>::BindHostGraphicsTextureBuffers(size_t stage) {
          const TextureBufferBinding& binding = channel_state->texture_buffers[stage][index];
          Buffer& buffer = slot_buffers[binding.buffer_id];
          const u32 size = binding.size;
@@ -1672,7 +1684,7 @@ index b36dd4617..6b1aeef90 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const bool is_written = ((channel_state->written_texture_buffers[stage] >> index) & 1) != 0;
-@@ -1072,6 +1154,7 @@ void BufferCache<P>::BindHostTransformFeedbackBuffers() {
+@@ -1072,6 +1156,7 @@ void BufferCache<P>::BindHostTransformFeedbackBuffers() {
              Buffer& buffer = slot_buffers[binding.buffer_id];
              TouchBuffer(buffer, binding.buffer_id);
              size = binding.size;
@@ -1680,7 +1692,7 @@ index b36dd4617..6b1aeef90 100644
              SynchronizeBuffer(buffer, binding.device_addr, size);
              MarkWrittenBuffer(binding.buffer_id, binding.device_addr, size);
              offset = buffer.Offset(binding.device_addr);
-@@ -1113,8 +1196,15 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
+@@ -1113,8 +1198,15 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
                  return alignment > 1 && (offset % alignment) != 0;
              }
          }();
@@ -1697,7 +1709,7 @@ index b36dd4617..6b1aeef90 100644
                  const std::span<u8> span =
                      runtime.BindMappedUniformBuffer(0, binding_index, size);
                  device_memory.ReadBlockUnsafe(binding.device_addr, span.data(), size);
-@@ -1122,6 +1212,7 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
+@@ -1122,6 +1214,7 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
              }
          }
  
@@ -1705,7 +1717,7 @@ index b36dd4617..6b1aeef90 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          buffer.MarkUsage(offset, size);
-@@ -1142,6 +1233,23 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
+@@ -1142,6 +1235,23 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
          Buffer& buffer = slot_buffers[binding.buffer_id];
          TouchBuffer(buffer, binding.buffer_id);
          const u32 size = binding.size;
@@ -1729,7 +1741,7 @@ index b36dd4617..6b1aeef90 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const u32 offset = buffer.Offset(binding.device_addr);
-@@ -1168,6 +1276,7 @@ void BufferCache<P>::BindHostComputeTextureBuffers() {
+@@ -1168,6 +1278,7 @@ void BufferCache<P>::BindHostComputeTextureBuffers() {
          const TextureBufferBinding& binding = channel_state->compute_texture_buffers[index];
          Buffer& buffer = slot_buffers[binding.buffer_id];
          const u32 size = binding.size;
@@ -1737,7 +1749,7 @@ index b36dd4617..6b1aeef90 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const bool is_written =
-@@ -1379,12 +1488,31 @@ template <class P>
+@@ -1379,12 +1490,31 @@ template <class P>
  void BufferCache<P>::UpdateTransformFeedbackBuffer(u32 index) {
      const auto& binding = maxwell3d->regs.transform_feedback.buffers[index];
      const GPUVAddr gpu_addr = binding.Address() + binding.start_offset;
@@ -1770,7 +1782,7 @@ index b36dd4617..6b1aeef90 100644
      const BufferId buffer_id = FindBuffer(*device_addr, size);
      channel_state->transform_feedback_buffers[index] = Binding{
          .device_addr = *device_addr,
-@@ -1635,7 +1763,7 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
+@@ -1635,7 +1765,7 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
          staging_offset += sz;
          largest_copy = (std::max)(largest_copy, sz);
      };
@@ -1779,7 +1791,7 @@ index b36dd4617..6b1aeef90 100644
          u64 start = addr;
          u64 end = addr + range_size;
          gpu_modified_ranges.ForEachInRange(start, range_size, [&](u64 gstart, u64 gsize) {
-@@ -1646,10 +1774,48 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
+@@ -1646,10 +1776,48 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
          push(start, end);
          ClearDownload(addr, range_size);
          gpu_modified_ranges.Subtract(addr, range_size);
@@ -1829,7 +1841,7 @@ index b36dd4617..6b1aeef90 100644
      UploadMemory(buffer, staging_offset, largest_copy, std::span(upload_copies));
      return false;
  }
-@@ -1706,6 +1872,12 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
+@@ -1706,6 +1874,12 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
              copy.src_offset += upload_staging.offset;
          }
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
@@ -1842,7 +1854,7 @@ index b36dd4617..6b1aeef90 100644
          runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
      }
  }
-@@ -1736,6 +1908,7 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+@@ -1736,6 +1910,7 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
  
      BufferId buffer_id = FindBuffer(dest_address, static_cast<u32>(copy_size));
      auto& buffer = slot_buffers[buffer_id];
@@ -1850,7 +1862,7 @@ index b36dd4617..6b1aeef90 100644
      SynchronizeBuffer(buffer, dest_address, static_cast<u32>(copy_size));
  
      if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
-@@ -1748,6 +1921,12 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+@@ -1748,6 +1923,12 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
          u8* const src_pointer = upload_staging.mapped_span.data();
          std::memcpy(src_pointer, inlined_buffer.data(), copy_size);
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
@@ -1863,6 +1875,14 @@ index b36dd4617..6b1aeef90 100644
          runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
      } else {
          buffer.ImmediateUpload(buffer.Offset(dest_address), inlined_buffer.first(copy_size));
+@@ -1801,6 +1982,7 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64
+         }
+         runtime.CopyBuffer(download_staging.buffer, buffer, copies_span, true);
+         runtime.Finish();
++        Rp4InvalidateDownload(runtime, download_staging);
+         for (const BufferCopy& copy : copies) {
+             const DAddr copy_device_addr = buffer.CpuAddr() + copy.src_offset;
+             // Undo the modified offset
 diff --git a/src/video_core/buffer_cache/buffer_cache_base.h b/src/video_core/buffer_cache/buffer_cache_base.h
 index 473cc6842..56f399310 100644
 --- a/src/video_core/buffer_cache/buffer_cache_base.h
@@ -1888,18 +1908,18 @@ index ae511ccb6..1cefd2e3f 100644
 --- a/src/video_core/buffer_cache/usage_tracker.h
 +++ b/src/video_core/buffer_cache/usage_tracker.h
 @@ -3,83 +3,87 @@
-
+ 
  #pragma once
-
+ 
 -#include "common/alignment.h"
 +#include <algorithm>
 +#include <cstddef>
 +#include <vector>
 +
  #include "common/common_types.h"
-
+ 
  namespace VideoCommon {
-
+ 
 +// One bit per 64-byte block, with 64 blocks per 4 KiB page.
 +// Track and test exactly the blocks intersecting [offset, offset + size).
  class UsageTracker {
@@ -1912,7 +1932,7 @@ index ae511ccb6..1cefd2e3f 100644
 +        u64 head;
 +        u64 tail;
 +    };
-
+ 
 -public:
 -    explicit UsageTracker(size_t size) {
 -        const size_t num_pages = (size >> PAGE_SHIFT) + 1;
@@ -1924,7 +1944,7 @@ index ae511ccb6..1cefd2e3f 100644
 +        return {static_cast<size_t>(offset >> 12), static_cast<size_t>(last >> 12),
 +                ~u64{0} << ((offset >> 6) & 63), ~u64{0} >> (63 - ((last >> 6) & 63))};
      }
-
+ 
 +public:
 +    explicit UsageTracker(size_t size) : capacity{size}, pages((size >> 12) + (size % 4096 != 0)) {}
 +
@@ -1932,7 +1952,7 @@ index ae511ccb6..1cefd2e3f 100644
          std::ranges::fill(pages, 0ULL);
 +        unknown = false;
      }
-
+ 
      void Track(u64 offset, u64 size) noexcept {
 -        const size_t page = offset >> PAGE_SHIFT;
 -        const size_t page_end = (offset + size) >> PAGE_SHIFT;
@@ -1962,7 +1982,7 @@ index ae511ccb6..1cefd2e3f 100644
 -        TrackPage(page_end, offset_end_page_aligned, offset_end - offset_end_page_aligned);
 +        pages[last] |= tail;
      }
-
+ 
      [[nodiscard]] bool IsUsed(u64 offset, u64 size) const noexcept {
 -        const size_t page = offset >> PAGE_SHIFT;
 -        const size_t page_end = (offset + size) >> PAGE_SHIFT;
@@ -2010,13 +2030,13 @@ index ae511ccb6..1cefd2e3f 100644
 -        return (pages[page] & mask2) != 0;
 +        return false;
      }
-
+ 
  private:
 +    u64 capacity;
      std::vector<u64> pages;
 +    bool unknown = false;
  };
-
+ 
  } // namespace VideoCommon
 diff --git a/src/video_core/engines/maxwell_dma.cpp b/src/video_core/engines/maxwell_dma.cpp
 index 089d118a0..bddc5206e 100644
@@ -2144,7 +2164,7 @@ index 5f4054212..73c76881f 100644
 @@ -436,6 +440,10 @@ void GPU::WaitForSyncOperation(u64 fence) {
      return impl->WaitForSyncOperation(fence);
  }
-
+ 
 +void GPU::WaitForSubmittedReads() {
 +    impl->gpu_thread.WaitForSubmittedReads();
 +}
@@ -2170,13 +2190,13 @@ index 538c4da85..a57a31110 100644
 @@ -171,6 +171,9 @@ public:
      /// Tick pending requests within the GPU.
      void TickWork();
-
+ 
 +    /// Bounded wait for the GPU thread before a guest NvMap release.
 +    void WaitForSubmittedReads();
 +
      /// Gets a mutable reference to the Host1x interface
      [[nodiscard]] Host1x::Host1x& Host1x();
-
+ 
 @@ -250,6 +253,9 @@ public:
      /// sensible, false otherwise, addr and size must be a valid combination
      bool OnCPUWrite(DAddr addr, u64 size);
@@ -2222,7 +2242,7 @@ index d7c8ac391..462226865 100644
 @@ -72,6 +79,36 @@ void ThreadManager::FlushRegion(DAddr addr, u64 size) {
      return;
  }
-
+ 
 +void ThreadManager::WaitForSubmittedReads() {
 +    if (!is_async) {
 +        return;
@@ -2279,10 +2299,10 @@ index ac1283a33..a9095f8f5 100644
  };
 @@ -123,6 +123,7 @@ public:
      void FlushAndInvalidateRegion(DAddr addr, u64 size);
-
+ 
      void TickGPU();
 +    void WaitForSubmittedReads();
-
+ 
  private:
      /// Pushes a command to be executed by the GPU thread
 diff --git a/src/video_core/query_cache/query_cache.h b/src/video_core/query_cache/query_cache.h
@@ -2727,7 +2747,7 @@ index a35950204..3ff0eb64e 100644
          cmdbuf.CopyBuffer(src_buffer, dst_buffer, VideoCommon::FixSmallVectorADL(vk_copies));
          if (barrier) {
 diff --git a/src/video_core/renderer_vulkan/vk_buffer_cache.h b/src/video_core/renderer_vulkan/vk_buffer_cache.h
-index b73fcd162..291985779 100644
+index b73fcd162..0d8dc5495 100644
 --- a/src/video_core/renderer_vulkan/vk_buffer_cache.h
 +++ b/src/video_core/renderer_vulkan/vk_buffer_cache.h
 @@ -45,10 +45,27 @@ public:
@@ -2766,7 +2786,7 @@ index b73fcd162..291985779 100644
      bool is_null{};
  };
  
-@@ -106,6 +124,11 @@ public:
+@@ -106,8 +124,18 @@ public:
  
      bool CanReorderUpload(const Buffer& buffer, std::span<const VideoCommon::BufferCopy> copies);
  
@@ -2777,8 +2797,15 @@ index b73fcd162..291985779 100644
 +
      void FreeDeferredStagingBuffer(StagingBufferRef& ref);
  
++    /// rp4-tuning (rp4_dl_cached): see Vulkan::Rp4InvalidateDownload.
++    void Rp4InvalidateDownload(const StagingBufferRef& ref) const {
++        Vulkan::Rp4InvalidateDownload(ref);
++    }
++
      void PreCopyBarrier();
-@@ -162,6 +185,8 @@ public:
+ 
+     void CopyBuffer(VkBuffer src_buffer, VkBuffer dst_buffer,
+@@ -162,6 +190,8 @@ public:
      }
  
  private:
@@ -2955,7 +2982,7 @@ index de854554c..a9a721592 100644
      while (true) {
 @@ -449,7 +452,14 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
      cmdbuf.End();
-
+ 
      const VkSemaphore present_semaphore = swapchain.CurrentPresentSemaphore();
 -    const VkSemaphore render_semaphore = swapchain.CurrentRenderSemaphore();
 +    static const bool present_wait_prop = Common::Rp4Trace::PropFlag("debug.eden.present_wait", false);
@@ -2967,7 +2994,7 @@ index de854554c..a9a721592 100644
 +    const VkSemaphore render_semaphore =
 +        fence_only ? VK_NULL_HANDLE : swapchain.CurrentRenderSemaphore();
      const std::array wait_semaphores = {present_semaphore, *frame->render_ready};
-
+ 
      static constexpr std::array<VkPipelineStageFlags, 2> wait_stage_masks{
 @@ -465,8 +475,8 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
          .pWaitDstStageMask = wait_stage_masks.data(),
@@ -2978,7 +3005,7 @@ index de854554c..a9a721592 100644
 +        .signalSemaphoreCount = fence_only ? 0U : 1U,
 +        .pSignalSemaphores = fence_only ? nullptr : &render_semaphore,
      };
-
+ 
      // Submit the image copy/blit to the swapchain
 @@ -485,8 +495,20 @@ void PresentManager::CopyToSwapchainImpl(Frame* frame) {
          }
@@ -3001,7 +3028,7 @@ index de854554c..a9a721592 100644
 +    // Only the fence-only path above checks completion before presentation.
 +    swapchain.Present(render_semaphore, fence_only ? frame->render_tick : 0);
  }
-
+ 
  } // namespace Vulkan
 diff --git a/src/video_core/renderer_vulkan/vk_present_manager.h b/src/video_core/renderer_vulkan/vk_present_manager.h
 index c51f8ed77..a7bfbce50 100644
@@ -3013,8 +3040,20 @@ index c51f8ed77..a7bfbce50 100644
      vk::Fence present_done;
 +    u64 render_tick{}; // Scheduler submission that signals render_ready for this frame.
  };
-
+ 
  class PresentManager {
+diff --git a/src/video_core/renderer_vulkan/vk_query_cache.cpp b/src/video_core/renderer_vulkan/vk_query_cache.cpp
+index 27586ff87..d33cc9be5 100644
+--- a/src/video_core/renderer_vulkan/vk_query_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_query_cache.cpp
+@@ -901,6 +901,7 @@ public:
+             download_buffers.pop_front();
+             pending_flush_sets.pop_front();
+         }
++        Rp4InvalidateDownload(staging_ref);
+ 
+         size_t offset_base = staging_ref.offset;
+         for (auto q : flushed_queries) {
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
 index 3c3367cfd..6b7c1913f 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
@@ -4342,6 +4381,183 @@ index 0709c3a37..0b264643e 100644
      struct State {
          VkRenderPass renderpass{};
          VkFramebuffer framebuffer{};
+diff --git a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
+index 08513d153..75a119b40 100644
+--- a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
++++ b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
+@@ -5,9 +5,15 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+ #include <algorithm>
++#include <atomic>
++#include <chrono>
+ #include <utility>
+ #include <vector>
+ 
++#ifdef __ANDROID__
++#include <android/log.h>
++#endif
++
+ #include <fmt/ranges.h>
+ 
+ #include "common/alignment.h"
+@@ -15,8 +21,11 @@
+ #include "common/bit_util.h"
+ #include "common/common_types.h"
+ #include "common/literals.h"
++#include "common/rp4_trace.h"
++#include "common/settings.h"
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
+ #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
++#include "video_core/vulkan_common/vma.h"
+ #include "video_core/vulkan_common/vulkan_device.h"
+ #include "video_core/vulkan_common/vulkan_wrapper.h"
+ 
+@@ -54,6 +63,8 @@ StagingBufferPool::StagingBufferPool(const Device& device_, MemoryAllocator& mem
+     : device{device_}, memory_allocator{memory_allocator_}, scheduler{scheduler_},
+       stream_buffer_size{GetStreamBufferSize(device)}, region_size{stream_buffer_size /
+                                                                    StagingBufferPool::NUM_SYNCS} {
++    rp4_dl_cached = Settings::values.rp4_dl_cached.GetValue() ||
++                    Common::Rp4Trace::PropFlag("debug.eden.dl_cached", false);
+     VkBufferCreateInfo stream_ci = {
+         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+         .pNext = nullptr,
+@@ -197,7 +208,39 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
+     if (device.IsExtTransformFeedbackSupported()) {
+         buffer_ci.usage |= VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT;
+     }
+-    vk::Buffer buffer = memory_allocator.CreateBuffer(buffer_ci, usage);
++    // rp4-tuning (rp4_dl_cached): put download buffers in CPU-cached, non-coherent memory. Eden
++    // prefers cached and coherent memory for downloads; PanVK on the G77 has no such type, the
++    // allocator then picks the coherent one, which PanVK maps write-combined, and every CPU read
++    // of downloaded data goes to DRAM. Readers call Rp4InvalidateDownload first.
++    bool rp4_cached = false;
++    vk::Buffer buffer;
++    if (usage == MemoryUsage::Download && rp4_dl_cached &&
++        memory_allocator.CachedNonCoherentTypes() != 0) {
++        try {
++            buffer = memory_allocator.CreateBuffer(buffer_ci, MemoryUsage::CachedNonCoherent);
++            rp4_cached = !buffer.IsHostCoherent();
++            if (rp4_cached) {
++                // The driver or kernel may zero new memory through a cached mapping. Clean those
++                // lines now, before the GPU writes the buffer; otherwise the first invalidate
++                // after a download would write the zeros back over the GPU's data.
++                vmaInvalidateAllocation(buffer.Rp4Allocator(), buffer.Rp4Allocation(), 0,
++                                        VK_WHOLE_SIZE);
++            }
++        } catch (const vk::Exception&) {
++            buffer = vk::Buffer{};
++        }
++    }
++    if (!buffer) {
++        buffer = memory_allocator.CreateBuffer(buffer_ci, usage);
++    }
++    if (usage == MemoryUsage::Download && !rp4_dl_logged) {
++        rp4_dl_logged = true;
++#ifdef __ANDROID__
++        __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                            "rp4: download staging memory: coherent=%d cached-switch=%d",
++                            buffer.IsHostCoherent() ? 1 : 0, rp4_dl_cached ? 1 : 0);
++#endif
++    }
+     if (device.HasDebuggingToolAttached()) {
+         ++buffer_index;
+         buffer.SetObjectNameEXT(fmt::format("Staging Buffer {}", buffer_index).c_str());
+@@ -211,10 +254,37 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
+         .index = unique_ids++,
+         .tick = deferred ? (std::numeric_limits<u64>::max)() : scheduler.CurrentTick(),
+         .deferred = deferred,
++        .rp4_cached = rp4_cached,
+     });
+     return entry.Ref();
+ }
+ 
++void Rp4InvalidateDownload(const StagingBufferRef& ref) {
++    if (!ref.rp4_allocation) {
++        return;
++    }
++    const auto t0 = std::chrono::steady_clock::now();
++    vmaInvalidateAllocation(ref.rp4_allocator, ref.rp4_allocation, 0, VK_WHOLE_SIZE);
++    static std::atomic<u64> n, bytes, ns;
++    static std::atomic<s64> last{0};
++    const auto t1 = std::chrono::steady_clock::now();
++    n.fetch_add(1, std::memory_order_relaxed);
++    bytes.fetch_add(ref.mapped_span.size(), std::memory_order_relaxed);
++    ns.fetch_add(static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count()),
++                 std::memory_order_relaxed);
++    const s64 now_s = std::chrono::duration_cast<std::chrono::seconds>(t1.time_since_epoch()).count();
++    s64 prev = last.load(std::memory_order_relaxed);
++    if (now_s - prev >= 2 && last.compare_exchange_strong(prev, now_s)) {
++#ifdef __ANDROID__
++        __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                            "cached download invalidates/2s: %llu buffers, %llu KiB, %.2f ms",
++                            static_cast<unsigned long long>(n.exchange(0)),
++                            static_cast<unsigned long long>(bytes.exchange(0) >> 10),
++                            static_cast<double>(ns.exchange(0)) / 1e6);
++#endif
++    }
++}
++
+ StagingBufferPool::StagingBuffersCache& StagingBufferPool::GetCache(MemoryUsage usage) {
+     switch (usage) {
+     case MemoryUsage::DeviceLocal:
+diff --git a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h
+index f63a20327..3461a53ff 100644
+--- a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h
++++ b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h
+@@ -23,8 +23,16 @@ struct StagingBufferRef {
+     MemoryUsage usage;
+     u32 log2_level;
+     u64 index;
++    /// rp4-tuning (rp4_dl_cached): set when the buffer sits in CPU-cached, non-coherent memory.
++    VmaAllocator rp4_allocator = nullptr;
++    VmaAllocation rp4_allocation = nullptr;
+ };
+ 
++/// rp4-tuning (rp4_dl_cached): drop the CPU's cached copy of a download buffer. Call after the GPU
++/// work that wrote it has finished and before the first CPU read. Does nothing for buffers in
++/// coherent memory. Safe from any thread.
++void Rp4InvalidateDownload(const StagingBufferRef& ref);
++
+ class StagingBufferPool {
+ public:
+     static constexpr size_t NUM_SYNCS = 16;
+@@ -56,9 +64,10 @@ private:
+         u64 index;
+         u64 tick = 0;
+         bool deferred{};
++        bool rp4_cached{};
+ 
+         StagingBufferRef Ref() const noexcept {
+-            return {
++            StagingBufferRef ref{
+                 .buffer = *buffer,
+                 .offset = 0,
+                 .mapped_span = mapped_span,
+@@ -66,6 +75,11 @@ private:
+                 .log2_level = log2_level,
+                 .index = index,
+             };
++            if (rp4_cached) {
++                ref.rp4_allocator = buffer.Rp4Allocator();
++                ref.rp4_allocation = buffer.Rp4Allocation();
++            }
++            return ref;
+         }
+     };
+ 
+@@ -119,6 +133,11 @@ private:
+     size_t current_delete_level = 0;
+     u64 buffer_index = 0;
+     u64 unique_ids{};
++
++    /// rp4-tuning: download buffers go to CPU-cached memory (per-game rp4_dl_cached or
++    /// debug.eden.dl_cached=1), read when the pool is created.
++    bool rp4_dl_cached = false;
++    bool rp4_dl_logged = false;
+ };
+ 
+ } // namespace Vulkan
 diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
 index 7e31f9cf6..5c7e97534 100644
 --- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
@@ -4355,17 +4571,17 @@ index 7e31f9cf6..5c7e97534 100644
  #include <array>
  #include <limits>
 @@ -11,6 +12,7 @@
-
+ 
  #ifdef __ANDROID__
  #include <android/api-level.h>
 +#include <thread>
  #endif
-
+ 
  #include "common/logging.h"
 @@ -27,6 +29,22 @@ namespace Vulkan {
-
+ 
  namespace {
-
+ 
 +#ifdef __ANDROID__
 +// Android 30+ bypasses the scheduler's frame pacing in AcquireNextImage.
 +// Wait for an early frame outside the submit mutex. Preserve the phase over
@@ -4439,30 +4655,30 @@ index d926cc118..e1918537c 100644
 --- a/src/video_core/renderer_vulkan/vk_swapchain.h
 +++ b/src/video_core/renderer_vulkan/vk_swapchain.h
 @@ -6,6 +6,7 @@
-
+ 
  #pragma once
-
+ 
 +#include <chrono>
  #include <vector>
-
+ 
  #include "common/common_types.h"
 @@ -40,7 +41,7 @@ public:
      bool AcquireNextImage();
-
+ 
      /// Presents the rendered image to the swapchain.
 -    void Present(VkSemaphore render_semaphore);
 +    void Present(VkSemaphore render_semaphore, u64 completed_frame_tick);
-
+ 
      /// Returns true when the swapchain needs to be recreated.
      bool NeedsRecreation() const {
 @@ -136,6 +137,9 @@ private:
-
+ 
      u32 image_index{};
      u32 frame_index{};
 +#ifdef __ANDROID__
 +    std::chrono::nanoseconds rp4_next_present{};
 +#endif
-
+ 
      VkFormat image_view_format{};
      VkExtent2D extent{};
 diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.cpp b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
@@ -4865,7 +5081,7 @@ index f099db74c..26abc3177 100644
      if (IsPixelFormatASTC(image.info.format)) {
          return astc_decoder_pass->Assemble(image, map, swizzles);
 diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.h b/src/video_core/renderer_vulkan/vk_texture_cache.h
-index 4bb9687ab..714cb4a33 100644
+index 4bb9687ab..f9b8d4417 100644
 --- a/src/video_core/renderer_vulkan/vk_texture_cache.h
 +++ b/src/video_core/renderer_vulkan/vk_texture_cache.h
 @@ -6,12 +6,15 @@
@@ -4884,7 +5100,19 @@ index 4bb9687ab..714cb4a33 100644
  #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
  #include "video_core/texture_cache/image_view_base.h"
  #include "video_core/vulkan_common/vulkan_memory_allocator.h"
-@@ -98,9 +101,16 @@ public:
+@@ -57,6 +60,11 @@ public:
+ 
+     void FreeDeferredStagingBuffer(StagingBufferRef& ref);
+ 
++    /// rp4-tuning (rp4_dl_cached): see Vulkan::Rp4InvalidateDownload.
++    void Rp4InvalidateDownload(const StagingBufferRef& ref) const {
++        Vulkan::Rp4InvalidateDownload(ref);
++    }
++
+     void TickFrame();
+ 
+     u64 GetDeviceLocalMemory() const;
+@@ -98,9 +106,16 @@ public:
  
      void TransitionImageLayout(Image& image);
  
@@ -4903,7 +5131,7 @@ index 4bb9687ab..714cb4a33 100644
      }
  
      bool HasNativeBgr() const noexcept {
-@@ -209,6 +219,36 @@ public:
+@@ -209,6 +224,36 @@ public:
          return is_rescaled;
      }
  
@@ -4940,7 +5168,7 @@ index 4bb9687ab..714cb4a33 100644
  private:
      vk::Framebuffer framebuffer;
      VkRenderPass renderpass{};
-@@ -219,6 +259,10 @@ private:
+@@ -219,6 +264,10 @@ private:
      std::array<VkImage, 9> images{};
      std::array<VkImageSubresourceRange, 9> image_ranges{};
      std::array<size_t, NUM_RT> rt_map{};
@@ -4951,7 +5179,7 @@ index 4bb9687ab..714cb4a33 100644
      bool has_depth{};
      bool has_stencil{};
      bool is_rescaled{};
-@@ -267,6 +311,9 @@ public:
+@@ -267,6 +316,9 @@ public:
          return (this->*current_image).UsageFlags();
      }
  
@@ -4961,7 +5189,7 @@ index 4bb9687ab..714cb4a33 100644
      /// Returns true when the image is already initialized and mark it as initialized
      [[nodiscard]] bool ExchangeInitialization() noexcept {
          return std::exchange(initialized, true);
-@@ -367,6 +414,11 @@ public:
+@@ -367,6 +419,11 @@ public:
          return buffer_size;
      }
  
@@ -4973,7 +5201,7 @@ index 4bb9687ab..714cb4a33 100644
  private:
      struct StorageViews {
          std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES> signeds;
-@@ -388,6 +440,7 @@ private:
+@@ -388,6 +445,7 @@ private:
      VkImageView render_target = VK_NULL_HANDLE;
      VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
      u32 buffer_size = 0;
@@ -4982,10 +5210,10 @@ index 4bb9687ab..714cb4a33 100644
  
  class ImageAlloc : public VideoCommon::ImageAllocBase {};
 diff --git a/src/video_core/texture_cache/texture_cache.h b/src/video_core/texture_cache/texture_cache.h
-index 5a1c68083..78156c436 100644
+index 5a1c68083..a4219e5b5 100644
 --- a/src/video_core/texture_cache/texture_cache.h
 +++ b/src/video_core/texture_cache/texture_cache.h
-@@ -14,11 +14,17 @@
+@@ -14,11 +14,18 @@
  
  #include "common/alignment.h"
  #include "common/settings.h"
@@ -4999,11 +5227,20 @@ index 5a1c68083..78156c436 100644
  #include "video_core/engines/kepler_compute.h"
  #include "video_core/guest_memory.h"
  #include "video_core/host1x/gpu_device_memory_manager.h"
++#include "video_core/rp4_invalidate_download.h"
 +#include "video_core/rp4_rt_alias.h"
  #include "video_core/texture_cache/image_view_base.h"
  #include "video_core/texture_cache/samples_helper.h"
  #include "video_core/texture_cache/texture_cache_base.h"
-@@ -184,6 +190,51 @@ void TextureCache<P>::TickFrame() {
+@@ -142,6 +149,7 @@ void TextureCache<P>::RunGarbageCollector() {
+             const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
+             image.DownloadMemory(map, copies);
+             runtime.Finish();
++            Rp4InvalidateDownload(runtime, map);
+             SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, map.mapped_span, swizzle_data_buffer);
+         }
+         if (True(image.flags & ImageFlagBits::Tracked)) {
+@@ -184,6 +192,52 @@ void TextureCache<P>::TickFrame() {
      runtime.TickFrame();
      ++frame_tick;
  
@@ -5037,6 +5274,7 @@ index 5a1c68083..78156c436 100644
 +                    const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
 +                    image.DownloadMemory(map, copies);
 +                    runtime.Finish();
++                    Rp4InvalidateDownload(runtime, map);
 +                    const auto name = fmt::format("{}/d{}-img{}-gpu{:x}-f{}-{}x{}-L{}-A{}.bin", dir, v, id.index,
 +                                                  image.gpu_addr, static_cast<u32>(image.info.format),
 +                                                  image.info.size.width, image.info.size.height,
@@ -5055,7 +5293,7 @@ index 5a1c68083..78156c436 100644
      if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
          for (auto& buffer : async_buffers_death_ring) {
              runtime.FreeDeferredStagingBuffer(buffer);
-@@ -227,6 +278,25 @@ void TextureCache<P>::FillComputeImageViews(std::span<ImageViewInOut> views) {
+@@ -227,6 +281,25 @@ void TextureCache<P>::FillComputeImageViews(std::span<ImageViewInOut> views) {
                           views);
  }
  
@@ -5081,10 +5319,10 @@ index 5a1c68083..78156c436 100644
  template <class P>
  void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views) {
      if (!Settings::values.barrier_feedback_loops.GetValue()) {
-@@ -382,6 +452,41 @@ void TextureCache<P>::SynchronizeComputeDescriptors() {
+@@ -382,6 +455,41 @@ void TextureCache<P>::SynchronizeComputeDescriptors() {
      }
  }
-
+ 
 +// BotW uses six padded 16x8 color targets for the 8x8 mip of a 16x16 cube.
 +// For this 32-bit format, both widths fit one 64-byte block-linear row.
 +// Validate all six addresses before binding any of the faces directly.
@@ -5123,14 +5361,14 @@ index 5a1c68083..78156c436 100644
  template <class P>
  bool TextureCache<P>::RescaleRenderTargets() {
      auto& flags = maxwell3d->dirty.flags;
-@@ -395,9 +500,37 @@ bool TextureCache<P>::RescaleRenderTargets() {
+@@ -395,9 +503,37 @@ bool TextureCache<P>::RescaleRenderTargets() {
          has_deleted_images = false;
          // Render target control is used on all render targets, so force look ups when this one is
          // up
 -        const bool force = flags[Dirty::RenderTargetControl];
 +        bool force = flags[Dirty::RenderTargetControl];
          flags[Dirty::RenderTargetControl] = false;
-
+ 
 +        ImageId cube{};
 +        if constexpr (!FRAMEBUFFER_BLITS) {
 +            const auto& regs = maxwell3d->regs;
@@ -5162,7 +5400,7 @@ index 5a1c68083..78156c436 100644
          scale_rating = 0;
          bool any_rescaled = false;
          bool can_rescale = true;
-@@ -421,7 +554,15 @@ bool TextureCache<P>::RescaleRenderTargets() {
+@@ -421,7 +557,15 @@ bool TextureCache<P>::RescaleRenderTargets() {
              ImageViewId& color_buffer_id = render_targets.color_buffer_ids[index];
              if (flags[Dirty::ColorBuffer0 + index] || force) {
                  flags[Dirty::ColorBuffer0 + index] = false;
@@ -5179,7 +5417,7 @@ index 5a1c68083..78156c436 100644
              }
              check_rescale(color_buffer_id, tmp_color_images[index]);
          }
-@@ -482,13 +623,25 @@ template <class P>
+@@ -482,13 +626,25 @@ template <class P>
  void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
      using namespace VideoCommon::Dirty;
      auto& flags = maxwell3d->dirty.flags;
@@ -5205,7 +5443,7 @@ index 5a1c68083..78156c436 100644
          return;
      }
  
-@@ -500,6 +653,7 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
+@@ -500,6 +656,7 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
          is_rescaling = rescaled;
      }
  
@@ -5213,7 +5451,7 @@ index 5a1c68083..78156c436 100644
      for (size_t index = 0; index < NUM_RT; ++index) {
          ImageViewId& color_buffer_id = render_targets.color_buffer_ids[index];
          PrepareImageView(color_buffer_id, true, is_clear && IsFullClear(color_buffer_id));
-@@ -507,6 +661,7 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
+@@ -507,6 +664,7 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
      const ImageViewId depth_buffer_id = render_targets.depth_buffer_id;
  
      PrepareImageView(depth_buffer_id, true, is_clear && IsFullClear(depth_buffer_id));
@@ -5221,7 +5459,33 @@ index 5a1c68083..78156c436 100644
  
      rt_active_mask = 0;
      rt_image_id = {};
-@@ -1185,6 +1340,23 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging)
+@@ -651,6 +809,7 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
+         const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
+         image.DownloadMemory(map, copies);
+         runtime.Finish();
++        Rp4InvalidateDownload(runtime, map);
+         SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, map.mapped_span,
+                      swizzle_data_buffer);
+     }
+@@ -940,6 +1099,9 @@ void TextureCache<P>::PopAsyncFlushes() {
+             return;
+         }
+         auto download_map = std::move(async_buffers.front());
++        for (const auto& download_buffer : download_map) {
++            Rp4InvalidateDownload(runtime, download_buffer);
++        }
+         for (size_t i = download_ids.size(); i > 0; i--) {
+             auto& download_info = download_ids[i - 1];
+             auto& download_buffer = download_map[download_info.async_buffer_id];
+@@ -989,6 +1151,7 @@ void TextureCache<P>::PopAsyncFlushes() {
+         }
+         // Wait for downloads to finish
+         runtime.Finish();
++        Rp4InvalidateDownload(runtime, download_map);
+         download_map.offset = original_offset;
+         std::span<u8> download_span = download_map.mapped_span;
+         for (const PendingDownload& download_info : download_ids) {
+@@ -1185,6 +1348,23 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging)
  
      Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead> swizzle_data(
          *gpu_memory, gpu_addr, image.guest_size_bytes, &swizzle_data_buffer);
@@ -5245,7 +5509,7 @@ index 5a1c68083..78156c436 100644
      if (True(image.flags & ImageFlagBits::Converted)) {
          unswizzle_data_buffer.resize_destructive(image.unswizzled_size_bytes);
          auto copies = FixSmallVectorADL(UnswizzleImage(*gpu_memory, gpu_addr, image.info, swizzle_data, unswizzle_data_buffer));
-@@ -2010,7 +2182,7 @@ void TextureCache<P>::TrimInactiveSamplers(size_t budget) {
+@@ -2010,7 +2190,7 @@ void TextureCache<P>::TrimInactiveSamplers(size_t budget) {
  template <class P>
  ImageViewId TextureCache<P>::FindColorBuffer(size_t index) {
      const auto& regs = maxwell3d->regs;
@@ -5254,7 +5518,7 @@ index 5a1c68083..78156c436 100644
          return ImageViewId{};
      }
      const auto& rt = regs.rt[index];
-@@ -2022,7 +2194,22 @@ ImageViewId TextureCache<P>::FindColorBuffer(size_t index) {
+@@ -2022,7 +2202,22 @@ ImageViewId TextureCache<P>::FindColorBuffer(size_t index) {
          return ImageViewId{};
      }
      const ImageInfo info(regs.rt[index], regs.anti_alias_samples_mode);
@@ -5278,7 +5542,7 @@ index 5a1c68083..78156c436 100644
  }
  
  template <class P>
-@@ -2611,6 +2798,12 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
+@@ -2611,6 +2806,12 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
  template <class P>
  void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool invalidate) {
      Image& image = slot_images[image_id];
@@ -5291,7 +5555,7 @@ index 5a1c68083..78156c436 100644
      if (invalidate) {
          image.flags &= ~(ImageFlagBits::CpuModified | ImageFlagBits::GpuModified);
          if (False(image.flags & ImageFlagBits::Tracked)) {
-@@ -2645,6 +2838,32 @@ template <class P>
+@@ -2645,6 +2846,32 @@ template <class P>
  void TextureCache<P>::CopyImage(ImageId dst_id, ImageId src_id, std::vector<ImageCopy> copies) {
      Image& dst = slot_images[dst_id];
      Image& src = slot_images[src_id];
@@ -5324,7 +5588,7 @@ index 5a1c68083..78156c436 100644
      const bool is_rescaled = True(src.flags & ImageFlagBits::Rescaled);
      if (is_rescaled) {
          ASSERT(True(dst.flags & ImageFlagBits::Rescaled));
-@@ -2661,6 +2880,48 @@ void TextureCache<P>::CopyImage(ImageId dst_id, ImageId src_id, std::vector<Imag
+@@ -2661,6 +2888,48 @@ void TextureCache<P>::CopyImage(ImageId dst_id, ImageId src_id, std::vector<Imag
              }
          }
      }
@@ -5478,7 +5742,7 @@ index 13fe1b371..67c4641e2 100644
      bool IsDescriptorAliasingSupported() const {
          return GetDriverID() != VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
 diff --git a/src/video_core/vulkan_common/vulkan_memory_allocator.cpp b/src/video_core/vulkan_common/vulkan_memory_allocator.cpp
-index 9c7cd8a61..d5479b817 100644
+index 9c7cd8a61..87e68e307 100644
 --- a/src/video_core/vulkan_common/vulkan_memory_allocator.cpp
 +++ b/src/video_core/vulkan_common/vulkan_memory_allocator.cpp
 @@ -24,8 +24,25 @@
@@ -5507,7 +5771,46 @@ index 9c7cd8a61..d5479b817 100644
      namespace {
  
  // Helpers translating MemoryUsage to flags/usage
-@@ -241,6 +258,8 @@ namespace Vulkan {
+@@ -45,12 +62,18 @@ namespace Vulkan {
+                     return VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
++                case MemoryUsage::CachedNonCoherent:
++                    return VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                           VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+             }
+             ASSERT_MSG(false, "Invalid memory usage={}", usage);
+             return VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+         }
+ 
+         [[nodiscard]] VkMemoryPropertyFlags MemoryUsagePreferredVmaFlags(MemoryUsage usage) {
++            if (usage == MemoryUsage::CachedNonCoherent) {
++                return VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++            }
+             if (usage == MemoryUsage::Download) {
+                 return VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+             }
+@@ -67,6 +90,11 @@ namespace Vulkan {
+                 case MemoryUsage::Download:
+                     return VMA_ALLOCATION_CREATE_MAPPED_BIT |
+                            VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
++                case MemoryUsage::CachedNonCoherent:
++                    // A dedicated allocation keeps every cache clean or invalidate to this buffer.
++                    return VMA_ALLOCATION_CREATE_MAPPED_BIT |
++                           VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT |
++                           VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+                 case MemoryUsage::DeviceLocal:
+                     return {};
+             }
+@@ -80,6 +108,7 @@ namespace Vulkan {
+                     return VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                 case MemoryUsage::Upload:
+                 case MemoryUsage::Download:
++                case MemoryUsage::CachedNonCoherent:
+                     return VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+             }
+             return VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+@@ -241,6 +270,8 @@ namespace Vulkan {
          VmaAllocation allocation{};
          VmaAllocationInfo alloc_info{};
          vk::Check(vmaCreateImage(allocator, &ci, &alloc_ci, &handle, &allocation, &alloc_info));
@@ -5516,7 +5819,47 @@ index 9c7cd8a61..d5479b817 100644
  
          // Log GPU memory allocation for images
          if (Settings::values.gpu_logging_enabled.GetValue() &&
-@@ -277,6 +296,8 @@ namespace Vulkan {
+@@ -256,15 +287,37 @@ namespace Vulkan {
+                          device.GetDispatchLoader());
+     }
+ 
++    u32 MemoryAllocator::CachedNonCoherentTypes() const
++    {
++        // rp4-tuning: CPU-cached memory whose cache the application maintains itself.
++        u32 mask = 0;
++        for (u32 t = 0; t < properties.memoryTypeCount; ++t) {
++            const VkMemoryPropertyFlags f = properties.memoryTypes[t].propertyFlags;
++            if ((f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) ==
++                        (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT) &&
++                !(f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
++                mask |= 1u << t;
++            }
++        }
++        return mask & valid_memory_types;
++    }
++
+     vk::Buffer
+     MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage) const
+     {
++        const VkMemoryPropertyFlags required_flags =
++                usage == MemoryUsage::CachedNonCoherent
++                        ? VkMemoryPropertyFlags{VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                                                VK_MEMORY_PROPERTY_HOST_CACHED_BIT}
++                        : VkMemoryPropertyFlags{0};
+         const VmaAllocationCreateInfo alloc_ci = {
+                 .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT | MemoryUsageVmaFlags(usage),
+                 .usage = MemoryUsageVma(usage),
+-                .requiredFlags = 0,
++                .requiredFlags = required_flags,
+                 .preferredFlags = MemoryUsagePreferredVmaFlags(usage),
+-                .memoryTypeBits = usage == MemoryUsage::Stream ? 0u : valid_memory_types,
++                .memoryTypeBits = usage == MemoryUsage::Stream              ? 0u
++                                  : usage == MemoryUsage::CachedNonCoherent ? CachedNonCoherentTypes()
++                                                                            : valid_memory_types,
+                 .pool = VK_NULL_HANDLE,
+                 .pUserData = nullptr,
+                 .priority = 0.f,
+@@ -277,6 +330,8 @@ namespace Vulkan {
  
          vk::Check(vmaCreateBuffer(allocator, &ci, &alloc_ci, &handle, &allocation, &alloc_info));
          vmaGetAllocationMemoryProperties(allocator, allocation, &property_flags);
@@ -5525,7 +5868,7 @@ index 9c7cd8a61..d5479b817 100644
  
          // Log GPU memory allocation for buffers
          if (Settings::values.gpu_logging_enabled.GetValue() &&
-@@ -327,6 +348,7 @@ namespace Vulkan {
+@@ -327,6 +382,7 @@ namespace Vulkan {
          }
  
          vk::Check(res);
@@ -5533,7 +5876,7 @@ index 9c7cd8a61..d5479b817 100644
          return MemoryCommit(allocator, a, info);
      }
  
-@@ -364,6 +386,7 @@ namespace Vulkan {
+@@ -364,6 +420,7 @@ namespace Vulkan {
          }
  
          vk::Check(res);
@@ -5541,6 +5884,29 @@ index 9c7cd8a61..d5479b817 100644
          vk::Check(vmaBindBufferMemory2(allocator, a, 0, raw, nullptr));
          return MemoryCommit(allocator, a, info);
      }
+diff --git a/src/video_core/vulkan_common/vulkan_memory_allocator.h b/src/video_core/vulkan_common/vulkan_memory_allocator.h
+index 581f2e66d..19144860c 100644
+--- a/src/video_core/vulkan_common/vulkan_memory_allocator.h
++++ b/src/video_core/vulkan_common/vulkan_memory_allocator.h
+@@ -25,6 +25,8 @@ namespace Vulkan {
+         Upload,      ///< Requires a host visible memory type optimized for CPU to GPU uploads
+         Download,    ///< Requires a host visible memory type optimized for GPU to CPU readbacks
+         Stream,      ///< Requests device local host visible buffer, falling back host memory.
++        CachedNonCoherent, ///< rp4-tuning: dedicated HOST_VISIBLE|HOST_CACHED, not HOST_COHERENT;
++                           ///< the user invalidates before CPU reads (rp4_dl_cached downloads).
+     };
+ 
+     template<typename F>
+@@ -105,6 +107,9 @@ namespace Vulkan {
+ 
+         vk::Image CreateImage(const VkImageCreateInfo &ci) const;
+ 
++        /// rp4-tuning: memory types that are host cached and not host coherent (0 if none).
++        [[nodiscard]] u32 CachedNonCoherentTypes() const;
++
+         vk::Buffer CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage) const;
+ 
+         /**
 diff --git a/src/video_core/vulkan_common/vulkan_wrapper.cpp b/src/video_core/vulkan_common/vulkan_wrapper.cpp
 index 871ce5267..559bc1d2c 100644
 --- a/src/video_core/vulkan_common/vulkan_wrapper.cpp
@@ -5562,7 +5928,7 @@ index 871ce5267..559bc1d2c 100644
      X(vkCmdPushDescriptorSetWithTemplateKHR);
      X(vkCmdSetBlendConstants);
 diff --git a/src/video_core/vulkan_common/vulkan_wrapper.h b/src/video_core/vulkan_common/vulkan_wrapper.h
-index 4a3baad2c..a552eafd2 100644
+index 4a3baad2c..cf64c2a79 100644
 --- a/src/video_core/vulkan_common/vulkan_wrapper.h
 +++ b/src/video_core/vulkan_common/vulkan_wrapper.h
 @@ -204,6 +204,7 @@ struct DeviceDispatch : InstanceDispatch {
@@ -5581,7 +5947,28 @@ index 4a3baad2c..a552eafd2 100644
      PFN_vkCmdPushConstants vkCmdPushConstants{};
      PFN_vkCmdPushDescriptorSetWithTemplateKHR vkCmdPushDescriptorSetWithTemplateKHR{};
      PFN_vkCmdResolveImage vkCmdResolveImage{};
-@@ -1173,6 +1175,10 @@ public:
+@@ -778,6 +780,20 @@ public:
+ 
+     void Flush() const;
+ 
++    /// rp4-tuning: whether the memory backing this buffer is host coherent.
++    [[nodiscard]] bool IsHostCoherent() const noexcept {
++        return is_coherent;
++    }
++
++    /// rp4-tuning: the VMA handles, so a copy of a staging reference can invalidate this memory
++    /// on another thread without touching the pool's buffer list.
++    [[nodiscard]] VmaAllocator Rp4Allocator() const noexcept {
++        return allocator;
++    }
++    [[nodiscard]] VmaAllocation Rp4Allocation() const noexcept {
++        return allocation;
++    }
++
+     void Invalidate() const;
+ 
+     void SetObjectNameEXT(const char* name) const;
+@@ -1173,6 +1189,10 @@ public:
          dld->vkCmdResetQueryPool(handle, query_pool, first_query, query_count);
      }
  
@@ -5592,7 +5979,7 @@ index 4a3baad2c..a552eafd2 100644
      void BindDescriptorSets(VkPipelineBindPoint bind_point, VkPipelineLayout layout, u32 first,
                              Span<VkDescriptorSet> sets, Span<u32> dynamic_offsets) const noexcept {
          dld->vkCmdBindDescriptorSets(handle, bind_point, layout, first, sets.size(), sets.data(),
-@@ -1255,6 +1261,13 @@ public:
+@@ -1255,6 +1275,13 @@ public:
          dld->vkCmdClearColorImage(handle, image, layout, &color, ranges.size(), ranges.data());
      }
  
