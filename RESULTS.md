@@ -10098,15 +10098,65 @@ to 28.44 for the six release walks earlier today.
 ### np161 on the Distinct driver
 
 The Distinct driver takes about 3.7 ms of GPU work out of each frame, so
-it leaves room for the time np161 gives back. Two Distinct walks without
-the switch measured
-[27.66](results/bench-botw-np161-shops-xoff-b-r1-201358.json) and
-[27.84](results/bench-botw-np161-shops-xoff-d-r1-202900.json) fps. The
-thermal guard pressed Home in both walks with the switch on: the CPU
-read 90.1 °C in each before the walk ended. The off walks reached
-90.5 °C just after theirs, and on the release driver the walks with the
-switch ran cooler than those without it. A repeat with a cooler start is
-running.
+it leaves room for the time np161 gives back. Eight walks alternated the
+switch on and off with Distinct. The thermal guard presses Home when the
+CPU reads 89.5 °C or more. It stopped three more walks with the switch
+on before their 20 seconds were up: two from the usual start at a case
+temperature under 34.4 °C and one from a start under 34.0 °C. None of
+those three has a frame rate, and each was run again. The last four
+walks started with the case under 33.5 °C. The guard paused xon-g, xon-h
+and xon-j only after their walks had been recorded.
+
+| Run | Download memory | fps | Frames over two refreshes | GPU busy | GPU active per frame | Fence thread holding both cache locks |
+|---|---|---|---|---|---|---|
+| [xoff-b](results/bench-botw-np161-shops-xoff-b-r1-201358.json) | Uncached | 27.66 | 20.2% | 82.8% | 29.36 ms | Not traced |
+| [xoff-d](results/bench-botw-np161-shops-xoff-d-r1-202900.json) | Uncached | 27.84 | 18.0% | 83.7% | 29.27 ms | 74.1 ms per second |
+| [xon-g](results/bench-botw-np161-shops-xon-g-r1-205635.json) | Cached | **29.91** | 6.7% | 90.0% | 29.06 ms | 16.8 ms per second |
+| [xoff-f](results/bench-botw-np161-shops-xoff-f-r1-204709.json) | Uncached | 27.84 | 17.7% | 83.7% | 29.28 ms | 76.8 ms per second |
+| [xon-h](results/bench-botw-np161-shops-xon-h-r1-210725.json) | Cached | **29.39** | 7.3% | 87.4% | 28.94 ms | 17.4 ms per second |
+| [xoff-i](results/bench-botw-np161-shops-xoff-i-r1-211759.json) | Uncached | 27.74 | 19.3% | 81.7% | 29.27 ms | 74.2 ms per second |
+| [xon-j](results/bench-botw-np161-shops-xon-j-r1-212837.json) | Cached | **29.93** | 6.0% | 84.8% | 29.01 ms | 16.9 ms per second |
+| [xon-k](results/bench-botw-np161-shops-xon-k-r1-213913.json) | Cached | **29.96** | 4.0% | 88.1% | 28.78 ms | 16.3 ms per second |
+
+The trace failed to start in xoff-b. With the switch on, the four walks
+averaged 29.80 fps and missed 4.0–7.3% of frames. Without it the four
+walks averaged 27.77 fps and missed 17.7–20.2%. Every walk with the
+switch beat every walk without it by at least 1.5 fps. In the traced
+13 seconds of xon-k, 382 frames were on time and 7 were late, and the
+GPU thread spent 20 ms of an on-time frame waiting for the next present
+image. That is the 30 fps cap holding it back. The GPU did the same work
+per frame either way: 1.37–1.41 million triangles, 17.8–18.2 ms in the
+fragment slot and 17.6–18.0 ms in the vertex and tiler slot. The game
+did not lower its resolution or detail. The grass and light matched in
+[xon-k](shots/botw-np161-shops-xon-k-r1-pre.png) and
+[xoff-f](shots/botw-np161-shops-xoff-f-r1-pre.png), and the walks with
+the switch end further along the road because the game advances per
+frame ([xon-j](shots/botw-np161-shops-xon-j-r1-end.png),
+[xoff-f](shots/botw-np161-shops-xoff-f-r1-end.png)).
+
+| CPU time per frame | xoff-d | xoff-f | xoff-i | xon-h | xon-j | xon-k |
+|---|---|---|---|---|---|---|
+| Eden GPU thread | 31.0 ms | 31.1 ms | 30.9 ms | 28.1 ms | 29.1 ms | 29.7 ms |
+| Vulkan worker | 22.6 ms | 22.7 ms | 22.7 ms | 21.3 ms | 22.5 ms | 22.3 ms |
+| Fence thread | 3.8 ms | 3.9 ms | 3.8 ms | 1.8 ms | 1.8 ms | 1.8 ms |
+
+xon-g is left out of this table. The guard paused the game 4 seconds
+before the second scheduler snapshot, so its run times per frame read
+low.
+
+On the release driver the GPU needs 32.7 ms a frame, so it fills the
+slot whatever the CPU does. Distinct brings the GPU down to about 29 ms,
+but then the GPU thread needs about 31 ms of CPU a frame plus the waits
+for the fence thread's locks, which is just over the 33.3 ms slot.
+That is why removing GPU work alone (Distinct) or lock time alone (np161
+on the release driver) each gained little, and the two together reach
+30 fps. Running at 30 fps also means more work every second. The walks
+with the switch reached the guard's 89.5 °C sooner than those without
+it, and a long session will run warmer than it did at 27.7 fps.
+
+Neither change is in the release yet. Next: the same pair at Impa's
+gate and in the forest, then a release build that carries only np161's
+change on np138, with BotW's profile on the Distinct driver.
 
 | Check | Result |
 |---|---|
