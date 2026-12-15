@@ -13,13 +13,13 @@ We check each game against three requirements.
 - **60 fps average** for games that run at 60 on a real Switch. Games built for 30 fps need a steady 30.
 - **Check timing and visuals.** Measure frame times in gameplay and inspect screenshots for rendering errors.
 
-*Last updated 2026-12-15, 00:30 EST. The snapshot below is from 2026-12-15, 00:30 EST and includes BotW reaching 30 fps on the np162 release. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
+*Last updated 2026-12-15, 03:30 EST. The snapshot below is from 2026-12-15, 03:30 EST and includes Link’s Awakening reaching 60 fps on the np162 release. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
 
-![Benchmark snapshot from 00:30 EST on 2026-12-15](shots/status-table.png)
+![Benchmark snapshot from 03:30 EST on 2026-12-15](shots/status-table.png)
 
 ## Where things stand
 
-**31 of 36 games** hit their target at 720p in the scenes tested. The other **5** remain below target.
+**32 of 36 games** hit their target at 720p in the scenes tested. The other **4** remain below target.
 Every game on the device has a gameplay benchmark.
 
 For comparison, Reddit and the community compatibility sheets mostly report this device running heavy Switch games
@@ -35,6 +35,7 @@ better here, at full 720p.
 | Super Mario Bros. Wonder | **59.9** | 35.8 | Driver work, then fixes in our own Eden build |
 | Super Mario Odyssey | **59.9** | 59.9 on first run | Nothing; ran at 60 out of the box (opening kingdom so far) |
 | Hades | **60.0** | 36.0 | Fixes in our own Eden build, plus its game update (now applied) |
+| Zelda: Link's Awakening | **59.5** (59.54 over three launches in Mabe Village, 0 flashes) | 43.7 with light flashes | Our Eden build (now [np162](RESULTS.md#links-awakening-on-np162-2026-12-15)) with deferred clears and a copy fence wait, plus a game-specific PanVK driver |
 | Hollow Knight: Silksong | **59.5** | 59.5 on first run | Nothing; new on the device, ran at 60 on our Eden build and current driver |
 | Pokémon Brilliant Diamond | **59.7** | 30 (game's own cap) | Lifted the cap with the speed-limit trick (below), then Eden fixes |
 | Tinykin | **59.8** | didn't boot, then 30 | Installed its update; speed-limit trick |
@@ -62,11 +63,10 @@ better here, at full 720p.
 
 | Game | Now (720p) | Target | What's in the way |
 |---|---|---|---|
-| Zelda: Link's Awakening | **59.07** in Mabe Village | 60 | [Two 30-second walks](RESULTS.md#mabe-village-on-np62-2026-12-12) averaged 59.07 fps on np62. The saved profile keeps the deferred clears, copy fence wait and game-specific PanVK driver. Earlier np47 walks averaged 59.42 fps. The previous recording had no detected flashes or broken frames. |
 | Metroid Prime Remastered | **60** walking, **~53** in morph ball (was 31) | 60 | The out-of-memory restarts are fixed in our Eden build. The morph ball's glow uses a GPU feature (transform feedback) the Mali driver has to emulate; a new driver variant (`6i`) spreads that work across the whole GPU. The last ~7 fps are extra waits the driver adds around each use of it. A re-check on a fresh save gave the same 52.7–53. Further driver and Eden switches aimed at those waits stayed within run-to-run noise, so none were kept. Play it in the RP4 build. |
 | Mario Kart 8 Deluxe | **59.77** in Grand Prix, **58.62** in a staff ghost replay on previous settings | 60 | [Five minutes across four launches](RESULTS.md#grand-prix-on-eden-rp4-np138-2026-12-13) on Mario Kart Stadium with 12 karts. Queuing requests for shared memory raised the average from 59.45 to 59.77 fps. Missed refreshes fell from 170 to 75. The longest frame fell from 633 to 67 ms. The CPU averaged 1.48 °C warmer. The reflection fix remains enabled. |
 | Paper Mario: The Origami King | **29.88** on the castle approach | 30 | The [castle route](RESULTS.md#paper-mario-courtyard-and-native-stores-2026-12-12) on np66 averaged 29.88 fps. The stationary text box measured 29.98 fps separately. The native CPU interpreter now handles two store instructions that failed on this route. |
-| LEGO Horizon Adventures | **28.41** in the prologue | 30 | [Five walks on the current release](RESULTS.md#lego-horizon-socket-polling-and-wake-delays-2026-12-13) averaged 28.41 fps, ranging from 27.01 to 29.06. The frame rate follows how quickly Eden’s GPU thread gets a CPU after it wakes. Eden’s placeholder event descriptor makes a game thread poll a socket thousands of times a second. A working one removed that busy loop and ran about 5 °C cooler but averaged 26.84 fps over two walks, so it stays out of the release. [Sixteen more walks](RESULTS.md#lego-horizon-parked-cores-and-the-all-cores-request-2026-12-13) tied the slow ones to the kernel parking two CPU cores. Asking the device to keep all cores on gave 28.71–29.06 fps over three walks, and with that request the working event descriptor no longer costs frame rate. LEGO work is paused while BotW comes first. Highlights were lost with the faster compressed render targets, so this game stays on PanVK 5m. |
+| LEGO Horizon Adventures | **28.41** in the prologue | 30 | [Five walks on the current release](RESULTS.md#lego-horizon-socket-polling-and-wake-delays-2026-12-13) averaged 28.41 fps, ranging from 27.01 to 29.06. The frame rate follows how quickly Eden’s GPU thread gets a CPU after it wakes. Eden’s placeholder event descriptor makes a game thread poll a socket thousands of times a second. A working one removed that busy loop and ran about 5 °C cooler but averaged 26.84 fps over two walks, so it stays out of the release. [Sixteen more walks](RESULTS.md#lego-horizon-parked-cores-and-the-all-cores-request-2026-12-13) tied the slow ones to the kernel parking two CPU cores. Asking the device to keep all cores on gave 28.71–29.06 fps over three walks, and with that request the working event descriptor no longer costs frame rate. [On np163](RESULTS.md#lego-horizon-with-the-all-cores-request-from-eden-2026-12-15) Eden made that request itself; it worked, but walks measured 28.34–28.71 fps against 28.46 and 28.71 without, so it is not adopted. Highlights were lost with the faster compressed render targets, so this game stays on PanVK 5m. |
 
 ## Demo videos
 
