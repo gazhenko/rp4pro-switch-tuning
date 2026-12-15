@@ -4,7 +4,7 @@ Short (up to ~35 s), shareable **< 10 MB** 60 fps H.264 MP4 captures of gameplay
 
 Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash harness/pack_demo.sh results/rec/<raw>.mp4 <slug>`).
 
-## Recorded Demos (20 / 36 passing titles)
+## Recorded Demos (25 / 36 passing titles)
 
 | Title | Video | Size | App / Driver | Recorded FPS (`bench.py`) | Target FPS (unrecorded) | Scene |
 |---|---|---:|---|---:|---:|---|
@@ -28,27 +28,27 @@ Pack new captures with [`harness/pack_demo.sh`](../harness/pack_demo.sh) (`bash 
 | **FINAL FANTASY II** | [ff2.mp4](ff2.mp4) | 6.8 MB | Eden RP4 np162 + PanVK 5m | **59.93** *(p50 16.66 ms, p99 16.67 ms)* | 59.11 | Opening story sequence in Fynn (cutscene). Recorded 2026-12-15 |
 | **FINAL FANTASY IV** | [ff4.mp4](ff4.mp4) | 7.9 MB | Eden RP4 np162 + PanVK 5m | **59.90** *(p50 16.66 ms, p99 16.67 ms)* | 59.83 | Red Wings airship flight and the opening flashback (cutscene). Recorded 2026-12-15 |
 | **FINAL FANTASY V** | [ff5.mp4](ff5.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **59.93** *(p50 16.66 ms, p99 16.67 ms)* | 59.96 | Opening flight over Castle Tycoon (cutscene). Recorded 2026-12-15 |
+| **Cat Quest** | [cat-quest.mp4](cat-quest.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **60.02** *(p50 16.66 ms, p99 16.67 ms)* | 59.96 | Running along the coast near Mewtown in the movement tutorial. Recorded 2026-12-15 |
+| **ANIMAL WELL** | [animal-well.mp4](animal-well.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **59.78** *(p50 16.66 ms, p99 16.70 ms)* | 59.96 | Running and jumping in the first room. Recorded 2026-12-15 |
+| **Celeste** | [celeste.mp4](celeste.mp4) | 8.2 MB | Eden RP4 np162 + PanVK 5m | **60.02** *(p50 16.66 ms, p99 16.67 ms)* | 59.99 | Jumping across the snowy platforms in the prologue. Recorded 2026-12-15 |
+| **Tinykin** | [tinykin.mp4](tinykin.mp4) | 8.2 MB | Eden RP4 np162 + stockpin 2 (200% limit) | **59.99** *(p50 16.66 ms, p99 16.68 ms)* | 59.80 | Exploring the room around the desk and record. Recorded 2026-12-15 |
+| **The Alto Collection** | [alto-collection.mp4](alto-collection.mp4) | 8.0 MB | Eden RP4 np162 + PanVK 5m | **60.02** *(p50 16.66 ms, p99 16.67 ms)* | 59.96 | Alto’s Adventure downhill tutorial and jumps. Recorded 2026-12-15 |
 
 *\*16 Mbps on-device `screenrecord` adds ~1–4 fps overhead on GPU-bound scenes; 90%+ of frames during capture still hit 16.68 ms.*
 
-## Passing Titles Queued for Demo Capture (16 remaining)
+## Passing Titles Queued for Demo Capture (11 remaining)
 
 High-priority showcase titles (tuned / fixed / beaten vs Reddit):
 - [ ] **Paper Mario: The Origami King** (`29.96 fps` cap, `Eden RP4` np162 (`dev.eden.eden_emulator.rp4`) + stock `pin-4`, castle courtyard) → `demos/paper-mario-origami-king.mp4`
 - [ ] **Hollow Knight: Silksong** (`59.5 fps`, `Eden RP4` + PanVK `5m`, Moss Grotto) → `demos/silksong.mp4`
 - [ ] **Animal Crossing: New Horizons** (`29.96 fps` island cap, PanVK `5m`) → `demos/acnh.mp4`
-- [ ] **Tinykin** (`59.80 fps`, stock + `stockpin`, 200% limit) → `demos/tinykin.mp4`
 - [ ] **BLANC** (`51.6 fps`, PanVK `5m` native `CLPER`) → `demos/blanc.mp4`
 - [ ] **Sea of Stars** (`59.8 fps`, PanVK `5m`) → `demos/sea-of-stars.mp4`
 - [ ] **Little Kitty, Big City** (`29.93 fps` cap, stock + `stockpin`) → `demos/little-kitty-big-city.mp4`
 - [ ] **Pokémon: Let's Go, Pikachu!** (`29.98 fps` cap, PanVK `5m`) → `demos/pokemon-lets-go-pikachu.mp4`
 
 Remaining passing titles:
-- [ ] **ANIMAL WELL** (`59.96`) → `demos/animal-well.mp4`
-- [ ] **Celeste** (`59.99`) → `demos/celeste.mp4`
 - [ ] **Stardew Valley** (`59.99`) → `demos/stardew-valley.mp4`
-- [ ] **The Alto Collection** (`59.96` / `59.89`) → `demos/alto-collection.mp4`
 - [ ] **FINAL FANTASY VII** (`30` / `~15` native) → `demos/ff7.mp4`
 - [ ] **FINAL FANTASY VIII Remastered** (`30.79` cap) → `demos/ff8.mp4`
-- [ ] **Cat Quest** (`59.96`) → `demos/cat-quest.mp4`
 - [ ] **Octopath Traveler** (`29.98` cap) → `demos/octopath-traveler.mp4`
