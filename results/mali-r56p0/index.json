@@ -286,5 +286,33 @@
     "fps_1pct_low": 59.97,
     "gpu_load_pct_avg": 17.7,
     "seconds": 20.0
+  },
+  {
+    "name": "Sea of Stars",
+    "key": "sea",
+    "kind": "Gameplay",
+    "scene": "First battle, confirming attacks through the post-battle dialogue.",
+    "fps_avg": 59.42,
+    "ft_ms_p99": 16.69,
+    "fps_1pct_low": 59.9,
+    "gpu_load_pct_avg": 61.7,
+    "seconds": 20.0
+  },
+  {
+    "name": "FINAL FANTASY VII",
+    "key": "ff7",
+    "kind": "Stall",
+    "scene": "Eden stopped responding during startup. Android recorded an input timeout after repeated queueBuffer fence waits and ended the process before the benchmark."
+  },
+  {
+    "name": "FINAL FANTASY VIII Remastered",
+    "key": "ff8",
+    "kind": "Gameplay",
+    "scene": "Infirmary conversation with the doctor, advancing text. No overworld or battle in this window.",
+    "fps_avg": 30.53,
+    "ft_ms_p99": 49.98,
+    "fps_1pct_low": 20.01,
+    "gpu_load_pct_avg": 16.3,
+    "seconds": 20.0
   }
 ]
