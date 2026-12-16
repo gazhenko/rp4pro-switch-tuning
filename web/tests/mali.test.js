@@ -6,6 +6,9 @@ import { project, root } from '../scripts/project.js'
 const base = root + 'results/mali-r56p0/'
 const samples = JSON.parse(readFileSync(base + 'index.json', 'utf8'))
 const names = new Set(project().games.map((g) => g.name))
+const ids = new Map(readFileSync(root + 'STATUS.md', 'utf8').split('\n')
+  .filter((line) => /^\|[^|]+\|\s*0100[\da-f]{12}\s*\|/i.test(line))
+  .map((line) => line.split('|').slice(1, 3).map((value) => value.trim())))
 
 test('Mali samples have matching driver reports and raw timing evidence', () => {
   assert.ok(samples.length)
@@ -17,7 +20,7 @@ test('Mali samples have matching driver reports and raw timing evidence', () => 
     assert.equal(e.game, r.name)
     assert.equal(e.scene, r.scene)
     assert.equal(e.driver, 'Mali-G77 56.0.0')
-    assert.match(e.titleId, /^[0-9A-F]{16}$/)
+    assert.equal(e.titleId, ids.get(r.name)?.toUpperCase(), r.name)
     if (r.framesAvailable) assert.ok(existsSync(base + r.key + '.jpg'))
     if (!e.measurement) {
       assert.equal(r.fps_avg, undefined)

@@ -424,5 +424,19 @@
     "fps_1pct_low": 7.5,
     "gpu_load_pct_avg": 64.7,
     "seconds": 20.0
+  },
+  {
+    "name": "Metroid Prime Remastered",
+    "key": "mpr",
+    "kind": "Graphics",
+    "scene": "Frigate Orpheon, Morph Ball. Only the glow, trail and a few effects appeared against black. Android presented 59.97 FPS with the environment missing.",
+    "framesAvailable": true
+  },
+  {
+    "name": "Metroid Prime Remastered",
+    "key": "mpr-fp",
+    "kind": "Graphics",
+    "scene": "Frigate Orpheon, first person. The visor and HUD rendered over a black world. The 60.02 FPS surface rate excludes most of the scene.",
+    "framesAvailable": true
   }
 ]
