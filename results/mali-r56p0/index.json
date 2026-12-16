@@ -113,7 +113,7 @@
     "name": "Animal Crossing: New Horizons",
     "key": "acnh",
     "kind": "Stall",
-    "scene": "Black screen at startup with repeated Unmapped InvalidateNCE errors. Stopped after about 45 seconds. No playable frames measured."
+    "scene": "Black screen at startup with repeated Unmapped InvalidateNCE errors. Stopped after about 45 seconds. No playable frames measured on this attempt. A retry reached the Nook Inc. counter."
   },
   {
     "name": "BLANC",
@@ -346,6 +346,50 @@
     "ft_ms_p99": 33.38,
     "fps_1pct_low": 29.96,
     "gpu_load_pct_avg": 63.6,
+    "seconds": 20.0
+  },
+  {
+    "name": "Super Mario Odyssey",
+    "key": "odyssey-b",
+    "kind": "Intro",
+    "scene": "Cap Kingdom arrival, rotating the camera during the Look Around tutorial. Mario remained on the ground. The earlier library run measured walking.",
+    "fps_avg": 43.43,
+    "ft_ms_p99": 49.99,
+    "fps_1pct_low": 20.01,
+    "gpu_load_pct_avg": 53.6,
+    "seconds": 20.0
+  },
+  {
+    "name": "FINAL FANTASY VI",
+    "key": "ff6-c",
+    "kind": "Gameplay",
+    "scene": "Walking through snowy Narshe into the first battle and selecting attacks.",
+    "fps_avg": 59.72,
+    "ft_ms_p99": 16.68,
+    "fps_1pct_low": 59.96,
+    "gpu_load_pct_avg": 26.6,
+    "seconds": 20.0
+  },
+  {
+    "name": "Stardew Valley",
+    "key": "farm-b",
+    "kind": "Gameplay",
+    "scene": "Walking from the farmhouse porch to the fork in the road outside the farm.",
+    "fps_avg": 59.67,
+    "ft_ms_p99": 16.68,
+    "fps_1pct_low": 59.94,
+    "gpu_load_pct_avg": 28.6,
+    "seconds": 20.0
+  },
+  {
+    "name": "Animal Crossing: New Horizons",
+    "key": "acnh-c",
+    "kind": "Intro",
+    "scene": "Two later attempts reached the Nook Inc. counter. This sample advances the opening conversation on the third launch. Island gameplay remains untested.",
+    "fps_avg": 30.01,
+    "ft_ms_p99": 33.35,
+    "fps_1pct_low": 29.99,
+    "gpu_load_pct_avg": 67.4,
     "seconds": 20.0
   }
 ]
