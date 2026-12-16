@@ -242,5 +242,49 @@
     "fps_1pct_low": 59.94,
     "gpu_load_pct_avg": 71.9,
     "seconds": 20.0
+  },
+  {
+    "name": "Bowser's Fury",
+    "key": "fury",
+    "kind": "Gameplay",
+    "scene": "Running and jumping among the trees in the rainy opening area.",
+    "fps_avg": 46.49,
+    "ft_ms_p99": 66.64,
+    "fps_1pct_low": 15.01,
+    "gpu_load_pct_avg": 65.4,
+    "seconds": 20.0
+  },
+  {
+    "name": "Super Mario Odyssey",
+    "key": "odyssey",
+    "kind": "Intro",
+    "scene": "Opening airship movie, including the cut to the sky.",
+    "fps_avg": 45.78,
+    "ft_ms_p99": 33.33,
+    "fps_1pct_low": 30.0,
+    "gpu_load_pct_avg": 58.5,
+    "seconds": 20.0
+  },
+  {
+    "name": "Hollow Knight: Silksong",
+    "key": "silk",
+    "kind": "Gameplay",
+    "scene": "Opening room by the broken cage, from Hornet getting up to the Bind prompt. Limited movement.",
+    "fps_avg": 59.97,
+    "ft_ms_p99": 16.68,
+    "fps_1pct_low": 59.95,
+    "gpu_load_pct_avg": 31.3,
+    "seconds": 20.0
+  },
+  {
+    "name": "Cat Quest",
+    "key": "cat",
+    "kind": "Gameplay",
+    "scene": "Overworld walk from the shore toward the village and first monster prompt.",
+    "fps_avg": 60.02,
+    "ft_ms_p99": 16.68,
+    "fps_1pct_low": 59.97,
+    "gpu_load_pct_avg": 17.7,
+    "seconds": 20.0
   }
 ]
