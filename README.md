@@ -4,6 +4,8 @@ This project tries to get Nintendo Switch games running at full speed on a
 **Retroid Pocket 4 Pro**, a ~$200 Android handheld (MediaTek Dimensity 1100, Mali-G77 GPU, 8 GB RAM), using the
 **Eden** emulator, without lowering the resolution.
 
+**Setting up Breath of the Wild?** [Download the RP4 Pro setup kit](https://github.com/gazhenko/rp4pro-switch-tuning/releases/tag/botw-np162) and follow the [walkthrough](docs/botw-setup.md) to install the tested build, load the driver and game profile, and check the frame rate in Kakariko.
+
 Explore the [interactive benchmarks and gameplay demos](https://rp4p.gazhenko.dev) on a 3D Retroid Pocket 4 Pro.
 The [shared optimization tracker](https://rp4p.gazhenko.dev/#optimizations) shows where each emulator or driver change helped, where it hurt and which settings each game uses. The [website](web/README.md) rebuilds daily and on every push to main.
 

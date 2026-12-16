@@ -1,5 +1,7 @@
 # Breath of the Wild on the RP4 Pro: everything tried so far
 
+For installation and a short gameplay check, use the [step-by-step setup guide](botw-setup.md).
+
 **Status as of 2026-12-15: ~30 of 30 fps at 720p (1.0x handheld), BotW v1.9.0, on Eden RP4 np162.**
 Measured at three spots: 29.78 / 29.91 on Kakariko's main road (the hardest scene we found), 29.98 / 29.98 at
 Impa's gate, and 29.98 in the Great Plateau forest.
