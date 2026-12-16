@@ -314,5 +314,38 @@
     "fps_1pct_low": 20.01,
     "gpu_load_pct_avg": 16.3,
     "seconds": 20.0
+  },
+  {
+    "name": "Paper Mario: The Origami King",
+    "key": "pm",
+    "kind": "Gameplay",
+    "scene": "Castle courtyard, walking across the bridge into Luigi’s reminder to turn back.",
+    "fps_avg": 25.99,
+    "ft_ms_p99": 99.97,
+    "fps_1pct_low": 10.0,
+    "gpu_load_pct_avg": 61.0,
+    "seconds": 20.0
+  },
+  {
+    "name": "Kirby and the Forgotten Land",
+    "key": "kirby",
+    "kind": "Gameplay",
+    "scene": "First island, running and jumping on the beach by the forest.",
+    "fps_avg": 25.39,
+    "ft_ms_p99": 50.0,
+    "fps_1pct_low": 20.0,
+    "gpu_load_pct_avg": 73.7,
+    "seconds": 20.0
+  },
+  {
+    "name": "Mario Kart 8 Deluxe",
+    "key": "mk8-warm",
+    "kind": "Gameplay",
+    "scene": "Repeat Grand Prix at Mario Kart Stadium, lap one in 4th to 3rd with Smart Steering. The first pass started in 12th, so traffic differs.",
+    "fps_avg": 49.47,
+    "ft_ms_p99": 33.38,
+    "fps_1pct_low": 29.96,
+    "gpu_load_pct_avg": 63.6,
+    "seconds": 20.0
   }
 ]
