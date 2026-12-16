@@ -302,7 +302,7 @@
     "name": "FINAL FANTASY VII",
     "key": "ff7",
     "kind": "Stall",
-    "scene": "Eden stopped responding during startup. Android recorded an input timeout after repeated queueBuffer fence waits and ended the process before the benchmark."
+    "scene": "Eden stopped responding during startup on two of two launches. Android recorded an input timeout after repeated queueBuffer fence waits and ended the process before the benchmark."
   },
   {
     "name": "FINAL FANTASY VIII Remastered",
@@ -390,6 +390,39 @@
     "ft_ms_p99": 33.35,
     "fps_1pct_low": 29.99,
     "gpu_load_pct_avg": 67.4,
+    "seconds": 20.0
+  },
+  {
+    "name": "The Legend of Zelda: Breath of the Wild",
+    "key": "botw",
+    "kind": "Gameplay",
+    "scene": "Great Plateau, side-to-side walk near the trees after loading. Long frames pushed p99 to 150 ms.",
+    "fps_avg": 19.17,
+    "ft_ms_p99": 149.95,
+    "fps_1pct_low": 6.67,
+    "gpu_load_pct_avg": 64.8,
+    "seconds": 20.0
+  },
+  {
+    "name": "The Legend of Zelda: Breath of the Wild",
+    "key": "botw-k",
+    "kind": "Gameplay",
+    "scene": "Kakariko Village, first side-to-side walk near Impa’s gate. The camera turns landed facing the hillside and lantern, away from the shops.",
+    "fps_avg": 17.18,
+    "ft_ms_p99": 149.95,
+    "fps_1pct_low": 6.67,
+    "gpu_load_pct_avg": 66.1,
+    "seconds": 20.0
+  },
+  {
+    "name": "The Legend of Zelda: Breath of the Wild",
+    "key": "botw-k2",
+    "kind": "Gameplay",
+    "scene": "Kakariko Village, second consecutive walk with the same hillside view. The earlier library result used another camera angle.",
+    "fps_avg": 17.16,
+    "ft_ms_p99": 133.3,
+    "fps_1pct_low": 7.5,
+    "gpu_load_pct_avg": 64.7,
     "seconds": 20.0
   }
 ]
