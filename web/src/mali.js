@@ -4,12 +4,17 @@ export function maliResults(games, { escape, source, norm }) {
   const root = document.querySelector('#mali')
   const tested = new Set(samples.map((r) => r.name))
   const gameplay = new Set(samples.filter((r) => r.kind === 'Gameplay').map((r) => r.name))
+  const otherScenes = new Set(samples
+    .filter((r) => !gameplay.has(r.name) && ['Intro', 'Menu'].includes(r.kind))
+    .map((r) => r.name))
+  const unresolved = tested.size - gameplay.size - otherScenes.size
   const filters = ['All', 'Gameplay', 'Intro & menu', 'Issues']
   const path = 'results/mali-r56p0/'
   root.innerHTML = `
     <h2>Mali r56p0 <span>rev3</span></h2>
-    <p><strong>${tested.size} of ${games.length} games tested</strong> on Eden RP4 np162 at 1× handheld. ${gameplay.size} reached a measured gameplay scene. The other entries describe exactly what ran.</p>
+    <p><strong>${tested.size} of ${games.length} games tested</strong> on Eden RP4 np162 at 1× handheld. ${gameplay.size} reached a measured gameplay scene. ${otherScenes.size} reached an intro or menu only. ${unresolved} had no usable scene.</p>
     <p>We loaded Kirimu’s driver inside Eden. Android kept its system driver and boot settings. Each run checks the game ID and Vulkan driver version. The saved profiles above remain in place.</p>
+    <p>Mario Kart averaged 41.63 and 49.47 FPS in Grand Prix. Both Kakariko walks were near 17 FPS. Metroid Prime presented 60 FPS with most of the Frigate missing. The Issues filter includes these rendering failures and unsuccessful launches.</p>
     <div class="links">${source(path + 'README.md', 'Method and limitations')}${source(path + 'index.json', 'Download results')}</div>
     <div class="controls">
       <div class="filters" role="group" aria-label="Mali test type">
@@ -43,7 +48,8 @@ export function maliResults(games, { escape, source, norm }) {
           <p>${escape(r.scene)}</p>
           ${measured ? `<p>${r.seconds} s · ${r.gpu_load_pct_avg}% average GPU load · p99 is the frame time that 99% of frames stayed at or below.</p>` : ''}
           <p>Earlier library result · ${escape(String(game.fps))} FPS. The scene and emulator settings may differ.</p>
-          <div class="links">${source(path + r.key + '.json', measured ? 'Frame times' : 'Test record')}
+          <p>Mario Kart averaged 41.63 and 49.47 FPS in Grand Prix. Both Kakariko walks were near 17 FPS. Metroid Prime presented 60 FPS with most of the Frigate missing. The Issues filter includes these rendering failures and unsuccessful launches.</p>
+    <div class="links">${source(path + r.key + '.json', measured ? 'Frame times' : 'Test record')}
           ${measured || r.framesAvailable ? source(path + r.key + '.jpg', 'Start and end frames') : ''}</div>
         </div>
       </details>`

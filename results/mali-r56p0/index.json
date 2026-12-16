@@ -302,7 +302,7 @@
     "name": "FINAL FANTASY VII",
     "key": "ff7",
     "kind": "Stall",
-    "scene": "Eden stopped responding during startup on two of two launches. Android recorded an input timeout after repeated queueBuffer fence waits and ended the process before the benchmark."
+    "scene": "Eden stopped responding during startup on two of two launches. Android recorded an input timeout after repeated queueBuffer fence waits and ended the process before the benchmark. The same startup inputs reached the Midgar station with the saved PanVK 5m profile."
   },
   {
     "name": "FINAL FANTASY VIII Remastered",
@@ -438,5 +438,16 @@
     "kind": "Graphics",
     "scene": "Frigate Orpheon, first person. The visor and HUD rendered over a black world. The 60.02 FPS surface rate excludes most of the scene.",
     "framesAvailable": true
+  },
+  {
+    "name": "Pokémon: Let's Go, Pikachu!",
+    "key": "lgp",
+    "kind": "Gameplay",
+    "scene": "Walking around the television and rug in the starting bedroom using one right Joy-Con.",
+    "fps_avg": 29.98,
+    "ft_ms_p99": 49.99,
+    "fps_1pct_low": 20.01,
+    "gpu_load_pct_avg": 23.1,
+    "seconds": 20.0
   }
 ]
