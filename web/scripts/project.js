@@ -49,7 +49,7 @@ const samples = {
   'Kirby and the Forgotten Land': 'kirby45',
   'Super Mario Odyssey': 'sv-new2-smo',
   'Metroid Prime Remastered': 'mpr-np162-distinct-ta-rel-ball2',
-  'The Legend of Zelda: Breath of the Wild': 'botw-np162-shops-krel-c-r1',
+  'The Legend of Zelda: Breath of the Wild': 'botw-np164-p99a-road-noubo-r1',
   'The Legend of Zelda: Tears of the Kingdom': 'totk-np46-knobs-b',
   'Paper Mario: The Origami King': 'pm-np162-x-c-walk',
   "Pokémon: Let's Go, Pikachu!": 'lgp-room',

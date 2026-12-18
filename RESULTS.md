@@ -10625,3 +10625,100 @@ All 172 other device files and the owner's Tallon IV save verified
 byte-for-byte unchanged. Metroid Prime Remastered now meets its 60 fps
 target in both first person and Morph Ball (**36 of 36 games passing**).
 
+## BotW p99 30 fps: lockless present, VSync PLL and PanVK p99a (2026-12-17)
+
+On the released `np162` + `Distinct` setup, BotW averaged ~29.8–30.0 fps
+at 720p (1× handheld, NCE, v1.9.0) across Kakariko Road, Impa's Gate and
+the Great Plateau Forest, yet `ft_ms_p99` sat at **49.99 ms** (20.0 fps
+1% low) with `50.0 / 16.7 ms` frame pairs every ~10 frames.
+
+### Root-cause trace diagnosis (`np162` + `Distinct` vs `distinct-ta`)
+
+`edentrace` + SurfaceFlinger (`tools/edentrace/display.py`) + 64-counter
+Mali-G77 captures (`tools/malicnt/decode.py`) + 1 ms `gtl` timelines on
+Kakariko's main road (exact `0.37 s` final camera turn matching `krel-c`)
+isolated three separate causes:
+
+1. **Lock contention in `Swapchain::Present`:** On `np162` + `Distinct`
+   ([diag](results/bench-botw-p99-base-road1-diag-201343.json), 29.98 fps,
+   p99 49.99 ms), guest `QueueBuffer` ran at 30.01 fps (0 frames > 42 ms),
+   yet SurfaceFlinger received 64 `50.0 ms` frames. Every single 3-refresh
+   frame had `QueuePresent call_ms` averaging **9.01 ms** (max **15.08 ms**)
+   versus **0.42 ms** on normal frames, because `Swapchain::Present`
+   locked `scheduler.submit_mutex` behind `VulkanWorker::Submit`
+   (221 ms/s, max 19.27 ms in `kbase_atom_alloc` with 354 alloc-stalls/s),
+   even though BotW uses `rp4_fence_only=true` (`waitSemaphoreCount == 0`,
+   where PanVK's `QueueSignalReleaseImageANDROID` immediately returns
+   `fd = -1` without touching the queue).
+2. **Open-loop present pacing drift:** `Rp4PresentDeadline` paced to
+   `33.333333 ms` from a random initial phase, drifting ~0.33 ms/s against
+   the RP4 Pro panel's actual `2 × 16.661254 ms = 33.322508 ms` refresh
+   period across SurfaceFlinger's latch cutoff (`actual - request ∈ [16.2, 32.7] ms`).
+3. **Multi-core compute headroom (`distinct-ta`):** Switching BotW from
+   `Distinct` to `6g-afbc-h16-distinct-ta`
+   ([r1](results/bench-botw-p99-ta-road1-r1-202207.json): 29.83 fps, p99
+   49.99 ms, GPU 87.5%) cut `JS2_ACTIVE` to **2.87 ms/f**, `GPU_ACTIVE` to
+   **28.49 ms/f** (~4.8 ms/f idle headroom at 836 MHz), kbase alloc-stalls
+   9× (354 → 40/s), and `Submit` 4× (207 → 53 ms/s).
+
+### Wave 1: Eden RP4 `np164` + PanVK `6g-afbc-h16-distinct-ta-p99a`
+
+- **Eden RP4 `np164`** adds: (E1) lockless `Swapchain::Present` on
+  Android PanVK when `render_semaphore == VK_NULL_HANDLE` (default on;
+  `debug.eden.present_nolock=0` restores the lock), (E2) a closed-loop
+  VSync PLL (`Renderer.rp4_vsync_pll`, default off) using
+  `VK_GOOGLE_display_timing` to measure the real panel period `T` (1/16
+  EMA) and hold present-to-display latency centered in the latch window
+  (`26.5 ms` target), and (E3) `Renderer.rp4_ubo_cached` (default off,
+  `np159` port). Verified offline with 33 ASan/UBSan tests (0 missed
+  refreshes across 2.4M simulated frames with ±8 ms jitter).
+- **PanVK `6g-afbc-h16-distinct-ta-p99a`** adds proactive kbase event
+  harvesting (`kbase_kmod_rp4_harvest` + batch wait on stall,
+  `PANVK_RP4_KBASE_DRAIN=16`), 64-bit serial-tagged atom handles
+  eliminating recycled-slot ABA races (22/22 ASan/TSan tests pass;
+  offline bench cut `JOB_SUBMIT`s 20,707 → 3,319 and stalls 19,873 →
+  2,485), `PANVK_RP4_CMP_MERGE` 64 → 256, and direct WB UBO reads
+  (`PANVK_RP4_WBFAST=1` + `util_post_flush_fence()`).
+
+### Device results across Kakariko Road, Impa's Gate and Great Plateau Forest
+
+All runs use 1× handheld 720p, NCE, v1.9.0, verified benchmark save copies
+(owner save restored and SHA-256 verified after every launch), and zero
+`debug.*` properties on clean walks (`r1`, `r2`):
+
+| Scene & Setup | Walk | fps | p50 ms | p99 ms | 1% low | max ms | GPU load | Peak CPU °C | Shots |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| Kakariko Road — `np162` + `Distinct` | [r1](results/bench-botw-p99-base-road1-r1-201319.json) | 29.74 | 33.32 | 49.99 | 20.00 | 50.00 | 91.2% | 89.2 | [pre](shots/botw-p99-base-road1-r1-pre.png) / [end](shots/botw-p99-base-road1-r1-end.png) |
+| Kakariko Road — `np162` + `distinct-ta` | [r1](results/bench-botw-p99-ta-road1-r1-202207.json) | 29.83 | 33.32 | 49.99 | 20.00 | 50.00 | 87.5% | 91.0 | [pre](shots/botw-p99-ta-road1-r1-pre.png) / [end](shots/botw-p99-ta-road1-r1-end.png) |
+| Kakariko Road — `np164` + `p99a` (`rp4_vsync_pll` + **`rp4_ubo_cached=true`**) | [r1](results/bench-botw-np164-p99a-road-a-r1-205258.json) / [r2](results/bench-botw-np164-p99a-road-a-r2-205322.json) | 28.94 / 28.71 | 33.32 | 49.99 / 49.99 | 20.00 / 20.00 | 50.00 | 85.5% / 86.1% | 91.8 | [pre](shots/botw-np164-p99a-road-a-r1-pre.png) / [end](shots/botw-np164-p99a-road-a-r1-end.png) |
+| **Kakariko Road — `np164` + `p99a` (`rp4_vsync_pll=true`, `rp4_ubo_cached=false`)** | [r1](results/bench-botw-np164-p99a-road-noubo-r1-210610.json) | **29.93** | 33.32 | **33.41** | **29.94** | 50.00 | **85.5%** | 89.9 | [pre](shots/botw-np164-p99a-road-noubo-r1-pre.png) / [end](shots/botw-np164-p99a-road-noubo-r1-end.png) |
+| Kakariko Road — `np164` + `p99a` (`rp4_vsync_pll=true`, `rp4_ubo_cached=false`) | [r2](results/bench-botw-np164-p99a-road-noubo-r2-210634.json) | 29.91 | 33.32 | 49.97 | 20.01 | 50.00 | 87.1% | 92.3 | — |
+| **Impa's Gate — `np164` + `p99a` (`rp4_vsync_pll=true`, `rp4_ubo_cached=false`)** | [r1](results/bench-botw-np164-p99a-gate-a-r1-212343.json) / [r2](results/bench-botw-np164-p99a-gate-a-r2-212407.json) | **29.98 / 29.93** | 33.32 | **33.41 / 33.37** | **29.93 / 29.97** | 49.98 / 66.64 | 87.6% / 90.9% | 84.5 | [pre](shots/botw-np164-p99a-gate-a-r1-pre.png) / [end](shots/botw-np164-p99a-gate-a-r1-end.png) |
+| **Great Plateau Forest — `np164` + `p99a` (`rp4_vsync_pll=true`, `rp4_ubo_cached=false`)** | [r1](results/bench-botw-np164-p99a-forest-a-r1-211555.json) / [r2](results/bench-botw-np164-p99a-forest-a-r2-211619.json) | **29.98 / 30.01** | 33.32 | **33.37 / 33.34** | **29.97 / 29.99** | 50.00 / **33.46** | 84.0% / 79.4% | 82.3 | [pre](shots/botw-np164-p99a-forest-a-r1-pre.png) / [end](shots/botw-np164-p99a-forest-a-r1-end.png) |
+
+Key findings from Wave 1:
+- **Lockless present eliminated the `QueuePresent` stall completely:** in
+  `botw-np164-p99a-road-noubo-diag`, `QueuePresent` dropped from `34.9 ms/s`
+  (p95 `9.56 ms`, max `15.08 ms`, 3v mean `9.01 ms`) to **`9.5 ms/s`
+  (mean `0.32 ms`, p99 `0.53 ms`, max `1.10 ms`)**.
+- **VSync PLL locked tightly:** tracked real panel `T = 16,660.7–16,661.5 µs`
+  within ±25 µs (`lat = 26,435–26,450 µs`), delivering **0 missed refreshes
+  in 20 seconds** on Great Plateau Forest `r2` (`ft_ms_max = 33.46 ms`,
+  `p99 = 33.34 ms`), **p99 33.37–33.41 ms** on both Impa's Gate walks, and
+  **p99 33.41 ms** (`735/742 = 99.06%` on-time, only 5 three-refresh
+  frames) on Kakariko Road `r1`.
+- **`rp4_ubo_cached=true` regressed BotW's `GPU` thread by +4.1 ms/frame**
+  (26.5 → 30.6 ms/f; 29.93 → 28.94 fps) despite cutting `VulkanWorker` by
+  3.4 ms/f (20.8 → 17.4 ms/f): streaming 590 MB/s of write-only UBO data
+  into WB cached memory pollutes Cortex-A78 L2/L3 cache with write-allocate
+  lines. It stays **off** for BotW.
+- **Remaining gap on hot Kakariko Road `r2`:** `r2` held `730/742`
+  (98.38%) frames on time with only 9 three-refresh frames (2–3 frames over
+  the 1% cutoff as CPU temp reached 92.3 °C). `gtl` and `edentrace` confirm
+  hardware GPU stays at `28.5 ms/f` (85.5% busy), while **Eden's `GPU`
+  thread is saturated at `30.5 ms/f` (`91.6%` of a big core, `983 ms/s`)**
+  alongside `VulkanWorker` (`22.9 ms/f`, `68.9%`). Wave 2 (`np165` + PanVK
+  `p99b`) targets Eden's `GPU` thread and `VulkanWorker` CPU load directly
+  so Kakariko Road holds `p99 <= 33.4 ms` even under sustained heat.
+
+

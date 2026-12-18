@@ -15,7 +15,7 @@ We check each game against three requirements.
 - **60 fps average** for games that run at 60 on a real Switch. Games built for 30 fps need a steady 30.
 - **Check timing and visuals.** Measure frame times in gameplay and inspect screenshots for rendering errors.
 
-*Last updated 2026-12-15, 11:08 EST. All **36 of 36 games** now meet their 720p targets: Metroid Prime Remastered Morph Ball locks at **59.97 fps** on PanVK `6g-afbc-h16-distinct-ta` (multi-core Valhall v9 JM compute task splitting), and a Kakariko Village demo for Breath of the Wild is now in `demos/botw.mp4`. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
+*Last updated 2026-12-17, 21:25 EST. All **36 of 36 games** meet their 720p targets. Breath of the Wild Wave 1 (`np164` + PanVK `6g-afbc-h16-distinct-ta-p99a`) just cut p99 frame times from 49.99 ms to **33.34–33.41 ms (~30 fps 1% low)** across Great Plateau Forest (0 missed refreshes on `r2`), Impa's Gate, and Kakariko Road walk 1; Wave 2 CPU optimizations are building to lock Kakariko under thermal soak. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
 
 ![Benchmark snapshot from 09:32 EST on 2026-12-15](shots/status-table.png)
 
@@ -58,7 +58,7 @@ better here, at full 720p.
 | Animal Crossing: New Horizons | **30.0** | crashed on stock driver, 18 on ours | A driver change for how shaders use memory |
 | Little Kitty, Big City | **29.9** | 29.9 | Nothing needed for 30 |
 | Zelda: Tears of the Kingdom | **29.8** | 25.4 (21.9 on the very first walk) | Our Eden fixes switched on for it (streamed uniform buffers, skipped GPU syncs, and the render-pass switches that cut how often the GPU reloads its render targets); it stays at 30 apart from rare hitches |
-| Zelda: Breath of the Wild | **29.9** (29.78 and 29.91 on Kakariko’s main road, 29.98 at Impa’s gate and in the forest) | 15.6 | [Our Eden build np162](RESULTS.md#np162-as-the-release) keeps the pixels BotW reads back each frame in memory the CPU can cache, and a tuned driver build (Distinct) cuts GPU work per frame. The device runs warmer in Kakariko |
+| Zelda: Breath of the Wild | **29.9** (p99 **33.3–33.4 ms** in Forest, Impa’s gate and Kakariko road walk 1 on `np164` + `distinct-ta-p99a`; 29.93–30.01 fps) | 15.6 | [Eden RP4 `np164` + PanVK `distinct-ta-p99a`](RESULTS.md#botw-p99-30-fps-lockless-present-vsync-pll-and-panvk-p99a-2026-12-17) eliminate `Swapchain::Present` lock stalls (`QueuePresent` p99 9.56 → 0.53 ms), add a `VK_GOOGLE_display_timing` VSync PLL, and combine multi-core JM compute with proactive kbase draining on top of `np162` cached read-backs. Wave 2 (`np165` + `p99b`) is in progress to lock Kakariko walk 2 under 92 °C heat |
 | Paper Mario: The Origami King | **30.0** (29.96 over three walks in the castle courtyard) | 12 with black frames on our driver; crashed on an earlier build | Arm's stock driver with our shim and cached memory fix, then [our Eden build np162](RESULTS.md#paper-mario-castle-courtyard-on-np162-2026-12-15) with fixes to the native CPU mode |
 | LEGO Horizon Adventures | **30.8** (30.36 and 31.16 on the saved profile; 31.07 over five walks) | wouldn't decrypt (needed newer keys), then ~27.6 | [The Distinct driver build](RESULTS.md#lego-horizon-on-the-distinct-driver-2026-12-15) that BotW uses; frames taking three refreshes fell from 18.4% to 3.6%. Only the prologue is tested |
 | Pokémon: Let's Go, Pikachu! | **30.0** | stuck at the controller screen | Set the controller to a single right Joy-Con |
