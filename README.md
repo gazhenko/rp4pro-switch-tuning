@@ -15,9 +15,9 @@ We check each game against three requirements.
 - **60 fps average** for games that run at 60 on a real Switch. Games built for 30 fps need a steady 30.
 - **Check timing and visuals.** Measure frame times in gameplay and inspect screenshots for rendering errors.
 
-*Last updated 2026-12-17, 21:25 EST. All **36 of 36 games** meet their 720p targets. Breath of the Wild Wave 1 (`np164` + PanVK `6g-afbc-h16-distinct-ta-p99a`) just cut p99 frame times from 49.99 ms to **33.34–33.41 ms (~30 fps 1% low)** across Great Plateau Forest (0 missed refreshes on `r2`), Impa's Gate, and Kakariko Road walk 1; Wave 2 CPU optimizations are building to lock Kakariko under thermal soak. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
+*Last updated 2026-12-17, 21:32 EST. All **36 of 36 games** meet their 720p targets. Breath of the Wild Wave 1 (`np164` + PanVK `6g-afbc-h16-distinct-ta-p99a`) just cut p99 frame times from 49.99 ms to **33.34–33.41 ms (~30 fps 1% low)** across Great Plateau Forest (0 missed refreshes on `r2`), Impa's Gate, and Kakariko Road walk 1; Wave 2 CPU optimizations are building to lock Kakariko under thermal soak. See [current results](STATUS.md) and the [experiment log](RESULTS.md) for the latest runs.*
 
-![Benchmark snapshot from 09:32 EST on 2026-12-15](shots/status-table.png)
+![Benchmark snapshot from 21:32 EST on 2026-12-17](shots/status-table.png)
 
 ## Where things stand
 
@@ -68,7 +68,7 @@ better here, at full 720p.
 ## Demo videos
 
 Short 720p gameplay clips recorded on the device, with Eden's live FPS counter in the corner. All are under 10 MB.
-More are added as games pass. The full list and the queue are in [demos/README.md](demos/README.md).
+All **36 of 36** passing games have a clip. The full list is in [demos/README.md](demos/README.md).
 
 Click a thumbnail to open the video.
 
