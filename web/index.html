@@ -39,6 +39,9 @@
           d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.1-.75.08-.73.08-.73 1.21.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.34-5.47-5.94 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.52 11.52 0 0 1 6.01 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.63-5.49 5.93.43.38.81 1.11.81 2.24v3.29c0 .32.22.7.83.58A12 12 0 0 0 12 .5"
         />
       </symbol>
+      <symbol id="heart" viewBox="0 0 14 12">
+        <path d="M2 0h4v2h2V0h4v2h2v4h-2v2h-2v2H8v2H6v-2H4V8H2V6H0V2h2z" />
+      </symbol>
       <symbol id="mute" viewBox="0 0 24 24">
         <path
           d="M1 8h5V6h2V4h2V2h2v20h-2v-2H8v-2H6v-2H1zM15 8h2v2h2v1h1v-1h1V8h2v3h-2v2h2v3h-2v-2h-2v-1h-1v1h-1v2h-2v-3h2v-2h-2z"
@@ -68,8 +71,17 @@
             <svg><use href="#mute" /></svg>
           </button>
           <a
+            href="https://ko-fi.com/jemmygazhenko"
+            class="ext kofi"
+            target="_blank"
+            rel="noopener"
+            aria-label="Support the project on Ko-fi"
+            title="Support on Ko-fi"
+            ><svg class="heart"><use href="#heart" /></svg><span>Support</span></a
+          >
+          <a
             href="https://github.com/gazhenko/rp4pro-switch-tuning"
-            class="github"
+            class="ext"
             target="_blank"
             rel="noopener"
             aria-label="View project on GitHub"
@@ -150,6 +162,17 @@
       <section class="container content" id="optimizations"></section>
       <section class="container content" id="demos"></section>
       <section class="container content" id="devlog"></section>
+      <section class="container content support" id="support" aria-labelledby="support-title">
+        <h2 id="support-title">Support <span>the project</span></h2>
+        <p>
+          Switch Tuning is a free, independent hobby project. Every number here comes from real gameplay on the
+          handheld, and all the results and settings are open on GitHub. If they helped you, you can support
+          the work on Ko-fi.
+        </p>
+        <a class="btn gold" href="https://ko-fi.com/jemmygazhenko" target="_blank" rel="noopener"
+          ><svg class="heart"><use href="#heart" /></svg>Support on Ko-fi</a
+        >
+      </section>
     </main>
     <footer class="container">
       <a class="wordmark" href="#overview"><img src="/handheld.svg" alt="" />RP4<span>Pro</span></a

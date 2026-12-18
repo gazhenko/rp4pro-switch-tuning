@@ -99,7 +99,7 @@ header {
 nav,
 .wordmark,
 .header-actions,
-.github {
+.ext {
   display: flex;
   align-items: center;
 }
@@ -144,7 +144,7 @@ nav a {
 }
 nav a[aria-current],
 nav a:hover,
-.github:hover,
+.ext:hover,
 #sound:hover,
 .updated:hover {
   color: var(--gold);
@@ -170,7 +170,7 @@ nav a[aria-current]:after {
   height: 40px;
   font-size: 22px;
 }
-.github {
+.ext {
   gap: 10px;
   border: 1px solid #ffffff5e;
   padding: 9px 16px;
@@ -179,10 +179,10 @@ nav a[aria-current]:after {
   font-size: 15px;
   font-weight: 550;
 }
-.github svg {
+.ext svg {
   font-size: 20px;
 }
-.github .out {
+.ext .out {
   font-size: 14px;
 }
 .menu {
@@ -454,7 +454,7 @@ h1 {
   .bar {
     height: 78px;
   }
-  .github {
+  .ext {
     padding: 8px 11px;
     gap: 8px;
   }
@@ -540,17 +540,17 @@ h1 {
     left: -14px;
     top: calc(50% - 3px);
   }
-  .github .out,
-  .github span,
+  .ext .out,
+  .ext span,
   .scroll {
     display: none;
   }
-  .github {
+  .ext {
     padding: 8px;
     border: 0;
     background: none;
   }
-  .github svg {
+  .ext svg {
     font-size: 23px;
   }
   .stage {
@@ -1108,6 +1108,57 @@ footer {
   justify-content: space-between;
   padding: 46px 0;
   align-items: center;
+}
+
+/* Ko-fi support */
+.kofi .heart {
+  color: #ff8a9b;
+  font-size: 18px;
+  filter: drop-shadow(0 2px #8d3150);
+}
+@media (max-width: 1599px) {
+  .kofi span {
+    display: none;
+  }
+}
+@media (max-width: 840px) {
+  .kofi .heart {
+    font-size: 21px;
+  }
+}
+@media (max-width: 380px) {
+  .header-actions .ext {
+    padding-inline: 4px;
+  }
+}
+.support {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: clamp(32px, 6vw, 96px);
+}
+.support h2 span {
+  color: var(--gold);
+}
+.support > p {
+  max-width: 34em;
+}
+.support .btn {
+  grid-area: 1 / 2 / 3 / 3;
+}
+.support .btn svg {
+  width: 21px;
+  height: 18px;
+}
+@media (max-width: 760px) {
+  .support {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .support .btn {
+    grid-area: auto;
+    justify-self: start;
+    margin-top: 30px;
+  }
 }
 @media (max-width: 1000px) {
   .clips {
@@ -1667,8 +1718,11 @@ footer {
 }
 @media (min-width: 841px) and (max-width: 1110px) {
   nav { gap: 18px; }
-  .github span,
-  .github .out { display: none; }
+}
+/* Icon-only GitHub and Ko-fi links until both labels fit beside the centred nav. */
+@media (min-width: 841px) and (max-width: 1360px) {
+  .ext span,
+  .ext .out { display: none; }
 }
 @media (max-width: 1100px) {
   .tune-controls { grid-template-columns: 1fr 1fr; }

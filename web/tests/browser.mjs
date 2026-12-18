@@ -89,7 +89,7 @@ try {
   await p.click('#sound')
   await p.click('#transport')
   await playing()
-  await p.click('.gold')
+  await p.click('.calls .gold')
   await p.waitForFunction(() => document.querySelector('#gameplay').paused)
   assert.equal(await p.locator('.game').count(), Math.min(games.length, 9))
   await p.click('.pagination .next')
@@ -252,7 +252,7 @@ try {
     await overview.evaluate((el) => { el.open = false })
     assert.ok(await p.evaluate(() => document.body.scrollWidth <= innerWidth), 'overflow at ' + width)
     const [button, device, footer] = await Promise.all(
-      ['.gold', '#device', '.horizon'].map((s) => p.locator(s).boundingBox()),
+      ['.calls .gold', '#device', '.horizon'].map((s) => p.locator(s).boundingBox()),
     )
     assert.ok(button.x > 0 && button.y + button.height < footer.y, 'controls at ' + width)
     assert.ok(device.width > 200)
