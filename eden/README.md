@@ -718,3 +718,70 @@ per-game settings for the next game launched in the same process,
 download copies end with barriers that do not name host reads (PanVK
 makes the data visible anyway), and calling VMA's invalidate from the
 fence thread relies on the vendored VMA 3.3.0 taking no lock.
+
+73. **np164, lockless PanVK present and closed-loop VSync PLL**
+    ([incremental patch](experiments/np164.patch), 2026-12-17):
+    - **Lockless `Swapchain::Present`** (`vk_swapchain.{h,cpp}`, default on;
+      `debug.eden.present_nolock=0` restores the lock): skips `scheduler.submit_mutex` on
+      Android when the driver is `VK_DRIVER_ID_MESA_PANVK` and
+      `render_semaphore == VK_NULL_HANDLE` (fence-only), eliminating 9–15 ms present
+      stalls behind `VulkanWorker::Submit` (`QueuePresent` p99 `9.56 → 0.53 ms`, max
+      `15.08 → 1.10 ms`).
+    - **Closed-loop VSync PLL** (`rp4_present_pll.h` → `src/video_core/renderer_vulkan/`,
+      per-game `Renderer.rp4_vsync_pll`, default off; `debug.eden.vsync_pll=0|1` forces):
+      enables `VK_GOOGLE_display_timing` on Android 30+ and phase-locks `Target_30`
+      presents to the panel's measured refresh period `T` (1/16 EMA, 16.661 ms on RP4 Pro).
+    - **Cached uniform ring** (`Renderer.rp4_ubo_cached`, default off; `np159` port):
+      kept off for BotW after re-testing confirmed a +4.1 ms/f `GPU`-thread regression
+      from Cortex-A78 WB write-allocate L2/L3 cache pollution.
+
+74. **np165, GPU-thread CPU optimizations**
+    ([incremental patch](experiments/np165.patch), 2026-12-17):
+    - **E4 (`rp4_dirty_flags.h` → `src/video_core/engines/`):** replaces `std::vector<bool>`
+      dirty flags with four 64-bit words, packs both dirty tables into `u16`, inlines
+      `ProcessDirtyRegisters` / `DmaPusher::CallMethod`, and batches consecutive
+      non-executable incrementing DMA methods.
+    - **E5 (`macro_interpreter_fast.h` → `src/video_core/`):** pre-decodes Maxwell macros
+      once and executes on local stack state with a flat 4096-entry `MacroEngine` cache
+      and `std::visit` dispatch (`debug.eden.macro_stats=1` diagnostic).
+    - **E6:** fast scalar pre-checks in `GraphicsPipelineCacheKey::operator==` and
+      `FastTag`/`last_transition` in `vk_graphics_pipeline.cpp` `Next()`.
+    - **E7:** splits `Scheduler`'s single condition variable into `worker_cv` and `drain_cv`
+      (~80% fewer wakeups, TSan-verified).
+    - **E8a / E8b (`rp4_uniform_reuse.h` → `src/video_core/buffer_cache/`):** default-on
+      intra-draw UBO stream dedup (`debug.eden.ubo_intradraw=1`) and opt-in cross-draw
+      `Renderer.rp4_ubo_reuse` (default off — regressed BotW by −1.5 fps due to snapshot
+      `memcmp` on the GPU thread; stays off).
+
+75. **np166, `VK_GOOGLE_display_timing` `desiredPresentTime` and backward rebase**
+    ([incremental patch](experiments/np166.patch), 2026-12-18):
+    - Sets `VkPresentTimeGOOGLE::desiredPresentTime = V_k - T/4` (`4.17 ms` clear of
+      Android 13 SurfaceFlinger's upper `V_k` hold boundary and `12.50 ms` past `V_{k-1}`,
+      cutoff at `V_{k-1}`, guarded by a runtime `CLOCK_MONOTONIC` check;
+      `debug.eden.pll_dpt=1` default).
+    - Raises `DEFAULT_TARGET_US` from `26'500` to `29'500` (`clamp 18–32 ms`) and switches
+      stall recovery to a backward rebase (`s.next = ready - off; s.pending_paced = s.locked && !rebase;`)
+      that eliminates 4-refresh (`66.65 ms`) recovery stalls (28/28 offline tests, 235,548
+      unit checks under ASan/UBSan).
+
+76. **np167, burst-immune VSync PLL slip threshold** (released 2026-12-18,
+    [incremental patch](experiments/np167.patch),
+    [cumulative np162 → np167 patch](experiments/np162-to-np167.patch),
+    APK SHA-256 `37512dee44412e5aa9359855a0d9642431d14a86a817f8fe3061ef929b0077e7`):
+    - Raises the VSync PLL slip detector from `2 of 8` at `10.5 ms` (`np166`) to
+      **`4 of 8` at `11.5 ms`** (`SLIP_LATE_FRAMES = 4`, `SLIP_MARGIN_US = 18'000`),
+      preventing isolated 1–2 frame gameplay spikes from triggering self-inflicted
+      3-refresh slips after the spike has already recovered (0/0 slips across all 7 burst
+      models in offline simulation vs 3,078–5,942 in `np166`; 32/32 `test_np167` +
+      33/33 `test_np164` + 8/8 `test_np165` + 8/8 `test_np162` pass under ASan/UBSan/TSan).
+    - Copy `rp4_present_pll.h` → `src/video_core/renderer_vulkan/`,
+      `rp4_dirty_flags.h` → `src/video_core/engines/`,
+      `macro_interpreter_fast.h` → `src/video_core/`, and
+      `rp4_uniform_reuse.h` → `src/video_core/buffer_cache/` alongside the refreshed
+      `rp4-tuning.diff`.
+    - Promoted on the RP4 Pro with `PanVK 6g-afbc-h16-distinct-ta-p99c` and
+      `rp4_vsync_pll=true` for BotW (`30.01 fps`, `p99 = 33.34 ms` over a continuous 60 s
+      Kakariko Road soak, **0 slips**, `99.67%` on 2v; Impa's Gate `30.01 / 29.98 fps`,
+      `p99 33.35 ms`; Great Plateau Forest `30.01 / 30.01 fps`, `p99 33.34 ms`) and
+      cross-game verified on Link's Awakening (`59.79 fps`, `p99 16.69 ms`, `99.61%` on 1v).
+      See [BotW Wave 2 & Wave 3 results](../RESULTS.md#botw-p99-30-fps-locked-across-all-scenes-and-60-s-kakariko-soak-2026-12-18).

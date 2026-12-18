@@ -1,0 +1,87 @@
+diff --git a/src/video_core/renderer_vulkan/rp4_present_pll.h b/src/video_core/renderer_vulkan/rp4_present_pll.h
+index 3dc99f01857e4bf94a9c092224cef565cee3d6f2..c7701d87e49a60885d4f6f9326ee67de937b9dd7 100644
+--- a/src/video_core/renderer_vulkan/rp4_present_pll.h
++++ b/src/video_core/renderer_vulkan/rp4_present_pll.h
+@@ -24,6 +24,16 @@
+ // room for a later target (29.5 ms): a frame may be up to `target - L` (13.2 ms at L = 16.3 ms)
+ // late and still make V_k.
+ //
++// np167 (E10): a slip needs SLIP_LATE_FRAMES = 4 of SLIP_WINDOW = 8 frames later than
++// target - 18 ms (11.5 ms) past their slot. On the RP4 Pro (BotW, 60 s soak) np166's 2 of 8 at
++// 10.5 ms slipped 12 times in 1,938 frames right after an isolated 1-2 frame GPU spike that had
++// already recovered: the spike frame missed V_k on its own, then the slip added a 50 ms frame.
++// An isolated event (<= 2 spike frames plus 1 catch-up frame, >= 10 frames from the next) puts
++// at most 3 late frames in any window, so it never slips now. A guest clock slower than the
++// display slips once half the frames of a window run within 1.7 ms of the miss point
++// (target - 16.3 ms = 13.2 ms); with frame-time jitter above ~+-0.5 ms some of its frames miss
++// V_k before that (np167 simulator).
++//
+ // Sign: presenting d later lowers lat by d. A measured lat above the target (err > 0) moves
+ // the grid later (+), a lat below it moves the grid earlier (-).
+ //
+@@ -60,11 +70,12 @@ inline constexpr int64_t MIN_TARGET_US = 18'000;
+ inline constexpr int64_t MAX_TARGET_US = 32'000;
+ inline constexpr int64_t DEFAULT_TARGET_US = 29'500;
+ /// A frame later than target - SLIP_MARGIN_US past its slot counts toward a slip.
+-inline constexpr int64_t SLIP_MARGIN_US = 19'000;
++inline constexpr int64_t SLIP_MARGIN_US = 18'000;
+ inline constexpr int64_t MIN_SLIP_NS = 2'000'000;
+ inline constexpr uint32_t DRAIN_INTERVAL = 8;
+ inline constexpr uint32_t SLIP_WINDOW = 8;
+-inline constexpr uint32_t SLIP_LATE_FRAMES = 2;
++/// Late frames (of SLIP_WINDOW) that slip the grid: more than an isolated spike event makes.
++inline constexpr uint32_t SLIP_LATE_FRAMES = 4;
+ inline constexpr size_t RECENT = 8;
+ inline constexpr uint32_t LOCK_MIN_FRAMES = 4;
+ inline constexpr size_t RING_SIZE = 32;
+@@ -86,10 +97,11 @@ inline constexpr size_t RING_SIZE = 32;
+     return std::clamp<int64_t>(us, MIN_TARGET_US, MAX_TARGET_US) * 1000;
+ }
+ 
+-/// Lateness past a slot that counts toward a slip: target - 19 ms (10.5 ms at the default
+-/// target, 2.7 ms short of missing V_k at the longest latch cutoff, 16.3 ms), at least 2 ms.
+-/// Closer to the miss (target - 17 ms) a guest clock slower than the display misses refreshes
+-/// before it slips (np166 simulator, slower guest clocks: 822 one-refresh frames in 840k vs 0).
++/// Lateness past a slot that counts toward a slip: target - 18 ms (11.5 ms at the default
++/// target, 1.7 ms short of missing V_k at the longest latch cutoff, 16.3 ms), at least 2 ms.
++/// np167 simulator, 4 of 8: 11.5 ms slips least on rough frame pacing with spikes (0..12 ms
++/// late recovery frames: 76 slips vs 360 at 11.0 ms and 986 at 10.5 ms), 10.5 ms catches a
++/// slower, jittery guest clock sooner (29.97 fps +-6 ms: 694 one-refresh frames in 120k vs 1517).
+ [[nodiscard]] constexpr int64_t SlipFromTarget(int64_t target_ns) noexcept {
+     return std::max(target_ns - SLIP_MARGIN_US * 1000, MIN_SLIP_NS);
+ }
+@@ -104,7 +116,7 @@ inline constexpr size_t RING_SIZE = 32;
+ struct Params {
+     int64_t target_ns = DEFAULT_TARGET_US * 1000;
+     /// A locked grid moves one refresh later when SLIP_LATE_FRAMES of SLIP_WINDOW frames
+-    /// arrived more than this after their slot (0 disables).
++    /// arrived more than this after their slot (0 disables; debug.eden.pll_slip_us).
+     int64_t slip_ns = SlipFromTarget(DEFAULT_TARGET_US * 1000);
+     /// Measure phase against the grid slot (true) or the actual present call (false).
+     bool slot_reference = true;
+@@ -276,8 +288,10 @@ inline int64_t Deadline(State& s, int64_t ready) noexcept {
+         }
+         if (++s.window_frames >= SLIP_WINDOW) {
+             if (s.window_late >= SLIP_LATE_FRAMES) {
+-                // Frames come close to missing their refresh: give them one more. One frame
+-                // shows for 3 refreshes now instead of frames missing theirs at random.
++                // Half the window came close to missing its refresh: give frames one more. One
++                // frame shows for 3 refreshes now instead of frames missing theirs at random. An
++                // isolated spike (<= 3 late frames) never gets here: it already missed or
++                // recovered on its own.
+                 s.next += t;
+                 s.shift_total += t;
+                 ++s.stats.slips;
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+index 9513a748d676cfc06e976f1dd783fbebe2c6273c..3fcd02646089d0067cb693c14a61d386cb2a54c2 100644
+--- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
++++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+@@ -440,7 +440,7 @@ void Swapchain::Present(VkSemaphore render_semaphore, u64 completed_frame_tick)
+     };
+ #ifdef __ANDROID__
+     if (rp4_pll_frame) {
+-        // E9: desiredPresentTime half a refresh before the refresh this frame is meant for, so
++        // E9: desiredPresentTime a quarter refresh before the refresh this frame is meant for, so
+         // SurfaceFlinger cannot show it one refresh early; 0 (as soon as possible) before the
+         // lock, on frames presented after that time and with debug.eden.pll_dpt=0. steady_clock is
+         // CLOCK_MONOTONIC (checked in Rp4SetupPresent), the clock of actualPresentTime.

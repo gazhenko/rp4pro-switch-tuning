@@ -10721,4 +10721,132 @@ Key findings from Wave 1:
   `p99b`) targets Eden's `GPU` thread and `VulkanWorker` CPU load directly
   so Kakariko Road holds `p99 <= 33.4 ms` even under sustained heat.
 
+## BotW p99 30 fps locked across all scenes and 60 s Kakariko soak (2026-12-18)
+
+Three follow-up waves eliminated CPU saturation, SurfaceFlinger early latches,
+self-inflicted PLL slips, and redundant L2 cache cleans, locking BotW (v1.9.0,
+720p 1× handheld, NCE) to **30.01 fps with `p99 = 33.34–33.35 ms` (`29.99 fps`
+1% low)** across Great Plateau Forest, Impa's Gate, canonical 20 s Kakariko
+Road walks, and a **continuous 60-second Kakariko Road thermal soak** with
+**zero `debug.*` properties**.
+
+### Wave 2: PanVK `6g-afbc-h16-distinct-ta-p99b` + Eden RP4 `np165`
+
+- **PanVK `distinct-ta-p99b`** (`panvk/experiments/6g-p99b.patch`, 21/21
+  ASan/UBSan/TSan tests pass) adds: (P3) adaptive UBO copy-cache bypass
+  (`< 32 hits / 2,048` → bypass for `32,768` lookups, eliminating wasted
+  hashing on BotW's 0%-hit streamed uniforms), inline NEON `rp4_wc_copy16`,
+  thread-local batched UBO stats, and a 4-entry per-thread generation-validated
+  BO VA MRU cache (`304 → 6.9 ns`); (P4) per-command-buffer content-based
+  descriptor deduplication (blend, depth/stencil, driver sets, resource tables,
+  push sets) plus a full-key blend descriptor cache.
+  - On BotW Kakariko Road (`np164` + `p99b`), `VulkanWorker` CPU dropped **−31%**
+    (`22.9 → 15.7 ms/f`), Eden's `GPU` thread dropped **−25%**
+    (`30.5 → 22.9 ms/f`) by relieving Cortex-A78 cluster/L3 contention, and peak
+    CPU temperature fell by **−10.4 °C**. Tuning the PLL target to `29.5 ms`
+    (`botw-np164-p99b-pll295-road`) delivered back-to-back **`29.98 / 29.98 fps`,
+    `p99 = 33.35 / 33.34 ms`** on both walks.
+- **Eden RP4 `np165`** (`eden/experiments/np165.patch`, 8/8 ASan/UBSan/TSan
+  suites pass, 13/13 mutants caught) optimizes Eden's `GPU` thread: (E4) 4×`u64`
+  `DirtyState` + packed `u16` dirty tables + inline `ProcessDirtyRegisters` /
+  `DmaPusher::CallMethod` + incrementing DMA batch; (E5) pre-decoded Maxwell
+  macros on local stack + flat 4096-entry `MacroEngine` cache + `std::visit`;
+  (E6) fast scalar pre-checks in `GraphicsPipelineCacheKey::operator==` and
+  `FastTag`/`last_transition` in `Next()`; (E7) split `Scheduler` condition
+  variables (`worker_cv`/`drain_cv`, ~80% fewer wakeups); (E8a) default-on
+  intra-draw UBO stream dedup (`debug.eden.ubo_intradraw=1`); and (E8b) opt-in
+  cross-draw `rp4_ubo_reuse` (default off).
+  - With `rp4_ubo_reuse=false`, `np165` + `p99b` achieved a **0-miss Kakariko
+    Road walk** ([r1](results/bench-botw-np165-p99b-road-a-r1-222053.json):
+    `30.01 fps`, `p99 = 33.34 ms`, `max = 33.37 ms`, `601/601` frames on 2v).
+  - **Negative trial — `rp4_ubo_reuse=true` (E8b):** regressed Kakariko Road to
+    **`28.39 / 28.31 fps`** (`p99 49.99 ms`, 85–88 three-refresh frames per
+    20 s, [r1](results/bench-botw-np165-p99b-road-reuse-r1-223412.json) /
+    [r2](results/bench-botw-np165-p99b-road-reuse-r2-223436.json)) because
+    snapshot `memcmp` runs on the `GPU` thread. Stays **off**.
+
+### Wave 3: `desiredPresentTime` (`np166`), burst-immune PLL (`np167`), and smart `SKIP_CACHE_END` (`PanVK p99c`)
+
+Hardware timestamps on Android 13 SurfaceFlinger (`SF duration = 15.67 ms`,
+`SF phase = 1.00 ms`, `HWC tolerance = 4.0 ms`) and 60-second Kakariko thermal
+soaks uncovered three subtle pacing and thermal bottlenecks:
+
+1. **`VkPresentTimeGOOGLE::desiredPresentTime = V_k - T/4` + backward rebase
+   (`np166`, `eden/experiments/np166.patch`):**
+   - Setting `desiredPresentTime = V_k` (`0.00 ms` below `V_k`) straddled
+     SurfaceFlinger's upper hold cliff and ping-ponged 76 frame pairs per 20 s
+     ([v1-r1](results/bench-botw-np166-p99b-road-v1-r1-231042.json)).
+   - Targeting **`V_k - T/4`** (`4.17 ms` clear of `V_k`, `12.50 ms` past
+     `V_{k-1}`, `cutoff = V_{k-1}`, `DEFAULT_TARGET_US = 29'500`, guarded by
+     `CLOCK_MONOTONIC`) gives >100× PLL jitter margin (`±15–35 µs` locked
+     error), while **backward rebase** (`s.next = ready - off; pending_paced = s.locked && !rebase;`)
+     eliminates 4-refresh (`66.65 ms`) recovery stalls (28/28 ASan/UBSan tests,
+     235,548 unit checks). Delivered **0-miss walks on all three scenes** with
+     `p99b` (Kakariko Road [diag1-r1](results/bench-botw-np166-p99b-road-diag1-r1-235148.json)
+     `30.01 fps, max 33.44 ms`; Impa's Gate [r2](results/bench-botw-np166-p99b-gate-rel1-r2-235856.json)
+     `30.01 fps, max 33.40 ms`; Great Plateau Forest [r2](results/bench-botw-np166-p99b-forest-rel1-r2-001331.json)
+     `30.01 fps, max 33.54 ms`).
+2. **Burst-immune VSync PLL slip threshold (`np167`, `eden/experiments/np167.patch`):**
+   - On a 60-second Kakariko Road soak, `np166`'s `SLIP_LATE_FRAMES = 2` at
+     `10.5 ms` injected **12 self-inflicted `49.98 ms` slips** after isolated
+     1–2 frame spikes had already recovered, keeping 60 s soak `p99` at
+     `49.98 ms` ([soak60](results/bench-botw-np166-p99b-road-rel-b-soak60-234442.json),
+     `29.85 fps`, peak CPU `99.5 °C`).
+   - `np167` raises the slip detector to **`4 of 8` late frames at `11.5 ms`**
+     (`SLIP_LATE_FRAMES = 4`, `SLIP_MARGIN_US = 18'000`), cutting self-inflicted
+     slips to **0/0** across all 7 burst models in offline simulation (vs
+     3,078–5,942 in `np166`; 32/32 `test_np167` + 33/33 `test_np164` + 8/8
+     `test_np165` + 8/8 `test_np162` pass under ASan/UBSan/TSan) and **0 slips**
+     during a live 60 s Kakariko soak.
+3. **Safe submit-scoped `BASE_JD_REQ_SKIP_CACHE_END` (`PanVK distinct-ta-p99c` r2,
+   `panvk/experiments/6g-p99c.patch`):**
+   - On `p99b`, `CACHE_FLUSH = 619/frame` and `JS0_WAIT_FLUSH = 1.27 ms/frame`
+     drove 60 s soak CPU temperatures to `99.5 °C`. Unconditional `sc10`
+     (`skipcache=10`) previously produced striping after sleep and missed frames
+     in soak.
+   - `p99c` implements **`PANVK_RP4_SMART_SKIPCACHE=1`** (`debug.mesa.panvk.rp4.skipcache_smart`)
+     plus serial-safe completed-join skipping (`PANVK_RP4_JOIN_SKIP=1`):
+     strictly interior `FS`/`T` atoms skip their redundant end-of-atom L2 clean
+     — including in-pass occlusion-query batches where `rp4_frag_avail()`
+     already emits `MALI_JOB_TYPE_CACHE_FLUSH(clean_shader_core_ls, l2_clean)`
+     before `WRITE_VALUE_JOB(avail=1)` and deferred `rp4_nreset` batches — while
+     always retaining full END cleans on final submit atoms, `oq_open`, `rp4_qw`
+     (fixing a pre-existing vertex-chain XFB/pipeline-stats coherence hole),
+     timestamps, `after_frag`, `set_event`, pre-`wait_events` availability
+     batches, and resubmits. Verified across 2,322,432 decision-table
+     combinations and an adversarial L2 eviction + TSan concurrent-poll
+     simulator (35/35 offline tests pass, **0 stale reads**, 10/10 negative
+     controls caught).
+   - On live BotW Kakariko Road (`prof=1`), `p99c` r2 skips **93%** of FS/T
+     END cleans (**`8,866 / 9,525` atoms**, up from 16% before OQ relaxation)
+     and drops 60 s soak peak CPU temp from **99.5 °C → 91.5 °C (−8 °C)**.
+
+### Final zero-prop release verification (`Eden RP4 np167` + `PanVK 6g-afbc-h16-distinct-ta-p99c`)
+
+All BotW runs use 1× handheld 720p, NCE, v1.9.0, `rp4_vsync_pll=true`,
+`rp4_ubo_cached=false`, `rp4_ubo_reuse=false`, verified benchmark save copies
+(owner's live save restored and SHA-256 verified byte-for-byte after every
+launch), and **zero `debug.*` properties**:
+
+| Scene & Setup | Run | Dur | fps | p50 ms | p99 ms | 1% low | max ms | 2v on-time | GPU load | Peak CPU °C | Shots |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Kakariko Road — `np165` + `p99b` (`rp4_ubo_reuse=false`) | [r1](results/bench-botw-np165-p99b-road-a-r1-222053.json) | 20 s | **30.01** | 33.32 | **33.34** | **29.99** | **33.37** | **601/601 (100%)** | 87.0% | 87.2 | [pre](shots/botw-np165-p99b-road-a-r1-pre.png) / [end](shots/botw-np165-p99b-road-a-r1-end.png) |
+| Kakariko Road — `np165` + `p99b` (**`rp4_ubo_reuse=true` trial**) | [r1](results/bench-botw-np165-p99b-road-reuse-r1-223412.json) / [r2](results/bench-botw-np165-p99b-road-reuse-r2-223436.json) | 20 s | 28.39 / 28.31 | 33.32 | 49.99 / 49.99 | 20.00 / 20.00 | 50.00 | 81.5% / 81.0% | 83.1% | 92.9 | — |
+| Kakariko Road — `np166` + `p99b` (soak comparison, 12 slips) | [soak60](results/bench-botw-np166-p99b-road-rel-b-soak60-234442.json) | 60 s | 29.85 | 33.32 | 49.98 | 20.01 | 50.02 | 1745/1792 (97.4%) | 87.1% | 99.5 | — |
+| **Kakariko Road — `np167` + `p99c` (canonical 20 s)** | [rel1-r1](results/bench-botw-np167-p99c2-road-rel1-r1-014300.json) / [rel4-r1](results/bench-botw-np167-p99c2-road-rel4-r1-020637.json) | 20 s | **30.01 / 30.01** | 33.32 | **33.34 / 33.35** | **29.99 / 29.98** | 49.99 / 49.98 | **99.0% / 99.7%** | **86.3% / 86.0%** | 88.6 / 92.9 | [pre](shots/botw-np167-p99c2-road-rel1-r1-pre.png) / [end](shots/botw-np167-p99c2-road-rel1-r1-end.png) |
+| **Kakariko Road — `np167` + `p99c` (60 s continuous soak)** | [soak60](results/bench-botw-np167-p99c2-road-rel1-soak60-014407.json) | **60 s** | **30.01** | **33.32** | **33.34** | **29.99** | 50.03 | **1795/1801 (99.67%)** | **86.0%** | **91.5** | [pre](shots/botw-np167-p99c2-road-rel1-soak60-pre.png) / [end](shots/botw-np167-p99c2-road-rel1-soak60-end.png) |
+| **Impa's Gate — `np167` + `p99c`** | [r1](results/bench-botw-np167-p99c2-gate-rel1-r1-021219.json) / [r2](results/bench-botw-np167-p99c2-gate-rel1-r2-021243.json) | 20 s | **30.01 / 29.98** | 33.32 | **33.35 / 33.35** | **29.99 / 29.98** | **33.39** / 49.98 | **100% / 99.2%** | **83.7% / 85.0%** | **83.7 / 85.1** | [pre](shots/botw-np167-p99c2-gate-rel1-r1-pre.png) / [end](shots/botw-np167-p99c2-gate-rel1-r1-end.png) |
+| **Great Plateau Forest — `np167` + `p99c`** | [r1](results/bench-botw-np167-p99c2-forest-rel1-r1-021804.json) / [r2](results/bench-botw-np167-p99c2-forest-rel1-r2-021827.json) | 20 s | **30.01 / 30.01** | 33.32 | **33.34 / 33.34** | **29.99 / 29.99** | 50.00 / 49.98 | **99.3% / 99.7%** | **85.8% / 83.8%** | **83.8 / 85.8** | [pre](shots/botw-np167-p99c2-forest-rel1-r1-pre.png) / [end](shots/botw-np167-p99c2-forest-rel1-r1-end.png) |
+| **Cross-game check — Link's Awakening (`np167`, untouched LA profile)** | [r1](results/bench-la-np167-check-r1-022128.json) | 30 s | **59.79** | 16.66 | **16.69** | **59.93** | **33.34** | **1787/1794 (99.61% 1v)** | 91.0% | **74.0** | [spawn](shots/la-np167-check-r1-spawn.png) / [end](shots/la-np167-check-r1-end.png) |
+
+Visual inspection across every scene confirmed spotless rendering: intact grass,
+campfire flames, shops, banners, frog statues, NPCs (Pikango), foliage, dynamic
+shadows, HUD, and zero GPU faults or `SKIP_CACHE_END` artifacts; Link's
+Awakening in Mabe Village likewise showed zero flashes or regressions and rose
+from 59.54 (`np162`) to **59.79 fps** (`99.61%` on 1v, `max = 33.34 ms`).
+Promoted `Eden RP4 np167` + `PanVK 6g-afbc-h16-distinct-ta-p99c` +
+`rp4_vsync_pll=true` into BotW's live profile
+([01007EF00011E000.ini](configs/per-game-rp4/01007EF00011E000.ini)) on
+2026-12-18 while leaving all other 35 profiles untouched.
+
 

@@ -1,0 +1,1140 @@
+diff --git a/src/common/settings.h b/src/common/settings.h
+index 188f97dcf..e4984c9c3 100644
+--- a/src/common/settings.h
++++ b/src/common/settings.h
+@@ -415,6 +415,13 @@ struct Values {
+     // rp4-tuning: download staging buffers in CPU-cached, non-coherent memory, invalidated
+     // before every CPU read (also debug.eden.dl_cached=1).
+     SwitchableSetting<bool> rp4_dl_cached{linkage, false, "rp4_dl_cached", Category::Renderer};
++    // rp4-tuning (np164): uniform buffers from a 64 MiB CPU-cached (WB) ring, cleaned before
++    // each submit (debug.eden.ubo_cached=1 forces on, =0 forces off).
++    SwitchableSetting<bool> rp4_ubo_cached{linkage, false, "rp4_ubo_cached", Category::Renderer};
++    // rp4-tuning (np164): Target_30 on Android 30+ with rp4_fence_only: place presents with a
++    // phase-locked loop on VK_GOOGLE_display_timing feedback (debug.eden.vsync_pll=1 forces on,
++    // =0 forces off; debug.eden.pll_target_us sets actualPresentTime - call, default 26500).
++    SwitchableSetting<bool> rp4_vsync_pll{linkage, false, "rp4_vsync_pll", Category::Renderer};
+     // RP4. Maximum adjacent CPU-dirty pages to upload with a single page.
+     SwitchableSetting<u32> rp4_upload_pages{linkage, 0, "rp4_upload_pages", Category::Renderer};
+     SwitchableSetting<bool> rp4_lazy_dontcare{linkage, false, "rp4_lazy_dontcare", Category::Renderer};
+diff --git a/src/video_core/CMakeLists.txt b/src/video_core/CMakeLists.txt
+index 39428f2a8..54c4a8d91 100644
+--- a/src/video_core/CMakeLists.txt
++++ b/src/video_core/CMakeLists.txt
+@@ -186,6 +186,7 @@ add_library(video_core STATIC
+     renderer_vulkan/vk_state_tracker.h
+     renderer_vulkan/vk_swapchain.cpp
+     renderer_vulkan/vk_swapchain.h
++    renderer_vulkan/rp4_present_pll.h
+     renderer_vulkan/vk_texture_cache.cpp
+     renderer_vulkan/vk_texture_cache.h
+     renderer_vulkan/vk_texture_cache_base.cpp
+diff --git a/src/video_core/renderer_vulkan/vk_buffer_cache.h b/src/video_core/renderer_vulkan/vk_buffer_cache.h
+index 0d8dc5495..b640d52e8 100644
+--- a/src/video_core/renderer_vulkan/vk_buffer_cache.h
++++ b/src/video_core/renderer_vulkan/vk_buffer_cache.h
+@@ -162,7 +162,7 @@ public:
+     std::span<u8> BindMappedUniformBuffer([[maybe_unused]] size_t stage,
+                                           [[maybe_unused]] u32 binding_index,
+                                           u32 size) {
+-        const StagingBufferRef ref = staging_pool.Request(size, MemoryUsage::Upload);
++        const StagingBufferRef ref = staging_pool.RequestUniformCached(size);
+         BindBuffer(ref.buffer, static_cast<u32>(ref.offset), size);
+         return ref.mapped_span;
+     }
+diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+index 02157b974..95829cada 100644
+--- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
++++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
+@@ -5,6 +5,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "common/rp4_trace.h"
++#include <chrono>
+ #include <memory>
+ #include <mutex>
+ #include <thread>
+@@ -21,6 +22,7 @@
+ #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
+ #include "video_core/renderer_vulkan/vk_master_semaphore.h"
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
++#include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+ #include "video_core/renderer_vulkan/vk_state_tracker.h"
+ #include "video_core/renderer_vulkan/vk_texture_cache.h"
+ #include "video_core/vulkan_common/vulkan_device.h"
+@@ -542,7 +544,16 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
+     InvalidateState();
+ 
+     const u64 signal_value = master_semaphore->NextTick();
+-    RecordWithUploadBuffer([signal_semaphore, wait_semaphore, signal_value,
++    // rp4-tuning (np164, rp4_ubo_cached): uniform-ring ranges this submission wrote. Taken here
++    // on the GPU thread after every write for it, cleaned on the worker before the submit.
++    std::array<std::pair<VkDeviceSize, VkDeviceSize>, 2> ubo_flush_ranges{};
++    size_t ubo_flush_count = 0;
++    const vk::Buffer* ubo_flush_buf =
++        rp4_staging_pool
++            ? rp4_staging_pool->TakePendingUboFlushRanges(ubo_flush_ranges, ubo_flush_count)
++            : nullptr;
++    RecordWithUploadBuffer([signal_semaphore, wait_semaphore, signal_value, ubo_flush_buf,
++                            ubo_flush_ranges, ubo_flush_count,
+                             this](vk::CommandBuffer cmdbuf, vk::CommandBuffer upload_cmdbuf) {
+         static constexpr VkMemoryBarrier WRITE_BARRIER{
+             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+@@ -555,6 +566,21 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
+         upload_cmdbuf.End();
+         cmdbuf.End();
+ 
++        // Clean the CPU cache for the uniform ring before the submit, without the submit mutex.
++        if (ubo_flush_buf) {
++            const auto rp4_t = std::chrono::steady_clock::now();
++            for (size_t i = 0; i < ubo_flush_count; ++i) {
++                ubo_flush_buf->FlushRange(ubo_flush_ranges[i].first, ubo_flush_ranges[i].second);
++            }
++            if (rp4_staging_pool) {
++                rp4_staging_pool->rp4_ring_flush_ns.fetch_add(
++                    static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                         std::chrono::steady_clock::now() - rp4_t)
++                                         .count()),
++                    std::memory_order_relaxed);
++            }
++        }
++
+         if (on_submit) {
+             on_submit();
+         }
+diff --git a/src/video_core/renderer_vulkan/vk_scheduler.h b/src/video_core/renderer_vulkan/vk_scheduler.h
+index 0b264643e..3e34fbea8 100644
+--- a/src/video_core/renderer_vulkan/vk_scheduler.h
++++ b/src/video_core/renderer_vulkan/vk_scheduler.h
+@@ -37,6 +37,7 @@ class Device;
+ class Framebuffer;
+ class GraphicsPipeline;
+ class RenderPassCache;
++class StagingBufferPool;
+ class StateTracker;
+ 
+ struct QueryCacheParams;
+@@ -152,6 +153,11 @@ public:
+     [[nodiscard]] const Rp4DeferredClearStats& Rp4GetDeferredClearStats() const noexcept {
+         return rp4_dc_stats;
+     }
++    /// rp4-tuning (np164, rp4_ubo_cached): the pool whose cached uniform ring is cleaned before
++    /// each submit (nullptr: none).
++    void SetRp4StagingPool(StagingBufferPool* pool) noexcept {
++        rp4_staging_pool = pool;
++    }
+     void SetRenderPassCache(RenderPassCache* cache) noexcept {
+         rp4_render_pass_cache = cache;
+     }
+@@ -415,6 +421,7 @@ private:
+     std::unique_ptr<CommandPool> command_pool;
+ 
+     VideoCommon::QueryCacheBase<QueryCacheParams>* query_cache = nullptr;
++    StagingBufferPool* rp4_staging_pool = nullptr;
+ 
+     vk::CommandBuffer current_cmdbuf;
+     vk::CommandBuffer current_upload_cmdbuf;
+diff --git a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
+index 75a119b40..07311a244 100644
+--- a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
++++ b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
+@@ -21,6 +21,7 @@
+ #include "common/bit_util.h"
+ #include "common/common_types.h"
+ #include "common/literals.h"
++#include "common/logging.h"
+ #include "common/rp4_trace.h"
+ #include "common/settings.h"
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
+@@ -85,9 +86,72 @@ StagingBufferPool::StagingBufferPool(const Device& device_, MemoryAllocator& mem
+     }
+     stream_pointer = stream_buffer.Mapped();
+     ASSERT_MSG(!stream_pointer.empty(), "Stream buffer must be host visible!");
++
++    // rp4-tuning (np164, np159 port): uniform buffers from a dedicated 64 MiB ring in
++    // HOST_VISIBLE | HOST_CACHED, non-coherent memory, so PanVK's UBO promotion copies read
++    // from CPU cache instead of write-combined DRAM. Per-game rp4_ubo_cached;
++    // debug.eden.ubo_cached=1 forces it on, =0 off. Without such memory, or if the allocation
++    // fails, uniforms stay in the stream buffer.
++    const long ubo_prop = Common::Rp4Trace::PropInt("debug.eden.ubo_cached", -1);
++    const bool ubo_cached =
++        ubo_prop == 1 || (ubo_prop != 0 && Settings::values.rp4_ubo_cached.GetValue());
++    if (ubo_cached && memory_allocator.CachedNonCoherentTypes() == 0) {
++        LOG_WARNING(Render_Vulkan, "rp4: ubo_cached requested but no cached non-coherent memory");
++#ifdef __ANDROID__
++        __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                            "rp4: cached uniform ring off: no cached non-coherent memory");
++#endif
++    } else if (ubo_cached) {
++        constexpr VkDeviceSize UBO_RING_SIZE = 64_MiB;
++        const VkBufferCreateInfo ubo_ci = {
++            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
++            .pNext = nullptr,
++            .flags = 0,
++            .size = UBO_RING_SIZE,
++            .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
++            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++            .queueFamilyIndexCount = 0,
++            .pQueueFamilyIndices = nullptr,
++        };
++        bool allocated = false;
++        try {
++            ubo_stream_buffer =
++                memory_allocator.CreateBuffer(ubo_ci, MemoryUsage::CachedNonCoherent);
++            allocated = true;
++        } catch (const vk::Exception& e) {
++            LOG_WARNING(Render_Vulkan, "rp4: cached uniform ring not allocated: {}", e.what());
++        }
++        if (allocated) {
++            ubo_stream_pointer = ubo_stream_buffer.Mapped();
++        }
++        if (allocated && !ubo_stream_pointer.empty()) {
++            // Write back whatever the driver or kernel left dirty in the new mapping.
++            ubo_stream_buffer.Flush();
++            ubo_stream_buffer_size = UBO_RING_SIZE;
++            ubo_region_size = UBO_RING_SIZE / StagingBufferPool::NUM_SYNCS;
++            ubo_stream_enabled = true;
++            scheduler.SetRp4StagingPool(this);
++        } else if (allocated) {
++            ubo_stream_buffer = vk::Buffer{};
++        }
++        LOG_INFO(Render_Vulkan, "rp4: cached uniform ring {}, {} MiB, coherent={}",
++                 ubo_stream_enabled ? "on" : "off (allocation failed)", UBO_RING_SIZE >> 20,
++                 ubo_stream_enabled && ubo_stream_buffer.IsHostCoherent());
++#ifdef __ANDROID__
++        __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                            "rp4: cached uniform ring %s, %u MiB, coherent=%d",
++                            ubo_stream_enabled ? "on" : "off (allocation failed)",
++                            static_cast<unsigned>(UBO_RING_SIZE >> 20),
++                            ubo_stream_enabled && ubo_stream_buffer.IsHostCoherent() ? 1 : 0);
++#endif
++    }
+ }
+ 
+-StagingBufferPool::~StagingBufferPool() = default;
++StagingBufferPool::~StagingBufferPool() {
++    if (ubo_stream_enabled) {
++        scheduler.SetRp4StagingPool(nullptr);
++    }
++}
+ 
+ StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool deferred) {
+     if (!deferred && usage == MemoryUsage::Upload && size <= region_size) {
+@@ -96,6 +160,62 @@ StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool
+     return GetStagingBuffer(size, usage, deferred);
+ }
+ 
++StagingBufferRef StagingBufferPool::RequestUniformCached(size_t size) {
++    if (ubo_stream_enabled && size <= ubo_region_size) {
++        return GetUboStreamBuffer(size);
++    }
++    return Request(size, MemoryUsage::Upload);
++}
++
++const vk::Buffer* StagingBufferPool::TakePendingUboFlushRanges(
++    std::array<std::pair<VkDeviceSize, VkDeviceSize>, 2>& ranges, size_t& count) noexcept {
++    count = 0;
++    if (!ubo_stream_enabled) {
++        return nullptr;
++    }
++    if (ubo_flush_all) {
++        ranges[count++] = {0, ubo_stream_buffer_size};
++    } else if (ubo_flush_wrapped) {
++        if (ubo_flush_wrap_end > ubo_flush_begin) {
++            ranges[count++] = {static_cast<VkDeviceSize>(ubo_flush_begin),
++                               static_cast<VkDeviceSize>(ubo_flush_wrap_end - ubo_flush_begin)};
++        }
++        if (ubo_iterator > 0) {
++            ranges[count++] = {0, static_cast<VkDeviceSize>(ubo_iterator)};
++        }
++    } else if (ubo_iterator > ubo_flush_begin) {
++        ranges[count++] = {static_cast<VkDeviceSize>(ubo_flush_begin),
++                           static_cast<VkDeviceSize>(ubo_iterator - ubo_flush_begin)};
++    }
++    ubo_flush_begin = ubo_iterator;
++    ubo_flush_wrap_end = 0;
++    ubo_flush_wrapped = false;
++    ubo_flush_all = false;
++    for (size_t i = 0; i < count; ++i) {
++        rp4_ring_flushed += ranges[i].second;
++    }
++    rp4_ring_submits += count > 0 ? 1 : 0;
++    const auto now = std::chrono::steady_clock::now();
++    if (now - rp4_ring_t0 >= std::chrono::seconds(2)) {
++#ifdef __ANDROID__
++        __android_log_print(
++            ANDROID_LOG_INFO, "eden-rp4",
++            "cached uniform ring/2s: %llu KiB in %llu requests, %llu fallbacks, %llu KiB flushed "
++            "in %llu submits, flush %.2f ms",
++            static_cast<unsigned long long>(rp4_ring_bytes >> 10),
++            static_cast<unsigned long long>(rp4_ring_requests),
++            static_cast<unsigned long long>(rp4_ring_fallbacks),
++            static_cast<unsigned long long>(rp4_ring_flushed >> 10),
++            static_cast<unsigned long long>(rp4_ring_submits),
++            static_cast<double>(rp4_ring_flush_ns.exchange(0, std::memory_order_relaxed)) / 1e6);
++#endif
++        rp4_ring_t0 = now;
++        rp4_ring_bytes = rp4_ring_requests = rp4_ring_fallbacks = 0;
++        rp4_ring_flushed = rp4_ring_submits = 0;
++    }
++    return count > 0 ? &ubo_stream_buffer : nullptr;
++}
++
+ void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) {
+     auto& entries = GetCache(ref.usage)[ref.log2_level].entries;
+     const auto is_this_one = [&ref](const StagingBuffer& entry) {
+@@ -152,12 +272,68 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
+     };
+ }
+ 
++StagingBufferRef StagingBufferPool::GetUboStreamBuffer(size_t size) {
++    if (AreUboRegionsActive(UboRegion(ubo_free_iterator) + 1,
++                            (std::min)(UboRegion(ubo_iterator + size) + 1, NUM_SYNCS))) {
++        ++rp4_ring_fallbacks;
++        return Request(size, MemoryUsage::Upload);
++    }
++    // Wrap only when the start of the ring is free. Otherwise nothing changes and this request
++    // uses the old stream buffer; the next one tries the wrap again. (Resetting the iterators
++    // first, as the old stream buffer does, would let the next request write at offset 0 while
++    // the GPU may still read the previous lap there.)
++    if (ubo_iterator + size >= ubo_stream_buffer_size &&
++        AreUboRegionsActive(0, UboRegion(size) + 1)) {
++        ++rp4_ring_fallbacks;
++        return Request(size, MemoryUsage::Upload);
++    }
++    const u64 current_tick = scheduler.CurrentTick();
++    std::fill(ubo_sync_ticks.begin() + UboRegion(ubo_used_iterator),
++              ubo_sync_ticks.begin() + UboRegion(ubo_iterator), current_tick);
++    ubo_used_iterator = ubo_iterator;
++    ubo_free_iterator = (std::max)(ubo_free_iterator, ubo_iterator + size);
++
++    if (ubo_iterator + size >= ubo_stream_buffer_size) {
++        std::fill(ubo_sync_ticks.begin() + UboRegion(ubo_used_iterator),
++                  ubo_sync_ticks.begin() + NUM_SYNCS, current_tick);
++        if (ubo_flush_wrapped) {
++            ubo_flush_all = true;
++        } else {
++            ubo_flush_wrapped = true;
++            ubo_flush_wrap_end = ubo_iterator;
++        }
++        ubo_used_iterator = 0;
++        ubo_iterator = 0;
++        ubo_free_iterator = size;
++    }
++    const size_t offset = ubo_iterator;
++    ++rp4_ring_requests;
++    rp4_ring_bytes += size;
++    // MAX_ALIGNMENT (256B) is a multiple of the 64B CPU cache line, so GPU-thread writes for
++    // the next submit never share a cache line with VulkanWorker's FlushRange().
++    ubo_iterator = Common::AlignUp(ubo_iterator + size, MAX_ALIGNMENT);
++    return StagingBufferRef{
++        .buffer = *ubo_stream_buffer,
++        .offset = static_cast<VkDeviceSize>(offset),
++        .mapped_span = ubo_stream_pointer.subspan(offset, size),
++        .usage{},
++        .log2_level{},
++        .index{},
++    };
++}
++
+ bool StagingBufferPool::AreRegionsActive(size_t region_begin, size_t region_end) const {
+     const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
+     return std::any_of(sync_ticks.begin() + region_begin, sync_ticks.begin() + region_end,
+                        [gpu_tick](u64 sync_tick) { return gpu_tick < sync_tick; });
+ };
+ 
++bool StagingBufferPool::AreUboRegionsActive(size_t region_begin, size_t region_end) const {
++    const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
++    return std::any_of(ubo_sync_ticks.begin() + region_begin, ubo_sync_ticks.begin() + region_end,
++                       [gpu_tick](u64 sync_tick) { return gpu_tick < sync_tick; });
++}
++
+ StagingBufferRef StagingBufferPool::GetStagingBuffer(size_t size, MemoryUsage usage,
+                                                      bool deferred) {
+     if (const std::optional<StagingBufferRef> ref = TryGetReservedBuffer(size, usage, deferred)) {
+diff --git a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h
+index 3461a53ff..b30c0d783 100644
+--- a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h
++++ b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h
+@@ -3,7 +3,11 @@
+ 
+ #pragma once
+ 
++#include <array>
++#include <atomic>
++#include <chrono>
+ #include <climits>
++#include <utility>
+ #include <vector>
+ 
+ #include "common/common_types.h"
+@@ -42,6 +46,14 @@ public:
+     ~StagingBufferPool();
+ 
+     StagingBufferRef Request(size_t size, MemoryUsage usage, bool deferred = false);
++    /// rp4-tuning (np164, rp4_ubo_cached / debug.eden.ubo_cached): a slice of the CPU-cached
++    /// (WB) uniform-only ring when it is on and has room; Request(size, Upload) otherwise.
++    StagingBufferRef RequestUniformCached(size_t size);
++    /// rp4-tuning (np164): ranges of the uniform ring written since the previous call. Called
++    /// on the GPU thread in Scheduler::SubmitExecution; the ranges are cleaned on the worker
++    /// before vkQueueSubmit, outside the submit mutex. Returns nullptr when nothing to clean.
++    const vk::Buffer* TakePendingUboFlushRanges(
++        std::array<std::pair<VkDeviceSize, VkDeviceSize>, 2>& ranges, size_t& count) noexcept;
+     void FreeDeferred(StagingBufferRef& ref);
+ 
+     [[nodiscard]] VkBuffer StreamBuf() const noexcept {
+@@ -93,8 +105,10 @@ private:
+     using StagingBuffersCache = std::array<StagingBuffers, NUM_LEVELS>;
+ 
+     StagingBufferRef GetStreamBuffer(size_t size);
++    StagingBufferRef GetUboStreamBuffer(size_t size);
+ 
+     bool AreRegionsActive(size_t region_begin, size_t region_end) const;
++    bool AreUboRegionsActive(size_t region_begin, size_t region_end) const;
+ 
+     StagingBufferRef GetStagingBuffer(size_t size, MemoryUsage usage, bool deferred = false);
+ 
+@@ -111,6 +125,9 @@ private:
+     size_t Region(size_t iter) const noexcept {
+         return iter / region_size;
+     }
++    size_t UboRegion(size_t iter) const noexcept {
++        return iter / ubo_region_size;
++    }
+ 
+     const Device& device;
+     MemoryAllocator& memory_allocator;
+@@ -138,6 +155,31 @@ private:
+     /// debug.eden.dl_cached=1), read when the pool is created.
+     bool rp4_dl_cached = false;
+     bool rp4_dl_logged = false;
++
++    // rp4-tuning (np164, rp4_ubo_cached): dedicated WB-mapped uniform-only ring (np159).
++    bool ubo_stream_enabled = false;
++    vk::Buffer ubo_stream_buffer;
++    std::span<u8> ubo_stream_pointer;
++    VkDeviceSize ubo_stream_buffer_size = 0;
++    VkDeviceSize ubo_region_size = 0;
++    size_t ubo_iterator = 0;
++    size_t ubo_used_iterator = 0;
++    size_t ubo_free_iterator = 0;
++    std::array<u64, NUM_SYNCS> ubo_sync_ticks{};
++    size_t ubo_flush_begin = 0;
++    size_t ubo_flush_wrap_end = 0;
++    bool ubo_flush_wrapped = false;
++    bool ubo_flush_all = false;
++    // Ring use, logged every 2 s (GPU thread), and flush time (worker thread).
++    u64 rp4_ring_bytes = 0;
++    u64 rp4_ring_requests = 0;
++    u64 rp4_ring_fallbacks = 0;
++    u64 rp4_ring_flushed = 0;
++    u64 rp4_ring_submits = 0;
++    std::chrono::steady_clock::time_point rp4_ring_t0 = std::chrono::steady_clock::now();
++
++public:
++    std::atomic<u64> rp4_ring_flush_ns{0};
+ };
+ 
+ } // namespace Vulkan
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+index 5c7e97534..65172ea75 100644
+--- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
++++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+@@ -12,7 +12,10 @@
+ 
+ #ifdef __ANDROID__
+ #include <android/api-level.h>
++#include <android/log.h>
++#include <string>
+ #include <thread>
++#include <fmt/format.h>
+ #endif
+ 
+ #include "common/logging.h"
+@@ -43,6 +46,12 @@ constexpr auto Rp4PresentDeadline(std::chrono::nanoseconds now, std::chrono::nan
+     next += period;
+     return deadline;
+ }
++
++// rp4-tuning (np164): to the Eden log and to logcat (tag eden-rp4).
++void Rp4PresentLog(const std::string& line) {
++    LOG_INFO(Render_Vulkan, "{}", line);
++    __android_log_print(ANDROID_LOG_INFO, "eden-rp4", "%s", line.c_str());
++}
+ #endif
+ 
+ VkSurfaceFormatKHR ChooseSwapSurfaceFormat(vk::Span<VkSurfaceFormatKHR> formats) {
+@@ -174,8 +183,104 @@ void Swapchain::Create(
+ 
+     resource_ticks.clear();
+     resource_ticks.resize(image_count);
++#ifdef __ANDROID__
++    Rp4SetupPresent();
++#endif
++}
++
++#ifdef __ANDROID__
++void Swapchain::Rp4SetupPresent() {
++    // E1: PanVK's vkQueueSignalReleaseImageANDROID returns at once with fence -1 when the
++    // present waits on no semaphore, without touching the VkQueue, so vkQueuePresentKHR then
++    // does not need the submit mutex. Any other driver, or a present that waits on the render
++    // semaphore, keeps it.
++    rp4_present_nolock_prop = Common::Rp4Trace::PropInt("debug.eden.present_nolock", 1);
++    rp4_nolock = device.GetDriverID() == VK_DRIVER_ID_MESA_PANVK && rp4_present_nolock_prop != 0;
++    rp4_present_logged = false;
++
++    // E2: debug.eden.vsync_pll=1 forces the PLL on, =0 off; unset follows rp4_vsync_pll.
++    rp4_vsync_pll_prop = Common::Rp4Trace::PropInt("debug.eden.vsync_pll", -1);
++    const bool pll_wanted = rp4_vsync_pll_prop == 1 ||
++                            (rp4_vsync_pll_prop != 0 && Settings::values.rp4_vsync_pll.GetValue());
++    rp4_pll_on = false;
++    rp4_past = nullptr;
++    rp4_pll_no_feedback = 0;
++    s64 driver_refresh = 0;
++    if (pll_wanted && android_get_device_api_level() >= 30 && device.IsDisplayTimingEnabled() &&
++        swapchain) {
++        const auto& dld = device.GetDispatchLoader();
++        rp4_past = reinterpret_cast<PFN_vkGetPastPresentationTimingGOOGLE>(
++            dld.vkGetDeviceProcAddr(*device.GetLogical(), "vkGetPastPresentationTimingGOOGLE"));
++        const auto refresh_fn = reinterpret_cast<PFN_vkGetRefreshCycleDurationGOOGLE>(
++            dld.vkGetDeviceProcAddr(*device.GetLogical(), "vkGetRefreshCycleDurationGOOGLE"));
++        VkRefreshCycleDurationGOOGLE refresh{};
++        if (refresh_fn && refresh_fn(*device.GetLogical(), *swapchain, &refresh) == VK_SUCCESS) {
++            driver_refresh = static_cast<s64>(refresh.refreshDuration);
++        }
++        rp4_pll_on = rp4_past != nullptr;
++    }
++    Rp4Pll::Params params;
++    params.target_ns = Rp4Pll::TargetFromUs(Common::Rp4Trace::PropInt(
++        "debug.eden.pll_target_us", static_cast<long>(Rp4Pll::DEFAULT_TARGET_US)));
++    const long slip_us = Common::Rp4Trace::PropInt("debug.eden.pll_slip_us", -1);
++    params.slip_ns = slip_us < 0 ? Rp4Pll::SlipFromTarget(params.target_ns) : static_cast<s64>(slip_us) * 1000;
++    Rp4Pll::Init(rp4_pll, driver_refresh, params);
++    if (pll_wanted) {
++        Rp4PresentLog(fmt::format(
++            "rp4 vsync-pll: {} (api {}, display_timing {}), driver refresh {} ns, start T={} ns, "
++            "target {} us, slip {} us",
++            rp4_pll_on ? "on" : "unavailable", android_get_device_api_level(),
++            device.IsDisplayTimingEnabled() ? 1 : 0, driver_refresh, rp4_pll.Refresh(),
++            params.target_ns / 1000, params.slip_ns / 1000));
++    }
+ }
+ 
++void Swapchain::Rp4PllDrain() {
++    std::array<VkPastPresentationTimingGOOGLE, Rp4Pll::RING_SIZE> past{};
++    u32 count = static_cast<u32>(past.size());
++    const VkResult result = rp4_past(*device.GetLogical(), *swapchain, &count, past.data());
++    if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
++        Rp4PresentLog(fmt::format("rp4 vsync-pll: vkGetPastPresentationTimingGOOGLE returned {}, "
++                                  "back to regular pacing",
++                                  string_VkResult(result)));
++        rp4_past = nullptr;
++        return;
++    }
++    std::array<Rp4Pll::PastTiming, Rp4Pll::RING_SIZE> batch{};
++    count = (std::min)(count, static_cast<u32>(batch.size()));
++    for (u32 i = 0; i < count; ++i) {
++        batch[i] = {past[i].presentID, past[i].actualPresentTime};
++    }
++    const Rp4Pll::UpdateResult r = Rp4Pll::Update(rp4_pll, batch.data(), count);
++    if (r.samples == 0 && !rp4_pll.locked) {
++        // The loader reports nothing (frame timestamps unsupported): keep np162 pacing.
++        if (++rp4_pll_no_feedback >= 240) {
++            Rp4PresentLog("rp4 vsync-pll: no display timing feedback, back to regular pacing");
++            rp4_past = nullptr;
++        }
++        return;
++    }
++    rp4_pll_no_feedback = 0;
++    if (r.locked_now) {
++        Rp4PresentLog(fmt::format(
++            "rp4 vsync-pll: locked T={} ns lat={} us target={} us err={} us shift={} us "
++            "samples={}",
++            rp4_pll.Refresh(), r.median_lat / 1000, rp4_pll.params.target_ns / 1000, r.err / 1000,
++            r.shift / 1000, r.samples));
++    }
++    if (rp4_pll.stats.frames >= 300) {
++        const Rp4Pll::Stats& st = rp4_pll.stats;
++        Rp4PresentLog(fmt::format(
++            "rp4 vsync-pll/{}f: T={} ns lat={} us err={} us moved={} us late={} slips={} "
++            "rebases={} samples={} locked={}",
++            st.frames, rp4_pll.Refresh(), st.last_lat / 1000, st.last_err / 1000,
++            st.shift_sum / 1000, st.late, st.slips, st.rebases, st.samples,
++            rp4_pll.locked ? 1 : 0));
++        rp4_pll.stats = {};
++    }
++}
++#endif
++
+ bool Swapchain::AcquireNextImage() {
+     Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::AcquireImage};
+     const VkResult result = device.GetLogical().AcquireNextImageKHR(
+@@ -242,22 +347,61 @@ void Swapchain::Present(VkSemaphore render_semaphore, u64 completed_frame_tick)
+     }
+ 
+ #ifdef __ANDROID__
++    // rp4-tuning (np164): the vsync PLL paces only the fence-only path, where the image is
++    // finished when we get here and the present call itself does not wait.
++    bool rp4_pll_frame = false;
+     if (android_get_device_api_level() >= 30 &&
+         Settings::values.frame_pacing_mode.GetValue() == Settings::FramePacingMode::Target_30) {
+         using namespace std::chrono;
+         const auto now = steady_clock::now();
+         const auto ready = duration_cast<nanoseconds>(now.time_since_epoch());
+-        const auto deadline = Rp4PresentDeadline(ready, rp4_next_present);
++        if (rp4_pll_on && rp4_past && render_semaphore == VK_NULL_HANDLE) {
++            // Outside the submit mutex.
++            if (Rp4Pll::CheckPause(rp4_pll, ready.count())) {
++                Rp4PresentLog("rp4 vsync-pll: paused > 500 ms, lock reset");
++            }
++            if (Rp4Pll::ShouldDrain(rp4_pll)) {
++                Rp4PllDrain();
++            }
++            rp4_pll_frame = rp4_past != nullptr;
++        }
++        const auto deadline = rp4_pll_frame
++                                  ? nanoseconds{Rp4Pll::Deadline(rp4_pll, ready.count())}
++                                  : Rp4PresentDeadline(ready, rp4_next_present);
+         if (deadline > ready) {
+             std::this_thread::sleep_until(now + (deadline - ready));
+         }
+     } else {
+         rp4_next_present = {};
++        if (rp4_pll.next != 0) {
++            Rp4Pll::ResetLock(rp4_pll);
++        }
+     }
++    VkPresentTimeGOOGLE rp4_time{};
++    const VkPresentTimesInfoGOOGLE rp4_times{
++        .sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE,
++        .pNext = nullptr,
++        .swapchainCount = 1,
++        .pTimes = &rp4_time,
++    };
++    // E1: no submit mutex for a present that waits on nothing, on PanVK.
++    const bool rp4_lockless = rp4_nolock && render_semaphore == VK_NULL_HANDLE;
++    if (!rp4_present_logged) {
++        rp4_present_logged = true;
++        Rp4PresentLog(fmt::format(
++            "rp4 present: lockless={} (panvk={} present_nolock={} fence_only={}), vsync-pll={} "
++            "(rp4_vsync_pll={} vsync_pll prop={})",
++            rp4_lockless ? 1 : 0, device.GetDriverID() == VK_DRIVER_ID_MESA_PANVK ? 1 : 0,
++            rp4_present_nolock_prop, render_semaphore == VK_NULL_HANDLE ? 1 : 0,
++            rp4_pll_on ? 1 : 0, Settings::values.rp4_vsync_pll.GetValue() ? 1 : 0,
++            rp4_vsync_pll_prop));
++    }
++#else
++    constexpr bool rp4_lockless = false;
+ #endif
+     Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::QueuePresent};
+     const auto present_queue{device.GetPresentQueue()};
+-    const VkPresentInfoKHR present_info{
++    VkPresentInfoKHR present_info{
+         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+         .pNext = nullptr,
+         .waitSemaphoreCount = render_semaphore ? 1U : 0U,
+@@ -267,8 +411,26 @@ void Swapchain::Present(VkSemaphore render_semaphore, u64 completed_frame_tick)
+         .pImageIndices = &image_index,
+         .pResults = nullptr,
+     };
+-    std::scoped_lock lock{scheduler.submit_mutex};
+-    switch (const VkResult result = present_queue.Present(present_info)) {
++#ifdef __ANDROID__
++    if (rp4_pll_frame) {
++        // desiredPresentTime 0: feedback only, never ask SurfaceFlinger to hold a frame.
++        // steady_clock is CLOCK_MONOTONIC, the clock of actualPresentTime.
++        const s64 call_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                std::chrono::steady_clock::now().time_since_epoch())
++                                .count();
++        rp4_time.presentID = Rp4Pll::RecordPresent(rp4_pll, call_ns);
++        rp4_time.desiredPresentTime = 0;
++        present_info.pNext = &rp4_times;
++    }
++#endif
++    const VkResult present_result = [&] {
++        if (rp4_lockless) {
++            return present_queue.Present(present_info);
++        }
++        std::scoped_lock lock{scheduler.submit_mutex};
++        return present_queue.Present(present_info);
++    }();
++    switch (const VkResult result = present_result) {
+     case VK_SUCCESS:
+         break;
+     case VK_SUBOPTIMAL_KHR:
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.h b/src/video_core/renderer_vulkan/vk_swapchain.h
+index e1918537c..d162c395f 100644
+--- a/src/video_core/renderer_vulkan/vk_swapchain.h
++++ b/src/video_core/renderer_vulkan/vk_swapchain.h
+@@ -10,6 +10,7 @@
+ #include <vector>
+ 
+ #include "common/common_types.h"
++#include "video_core/renderer_vulkan/rp4_present_pll.h"
+ #include "video_core/vulkan_common/vulkan_wrapper.h"
+ 
+ namespace Layout {
+@@ -119,6 +120,13 @@ private:
+ 
+     bool NeedsPresentModeUpdate() const;
+ 
++#ifdef __ANDROID__
++    /// rp4-tuning (np164): read the present switches once per swapchain creation.
++    void Rp4SetupPresent();
++    /// rp4-tuning (np164): drain VK_GOOGLE_display_timing feedback into the vsync PLL.
++    void Rp4PllDrain();
++#endif
++
+     VkSurfaceKHR_T* surface;
+ 
+     const Device& device;
+@@ -139,6 +147,17 @@ private:
+     u32 frame_index{};
+ #ifdef __ANDROID__
+     std::chrono::nanoseconds rp4_next_present{};
++    /// rp4-tuning (np164, debug.eden.present_nolock, default on): present without the submit
++    /// mutex on PanVK when no render semaphore is waited on (rp4_fence_only).
++    bool rp4_nolock{};
++    bool rp4_present_logged{};
++    /// rp4-tuning (np164, rp4_vsync_pll / debug.eden.vsync_pll): closed-loop Target_30 pacing.
++    bool rp4_pll_on{};
++    long rp4_present_nolock_prop{1};
++    long rp4_vsync_pll_prop{-1};
++    u32 rp4_pll_no_feedback{};
++    PFN_vkGetPastPresentationTimingGOOGLE rp4_past{};
++    Rp4Pll::State rp4_pll{};
+ #endif
+ 
+     VkFormat image_view_format{};
+diff --git a/src/video_core/vulkan_common/vulkan_device.cpp b/src/video_core/vulkan_common/vulkan_device.cpp
+index a9cf0e452..7e4961516 100644
+--- a/src/video_core/vulkan_common/vulkan_device.cpp
++++ b/src/video_core/vulkan_common/vulkan_device.cpp
+@@ -927,6 +927,15 @@ bool Device::GetSuitability(bool requires_swapchain) {
+ 
+     FOR_EACH_VK_FEATURE_EXT(FEATURE_EXTENSION);
+     FOR_EACH_VK_EXTENSION(EXTENSION);
++#if defined(ANDROID) && defined(ARCHITECTURE_arm64)
++    // rp4-tuning (np164): Android's loader implements VK_GOOGLE_display_timing itself. Loading
++    // it changes nothing until a present passes VkPresentTimesInfoGOOGLE, which only the vsync
++    // PLL does (rp4_vsync_pll or debug.eden.vsync_pll=1), so one APK can A/B it with a prop.
++    if (requires_swapchain && android_get_device_api_level() >= 30 &&
++        supported_extensions.contains(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME)) {
++        loaded_extensions.insert(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
++    }
++#endif
+ 
+     if (supported_extensions.contains(VK_KHR_ROBUSTNESS_2_EXTENSION_NAME)) {
+         loaded_extensions.erase(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+diff --git a/src/video_core/vulkan_common/vulkan_device.h b/src/video_core/vulkan_common/vulkan_device.h
+index 67c4641e2..7e1655213 100644
+--- a/src/video_core/vulkan_common/vulkan_device.h
++++ b/src/video_core/vulkan_common/vulkan_device.h
+@@ -769,6 +769,11 @@ public:
+         return properties.driver.driverName;
+     }
+ 
++    /// rp4-tuning (np164): VK_GOOGLE_display_timing was loaded (Android 30+ when offered).
++    bool IsDisplayTimingEnabled() const {
++        return loaded_extensions.contains(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
++    }
++
+     /// Returns the list of available extensions.
+     const std::set<std::string, std::less<>>& GetAvailableExtensions() const {
+         return supported_extensions;
+diff --git a/src/video_core/vulkan_common/vulkan_wrapper.cpp b/src/video_core/vulkan_common/vulkan_wrapper.cpp
+index 559bc1d2c..7d62e4590 100644
+--- a/src/video_core/vulkan_common/vulkan_wrapper.cpp
++++ b/src/video_core/vulkan_common/vulkan_wrapper.cpp
+@@ -508,6 +508,12 @@ void Buffer::Flush() const {
+     }
+ }
+ 
++void Buffer::FlushRange(VkDeviceSize offset, VkDeviceSize size) const {
++    if (!is_coherent && size > 0) {
++        vmaFlushAllocation(allocator, allocation, offset, size);
++    }
++}
++
+ void Buffer::Invalidate() const {
+     if (!is_coherent) {
+         vmaInvalidateAllocation(allocator, allocation, 0, VK_WHOLE_SIZE);
+diff --git a/src/video_core/vulkan_common/vulkan_wrapper.h b/src/video_core/vulkan_common/vulkan_wrapper.h
+index cf64c2a79..e66680f20 100644
+--- a/src/video_core/vulkan_common/vulkan_wrapper.h
++++ b/src/video_core/vulkan_common/vulkan_wrapper.h
+@@ -780,6 +780,9 @@ public:
+ 
+     void Flush() const;
+ 
++    /// rp4-tuning (np164): clean [offset, offset + size) of a non-coherent mapping.
++    void FlushRange(VkDeviceSize offset, VkDeviceSize size) const;
++
+     /// rp4-tuning: whether the memory backing this buffer is host coherent.
+     [[nodiscard]] bool IsHostCoherent() const noexcept {
+         return is_coherent;
+diff --git a/src/video_core/renderer_vulkan/rp4_present_pll.h b/src/video_core/renderer_vulkan/rp4_present_pll.h
+new file mode 100644
+index 000000000..963c2cdbe
+--- /dev/null
++++ b/src/video_core/renderer_vulkan/rp4_present_pll.h
+@@ -0,0 +1,360 @@
++// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++// rp4-tuning (rp4_vsync_pll / debug.eden.vsync_pll): closed-loop present pacing for Target_30 on
++// Android 30+. Pure integer math with no Vulkan or OS dependency, so it can be unit-tested
++// offline (rp4pro-switch-tuning eden/experiments/test_np164.py).
++//
++// Model. SurfaceFlinger shows a buffer queued at time c on the first refresh V with
++// V - c >= L0 (the latch cutoff; ~16.2 ms on the RP4 Pro). So `lat = actualPresentTime - c`
++// lies in [L0, L0 + T) and depends only on the phase of c modulo the refresh period T. The
++// loop measures that phase from VK_GOOGLE_display_timing feedback and moves the 2T present
++// grid so that a frame presented on its grid slot gets `lat == target`, leaving
++// `target - L0` (~10.3 ms at the default 26.5 ms) for a late frame to still make its refresh.
++//
++// Sign: presenting d later lowers lat by d. A measured lat above the target (err > 0) moves
++// the grid later (+), a lat below it moves the grid earlier (-).
++//
++// Phase is measured against each frame's grid slot, not against the moment the frame was
++// actually presented: a late frame (presented at `ready > slot`) shows on the same refresh as
++// an on-time one or on the next, and both give the slot's phase modulo T exactly. Measuring
++// against the late call instead reads lateness as phase error and drags the grid earlier,
++// which makes the next frames later still.
++//
++// The slot phase is fixed modulo T, but each slot can sit on either of the two refreshes of a
++// 2T period. The lock is taken once LOCK_MIN_FRAMES frames were paced on the unlocked grid,
++// and picks the slot that leaves those frames early (they wait for it) by the spread they
++// showed, rather than late. When frames drift late anyway (a guest clock a
++// bit slower than the display), it moves the grid one refresh later ("slip") once frames
++// come within MIN_TARGET_US of the latch cutoff: one frame shows for 3 refreshes then,
++// instead of frames missing their refresh at random.
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cstddef>
++#include <cstdint>
++
++namespace Vulkan::Rp4Pll {
++
++inline constexpr int64_t DEFAULT_REFRESH_NS = 16'661'254; // RP4 Pro panel, measured
++inline constexpr int64_t MIN_REFRESH_NS = 16'000'000;
++inline constexpr int64_t MAX_REFRESH_NS = 17'500'000;
++inline constexpr int64_t REFRESH_TOLERANCE_NS = 250'000;
++inline constexpr int64_t MAX_LATENCY_NS = 45'000'000;
++inline constexpr int64_t MAX_STEP_NS = 400'000;
++inline constexpr int64_t PAUSE_NS = 500'000'000;
++inline constexpr int64_t MIN_TARGET_US = 18'000;
++inline constexpr int64_t MAX_TARGET_US = 30'000;
++inline constexpr int64_t DEFAULT_TARGET_US = 26'500;
++inline constexpr int64_t MIN_SLIP_NS = 2'000'000;
++inline constexpr uint32_t DRAIN_INTERVAL = 8;
++inline constexpr uint32_t SLIP_WINDOW = 8;
++inline constexpr uint32_t SLIP_LATE_FRAMES = 2;
++inline constexpr size_t RECENT = 8;
++inline constexpr uint32_t LOCK_MIN_FRAMES = 4;
++inline constexpr size_t RING_SIZE = 32;
++
++/// x modulo m in [0, m), for any sign of x. m > 0.
++[[nodiscard]] constexpr int64_t Mod(int64_t x, int64_t m) noexcept {
++    const int64_t r = x % m;
++    return r < 0 ? r + m : r;
++}
++
++/// x modulo t in [-t/2, t/2): the shortest phase shift equivalent to x.
++[[nodiscard]] constexpr int64_t Wrap(int64_t x, int64_t t) noexcept {
++    const int64_t r = Mod(x, t);
++    return r >= t - t / 2 ? r - t : r;
++}
++
++/// debug.eden.pll_target_us, clamped to [18 ms, 30 ms], in ns.
++[[nodiscard]] constexpr int64_t TargetFromUs(int64_t us) noexcept {
++    return std::clamp<int64_t>(us, MIN_TARGET_US, MAX_TARGET_US) * 1000;
++}
++
++/// Lateness past a slot that counts toward a slip: within MIN_TARGET_US of missing the
++/// refresh (target - 18 ms; 8.5 ms at the default target), at least 2 ms.
++[[nodiscard]] constexpr int64_t SlipFromTarget(int64_t target_ns) noexcept {
++    return std::max(target_ns - MIN_TARGET_US * 1000, MIN_SLIP_NS);
++}
++
++/// A refresh period from the driver (vkGetRefreshCycleDurationGOOGLE), or the RP4 Pro's
++/// measured period when it is missing or implausible.
++[[nodiscard]] constexpr int64_t InitialRefresh(int64_t driver_ns) noexcept {
++    return driver_ns >= MIN_REFRESH_NS && driver_ns <= MAX_REFRESH_NS ? driver_ns
++                                                                       : DEFAULT_REFRESH_NS;
++}
++
++struct Params {
++    int64_t target_ns = DEFAULT_TARGET_US * 1000;
++    /// A locked grid moves one refresh later when SLIP_LATE_FRAMES of SLIP_WINDOW frames
++    /// arrived more than this after their slot (0 disables).
++    int64_t slip_ns = SlipFromTarget(DEFAULT_TARGET_US * 1000);
++    /// Measure phase against the grid slot (true) or the actual present call (false).
++    bool slot_reference = true;
++};
++
++/// VkPastPresentationTimingGOOGLE, reduced to the two fields the loop reads.
++struct PastTiming {
++    uint32_t present_id;
++    uint64_t actual_present_ns;
++};
++
++struct Entry {
++    uint32_t id;
++    int64_t slot;  ///< grid slot the frame was paced to (== call for an on-time frame)
++    int64_t call;  ///< steady_clock right before vkQueuePresentKHR
++    int64_t shift; ///< State::shift_total when the frame was presented
++};
++
++struct Stats {
++    uint32_t frames = 0;
++    uint32_t batches = 0;
++    uint32_t samples = 0;
++    uint32_t late = 0;
++    uint32_t slips = 0;
++    uint32_t rebases = 0;
++    int64_t shift_sum = 0;
++    int64_t last_err = 0;
++    int64_t last_lat = 0;
++};
++
++struct State {
++    Params params{};
++    int64_t refresh_q8 = DEFAULT_REFRESH_NS << 8; ///< refresh period, 1/256 ns
++    int64_t next = 0;                             ///< next grid slot (0 = none)
++    int64_t pending_slot = 0;                     ///< slot of the last Deadline()
++    int64_t shift_total = 0;                      ///< sum of every phase move of the grid
++    int64_t last_actual = 0;
++    bool locked = false;
++    uint32_t present_id = 0;
++    uint32_t since_drain = 0;
++    uint32_t window_frames = 0;
++    uint32_t window_late = 0;
++    std::array<int64_t, RECENT> recent{}; ///< ready - slot of the last frames (< 0: early)
++    uint32_t recent_n = 0;
++    uint32_t recent_pos = 0;
++    std::array<Entry, RING_SIZE> ring{};
++    Stats stats{};
++
++    [[nodiscard]] int64_t Refresh() const noexcept {
++        return (refresh_q8 + 128) >> 8;
++    }
++};
++
++struct UpdateResult {
++    uint32_t samples = 0;
++    bool locked_now = false;
++    bool adjusted = false;
++    int64_t err = 0;        ///< wrapped median phase error, ns
++    int64_t shift = 0;      ///< move applied to the grid, ns
++    int64_t median_lat = 0; ///< median actualPresentTime - call, ns
++};
++
++/// Forget the phase (swapchain recreated, paused > 500 ms). Keeps the refresh estimate.
++inline void ResetLock(State& s) noexcept {
++    s.locked = false;
++    s.next = 0;
++    s.pending_slot = 0;
++    s.last_actual = 0;
++    s.since_drain = 0;
++    s.window_frames = 0;
++    s.window_late = 0;
++    s.recent_n = 0;
++    s.recent_pos = 0;
++    s.ring = {};
++}
++
++inline void Init(State& s, int64_t refresh_ns, const Params& params) noexcept {
++    s = State{};
++    s.params = params;
++    s.refresh_q8 = InitialRefresh(refresh_ns) << 8;
++}
++
++/// Call with the time a frame became ready, before Deadline(). Returns true if the lock was
++/// dropped because nothing was presented for more than PAUSE_NS.
++inline bool CheckPause(State& s, int64_t now) noexcept {
++    if (s.next != 0 && now > s.next + PAUSE_NS) {
++        ResetLock(s);
++        return true;
++    }
++    return false;
++}
++
++/// Read presentation feedback every DRAIN_INTERVAL presents, and on every present until locked.
++[[nodiscard]] inline bool ShouldDrain(const State& s) noexcept {
++    return !s.locked || s.since_drain >= DRAIN_INTERVAL;
++}
++
++/// When to present a frame that is ready at `ready`. The grid advances by 2T per frame; a
++/// late frame presents at once and leaves the grid alone. A frame more than 2T off the grid
++/// rebases it: to the slot nearest `ready` with the locked phase, or to `ready` when unlocked.
++inline int64_t Deadline(State& s, int64_t ready) noexcept {
++    const int64_t t = s.Refresh();
++    const int64_t period = 2 * t;
++    const bool rebase = s.next == 0 || ready > s.next + period || s.next > ready + period;
++    if (rebase) {
++        const int64_t old = s.next;
++        if (s.locked && s.next != 0) {
++            const int64_t off = Mod(ready - s.next, t);
++            s.next = off <= t / 2 ? ready - off : ready + (t - off);
++        } else {
++            s.next = ready;
++        }
++        if (old != 0) {
++            s.shift_total += s.next - old;
++        }
++        s.window_frames = 0;
++        s.window_late = 0;
++        s.recent_n = 0;
++        ++s.stats.rebases;
++    }
++    const int64_t slot = s.next;
++    s.pending_slot = slot;
++    s.next += period;
++    ++s.stats.frames;
++    if (ready > slot) {
++        ++s.stats.late;
++    }
++    if (!rebase) {
++        // A rebased frame's offset says nothing about when frames arrive (0 by construction).
++        s.recent[s.recent_pos] = ready - slot;
++        s.recent_pos = (s.recent_pos + 1) % RECENT;
++        s.recent_n = std::min<uint32_t>(s.recent_n + 1, RECENT);
++    }
++    if (s.locked && s.params.slip_ns > 0) {
++        if (ready > slot + s.params.slip_ns) {
++            ++s.window_late;
++        }
++        if (++s.window_frames >= SLIP_WINDOW) {
++            if (s.window_late >= SLIP_LATE_FRAMES) {
++                // Frames come close to missing their refresh: give them one more. One frame
++                // shows for 3 refreshes now instead of frames missing theirs at random.
++                s.next += t;
++                s.shift_total += t;
++                ++s.stats.slips;
++            }
++            s.window_frames = 0;
++            s.window_late = 0;
++        }
++    }
++    return std::max(ready, slot);
++}
++
++/// Call right before vkQueuePresentKHR with the time of the call. Returns the presentID.
++inline uint32_t RecordPresent(State& s, int64_t call_ns) noexcept {
++    if (++s.present_id == 0) {
++        s.present_id = 1;
++    }
++    s.ring[s.present_id % RING_SIZE] = Entry{
++        .id = s.present_id,
++        .slot = s.pending_slot != 0 ? s.pending_slot : call_ns,
++        .call = call_ns,
++        .shift = s.shift_total,
++    };
++    ++s.since_drain;
++    return s.present_id;
++}
++
++namespace Detail {
++template <size_t N>
++[[nodiscard]] int64_t LowerMedian(std::array<int64_t, N>& v, size_t n) noexcept {
++    const auto mid = v.begin() + static_cast<std::ptrdiff_t>((n - 1) / 2);
++    std::nth_element(v.begin(), mid, v.begin() + static_cast<std::ptrdiff_t>(n));
++    return *mid;
++}
++} // namespace Detail
++
++/// Feed a batch from vkGetPastPresentationTimingGOOGLE (in present order).
++inline UpdateResult Update(State& s, const PastTiming* past, size_t count) noexcept {
++    UpdateResult r{};
++    s.since_drain = 0;
++    std::array<int64_t, RING_SIZE> errs{};
++    std::array<int64_t, RING_SIZE> lats{};
++    size_t n = 0;
++    for (size_t i = 0; i < count; ++i) {
++        const int64_t actual = static_cast<int64_t>(past[i].actual_present_ns);
++        if (actual <= 0) {
++            continue;
++        }
++        // Refresh period from stamps 1..8 refreshes apart (EMA, 1/16 per pair).
++        if (s.last_actual > 0 && actual > s.last_actual) {
++            const int64_t t = s.Refresh();
++            const int64_t gap = actual - s.last_actual;
++            const int64_t k = (gap + t / 2) / t;
++            const int64_t miss = gap - k * t;
++            if (k >= 1 && k <= 8 && miss < REFRESH_TOLERANCE_NS && miss > -REFRESH_TOLERANCE_NS) {
++                const int64_t measured_q8 = (gap << 8) / k;
++                s.refresh_q8 = std::clamp<int64_t>((15 * s.refresh_q8 + measured_q8 + 8) / 16,
++                                                   MIN_REFRESH_NS << 8, MAX_REFRESH_NS << 8);
++            }
++        }
++        s.last_actual = std::max(s.last_actual, actual);
++
++        const uint32_t id = past[i].present_id;
++        Entry& e = s.ring[id % RING_SIZE];
++        if (id == 0 || e.id != id || e.call <= 0) {
++            continue;
++        }
++        const int64_t lat = actual - e.call;
++        const int64_t ref = s.params.slot_reference ? e.slot : e.call;
++        const int64_t moved = s.shift_total - e.shift;
++        e.id = 0;
++        if (lat <= 0 || lat >= MAX_LATENCY_NS || n >= RING_SIZE) {
++            continue;
++        }
++        lats[n] = lat;
++        // Error of today's grid: the frame's error less what the grid moved since.
++        errs[n] = (actual - ref) - s.params.target_ns - moved;
++        ++n;
++    }
++    if (n == 0) {
++        return r;
++    }
++    const int64_t t = s.Refresh();
++    // Phase is circular: gather every error within half a refresh of the first before the
++    // median, so samples on both sides of +-T/2 don't average out to the opposite phase.
++    const int64_t center = Wrap(errs[0], t);
++    for (size_t i = 0; i < n; ++i) {
++        errs[i] = center + Wrap(errs[i] - center, t);
++    }
++    const int64_t err = Wrap(Detail::LowerMedian(errs, n), t);
++    r.samples = static_cast<uint32_t>(n);
++    r.err = err;
++    r.median_lat = Detail::LowerMedian(lats, n);
++    if (!s.locked && s.recent_n < LOCK_MIN_FRAMES) {
++        // Too few frames to tell where they arrive relative to the grid: keep reading.
++    } else if (!s.locked) {
++        // Of the moves equivalent to err (mod T), take the smallest that leaves the recent
++        // frames' median arrival (phi) before the slot by their spread above the median
++        // (guard): shift in [phi + guard, phi + guard + T).
++        std::array<int64_t, RECENT> recent = s.recent;
++        const int64_t latest = *std::max_element(recent.begin(), recent.begin() + s.recent_n);
++        const int64_t phi = std::clamp<int64_t>(Detail::LowerMedian(recent, s.recent_n), -t, t);
++        const int64_t guard = std::clamp<int64_t>(latest - phi, 0, t / 2);
++        const int64_t shift = phi + guard + Mod(err - phi - guard, t);
++        if (s.next != 0) {
++            s.next += shift;
++        }
++        s.shift_total += shift;
++        s.locked = true;
++        s.window_frames = 0;
++        s.window_late = 0;
++        r.locked_now = true;
++        r.shift = shift;
++    } else if (n >= 2) {
++        const int64_t step = std::clamp<int64_t>(err / 4, -MAX_STEP_NS, MAX_STEP_NS);
++        s.next += step;
++        s.shift_total += step;
++        r.adjusted = true;
++        r.shift = step;
++    }
++    ++s.stats.batches;
++    s.stats.samples += r.samples;
++    s.stats.shift_sum += r.shift;
++    s.stats.last_err = err;
++    s.stats.last_lat = r.median_lat;
++    return r;
++}
++
++} // namespace Vulkan::Rp4Pll

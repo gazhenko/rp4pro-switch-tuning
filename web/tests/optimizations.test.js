@@ -181,6 +181,7 @@ test('the profile export keeps only active switches and known driver labels', (t
   assert.equal(driverName(stale + '\ndriver_path\\use_global=false', 'PanVK 5m'), 'Arm')
   assert.throws(() => driverName('driver_path=/private/not-recognized.zip'), /Unrecognized/)
   assert.equal(driverName('driver_path=/private/Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct.zip'), 'PanVK 6g-afbc-h16-distinct')
+  assert.equal(driverName('driver_path=/private/Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct-ta-p99c.zip'), 'PanVK 6g-afbc-h16-distinct-ta-p99c')
   for (const value of ['fast_gpu_time=2', 'fast_gpu_time\\default=true\nfast_gpu_time=0', '',
                        normal + 'frame_pacing_mode=1', normal + 'rp4_lazy_clear=true', normal + 'rp4_idle_us=8',
                        normal.replace('speed_limit=100', 'speed_limit=200'), normal.replace('use_speed_limit=true', 'use_speed_limit=false')]) {

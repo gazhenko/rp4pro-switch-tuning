@@ -481,6 +481,66 @@ splitting and WLS bounds, overflow-safe `GS_DIRECT` count math, and
 Morph Ball from 52.92 fps (`6i`) / 55.24 fps (`Distinct`) to **59.97 fps**
 across all three zero-prop rolls (1% low 59.93, p99 16.69 ms).
 
+#### BotW p99 30 fps driver series (`distinct-ta-p99a` → `p99b` → `p99c`)
+
+Three cumulative patches apply cleanly on top of `distinct-ta` (or apply the
+combined [distinct-ta-to-p99c patch](experiments/6g-distinct-ta-to-p99c.patch),
+20 files, +1975/−140) to eliminate kbase submission stalls, cut `VulkanWorker`
+CPU time by 31%, and skip 93% of redundant end-of-atom L2 cache cleans safely:
+
+- **[`6g-p99a.patch`](experiments/6g-p99a.patch)** (`Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct-ta-p99a.zip`,
+  zip SHA-256 `fd283114ffe2e9f14788428aef02b5a1168c57036a1ed0b3bef9386c6a87502c`,
+  `.so` SHA-256 `b3c905acf5aea69b218088a8f2c8d6eb3daab94b99f2747c87456f8eba266338`):
+  - **Proactive kbase harvest & batch drain (`PANVK_RP4_KBASE_DRAIN=16`, `0` disables):**
+    non-blocking completion harvest before each queue submit; on atom-table exhaustion
+    reclaims finished atoms before issuing `JOB_SUBMIT` and waits up to 1 ms until 16
+    slots are free.
+  - **56-bit serial-tagged atom handles:** fixes a recycled-atom-number ABA race on
+    sync waits, releases, and dependencies when atom numbers wrap every 255 allocations
+    (22/22 ASan/UBSan/TSan offline tests pass; 40k-atom stress bench cuts `JOB_SUBMIT`s
+    20,707 → 3,319 and stalls 19,873 → 2,485 with 0 ABA errors).
+  - Raises `PANVK_RP4_CMP_MERGE` default from 64 to 256 and enables zero-copy
+    `PANVK_RP4_WBFAST=1` (with `util_post_flush_fence()`) for clean CPU-cached UBO rings.
+- **[`6g-p99b.patch`](experiments/6g-p99b.patch)** (`Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct-ta-p99b.zip`,
+  zip SHA-256 `be687659c7b1e532598860518bb5da4b1aabbd4541f5291b946452f4546dfd6e`,
+  `.so` SHA-256 `2ad7f5a45b9afdcd88b664d43e400eaca6e9a7864c99993498a0d5d18ca7fcdd`):
+  - **Adaptive UBO cache bypass (`PANVK_RP4_UBO_CACHE_AUTO=1`):** bypasses `rp4_uc`
+    for 32,768 lookups whenever hit rate falls below 32 / 2,048 (streamed uniforms hit
+    0% in BotW), adds inline NEON `rp4_wc_copy16`, batches UBO stats per thread every
+    4,096 ops, and adds a 4-entry per-thread generation-validated BO VA MRU cache
+    (lookup `304 → 6.9 ns`).
+  - **Per-command-buffer content-based descriptor deduplication + full-key blend cache:**
+    avoids rebuilding identical blend, depth/stencil, driver sets, resource tables, and
+    push descriptors on every draw (21/21 ASan/UBSan/TSan tests pass).
+  - On BotW Kakariko Road: cut `VulkanWorker` CPU by **−31%** (`22.9 → 15.7 ms/f`),
+    indirectly lowered Eden `GPU` thread CPU by **−25%** (`30.5 → 22.9 ms/f`) by
+    freeing shared Cortex-A78 cluster/L3 contention, and dropped peak temperature by
+    **−10.4 °C** (thermal margin for 60 s soak).
+- **[`6g-p99c.patch`](experiments/6g-p99c.patch)** (`Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct-ta-p99c.zip`,
+  zip SHA-256 `0372dfaf064d4546faea9043428893234f054c335a0ff3144cc1504e2c99754f`,
+  `.so` SHA-256 `4c05a9c8e8846034c001b59dcab83bdc8f810cc68208724627cc66f0a28abd26`,
+  **promoted in BotW profile on 2026-12-18**):
+  - **Safe submit-scoped `BASE_JD_REQ_SKIP_CACHE_END` (`PANVK_RP4_SMART_SKIPCACHE=1` /
+    `debug.mesa.panvk.rp4.skipcache_smart`):** skips redundant end-of-atom L2 cleans on
+    strictly interior vertex/tiler and fragment atoms within a submit (including
+    in-pass occlusion-query batches where `rp4_frag_avail()` already emits a
+    `MALI_JOB_TYPE_CACHE_FLUSH` with `clean_shader_core_ls` + `l2_clean` before
+    `WRITE_VALUE_JOB(avail=1)` and deferred `rp4_nreset` batches). Always preserves full
+    END cleans on the final fragment atom of each submit, `oq_open` (counts published by
+    a later `after_frag` atom), `rp4_qw` (vertex-chain XFB/primitives/pipeline-stats
+    writes — fixing a coherence hole), timestamps, `after_frag` work, `set_event`,
+    pre-`wait_events` availability batches, `PANVK_FRAG_NODEP`, and resubmitted command
+    buffers. Verified across 2,322,432 decision-table combinations and an adversarial L2
+    eviction + TSan concurrent-poll simulator (35/35 offline tests pass, 0 stale reads,
+    10/10 negative controls caught). On live BotW Kakariko Road, skips **93%** of FS/T
+    END cleans (`8,866 / 9,525` atoms) and drops 60 s continuous soak peak CPU temp from
+    99.5 °C to **91.5 °C (−8 °C)**.
+  - **Serial-safe completed-join skip (`PANVK_RP4_JOIN_SKIP=1`):** uses syscall-free
+    `kbase_kmod_atom_is_done()` to skip dependency-only join atoms when either input
+    handle has already completed.
+
+See [BotW p99 Wave 2 & Wave 3 results](../RESULTS.md#botw-p99-30-fps-locked-across-all-scenes-and-60-s-kakariko-soak-2026-12-18).
+
 
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at

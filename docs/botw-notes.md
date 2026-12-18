@@ -2,9 +2,8 @@
 
 For installation and a short gameplay check, use the [step-by-step setup guide](botw-setup.md).
 
-**Status as of 2026-12-15: ~30 of 30 fps at 720p (1.0x handheld), BotW v1.9.0, on Eden RP4 np162.**
-Measured at three spots: 29.78 / 29.91 on Kakariko's main road (the hardest scene we found), 29.98 / 29.98 at
-Impa's gate, and 29.98 in the Great Plateau forest.
+**Status as of 2026-12-18: locked 30.0 of 30 fps (`p99 33.34–33.35 ms`, 1% low `29.99 fps`) at 720p (1.0x handheld), BotW v1.9.0, on promoted Eden RP4 `np167` + PanVK `6g-afbc-h16-distinct-ta-p99c` (zero debug props).**
+Measured across all three benchmark scenes plus a continuous 60-second Kakariko Road thermal soak: **30.01 fps (`p99 33.34 ms`, `1,795/1,801 = 99.67%` on 2v, 0 slips)** over 60 s on Kakariko's main road, **30.01 / 29.98 fps (`p99 33.35 ms`, 0 misses on `r1`)** at Impa's gate, and **30.01 / 30.01 fps (`p99 33.34 ms`)** in the Great Plateau forest.
 
 > **Read this first: most of the "stuck at 20" analysis further down was measuring the wrong game version.**
 > The Eden RP4 app wasn't applying updates, so every BotW number before 2026-12-11 is the base game v1.0.0.
@@ -26,7 +25,9 @@ Raw numbers, traces and profiles are in [RESULTS.md](../RESULTS.md) and `results
 | Moved to harder scenes: forest, then Kakariko's main road as the stress test | Kakariko road | ~25 |
 | **4. Fewer redundant copies/uploads** (cube-map faces, upload ranges, draw copies) | Kakariko road | 25 → ~27.5 |
 | **5. "Distinct" PanVK build**: vertex-shader constants in the fast uniform table | Kakariko road | ~27.8 (GPU 32.8 → 29.1 ms/frame) |
-| **6. Read-back buffers in CPU-cached memory (`rp4_dl_cached`, np161/np162)** | Kakariko road | 27.8 → **29.8–29.96** |
+| **6. Read-back buffers in CPU-cached memory (`rp4_dl_cached`, np161/np162)** | Kakariko road | 27.8 → **29.8–29.96** (p99 49.99 ms) |
+| **7. Lockless present + `desiredPresentTime` burst-immune VSync PLL + GPU-thread CPU opts (`np164`–`np167`)** | Kakariko / Gate / Forest | **30.01 fps** (`QueuePresent` p99 9.56 → 0.53 ms, 0 slips in 60 s) |
+| **8. PanVK `distinct-ta-p99a` → `p99b` → `p99c`** (multi-core JM compute, proactive kbase drain, descriptor dedup, 93% safe `SKIP_CACHE_END`) | 60 s Kakariko soak / Gate / Forest | **30.01 fps, p99 33.34–33.35 ms** (`99.67%` on 2v, `−18 °C` combined thermal relief) |
 
 **1. Update 1.9.0 and its corruption.** With the update applied, the world rendered as coloured ~16 px blocks.
 - The cause: the G-buffer pass binds the same image to two colour slots and masks one of them off. On the Switch's

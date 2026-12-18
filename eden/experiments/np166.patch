@@ -1,0 +1,294 @@
+diff --git a/src/video_core/renderer_vulkan/rp4_present_pll.h b/src/video_core/renderer_vulkan/rp4_present_pll.h
+index 963c2cdbe93b06d8b83a70e4e0257a2bd2e6d246..3dc99f01857e4bf94a9c092224cef565cee3d6f2 100644
+--- a/src/video_core/renderer_vulkan/rp4_present_pll.h
++++ b/src/video_core/renderer_vulkan/rp4_present_pll.h
+@@ -6,11 +6,23 @@
+ // offline (rp4pro-switch-tuning eden/experiments/test_np164.py).
+ //
+ // Model. SurfaceFlinger shows a buffer queued at time c on the first refresh V with
+-// V - c >= L0 (the latch cutoff; ~16.2 ms on the RP4 Pro). So `lat = actualPresentTime - c`
+-// lies in [L0, L0 + T) and depends only on the phase of c modulo the refresh period T. The
+-// loop measures that phase from VK_GOOGLE_display_timing feedback and moves the 2T present
+-// grid so that a frame presented on its grid slot gets `lat == target`, leaving
+-// `target - L0` (~10.3 ms at the default 26.5 ms) for a late frame to still make its refresh.
++// V - c >= L (the latch cutoff). L is ~16.2 ms on the RP4 Pro most of the time but drops to
++// ~8.3..12.6 ms now and then, so a frame queued 26.5 ms before its refresh V_k sometimes showed
++// one refresh early, on V_{k-1}, followed by a 50 ms frame. actualPresentTime - c depends only
++// on the phase of c modulo the refresh period T and on which refresh took the frame. The loop
++// measures the phase from VK_GOOGLE_display_timing feedback (modulo T, so it does not matter
++// which refresh a frame landed on) and moves the 2T present grid so that the refresh V_k a
++// frame presented on its slot is meant for is `slot + target`.
++//
++// np166 (E9, debug.eden.pll_dpt, default on): once locked, a paced frame carries
++// VkPresentTimeGOOGLE::desiredPresentTime = V_k - T/4, three quarters of a refresh after V_{k-1}
++// and a quarter refresh (4.17 ms) before V_k. Empirically on Android 13 SurfaceFlinger (RP4 Pro),
++// targeting V_k directly (0 ms margin) sits on the upper hold boundary and ping-pongs frames to
++// V_{k+1}, whereas V_k - T/4 keeps ~100x margin below V_k (locked phase error is ~15-35 us) while
++// blocking early SurfaceFlinger latch on V_{k-1}. A frame that misses V_k anyway shows on V_{k+1}
++// as without the hint, and a frame presented at or after V_{k-1} (or rebased) gets 0. That makes
++// room for a later target (29.5 ms): a frame may be up to `target - L` (13.2 ms at L = 16.3 ms)
++// late and still make V_k.
+ //
+ // Sign: presenting d later lowers lat by d. A measured lat above the target (err > 0) moves
+ // the grid later (+), a lat below it moves the grid earlier (-).
+@@ -26,7 +38,7 @@
+ // and picks the slot that leaves those frames early (they wait for it) by the spread they
+ // showed, rather than late. When frames drift late anyway (a guest clock a
+ // bit slower than the display), it moves the grid one refresh later ("slip") once frames
+-// come within MIN_TARGET_US of the latch cutoff: one frame shows for 3 refreshes then,
++// come within SLIP_MARGIN_US of their refresh: one frame shows for 3 refreshes then,
+ // instead of frames missing their refresh at random.
+ #pragma once
+ 
+@@ -45,8 +57,10 @@ inline constexpr int64_t MAX_LATENCY_NS = 45'000'000;
+ inline constexpr int64_t MAX_STEP_NS = 400'000;
+ inline constexpr int64_t PAUSE_NS = 500'000'000;
+ inline constexpr int64_t MIN_TARGET_US = 18'000;
+-inline constexpr int64_t MAX_TARGET_US = 30'000;
+-inline constexpr int64_t DEFAULT_TARGET_US = 26'500;
++inline constexpr int64_t MAX_TARGET_US = 32'000;
++inline constexpr int64_t DEFAULT_TARGET_US = 29'500;
++/// A frame later than target - SLIP_MARGIN_US past its slot counts toward a slip.
++inline constexpr int64_t SLIP_MARGIN_US = 19'000;
+ inline constexpr int64_t MIN_SLIP_NS = 2'000'000;
+ inline constexpr uint32_t DRAIN_INTERVAL = 8;
+ inline constexpr uint32_t SLIP_WINDOW = 8;
+@@ -67,15 +81,17 @@ inline constexpr size_t RING_SIZE = 32;
+     return r >= t - t / 2 ? r - t : r;
+ }
+ 
+-/// debug.eden.pll_target_us, clamped to [18 ms, 30 ms], in ns.
++/// debug.eden.pll_target_us, clamped to [18 ms, 32 ms], in ns.
+ [[nodiscard]] constexpr int64_t TargetFromUs(int64_t us) noexcept {
+     return std::clamp<int64_t>(us, MIN_TARGET_US, MAX_TARGET_US) * 1000;
+ }
+ 
+-/// Lateness past a slot that counts toward a slip: within MIN_TARGET_US of missing the
+-/// refresh (target - 18 ms; 8.5 ms at the default target), at least 2 ms.
++/// Lateness past a slot that counts toward a slip: target - 19 ms (10.5 ms at the default
++/// target, 2.7 ms short of missing V_k at the longest latch cutoff, 16.3 ms), at least 2 ms.
++/// Closer to the miss (target - 17 ms) a guest clock slower than the display misses refreshes
++/// before it slips (np166 simulator, slower guest clocks: 822 one-refresh frames in 840k vs 0).
+ [[nodiscard]] constexpr int64_t SlipFromTarget(int64_t target_ns) noexcept {
+-    return std::max(target_ns - MIN_TARGET_US * 1000, MIN_SLIP_NS);
++    return std::max(target_ns - SLIP_MARGIN_US * 1000, MIN_SLIP_NS);
+ }
+ 
+ /// A refresh period from the driver (vkGetRefreshCycleDurationGOOGLE), or the RP4 Pro's
+@@ -92,6 +108,9 @@ struct Params {
+     int64_t slip_ns = SlipFromTarget(DEFAULT_TARGET_US * 1000);
+     /// Measure phase against the grid slot (true) or the actual present call (false).
+     bool slot_reference = true;
++    /// E9: pass desiredPresentTime = slot + target - T/4 on locked, paced frames
++    /// (debug.eden.pll_dpt; false sends 0 on every frame, as np164/np165 did).
++    bool desired_present = true;
+ };
+ 
+ /// VkPastPresentationTimingGOOGLE, reduced to the two fields the loop reads.
+@@ -114,6 +133,8 @@ struct Stats {
+     uint32_t late = 0;
+     uint32_t slips = 0;
+     uint32_t rebases = 0;
++    uint32_t dpt_used = 0; ///< presents sent with desiredPresentTime != 0
++    uint32_t dpt_zero = 0; ///< presents sent with desiredPresentTime == 0
+     int64_t shift_sum = 0;
+     int64_t last_err = 0;
+     int64_t last_lat = 0;
+@@ -127,6 +148,7 @@ struct State {
+     int64_t shift_total = 0;                      ///< sum of every phase move of the grid
+     int64_t last_actual = 0;
+     bool locked = false;
++    bool pending_paced = false; ///< the last Deadline() put its frame on the locked grid
+     uint32_t present_id = 0;
+     uint32_t since_drain = 0;
+     uint32_t window_frames = 0;
+@@ -140,6 +162,27 @@ struct State {
+     [[nodiscard]] int64_t Refresh() const noexcept {
+         return (refresh_q8 + 128) >> 8;
+     }
++
++    [[nodiscard]] bool Locked() const noexcept {
++        return locked;
++    }
++
++    /// E9: VkPresentTimeGOOGLE::desiredPresentTime (CLOCK_MONOTONIC ns, the clock of call_ns
++    /// and actualPresentTime) for the frame of the last Deadline(), presented at call_ns.
++    /// Targets V_k - T/4 (= pending_slot + target_ns - T/4), 4.17 ms below V_k (well clear of
++    /// Android 13 SurfaceFlinger's upper V_k hold boundary) and 12.50 ms above V_{k-1}.
++    /// Returns 0 when the hint is off, before lock, on a rebased frame, or once call_ns >= V_{k-1}
++    /// (already past V_{k-1}, so never risk holding a late frame).
++    [[nodiscard]] int64_t DesiredPresentTimeNs(int64_t call_ns) const noexcept {
++        if (!params.desired_present || !locked || !pending_paced || pending_slot <= 0) {
++            return 0;
++        }
++        const int64_t t = Refresh();
++        const int64_t vk = pending_slot + params.target_ns;
++        const int64_t dpt = vk - t / 4;
++        const int64_t cutoff = vk - t;
++        return dpt > 0 && call_ns < cutoff ? dpt : 0;
++    }
+ };
+ 
+ struct UpdateResult {
+@@ -154,6 +197,7 @@ struct UpdateResult {
+ /// Forget the phase (swapchain recreated, paused > 500 ms). Keeps the refresh estimate.
+ inline void ResetLock(State& s) noexcept {
+     s.locked = false;
++    s.pending_paced = false;
+     s.next = 0;
+     s.pending_slot = 0;
+     s.last_actual = 0;
+@@ -197,7 +241,9 @@ inline int64_t Deadline(State& s, int64_t ready) noexcept {
+         const int64_t old = s.next;
+         if (s.locked && s.next != 0) {
+             const int64_t off = Mod(ready - s.next, t);
+-            s.next = off <= t / 2 ? ready - off : ready + (t - off);
++            // Snap backward onto the locked phase so a late rebase presents immediately
++            // rather than sleeping into the future and creating a 4-refresh (66.7 ms) stall.
++            s.next = ready - off;
+         } else {
+             s.next = ready;
+         }
+@@ -211,6 +257,8 @@ inline int64_t Deadline(State& s, int64_t ready) noexcept {
+     }
+     const int64_t slot = s.next;
+     s.pending_slot = slot;
++    // Never hold a rebased recovery frame in SurfaceFlinger with a future desiredPresentTime.
++    s.pending_paced = s.locked && !rebase;
+     s.next += period;
+     ++s.stats.frames;
+     if (ready > slot) {
+@@ -241,8 +289,9 @@ inline int64_t Deadline(State& s, int64_t ready) noexcept {
+     return std::max(ready, slot);
+ }
+ 
+-/// Call right before vkQueuePresentKHR with the time of the call. Returns the presentID.
+-inline uint32_t RecordPresent(State& s, int64_t call_ns) noexcept {
++/// Call right before vkQueuePresentKHR with the time of the call and the desiredPresentTime
++/// it passes (State::DesiredPresentTimeNs). Returns the presentID.
++inline uint32_t RecordPresent(State& s, int64_t call_ns, int64_t desired_ns = 0) noexcept {
+     if (++s.present_id == 0) {
+         s.present_id = 1;
+     }
+@@ -253,6 +302,11 @@ inline uint32_t RecordPresent(State& s, int64_t call_ns) noexcept {
+         .shift = s.shift_total,
+     };
+     ++s.since_drain;
++    if (desired_ns > 0) {
++        ++s.stats.dpt_used;
++    } else {
++        ++s.stats.dpt_zero;
++    }
+     return s.present_id;
+ }
+ 
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+index 65172ea75216e904a5805633661c2c6bb81f0c71..9513a748d676cfc06e976f1dd783fbebe2c6273c 100644
+--- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
++++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+@@ -15,6 +15,7 @@
+ #include <android/log.h>
+ #include <string>
+ #include <thread>
++#include <time.h>
+ #include <fmt/format.h>
+ #endif
+ 
+@@ -189,6 +190,25 @@ void Swapchain::Create(
+ }
+ 
+ #ifdef __ANDROID__
++namespace {
++// rp4-tuning (np166 E9): steady_clock minus CLOCK_MONOTONIC, in ns. The PLL's slots and call
++// times come from steady_clock (clock_gettime(CLOCK_MONOTONIC) in the NDK's libc++), while
++// actualPresentTime and desiredPresentTime are CLOCK_MONOTONIC (systemTime(SYSTEM_TIME_MONOTONIC)).
++s64 Rp4SteadyMinusMonotonicNs() {
++    const auto mono = [] {
++        timespec ts{};
++        clock_gettime(CLOCK_MONOTONIC, &ts);
++        return static_cast<s64>(ts.tv_sec) * 1'000'000'000 + static_cast<s64>(ts.tv_nsec);
++    };
++    const s64 before = mono();
++    const s64 steady = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                           std::chrono::steady_clock::now().time_since_epoch())
++                           .count();
++    const s64 after = mono();
++    return steady - (before + (after - before) / 2);
++}
++} // namespace
++
+ void Swapchain::Rp4SetupPresent() {
+     // E1: PanVK's vkQueueSignalReleaseImageANDROID returns at once with fence -1 when the
+     // present waits on no semaphore, without touching the VkQueue, so vkQueuePresentKHR then
+@@ -224,14 +244,21 @@ void Swapchain::Rp4SetupPresent() {
+         "debug.eden.pll_target_us", static_cast<long>(Rp4Pll::DEFAULT_TARGET_US)));
+     const long slip_us = Common::Rp4Trace::PropInt("debug.eden.pll_slip_us", -1);
+     params.slip_ns = slip_us < 0 ? Rp4Pll::SlipFromTarget(params.target_ns) : static_cast<s64>(slip_us) * 1000;
++    // E9: debug.eden.pll_dpt=0 sends desiredPresentTime 0 on every frame (np165 behavior). The
++    // hint is a steady_clock time read as CLOCK_MONOTONIC, so it stays off unless the clocks
++    // agree.
++    const s64 clock_skew = Rp4SteadyMinusMonotonicNs();
++    const bool clock_ok = clock_skew > -1'000'000 && clock_skew < 1'000'000;
++    params.desired_present = Common::Rp4Trace::PropInt("debug.eden.pll_dpt", 1) != 0 && clock_ok;
+     Rp4Pll::Init(rp4_pll, driver_refresh, params);
+     if (pll_wanted) {
+         Rp4PresentLog(fmt::format(
+             "rp4 vsync-pll: {} (api {}, display_timing {}), driver refresh {} ns, start T={} ns, "
+-            "target {} us, slip {} us",
++            "target {} us, slip {} us, dpt={} (steady-monotonic {} ns)",
+             rp4_pll_on ? "on" : "unavailable", android_get_device_api_level(),
+             device.IsDisplayTimingEnabled() ? 1 : 0, driver_refresh, rp4_pll.Refresh(),
+-            params.target_ns / 1000, params.slip_ns / 1000));
++            params.target_ns / 1000, params.slip_ns / 1000, params.desired_present ? 1 : 0,
++            clock_skew));
+     }
+ }
+ 
+@@ -272,10 +299,10 @@ void Swapchain::Rp4PllDrain() {
+         const Rp4Pll::Stats& st = rp4_pll.stats;
+         Rp4PresentLog(fmt::format(
+             "rp4 vsync-pll/{}f: T={} ns lat={} us err={} us moved={} us late={} slips={} "
+-            "rebases={} samples={} locked={}",
++            "rebases={} samples={} locked={} dpt_used={} dpt_zero={}",
+             st.frames, rp4_pll.Refresh(), st.last_lat / 1000, st.last_err / 1000,
+             st.shift_sum / 1000, st.late, st.slips, st.rebases, st.samples,
+-            rp4_pll.locked ? 1 : 0));
++            rp4_pll.locked ? 1 : 0, st.dpt_used, st.dpt_zero));
+         rp4_pll.stats = {};
+     }
+ }
+@@ -390,11 +417,11 @@ void Swapchain::Present(VkSemaphore render_semaphore, u64 completed_frame_tick)
+         rp4_present_logged = true;
+         Rp4PresentLog(fmt::format(
+             "rp4 present: lockless={} (panvk={} present_nolock={} fence_only={}), vsync-pll={} "
+-            "(rp4_vsync_pll={} vsync_pll prop={})",
++            "(rp4_vsync_pll={} vsync_pll prop={}) dpt={}",
+             rp4_lockless ? 1 : 0, device.GetDriverID() == VK_DRIVER_ID_MESA_PANVK ? 1 : 0,
+             rp4_present_nolock_prop, render_semaphore == VK_NULL_HANDLE ? 1 : 0,
+             rp4_pll_on ? 1 : 0, Settings::values.rp4_vsync_pll.GetValue() ? 1 : 0,
+-            rp4_vsync_pll_prop));
++            rp4_vsync_pll_prop, rp4_pll_on && rp4_pll.params.desired_present ? 1 : 0));
+     }
+ #else
+     constexpr bool rp4_lockless = false;
+@@ -413,13 +440,16 @@ void Swapchain::Present(VkSemaphore render_semaphore, u64 completed_frame_tick)
+     };
+ #ifdef __ANDROID__
+     if (rp4_pll_frame) {
+-        // desiredPresentTime 0: feedback only, never ask SurfaceFlinger to hold a frame.
+-        // steady_clock is CLOCK_MONOTONIC, the clock of actualPresentTime.
++        // E9: desiredPresentTime half a refresh before the refresh this frame is meant for, so
++        // SurfaceFlinger cannot show it one refresh early; 0 (as soon as possible) before the
++        // lock, on frames presented after that time and with debug.eden.pll_dpt=0. steady_clock is
++        // CLOCK_MONOTONIC (checked in Rp4SetupPresent), the clock of actualPresentTime.
+         const s64 call_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch())
+                                 .count();
+-        rp4_time.presentID = Rp4Pll::RecordPresent(rp4_pll, call_ns);
+-        rp4_time.desiredPresentTime = 0;
++        const s64 desired_ns = rp4_pll.DesiredPresentTimeNs(call_ns);
++        rp4_time.presentID = Rp4Pll::RecordPresent(rp4_pll, call_ns, desired_ns);
++        rp4_time.desiredPresentTime = static_cast<u64>(desired_ns);
+         present_info.pNext = &rp4_times;
+     }
+ #endif

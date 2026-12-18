@@ -1,0 +1,825 @@
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index 9c0f4206f..a27154dd5 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -4256,12 +4256,19 @@ kbase_kmod_jm_busy_ns(struct pan_kmod_dev *dev)
+  * Diagnostic: measures the L2 clean/invalidate cost around each atom. */
+ #define RP4_JD_SKIP_CACHE_START (1u << 15)
+ #define RP4_JD_SKIP_CACHE_END   (1u << 16)
+-static uint32_t
+-kbase_rp4_skipcache(uint64_t jc, uint32_t core_req)
++int
++kbase_kmod_rp4_skipcache_mask(void)
+ {
+    static int mask = -1;
+    if (mask < 0)
+       mask = (int)debug_get_num_option("PANVK_RP4_SKIPCACHE", 0);
++   return mask;
++}
++
++static uint32_t
++kbase_rp4_skipcache(uint64_t jc, uint32_t core_req)
++{
++   const int mask = kbase_kmod_rp4_skipcache_mask();
+    if (!mask || !jc)
+       return 0;
+    unsigned sh;
+@@ -4609,6 +4616,30 @@ kbase_kmod_atom_pending(struct pan_kmod_dev *dev, uint64_t atom_num,
+    return pending;
+ }
+ 
++/* rp4 p99c: true when the atom a handle (number | serial << 8) names has
++ * completed (or JOB_SUBMIT rejected it), as far as the events read so far
++ * tell; never reads events. Only handles are trusted: a bare atom number may
++ * have been given to a newer atom, so it is never reported done. The handle
++ * names its own atom while that atom holds its slot; once the slot is gone
++ * (or holds a newer serial) the atom is done, because a slot is only freed
++ * after its atom completed or was rejected. */
++bool
++kbase_kmod_atom_is_done(struct pan_kmod_dev *dev, uint64_t handle)
++{
++   struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
++   if (kd->is_csf || handle < KBASE_MAX_ATOMS)
++      return false;
++   const unsigned num = handle & (KBASE_MAX_ATOMS - 1);
++   const uint64_t serial = handle >> KBASE_RP4_HANDLE_SHIFT;
++   if (!num || !serial)
++      return false;
++   simple_mtx_lock(&kd->atoms_lock);
++   const int i = kbase_rp4_handle_slot_locked(kd, num, serial);
++   const bool done = i < 0 || kd->atoms[i].completed;
++   simple_mtx_unlock(&kd->atoms_lock);
++   return done;
++}
++
+ const struct pan_kmod_ops kbase_kmod_ops = {
+    .dev_create             = kbase_kmod_dev_create,
+    .dev_destroy            = kbase_kmod_dev_destroy,
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+index 8b0dd6b57..8af53f306 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -34,6 +34,7 @@ struct base_external_resource {
+ #define BASE_JD_REQ_EXTERNAL_RESOURCES (1u << 8)
+ #define BASE_JD_REQ_ONLY_COMPUTE       (1u << 10)
+ /* Run on base_jd_atom::jobslot instead of the slot kbase derives. */
++#define BASE_JD_REQ_SKIP_CACHE_END     (1u << 16)
+ #define BASE_JD_REQ_JOB_SLOT           (1u << 17)
+ 
+ uint64_t kbase_kmod_job_submit(struct pan_kmod_dev *dev, uint64_t jc,
+@@ -71,6 +72,11 @@ bool kbase_kmod_atom_pending(struct pan_kmod_dev *dev, uint64_t atom_num,
+  * only their own atom even after the number is recycled. */
+ uint64_t kbase_kmod_atom_handle(struct pan_kmod_dev *dev, uint64_t atom_num);
+ void kbase_kmod_rp4_harvest(struct pan_kmod_dev *dev);
++/* rp4 p99c: the atom an atom handle names has completed (see kbase_kmod.c);
++ * false for bare atom numbers. */
++bool kbase_kmod_atom_is_done(struct pan_kmod_dev *dev, uint64_t handle);
++/* rp4 p99c: the explicit PANVK_RP4_SKIPCACHE mask (0 = unset). */
++int kbase_kmod_rp4_skipcache_mask(void);
+ unsigned kbase_kmod_rp4_drain_want(void);
+ void kbase_kmod_jm_clean_imports(struct pan_kmod_dev *dev);
+ /* JM only: track the time with atoms in flight (enable once, for
+diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+index ea9bde4a8..8380803e2 100644
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -141,6 +141,18 @@ struct panvk_batch {
+    uint32_t rp4_dbox_n;
+    bool rp4_dbox_full;
+    int32_t rp4_dbox[4];
++   /* rp4 p99c: a draw of this batch counts into query memory (occlusion
++    * or statistics counter), written by its fragment job. */
++   bool rp4_oq;
++   /* rp4 p99c: every query this batch counted into ended in it, and its
++    * fragment chain writes their availability behind its own L2 clean
++    * (rp4_frag_avail()). Otherwise a later atom publishes a count this
++    * batch left in L2, and the fragment atom keeps its END clean. */
++   bool rp4_oq_flushed;
++   /* rp4 p99c: writes query memory other than through the occlusion
++    * counter: begin-query zeroing, or draws while a primitives generated,
++    * transform feedback or pipeline statistics query is active. */
++   bool rp4_qw;
+    /* rp4pro: occlusion queries whose availability this batch's fragment
+     * chain writes (after its fragment job). */
+    uint8_t rp4_navail;
+diff --git a/src/panfrost/vulkan/jm/panvk_queue.h b/src/panfrost/vulkan/jm/panvk_queue.h
+index 0ab8d1dbf..0ef6abee5 100644
+--- a/src/panfrost/vulkan/jm/panvk_queue.h
++++ b/src/panfrost/vulkan/jm/panvk_queue.h
+@@ -16,6 +16,8 @@
+ 
+ #include "util/bitset.h"
+ 
++#include "panvk_rp4_p99c.h"
++
+ #include "vk_queue.h"
+ #include "vk_sync.h"
+ 
+@@ -61,6 +63,8 @@ struct panvk_gpu_queue {
+    bool rp4_cmp_fresh, rp4_cmp_cov_frag;
+    /* last_frag_atom follows last_vtc_atom (its batch's own vertex atom). */
+    bool rp4_frag_covers_vtc;
++   /* rp4 p99c: SKIP_CACHE_END state of the current vkQueueSubmit. */
++   struct rp4_sc_submit rp4_sc;
+    /* PANVK_GPU_STATS: kbase_kmod_jm_busy_ns() at the last report. */
+    uint64_t stats_busy_ns;
+ #if PAN_ARCH == 9
+diff --git a/src/panfrost/vulkan/jm/panvk_rp4_p99c.h b/src/panfrost/vulkan/jm/panvk_rp4_p99c.h
+new file mode 100644
+index 000000000..d1526f60a
+--- /dev/null
++++ b/src/panfrost/vulkan/jm/panvk_rp4_p99c.h
+@@ -0,0 +1,240 @@
++/*
++ * Copyright © 2026 rp4pro
++ * SPDX-License-Identifier: MIT
++ *
++ * rp4 p99c (P5): submit-scoped BASE_JD_REQ_SKIP_CACHE_END.
++ *
++ * kbase ends every job chain with an L2 clean unless the atom sets
++ * SKIP_CACHE_END. Inside the GPU the L2 is the point of coherence, so the
++ * clean only matters to observers outside it: the CPU and the display. Those
++ * only look after host synchronisation on this queue's atoms:
++ *
++ *  - fences, semaphores, vkQueueWaitIdle and sync_file exports wait for
++ *    every target atom of the submit (jm/panvk_vX_gpu_queue.c), the newest
++ *    fragment atom included (directly or through the final chain join);
++ *  - vkGetEventStatus() polls the atoms recorded by vkCmdSetEvent();
++ *  - vkGetQueryPoolResults() polls availability words in memory.
++ *
++ * An atom may skip its END clean only when an atom that does clean starts
++ * after it completed and completes before any of the above can see it:
++ *
++ *  - the vertex/tiler atom of a render batch: its own fragment atom depends
++ *    on it (DATA) and is submitted right after it;
++ *  - a fragment atom that is not the last one of the submit: the next
++ *    fragment atom of the submit depends on it (its second dependency is
++ *    the newest fragment atom; otherwise it is added, see rp4_sc_take()),
++ *    and the last fragment atom of the submit always cleans;
++ *  - mode 2 only: a vertex/compute atom without a fragment job, when a later
++ *    fragment atom exists in the submit; that atom is made to depend on it.
++ *
++ * Never skipped: batches with timestamps or after_frag work, every batch up
++ * to the last vkCmdSetEvent() of the submit, submits that re-run already
++ * issued batches, the warm-up atoms, PANVK_DEBUG=sync/trace. START flushes
++ * are never skipped, but they are not counted on either: with flush
++ * reduction the hardware drops one when any flush ran since the submit.
++ * An explicit PANVK_RP4_SKIPCACHE mask (debug.mesa.panvk.rp4.skipcache)
++ * disables all of this and is applied verbatim by kbase_kmod.
++ *
++ * Queries. vkGetQueryPoolResults() reads the availability word, then the
++ * counts, from memory, at any time. L2 lines may be evicted in any order, so
++ * an atom may only skip its END clean if no availability word that says
++ * "available" can reach memory before the counts it covers:
++ *
++ *  - render batch, occlusion counts published by its own fragment chain
++ *    (rp4_frag_avail(): CACHE_FLUSH with L2 clean, then WRITE_VALUE 1) and
++ *    no query still counting at its end: may skip, both atoms. The counts
++ *    are in memory before the word is written; the word itself reaches
++ *    memory with a later cleaning atom of the submit (liveness), unless a
++ *    host-side vkCmdWaitEvents() spin comes after it in the submit (avail);
++ *  - render batch whose counts a later atom publishes (a query still active
++ *    at its end, an end outside the render pass, the after_frag fallback):
++ *    that atom writes the word with no clean before it, so this fragment
++ *    atom keeps its END clean (oq_open); its vertex/tiler atom may skip;
++ *  - render batch with deferred vkCmdResetQueryPool() clears in its vertex
++ *    chain: may skip. They only write "unavailable" and zero counts, which
++ *    the host may see late: like any reset it has not synchronised with,
++ *    vkGetQueryPoolResults() may return the previous result until then;
++ *  - other query writes (reset-only and overflowed reset batches, query
++ *    work in batches without a fragment job, begin-query zeroing, draws
++ *    while a primitives generated / transform feedback / pipeline
++ *    statistics query is active: their counts are published by an after_frag
++ *    batch with no clean before it): never skipped (query).
++ *
++ * Plain C, no Mesa dependencies: included by the driver and by the host tests.
++ */
++#ifndef PANVK_RP4_P99C_H
++#define PANVK_RP4_P99C_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <strings.h>
++
++/* BASE_JD_REQ_SKIP_CACHE_END */
++#define RP4_SC_SKIP_END (1u << 16)
++/* Skipped atoms a later fragment atom has to depend on (mode 2 can have
++ * several; mode 1 at most one). */
++#define RP4_SC_MAX_OPEN 8
++
++/* PANVK_RP4_SMART_SKIPCACHE / debug.mesa.panvk.rp4.skipcache_smart value:
++ * unset or empty = def, 0/false/off/no/n = 0, else a number (clamped to
++ * 0..2; garbage = def). */
++static inline int
++rp4_sc_parse(const char *e, int def)
++{
++   if (!e || !e[0])
++      return def;
++   if (!strcasecmp(e, "false") || !strcasecmp(e, "off") ||
++       !strcasecmp(e, "no") || !strcasecmp(e, "n"))
++      return 0;
++   if (!strcasecmp(e, "true") || !strcasecmp(e, "on") ||
++       !strcasecmp(e, "yes") || !strcasecmp(e, "y"))
++      return 1;
++   char *end = NULL;
++   const long v = strtol(e, &end, 0);
++   if (end == e || *end)
++      return def;
++   return v <= 0 ? 0 : v >= 2 ? 2 : (int)v;
++}
++
++/* Effective mode: an explicit PANVK_RP4_SKIPCACHE mask wins. */
++static inline unsigned
++rp4_sc_mode_from(long explicit_mask, int smart)
++{
++   if (explicit_mask)
++      return 0;
++   return smart <= 0 ? 0 : smart >= 2 ? 2 : 1;
++}
++
++/* What the decisions need to know about one batch. */
++struct rp4_sc_batch {
++   bool frag;      /* has a fragment job chain */
++   bool ts;        /* batch_has_timestamps(): timestamps or after_frag */
++   bool query;     /* writes query memory that a later atom publishes */
++   bool oq_open;   /* its fragment job counts into a query whose
++                    * availability is not written by its own chain */
++   bool avail;     /* its fragment chain writes availability, behind an
++                    * L2 clean (rp4_frag_avail()) */
++   bool set_event; /* has a vkCmdSetEvent() */
++};
++
++/* Queue state the decisions depend on. */
++struct rp4_sc_state {
++   bool frag_warmed; /* queue->frag_warmed_up */
++   bool sync_trace;  /* PANVK_DEBUG(SYNC) || PANVK_DEBUG(TRACE) */
++   bool frag_nodep;  /* PANVK_FRAG_NODEP */
++};
++
++struct rp4_sc_open {
++   uint64_t atom; /* atom handle */
++   bool frag;     /* a fragment atom (then the newest one) */
++};
++
++/* Per-vkQueueSubmit state, in struct panvk_gpu_queue. */
++struct rp4_sc_submit {
++   uint8_t mode;           /* 0 off (this submit), 1, 2 */
++   int32_t idx;            /* index of the batch being submitted */
++   int32_t last_frag;      /* index of the last fragment batch, -1 none */
++   int32_t last_set_event; /* index of the last vkCmdSetEvent batch, -1 */
++   int32_t last_wait_event; /* index of the last vkCmdWaitEvents batch, -1 */
++   uint32_t nopen;
++   struct rp4_sc_open open[RP4_SC_MAX_OPEN];
++   /* stats: FS/T atoms submitted with a dependency path, and skipped */
++   uint32_t atoms, skipped;
++};
++
++static inline void
++rp4_sc_begin(struct rp4_sc_submit *s, unsigned mode)
++{
++   s->mode = (uint8_t)mode;
++   s->idx = -1;
++   s->last_frag = -1;
++   s->last_set_event = -1;
++   s->last_wait_event = -1;
++   s->nopen = 0;
++   s->atoms = s->skipped = 0;
++}
++
++/* Pre-scan, in submission order. issued = the batch was submitted before
++ * (a re-run: its descriptors are reset by the CPU, see NOTES.md).
++ * wait_event: vkCmdWaitEvents(), which may spin on the host before the
++ * batch is submitted (panvk_wait_event_ops()). */
++static inline void
++rp4_sc_scan(struct rp4_sc_submit *s, int32_t i, bool frag, bool set_event,
++            bool wait_event, bool issued)
++{
++   if (frag)
++      s->last_frag = i;
++   if (set_event)
++      s->last_set_event = i;
++   if (wait_event)
++      s->last_wait_event = i;
++   if (issued)
++      s->mode = 0;
++}
++
++static inline bool
++rp4_sc_common(const struct rp4_sc_submit *s, const struct rp4_sc_state *st,
++              const struct rp4_sc_batch *b)
++{
++   return s->mode && st->frag_warmed && !st->sync_trace &&
++          s->idx > s->last_set_event && !b->set_event && !b->ts && !b->query;
++}
++
++/* The vertex/tiler/compute atom of the current batch. */
++static inline bool
++rp4_sc_skip_vtc(const struct rp4_sc_submit *s, const struct rp4_sc_state *st,
++                const struct rp4_sc_batch *b)
++{
++   if (!rp4_sc_common(s, st, b))
++      return false;
++   if (b->frag)
++      return true;
++   /* Mode 2 makes the next fragment atom wait for these atoms. With
++    * PANVK_FRAG_NODEP fragment atoms do not wait for each other, so that
++    * delayed fragment atom could complete after a later one the fence
++    * waits for: no compute skips then. */
++   return s->mode >= 2 && !st->frag_nodep && s->idx < s->last_frag &&
++          s->nopen < RP4_SC_MAX_OPEN;
++}
++
++/* The fragment atom of the current batch. Availability it writes reaches
++ * memory with the next cleaning atom: none may wait behind a host spin the
++ * host could be running vkGetQueryPoolResults(WAIT) for. */
++static inline bool
++rp4_sc_skip_frag(const struct rp4_sc_submit *s, const struct rp4_sc_state *st,
++                 const struct rp4_sc_batch *b)
++{
++   return rp4_sc_common(s, st, b) && b->frag && !b->oq_open &&
++          (!b->avail || s->idx >= s->last_wait_event) && !st->frag_nodep &&
++          s->idx < s->last_frag && s->nopen < RP4_SC_MAX_OPEN;
++}
++
++/* Record a skipped atom a later fragment atom must follow. */
++static inline void
++rp4_sc_push(struct rp4_sc_submit *s, uint64_t atom, bool frag)
++{
++   if (s->nopen < RP4_SC_MAX_OPEN)
++      s->open[s->nopen++] = (struct rp4_sc_open){ atom, frag };
++}
++
++/* Called by every fragment atom before it is submitted: the open atoms it
++ * must add as dependencies (all of them, except the open fragment atom when
++ * f2_is_newest_frag, i.e. its second dependency already names the newest
++ * fragment atom). Empties the list. Returns the count written to out[]. */
++static inline unsigned
++rp4_sc_take(struct rp4_sc_submit *s, bool f2_is_newest_frag,
++            uint64_t out[RP4_SC_MAX_OPEN])
++{
++   unsigned n = 0;
++   for (uint32_t i = 0; i < s->nopen; i++) {
++      if (s->open[i].frag && f2_is_newest_frag)
++         continue;
++      out[n++] = s->open[i].atom;
++   }
++   s->nopen = 0;
++   return n;
++}
++
++#endif /* PANVK_RP4_P99C_H */
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+index 61c842dab..8a84af64d 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -193,7 +193,12 @@ rp4_tls_slot(const struct panvk_batch *batch)
+ 
+ /* rp4pro (PANVK_RP4_SCHED): write the availability of the occlusion queries
+  * ended in a render pass batch from its own fragment chain: an L2 clean (the
+- * counters reach memory first), then one WRITE_VALUE per query. JS0 runs
++ * counters reach memory first), then one WRITE_VALUE per query.
++ * rp4 p99c relies on this: it is the only place that sets rp4_navail, and the
++ * CACHE_FLUSH job (a barrier after the fragment job, shader core L/S and L2
++ * clean) always comes before the availability writes, so no L2 eviction can
++ * make an availability word visible before the counts. That is what lets the
++ * fragment atom skip its END clean (panvk_rp4_p99c.h). JS0 runs
+  * WRITE_VALUE and CACHE_FLUSH jobs (JS0_FEATURES 0x20e on the G77), so no
+  * vertex/compute atom has to wait for the fragment job, which would block
+  * every later vertex job (kbase pulls a slot's atoms in order). */
+@@ -356,11 +361,18 @@ panvk_per_arch(cmd_close_batch)(struct panvk_cmd_buffer *cmdbuf)
+       struct panvk_batch *closing = cmdbuf->cur_batch;
+       /* A batch with a framebuffer is kept and gets a fragment job. */
+       const bool closing_frag = closing->fb.desc.gpu != 0;
++      /* rp4 p99c: still counting (a query left active, or the pipeline
++       * statistics query took the counter back): a later batch publishes
++       * those counts. */
++      const bool oq_live = cmdbuf->state.gfx.occlusion_query.mode !=
++                           MALI_OCCLUSION_MODE_DISABLED;
+       cmd_close_batch_impl(cmdbuf);
+ 
+       if (panvk_rp4_sched() && closing_frag && closing->frag_jc.first_job &&
+-          rp4_frag_avail(cmdbuf, closing, ends, end_pools, end_queries, n))
++          rp4_frag_avail(cmdbuf, closing, ends, end_pools, end_queries, n)) {
++         closing->rp4_oq_flushed = !oq_live;
+          return;
++      }
+ 
+       struct panvk_batch *batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
+       batch->after_frag = true;
+@@ -859,6 +871,15 @@ panvk_per_arch(cmd_open_batch)(struct panvk_cmd_buffer *cmdbuf)
+ #endif
+    cmdbuf->cur_batch->event_ops = UTIL_DYNARRAY_INIT;
+    cmdbuf->cur_batch->vary_infos = UTIL_DYNARRAY_INIT;
++   /* rp4 p99c: draws and dispatches of this batch may count into an active
++    * non-occlusion query. */
++   {
++      const struct panvk_cmd_graphics_state *g = &cmdbuf->state.gfx;
++      cmdbuf->cur_batch->rp4_qw =
++         g->prims_generated_query.ptr || g->pstats_query.report ||
++         g->xfb.queries[0] || g->xfb.queries[1] || g->xfb.queries[2] ||
++         g->xfb.queries[3];
++   }
+    if (cmdbuf->rp4_pending_wait) {
+       cmdbuf->cur_batch->rp4_wait_frag = true;
+       cmdbuf->rp4_pending_wait = false;
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 593d5e859..7c268c08e 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -1718,6 +1718,11 @@ panvk_emit_tiler_dcd(struct panvk_cmd_buffer *cmdbuf,
+ 
+       cfg.occlusion_query = cmdbuf->state.gfx.occlusion_query.mode;
+       cfg.occlusion = cmdbuf->state.gfx.occlusion_query.ptr;
++      /* rp4 p99c: the fragment job writes query memory. */
++      if (cmdbuf->state.gfx.occlusion_query.mode !=
++             MALI_OCCLUSION_MODE_DISABLED &&
++          cmdbuf->cur_batch)
++         cmdbuf->cur_batch->rp4_oq = true;
+ #if PAN_ARCH == 9
+       cfg.scissor_to_bounding_box = true;
+ #endif
+@@ -5160,6 +5165,11 @@ v9_emit_malloc_vertex_job(struct panvk_cmd_buffer *cmdbuf,
+       /* v58e: occlusion queries on the v9 MALLOC_VERTEX path */
+       cfg.flags_0.occlusion_query = cmdbuf->state.gfx.occlusion_query.mode;
+       cfg.occlusion = cmdbuf->state.gfx.occlusion_query.ptr;
++      /* rp4 p99c: the fragment job writes query memory. */
++      if (cmdbuf->state.gfx.occlusion_query.mode !=
++             MALI_OCCLUSION_MODE_DISABLED &&
++          cmdbuf->cur_batch)
++         cmdbuf->cur_batch->rp4_oq = true;
+       cfg.minimum_z = z_min;
+       cfg.maximum_z = z_max;
+       cfg.depth_stencil = zsd_gpu;
+@@ -7815,6 +7825,9 @@ v9_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info *info)
+ 
+    cmdbuf->state.gfx.pstats_query = pstats;
+    cmdbuf->state.gfx.prims_generated_query.ptr = prims_generated;
++   /* rp4 p99c: a batch opened by a later layer saw these queries off. */
++   if (cmdbuf->cur_batch && (pstats.report || prims_generated))
++      cmdbuf->cur_batch->rp4_qw = true;
+ 
+    panvk_per_arch(cmd_cond_render_end)(cmdbuf, &cond);
+    cmdbuf->state.gfx.gs.shader = bound_gs;
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
+index 409e7be6e..f0d0e923a 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
+@@ -488,6 +488,8 @@ panvk_per_arch(CmdBeginQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+ #endif
+    uint64_t report_addr = panvk_query_report_dev_addr(pool, query);
+    uint32_t zero_queries = 1;
++   /* rp4 p99c: zeroes reports here; its draws count into them. */
++   batch->rp4_qw = true;
+ 
+    switch (pool->vk.query_type) {
+    case VK_QUERY_TYPE_OCCLUSION: {
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+index 7a5d8dbfe..2cb8cacf2 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -37,6 +37,11 @@
+ #include "vk_framebuffer.h"
+ #include "vk_sync.h"
+ 
++#include "util/detect_os.h"
++#if DETECT_OS_ANDROID
++#include <sys/system_properties.h>
++#endif
++
+ /* ---- P4 trace ---- */
+ #include <stdio.h>
+ #include <unistd.h>
+@@ -247,6 +252,37 @@ rp4_sched_stat(unsigned why)
+ }
+ 
+ static uint64_t rp4_joins;
++/* rp4 p99c: joins not made because an atom was done; END cleans skipped
++ * and FS/T atoms that could have skipped one (PANVK_RP4_PROF). */
++static uint64_t rp4_join_skips, rp4_sc_skipped, rp4_sc_atoms;
++
++/* rp4 p99c (P6): PANVK_RP4_JOIN_SKIP (debug.mesa.panvk.rp4.join.skip),
++ * default on. */
++static bool
++rp4_join_skip_on(void)
++{
++   static int on = -1;
++   int v = p_atomic_read_relaxed(&on);
++   if (unlikely(v < 0)) {
++      v = debug_get_bool_option("PANVK_RP4_JOIN_SKIP", true);
++      if (p_atomic_cmpxchg(&on, -1, v) == -1)
++         mesa_logi("rp4: join skip %s (p99c)", v ? "on" : "off");
++      v = p_atomic_read_relaxed(&on);
++   }
++   return v;
++}
++
++/* rp4 p99c: the atom is known to be done. Queue state holds bare atom
++ * numbers; kbase_kmod_atom_handle() tags one with the serial of the newest
++ * atom given that number. That atom is the one meant, or a later one, which
++ * only got the number after the one meant completed: either way, "done"
++ * holds for the atom meant. kbase_kmod_atom_is_done() trusts handles only. */
++static bool
++rp4_atom_done(struct panvk_device *dev, uint64_t atom)
++{
++   return kbase_kmod_atom_is_done(dev->kmod.dev,
++                                  kbase_kmod_atom_handle(dev->kmod.dev, atom));
++}
+ 
+ static uint32_t rp4_site[1024]; /* 4l debug: atoms per source line */
+ static uint64_t
+@@ -255,6 +291,16 @@ rp4_join_at(struct panvk_device *dev, uint64_t a, uint64_t b, bool no_waiter,
+ {
+    if (!a || !b || a == b)
+       return a ? a : b;
++   /* rp4 p99c (P6): a dependency on a done atom is met already, so the join
++    * (a dependency-only atom and its slot) is not needed. Completions are
++    * only those already read (each submit starts with a harvest). */
++   if (rp4_join_skip_on()) {
++      const bool ad = rp4_atom_done(dev, a), bd = rp4_atom_done(dev, b);
++      if (ad || bd) {
++         __atomic_fetch_add(&rp4_join_skips, 1, __ATOMIC_RELAXED);
++         return ad ? (bd ? 0 : b) : a;
++      }
++   }
+    __atomic_fetch_add(&rp4_joins, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&rp4_site[line & 1023], 1, __ATOMIC_RELAXED);
+    uint64_t j = kbase_kmod_job_submit_dep(dev->kmod.dev, 0,
+@@ -375,6 +421,68 @@ rp4_reset_dep(struct panvk_device *dev, struct panvk_gpu_queue *queue,
+ }
+ 
+ 
++/* rp4 p99c (P5): PANVK_RP4_SMART_SKIPCACHE (debug.mesa.panvk.rp4.smart.skipcache,
++ * or debug.mesa.panvk.rp4.skipcache_smart), default 1; 0 = off, 2 = also
++ * vertex/compute atoms without a fragment job (A/B only). See
++ * panvk_rp4_p99c.h. An explicit PANVK_RP4_SKIPCACHE mask turns it off. */
++static unsigned
++rp4_sc_mode(void)
++{
++#if PAN_ARCH == 9
++   static int mode = -1;
++   int m = p_atomic_read_relaxed(&mode);
++   if (unlikely(m < 0)) {
++      const char *e = os_get_option("PANVK_RP4_SMART_SKIPCACHE");
++#if DETECT_OS_ANDROID
++      char prop[PROP_VALUE_MAX];
++      if (!e && __system_property_get("debug.mesa.panvk.rp4.skipcache_smart",
++                                      prop) > 0)
++         e = prop;
++#endif
++      const int explicit_mask = kbase_kmod_rp4_skipcache_mask();
++      m = (int)rp4_sc_mode_from(explicit_mask, rp4_sc_parse(e, 1));
++      if (p_atomic_cmpxchg(&mode, -1, m) == -1)
++         mesa_logi("rp4: smart skipcache mode %d (explicit mask 0x%x) (p99c)",
++                   m, (unsigned)explicit_mask);
++      m = p_atomic_read_relaxed(&mode);
++   }
++   return (unsigned)m;
++#else
++   return 0;
++#endif
++}
++
++static bool
++rp4_has_wait_event(const struct panvk_batch *batch)
++{
++   util_dynarray_foreach(&batch->event_ops, struct panvk_cmd_event_op, op) {
++      if (op->type == PANVK_EVENT_OP_WAIT)
++         return true;
++   }
++   return false;
++}
++
++/* The query rules are in panvk_rp4_p99c.h. rp4_navail is only set by
++ * rp4_frag_avail() (jm/panvk_vX_cmd_buffer.c), which puts the L2 clean
++ * before the availability writes in the fragment chain. */
++static struct rp4_sc_batch
++rp4_sc_batch_of(const struct panvk_batch *batch)
++{
++   const bool frag = batch->frag_jc.first_job != 0;
++   assert(frag || !batch->rp4_navail);
++   return (struct rp4_sc_batch){
++      .frag = frag,
++      .ts = batch_has_timestamps(batch),
++      .query = batch->rp4_qw || batch->rp4_reset_only ||
++               batch->rp4_reset_overflow ||
++               (!frag && (batch->rp4_oq || batch->rp4_navail ||
++                          batch->rp4_nreset)),
++      .oq_open = batch->rp4_oq && !batch->rp4_oq_flushed,
++      .avail = batch->rp4_navail != 0,
++      .set_event = rp4_has_set_event(batch),
++   };
++}
++
+ /* rp4pro 5y: while the atom tracer runs, log each submitted batch's job chain
+  * addresses with the call stack that opened it (PANVK_RP4_ATRACE_OUT + ".stk"),
+  * plus /proc/self/maps, for tools/atrace/stacks.py. */
+@@ -421,6 +529,24 @@ rp4_stk_log(const struct panvk_batch *batch)
+    }
+    simple_mtx_unlock(&mtx);
+ }
++/* rp4 p99c: after a steady-state vertex/tiler/compute atom. One without a
++ * fragment job of its own (mode 2) waits for the next fragment atom to
++ * follow it. */
++static void
++rp4_sc_vtc_done(struct panvk_device *dev, struct rp4_sc_submit *sc,
++                const struct rp4_sc_batch *scb, uint64_t vtc_atom,
++                uint32_t vtc_sc)
++{
++   if (!sc->mode)
++      return;
++   sc->atoms++;
++   if (!vtc_sc || !vtc_atom)
++      return;
++   sc->skipped++;
++   if (!scb->frag)
++      rp4_sc_push(sc, kbase_kmod_atom_handle(dev->kmod.dev, vtc_atom), false);
++}
++
+ static uint64_t
+ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                          struct panvk_cmd_buffer *cmdbuf,
+@@ -442,6 +568,21 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+    queue->rp4_force_cmp = false;
+    const uint64_t rp4_carry = queue->rp4_cmp_carry;
+    queue->rp4_cmp_carry = 0;
++   /* rp4 p99c (P5): SKIP_CACHE_END for this batch's atoms. */
++   struct rp4_sc_submit *sc = &queue->rp4_sc;
++   struct rp4_sc_batch scb = { 0 };
++   struct rp4_sc_state scs = { 0 };
++   if (sc->mode) {
++      scb = rp4_sc_batch_of(batch);
++      scs = (struct rp4_sc_state){
++         .frag_warmed = queue->frag_warmed_up,
++         .sync_trace = PANVK_DEBUG(TRACE) || PANVK_DEBUG(SYNC),
++         .frag_nodep = rp4_frag_nodep(),
++      };
++   }
++   const uint32_t vtc_sc =
++      sc->mode && batch->vtc_jc.first_job && rp4_sc_skip_vtc(sc, &scs, &scb)
++         ? RP4_SC_SKIP_END : 0;
+ 
+    /* Reset the batch if it's already been issued */
+    if (batch->issued)
+@@ -456,8 +597,9 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+    if (batch->vtc_jc.first_job) {
+       uint32_t vtc_core_req = (BASE_JD_REQ_CS | BASE_JD_REQ_T | BASE_JD_REQ_V);
+       /* Without PERMON kbase leaves the GPU timestamp counter stopped. */
+-      if (batch->timestamps)
++      if (batch->timestamps) {
+          vtc_core_req |= BASE_JD_REQ_PERMON;
++      }
+          if (unlikely(!queue->warmed_up)) {
+             /* The first vertex/tiler/compute chain must be submitted too
+              * (it can be a buffer upload the app relies on). Submit it
+@@ -561,12 +703,13 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                   }
+                }
+                vtc_atom = kbase_kmod_job_submit_dep_slot(
+-                  dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req, bos,
+-                  nr_bos, queue->last_cmp_atom,
++                  dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req | vtc_sc,
++                  bos, nr_bos, queue->last_cmp_atom,
+                   dep_type(queue, queue->last_cmp_atom), d, dep_type(queue, d),
+                   false, 2);
+                assert(vtc_atom);
+                note_submitted(queue, vtc_atom);
++               rp4_sc_vtc_done(dev, sc, &scb, vtc_atom, vtc_sc);
+                /* 4g: a barrier before this compute batch also covers the
+                 * later batches: they wait for the compute atoms before it. */
+                queue->rp4_cmp_carry =
+@@ -614,10 +757,11 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                        : queue->last_vtc_atom;
+                RP4_SITE();
+                vtc_atom = kbase_kmod_job_submit_dep(
+-                  dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req, bos,
+-                  nr_bos, d, dep_type(queue, d), 0, 0, false);
++                  dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req | vtc_sc,
++                  bos, nr_bos, d, dep_type(queue, d), 0, 0, false);
+                assert(vtc_atom);
+                note_submitted(queue, vtc_atom);
++               rp4_sc_vtc_done(dev, sc, &scb, vtc_atom, vtc_sc);
+                queue->last_vtc_atom = vtc_atom; queue->rp4_frag_covers_vtc = false;
+                queue->rp4_cmp_fresh = false;
+                queue->rp4_vtc_ahead = true;
+@@ -653,7 +797,7 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                 rp4 ? rp4_all_atom(dev, queue) :
+                 (queue->last_any_atom ? queue->last_any_atom : queue->last_frag_atom);
+             RP4_SITE();
+-            vtc_atom = kbase_kmod_job_submit_dep(dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req, bos, nr_bos,
++            vtc_atom = kbase_kmod_job_submit_dep(dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req | vtc_sc, bos, nr_bos,
+                 dep0, dep_type(queue, dep0),
+                 rp4_direct ? rp4_cmp_dep :
+                 v67_ov ? (rdep ? rp4_join(dev, queue->last_vtc_atom, rdep, true)
+@@ -666,6 +810,7 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                 batch->frag_jc.first_job != 0 && queue->frag_warmed_up);
+             assert(vtc_atom);
+             note_submitted(queue, vtc_atom);
++            rp4_sc_vtc_done(dev, sc, &scb, vtc_atom, vtc_sc);
+             queue->last_vtc_atom = vtc_atom; queue->rp4_frag_covers_vtc = false; /* v67b */
+             queue->rp4_cmp_fresh = false;
+             queue->in_dep = 0;
+@@ -745,13 +890,27 @@ rp4_vtc_done:;
+          RP4_SITE();
+          uint64_t f2 = frag_ov ? (rp4_frag_nodep() ? 0 : queue->last_frag_atom) : queue->in_dep;
+          int f2t = frag_ov ? dep_type(queue, queue->last_frag_atom) : BASE_JD_DEP_TYPE_ORDER;
++         /* rp4 p99c (P5): this fragment atom follows every atom that skipped
++          * its END clean since the last fragment atom. f2 already names the
++          * newest fragment atom on the overlap path. */
++         if (sc->nopen) {
++            uint64_t open[RP4_SC_MAX_OPEN];
++            const unsigned n =
++               rp4_sc_take(sc, frag_ov && !rp4_frag_nodep(), open);
++            for (unsigned k = 0; k < n; k++) {
++               f2 = f2 ? rp4_join(dev, f2, open[k], true) : open[k];
++               f2t = BASE_JD_DEP_TYPE_ORDER;
++            }
++         }
++         const uint32_t frag_sc =
++            sc->mode && rp4_sc_skip_frag(sc, &scs, &scb) ? RP4_SC_SKIP_END : 0;
+          if (rp4_cmp_frag && vtc_atom) {
+             /* 6f: join the deferred compute dependency into the second slot. */
+             f2 = rp4_join(dev, f2, rp4_cmp_frag, true);
+             f2t = BASE_JD_DEP_TYPE_ORDER;
+          }
+          frag_atom = kbase_kmod_job_submit_dep(dev->kmod.dev, batch->frag_jc.first_job,
+-                                             BASE_JD_REQ_FS, bos, nr_bos,
++                                             BASE_JD_REQ_FS | frag_sc, bos, nr_bos,
+                                              vtc_atom ? vtc_atom : queue->last_any_atom,
+                                              vtc_atom ? BASE_JD_DEP_TYPE_DATA
+                                                       : dep_type(queue, queue->last_any_atom),
+@@ -759,6 +918,14 @@ rp4_vtc_done:;
+                                              false);
+          assert(frag_atom);
+          note_submitted(queue, frag_atom);
++         if (sc->mode) {
++            sc->atoms++;
++            if (frag_sc && frag_atom) {
++               sc->skipped++;
++               rp4_sc_push(sc, kbase_kmod_atom_handle(dev->kmod.dev, frag_atom),
++                           true);
++            }
++         }
+          queue->half_frag_atom[batch->heap_half & 15] = frag_atom; /* v67b */
+          queue->last_frag_atom = frag_atom; queue->last_any_atom = frag_atom;
+          queue->rp4_cmp_fresh = false;
+@@ -980,6 +1147,11 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+             const uint64_t dh = __atomic_exchange_n(&kbase_rp4_drain_harvest, 0, __ATOMIC_RELAXED);
+             mesa_logi("rp4 kbase drain/s: no-flush %.0f flush-stalls %.0f harvests %.0f",
+                       dn / s, df / s, dh / s);
++            const uint64_t ja = __atomic_exchange_n(&rp4_join_skips, 0, __ATOMIC_RELAXED);
++            const uint64_t sa = __atomic_exchange_n(&rp4_sc_atoms, 0, __ATOMIC_RELAXED);
++            const uint64_t ss = __atomic_exchange_n(&rp4_sc_skipped, 0, __ATOMIC_RELAXED);
++            mesa_logi("rp4 p99c/s: FS/T atoms %.0f END cleans skipped %.0f (%.0f%%) join-skips %.0f",
++                      sa / s, ss / s, sa ? 100.0 * ss / sa : 0.0, ja / s);
+          }
+          mesa_logi("rp4 prof ms/s (calls/s): draw %.1f (%.0f) beginR %.1f (%.0f) endR %.1f (%.0f) barrier %.1f (%.0f) submit %.1f (%.0f) dispatch %.1f (%.0f) memsync %.1f (%.0f) batch %.1f (%.0f); memsync ioctls %.0f/s %.1f MB/s; job ioctls %.0f/s joins %.0f/s alloc-stalls %.0f/s; waits %.1f (%.0f) cpu-waits %.1f (%.0f) reset %.1f (%.0f)",
+                    ns[0] / 1e6 / s, c[0] / s, ns[1] / 1e6 / s, c[1] / s,
+@@ -999,6 +1171,20 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+ #if PAN_ARCH == 9
+    BITSET_ZERO(queue->submit_atoms);
+ #endif
++   /* rp4 p99c (P5): the last fragment batch, vkCmdSetEvent() batch and
++    * vkCmdWaitEvents() batch of this submit. */
++   rp4_sc_begin(&queue->rp4_sc, rp4_sc_mode());
++   if (queue->rp4_sc.mode) {
++      int32_t i = 0;
++      for (uint32_t j = 0; j < submit->command_buffer_count; ++j) {
++         struct panvk_cmd_buffer *cmdbuf = container_of(
++            submit->command_buffers[j], struct panvk_cmd_buffer, vk);
++         list_for_each_entry(struct panvk_batch, batch, &cmdbuf->batches, node)
++            rp4_sc_scan(&queue->rp4_sc, i++, batch->frag_jc.first_job != 0,
++                        rp4_has_set_event(batch), rp4_has_wait_event(batch),
++                        batch->issued);
++      }
++   }
+    /* The list is empty unless imports were listed (v9 by default, v6/v7
+     * with PANVK_KBASE_IMPORT_SYNC=1, jm-v7 094): then only a lock. */
+    if (submit->command_buffer_count)
+@@ -1100,6 +1286,7 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+          unsigned nr_bos = 0;
+ 
+          panvk_wait_event_ops(batch);
++         queue->rp4_sc.idx++;
+ 
+          uint64_t frag_atom = 0;
+          uint64_t last_atom;
+@@ -1178,6 +1365,17 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+          queue->rp4_force_cmp = true;
+    }
+ 
++   /* rp4 p99c: the last fragment atom always takes the open atoms. */
++   if (unlikely(queue->rp4_sc.nopen)) {
++      mesa_loge("rp4: %u atoms skipped their END clean with no fragment atom "
++                "after them (p99c)", queue->rp4_sc.nopen);
++      queue->rp4_sc.nopen = 0;
++   }
++   if (queue->rp4_sc.atoms) {
++      __atomic_fetch_add(&rp4_sc_atoms, queue->rp4_sc.atoms, __ATOMIC_RELAXED);
++      __atomic_fetch_add(&rp4_sc_skipped, queue->rp4_sc.skipped,
++                         __ATOMIC_RELAXED);
++   }
+ 
+    /* PANVK_RP4_SCHED: free vertex/compute atoms are not behind the newest
+     * fragment atom; signal after a join of both chains. */

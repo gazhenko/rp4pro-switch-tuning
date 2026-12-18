@@ -53,7 +53,7 @@ index 04f3a6577..fdefc8632 100644
  }
  
 diff --git a/src/common/settings.h b/src/common/settings.h
-index e10f5105a..188f97dcf 100644
+index e10f5105a..4e9d980d3 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
 @@ -258,6 +258,12 @@ struct Values {
@@ -69,7 +69,7 @@ index e10f5105a..188f97dcf 100644
      SwitchableSetting<CpuAccuracy, true> cpu_accuracy{linkage, CpuAccuracy::Auto,
                                                        "cpu_accuracy", Category::Cpu};
      SwitchableSetting<CpuClock> fast_cpu_time{linkage,
-@@ -395,6 +401,43 @@ struct Values {
+@@ -395,6 +401,54 @@ struct Values {
          true,
  #endif
          "use_asynchronous_gpu_emulation", Category::Renderer};
@@ -87,6 +87,17 @@ index e10f5105a..188f97dcf 100644
 +    // rp4-tuning: download staging buffers in CPU-cached, non-coherent memory, invalidated
 +    // before every CPU read (also debug.eden.dl_cached=1).
 +    SwitchableSetting<bool> rp4_dl_cached{linkage, false, "rp4_dl_cached", Category::Renderer};
++    // rp4-tuning (np164): uniform buffers from a 64 MiB CPU-cached (WB) ring, cleaned before
++    // each submit (debug.eden.ubo_cached=1 forces on, =0 forces off).
++    SwitchableSetting<bool> rp4_ubo_cached{linkage, false, "rp4_ubo_cached", Category::Renderer};
++    // rp4-tuning (np164): Target_30 on Android 30+ with rp4_fence_only: place presents with a
++    // phase-locked loop on VK_GOOGLE_display_timing feedback (debug.eden.vsync_pll=1 forces on,
++    // =0 forces off; debug.eden.pll_target_us sets actualPresentTime - call, default 26500).
++    SwitchableSetting<bool> rp4_vsync_pll{linkage, false, "rp4_vsync_pll", Category::Renderer};
++    // rp4-tuning (np165 E8b): reuse a streamed uniform range (<= 4 KiB) already uploaded in the
++    // same submission when its bytes still match guest memory (debug.eden.ubo_reuse=1 forces on,
++    // =0 forces off).
++    SwitchableSetting<bool> rp4_ubo_reuse{linkage, false, "rp4_ubo_reuse", Category::Renderer};
 +    // RP4. Maximum adjacent CPU-dirty pages to upload with a single page.
 +    SwitchableSetting<u32> rp4_upload_pages{linkage, 0, "rp4_upload_pages", Category::Renderer};
 +    SwitchableSetting<bool> rp4_lazy_dontcare{linkage, false, "rp4_lazy_dontcare", Category::Renderer};
@@ -1440,10 +1451,34 @@ index 8703aa24b..6d8e9ebc7 100644
          if ((instruction & mask) == expect && m_uncond == i_uncond) return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(VFPMatcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
      } while (0);
 diff --git a/src/video_core/CMakeLists.txt b/src/video_core/CMakeLists.txt
-index be53b7139..39428f2a8 100644
+index be53b7139..8851bc35d 100644
 --- a/src/video_core/CMakeLists.txt
 +++ b/src/video_core/CMakeLists.txt
-@@ -225,6 +225,8 @@ add_library(video_core STATIC
+@@ -55,6 +55,7 @@ add_library(video_core STATIC
+     engines/kepler_memory.h
+     engines/maxwell_3d.cpp
+     engines/maxwell_3d.h
++    engines/rp4_dirty_flags.h
+     engines/maxwell_dma.cpp
+     engines/maxwell_dma.h
+     engines/puller.cpp
+@@ -89,6 +90,7 @@ add_library(video_core STATIC
+     host1x/vic.h
+     macro.cpp
+     macro.h
++    macro_interpreter_fast.h
+     fence_manager.h
+     gpu.cpp
+     gpu.h
+@@ -186,6 +188,7 @@ add_library(video_core STATIC
+     renderer_vulkan/vk_state_tracker.h
+     renderer_vulkan/vk_swapchain.cpp
+     renderer_vulkan/vk_swapchain.h
++    renderer_vulkan/rp4_present_pll.h
+     renderer_vulkan/vk_texture_cache.cpp
+     renderer_vulkan/vk_texture_cache.h
+     renderer_vulkan/vk_texture_cache_base.cpp
+@@ -225,6 +228,8 @@ add_library(video_core STATIC
      texture_cache/accelerated_swizzle.cpp
      texture_cache/accelerated_swizzle.h
      texture_cache/decode_bc.cpp
@@ -1452,7 +1487,7 @@ index be53b7139..39428f2a8 100644
      texture_cache/decode_bc.h
      texture_cache/descriptor_table.h
      texture_cache/formatter.cpp
-@@ -333,6 +335,12 @@ if (YUZU_USE_EXTERNAL_FFMPEG)
+@@ -333,6 +338,12 @@ if (YUZU_USE_EXTERNAL_FFMPEG)
  endif()
  
  target_include_directories(video_core PRIVATE ${FFmpeg_INCLUDE_DIR})
@@ -1466,7 +1501,7 @@ index be53b7139..39428f2a8 100644
  target_link_libraries(video_core PRIVATE ${FFmpeg_LIBRARIES})
  target_link_options(video_core PRIVATE ${FFmpeg_LDFLAGS})
 diff --git a/src/video_core/buffer_cache/buffer_cache.h b/src/video_core/buffer_cache/buffer_cache.h
-index b36dd4617..d4ee88009 100644
+index b36dd4617..82ec2b8ba 100644
 --- a/src/video_core/buffer_cache/buffer_cache.h
 +++ b/src/video_core/buffer_cache/buffer_cache.h
 @@ -11,11 +11,48 @@
@@ -1518,7 +1553,36 @@ index b36dd4617..d4ee88009 100644
  namespace VideoCommon {
  
  using Core::DEVICE_PAGESIZE;
-@@ -95,6 +132,14 @@ void BufferCache<P>::TickFrame() {
+@@ -27,6 +64,18 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
+     void(slot_buffers.insert(runtime, NullBufferParams{}));
+     gpu_modified_ranges.Clear();
+     inline_buffer_id = NULL_BUFFER_ID;
++    if constexpr (RP4_UNIFORM_REBIND) {
++        // rp4-tuning (np165 E8a): debug.eden.ubo_intradraw=0 turns the per-draw dedup off.
++        rp4_ubo_intradraw = Common::Rp4Trace::PropInt("debug.eden.ubo_intradraw", 1) != 0;
++        // rp4-tuning (np165 E8b): per-game rp4_ubo_reuse; debug.eden.ubo_reuse=1 forces it on,
++        // =0 forces it off.
++        const long reuse_prop = Common::Rp4Trace::PropInt("debug.eden.ubo_reuse", -1);
++        if (reuse_prop == 1 || (reuse_prop != 0 && Settings::values.rp4_ubo_reuse.GetValue())) {
++            rp4_ubo_reuse = std::make_unique<Rp4UniformReuseCache<Rp4UniformHandle>>();
++        }
++        LOG_INFO(HW_GPU, "rp4: uniform intra-draw dedup {}, cross-draw reuse {}",
++                 rp4_ubo_intradraw ? "on" : "off", rp4_ubo_reuse ? "on" : "off");
++    }
+ #ifdef YUZU_LEGACY
+     immediately_free = (Settings::values.vram_usage_mode.GetValue() == Settings::VramUsageMode::Aggressive);
+ #endif
+@@ -78,6 +127,9 @@ void BufferCache<P>::TickFrame() {
+         return;
+     }
+     runtime.TickFrame(slot_buffers);
++    if (rp4_ubo_reuse) {
++        rp4_ubo_reuse->InvalidateAll();
++    }
+ 
+     // Calculate hits and shots and move hit bits to the right
+     const u32 hits = std::reduce(channel_state->uniform_cache_hits.begin(),
+@@ -95,6 +147,14 @@ void BufferCache<P>::TickFrame() {
  
      const bool skip_preferred = hits * 256 < shots * 251;
      channel_state->uniform_buffer_skip_cache_size = skip_preferred ? DEFAULT_SKIP_CACHE_SIZE : 0;
@@ -1533,7 +1597,23 @@ index b36dd4617..d4ee88009 100644
  
      // If we can obtain the memory info, use it instead of the estimate.
      if (runtime.CanReportMemoryUsage()) {
-@@ -213,6 +258,7 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
+@@ -114,6 +174,7 @@ void BufferCache<P>::TickFrame() {
+ 
+ template <class P>
+ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {
++    Rp4InvalidateUniformReuse(device_addr, size);
+     if (memory_tracker.IsRegionGpuModified(device_addr, size)) {
+         ClearDownload(device_addr, size);
+         gpu_modified_ranges.Subtract(device_addr, size);
+@@ -123,6 +184,7 @@ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {
+ 
+ template <class P>
+ void BufferCache<P>::CachedWriteMemory(DAddr device_addr, u64 size) {
++    Rp4InvalidateUniformReuse(device_addr, size);
+     const bool is_dirty = IsRegionRegistered(device_addr, size);
+     if (!is_dirty) {
+         return;
+@@ -213,6 +275,7 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
      } while (channel_state->has_deleted_buffers);
      auto& src_buffer = slot_buffers[buffer_a];
      auto& dest_buffer = slot_buffers[buffer_b];
@@ -1541,7 +1621,7 @@ index b36dd4617..d4ee88009 100644
      SynchronizeBuffer(src_buffer, *cpu_src_address, static_cast<u32>(amount));
      SynchronizeBuffer(dest_buffer, *cpu_dest_address, static_cast<u32>(amount));
      std::array copies{BufferCopy{
-@@ -293,6 +339,7 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainCPUBuffer(
+@@ -293,6 +356,7 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainCPUBuffer(
      // synchronize op
      switch (sync_info) {
      case ObtainBufferSynchronize::FullSynchronize:
@@ -1549,7 +1629,7 @@ index b36dd4617..d4ee88009 100644
          SynchronizeBuffer(buffer, device_addr, size);
          break;
      default:
-@@ -315,7 +362,13 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainCPUBuffer(
+@@ -315,7 +379,13 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainCPUBuffer(
          break;
      }
  
@@ -1564,7 +1644,7 @@ index b36dd4617..d4ee88009 100644
  }
  
  template <class P>
-@@ -682,6 +735,7 @@ void BufferCache<P>::PopAsyncBuffers() {
+@@ -682,6 +752,7 @@ void BufferCache<P>::PopAsyncBuffers() {
      }
      auto& downloads = pending_downloads.front();
      auto& async_buffer = async_buffers.front();
@@ -1572,7 +1652,7 @@ index b36dd4617..d4ee88009 100644
      u8* base = async_buffer->mapped_span.data();
      const size_t base_offset = async_buffer->offset;
      for (const auto& copy : downloads) {
-@@ -742,6 +796,7 @@ void BufferCache<P>::BindHostIndexBuffer() {
+@@ -742,6 +813,7 @@ void BufferCache<P>::BindHostIndexBuffer() {
      const u32 size = channel_state->index_buffer.size;
      const auto& draw_state = maxwell3d->draw_manager.draw_state;
      if (draw_state.inline_index_draw_indexes.empty()) {
@@ -1580,7 +1660,7 @@ index b36dd4617..d4ee88009 100644
          SynchronizeBuffer(buffer, channel_state->index_buffer.device_addr, size);
      } else {
          if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
-@@ -827,15 +882,20 @@ void BufferCache<P>::BindHostVertexBuffers() {
+@@ -827,15 +899,20 @@ void BufferCache<P>::BindHostVertexBuffers() {
              const Binding& binding = VertexBufferSlot(index);
              Buffer& buffer = slot_buffers[binding.buffer_id];
              TouchBuffer(buffer, binding.buffer_id);
@@ -1602,7 +1682,7 @@ index b36dd4617..d4ee88009 100644
              if (!bindings.buffers.empty() && index != last_index + 1) {
                  flush_bindings();
              }
-@@ -855,10 +915,23 @@ void BufferCache<P>::BindHostVertexBuffers() {
+@@ -855,10 +932,23 @@ void BufferCache<P>::BindHostVertexBuffers() {
          auto& flags = maxwell3d->dirty.flags;
          for (u32 index = 0; index < NUM_VERTEX_BUFFERS; ++index) {
              const Binding& binding = channel_state->vertex_buffers[index];
@@ -1626,7 +1706,7 @@ index b36dd4617..d4ee88009 100644
                  continue;
              }
              flags[Dirty::VertexBuffer0 + index] = false;
-@@ -878,7 +951,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
+@@ -878,7 +968,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
  
                  const u32 stride = maxwell3d->regs.vertex_streams[index].stride;
                  const u32 offset = buffer.Offset(binding.device_addr);
@@ -1635,7 +1715,7 @@ index b36dd4617..d4ee88009 100644
  
                  host_bindings.buffers.push_back(&buffer);
                  host_bindings.offsets.push_back(offset);
-@@ -895,7 +968,11 @@ void BufferCache<P>::BindHostDrawIndirectBuffers() {
+@@ -895,7 +985,11 @@ void BufferCache<P>::BindHostDrawIndirectBuffers() {
      const auto bind_buffer = [this](const Binding& binding) {
          Buffer& buffer = slot_buffers[binding.buffer_id];
          TouchBuffer(buffer, binding.buffer_id);
@@ -1647,7 +1727,18 @@ index b36dd4617..d4ee88009 100644
      };
      if (current_draw_indirect->include_count) {
          bind_buffer(channel_state->count_buffer_binding);
-@@ -969,6 +1046,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
+@@ -963,12 +1057,18 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
+         }
+         channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
+         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
++        if constexpr (RP4_UNIFORM_REBIND) {
++            if (Rp4StreamUniform(device_addr, size)) {
++                return;
++            }
++        }
+         // Stream buffer path to avoid stalling on non-Nvidia drivers or Vulkan
+         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
+         device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
          return;
      }
      // Classic cached path
@@ -1655,7 +1746,7 @@ index b36dd4617..d4ee88009 100644
      if (SynchronizeBuffer(buffer, device_addr, size)) {
          ++channel_state->uniform_cache_hits[0];
      }
-@@ -989,7 +1067,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
+@@ -989,7 +1089,11 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
      if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
          channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
      }
@@ -1668,7 +1759,7 @@ index b36dd4617..d4ee88009 100644
      if constexpr (NEEDS_BIND_UNIFORM_INDEX) {
          runtime.BindUniformBuffer(stage, binding_index, buffer, offset, size);
      } else {
-@@ -1006,6 +1088,7 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
+@@ -1006,6 +1110,7 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
          Buffer& buffer = slot_buffers[binding.buffer_id];
          TouchBuffer(buffer, binding.buffer_id);
          const u32 size = binding.size;
@@ -1676,7 +1767,7 @@ index b36dd4617..d4ee88009 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const u32 offset = buffer.Offset(binding.device_addr);
-@@ -1031,6 +1114,7 @@ void BufferCache<P>::BindHostGraphicsTextureBuffers(size_t stage) {
+@@ -1031,6 +1136,7 @@ void BufferCache<P>::BindHostGraphicsTextureBuffers(size_t stage) {
          const TextureBufferBinding& binding = channel_state->texture_buffers[stage][index];
          Buffer& buffer = slot_buffers[binding.buffer_id];
          const u32 size = binding.size;
@@ -1684,7 +1775,7 @@ index b36dd4617..d4ee88009 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const bool is_written = ((channel_state->written_texture_buffers[stage] >> index) & 1) != 0;
-@@ -1072,6 +1156,7 @@ void BufferCache<P>::BindHostTransformFeedbackBuffers() {
+@@ -1072,6 +1178,7 @@ void BufferCache<P>::BindHostTransformFeedbackBuffers() {
              Buffer& buffer = slot_buffers[binding.buffer_id];
              TouchBuffer(buffer, binding.buffer_id);
              size = binding.size;
@@ -1692,7 +1783,7 @@ index b36dd4617..d4ee88009 100644
              SynchronizeBuffer(buffer, binding.device_addr, size);
              MarkWrittenBuffer(binding.buffer_id, binding.device_addr, size);
              offset = buffer.Offset(binding.device_addr);
-@@ -1113,8 +1198,15 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
+@@ -1113,8 +1220,15 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
                  return alignment > 1 && (offset % alignment) != 0;
              }
          }();
@@ -1709,7 +1800,7 @@ index b36dd4617..d4ee88009 100644
                  const std::span<u8> span =
                      runtime.BindMappedUniformBuffer(0, binding_index, size);
                  device_memory.ReadBlockUnsafe(binding.device_addr, span.data(), size);
-@@ -1122,6 +1214,7 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
+@@ -1122,6 +1236,7 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
              }
          }
  
@@ -1717,7 +1808,7 @@ index b36dd4617..d4ee88009 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          buffer.MarkUsage(offset, size);
-@@ -1142,6 +1235,23 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
+@@ -1142,6 +1257,23 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
          Buffer& buffer = slot_buffers[binding.buffer_id];
          TouchBuffer(buffer, binding.buffer_id);
          const u32 size = binding.size;
@@ -1741,7 +1832,7 @@ index b36dd4617..d4ee88009 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const u32 offset = buffer.Offset(binding.device_addr);
-@@ -1168,6 +1278,7 @@ void BufferCache<P>::BindHostComputeTextureBuffers() {
+@@ -1168,6 +1300,7 @@ void BufferCache<P>::BindHostComputeTextureBuffers() {
          const TextureBufferBinding& binding = channel_state->compute_texture_buffers[index];
          Buffer& buffer = slot_buffers[binding.buffer_id];
          const u32 size = binding.size;
@@ -1749,7 +1840,61 @@ index b36dd4617..d4ee88009 100644
          SynchronizeBuffer(buffer, binding.device_addr, size);
  
          const bool is_written =
-@@ -1379,12 +1490,31 @@ template <class P>
+@@ -1330,6 +1463,53 @@ void BufferCache<P>::UpdateDrawIndirect() {
+            channel_state->indirect_buffer_binding);
+ }
+ 
++template <class P>
++bool BufferCache<P>::Rp4StreamUniform(DAddr device_addr, u32 size) {
++    if constexpr (!RP4_UNIFORM_REBIND) {
++        return false;
++    } else {
++        const bool dedup = rp4_ubo_dedup.Active();
++        const bool reuse = rp4_ubo_reuse && Rp4UniformReuseCache<Rp4UniformHandle>::Eligible(size);
++        if (!dedup && !reuse) {
++            return false;
++        }
++        const u64 tick = runtime.Rp4UniformTick();
++        if (dedup) {
++            if (const auto* const entry = rp4_ubo_dedup.Find(device_addr, size, tick)) {
++                runtime.Rp4BindUniformRaw(entry->buffer, entry->offset, size);
++                return true;
++            }
++        }
++        if (reuse) {
++            const u8* guest = nullptr;
++            constexpr u64 page_size = Rp4UniformReuseCache<Rp4UniformHandle>::PAGE_SIZE;
++            if (size <= page_size - (device_addr & (page_size - 1))) {
++                guest = device_memory.template GetPointer<u8>(device_addr);
++            }
++            struct Upload {
++                Rp4UniformHandle buffer;
++                u32 offset;
++                u8* mapped;
++            };
++            const auto binding = rp4_ubo_reuse->Bind(
++                device_addr, size, tick, guest,
++                [&](u8* dst) { device_memory.ReadBlockUnsafe(device_addr, dst, size); },
++                [&](u32 upload_size) {
++                    const auto ref = runtime.Rp4AllocUniform(upload_size);
++                    return Upload{ref.buffer, ref.offset, ref.mapped};
++                });
++            runtime.Rp4BindUniformRaw(binding.buffer, binding.offset, size);
++            rp4_ubo_dedup.Record(device_addr, size, tick, binding.buffer, binding.offset);
++            return true;
++        }
++        // Same as the plain stream path, remembering where the bytes went.
++        const auto ref = runtime.Rp4BindMappedUniformRef(size);
++        device_memory.ReadBlockUnsafe(device_addr, ref.mapped, size);
++        rp4_ubo_dedup.Record(device_addr, size, tick, ref.buffer, ref.offset);
++        return true;
++    }
++}
++
+ template <class P>
+ void BufferCache<P>::UpdateUniformBuffers(size_t stage) {
+     ForEachEnabledBit(channel_state->enabled_uniform_buffer_masks[stage], [&](u32 index) {
+@@ -1379,12 +1559,31 @@ template <class P>
  void BufferCache<P>::UpdateTransformFeedbackBuffer(u32 index) {
      const auto& binding = maxwell3d->regs.transform_feedback.buffers[index];
      const GPUVAddr gpu_addr = binding.Address() + binding.start_offset;
@@ -1782,7 +1927,7 @@ index b36dd4617..d4ee88009 100644
      const BufferId buffer_id = FindBuffer(*device_addr, size);
      channel_state->transform_feedback_buffers[index] = Binding{
          .device_addr = *device_addr,
-@@ -1635,7 +1765,7 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
+@@ -1635,7 +1834,7 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
          staging_offset += sz;
          largest_copy = (std::max)(largest_copy, sz);
      };
@@ -1791,7 +1936,7 @@ index b36dd4617..d4ee88009 100644
          u64 start = addr;
          u64 end = addr + range_size;
          gpu_modified_ranges.ForEachInRange(start, range_size, [&](u64 gstart, u64 gsize) {
-@@ -1646,10 +1776,48 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
+@@ -1646,10 +1845,48 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
          push(start, end);
          ClearDownload(addr, range_size);
          gpu_modified_ranges.Subtract(addr, range_size);
@@ -1841,7 +1986,7 @@ index b36dd4617..d4ee88009 100644
      UploadMemory(buffer, staging_offset, largest_copy, std::span(upload_copies));
      return false;
  }
-@@ -1706,6 +1874,12 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
+@@ -1706,6 +1943,12 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
              copy.src_offset += upload_staging.offset;
          }
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
@@ -1854,7 +1999,13 @@ index b36dd4617..d4ee88009 100644
          runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
      }
  }
-@@ -1736,6 +1910,7 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+@@ -1731,11 +1974,13 @@ bool BufferCache<P>::InlineMemory(DAddr dest_address, size_t copy_size,
+ template <class P>
+ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_size,
+                                                 std::span<const u8> inlined_buffer) {
++    Rp4InvalidateUniformReuse(dest_address, copy_size);
+     ClearDownload(dest_address, copy_size);
+     gpu_modified_ranges.Subtract(dest_address, copy_size);
  
      BufferId buffer_id = FindBuffer(dest_address, static_cast<u32>(copy_size));
      auto& buffer = slot_buffers[buffer_id];
@@ -1862,7 +2013,7 @@ index b36dd4617..d4ee88009 100644
      SynchronizeBuffer(buffer, dest_address, static_cast<u32>(copy_size));
  
      if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
-@@ -1748,6 +1923,12 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
+@@ -1748,6 +1993,12 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
          u8* const src_pointer = upload_staging.mapped_span.data();
          std::memcpy(src_pointer, inlined_buffer.data(), copy_size);
          const bool can_reorder = runtime.CanReorderUpload(buffer, copies);
@@ -1875,7 +2026,7 @@ index b36dd4617..d4ee88009 100644
          runtime.CopyBuffer(buffer, upload_staging.buffer, copies, true, can_reorder);
      } else {
          buffer.ImmediateUpload(buffer.Offset(dest_address), inlined_buffer.first(copy_size));
-@@ -1801,6 +1982,7 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64
+@@ -1801,6 +2052,7 @@ void BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64
          }
          runtime.CopyBuffer(download_staging.buffer, buffer, copies_span, true);
          runtime.Finish();
@@ -1884,10 +2035,53 @@ index b36dd4617..d4ee88009 100644
              const DAddr copy_device_addr = buffer.CpuAddr() + copy.src_offset;
              // Undo the modified offset
 diff --git a/src/video_core/buffer_cache/buffer_cache_base.h b/src/video_core/buffer_cache/buffer_cache_base.h
-index 473cc6842..56f399310 100644
+index 473cc6842..3a8e93d8c 100644
 --- a/src/video_core/buffer_cache/buffer_cache_base.h
 +++ b/src/video_core/buffer_cache/buffer_cache_base.h
-@@ -364,6 +364,15 @@ private:
+@@ -29,6 +29,7 @@
+ #include "common/settings.h"
+ #include "common/slot_vector.h"
+ #include "video_core/buffer_cache/buffer_base.h"
++#include "video_core/buffer_cache/rp4_uniform_reuse.h"
+ #include "video_core/control/channel_state_cache.h"
+ #include "video_core/delayed_destruction_ring.h"
+ #include "video_core/dirty_flags.h"
+@@ -159,6 +160,16 @@ public:
+         uniform_buffer_binding_sizes{};
+ };
+ 
++/// rp4-tuning (np165 E8): the runtime's handle type for re-binding streamed uniform data.
++template <typename R, typename = void>
++struct Rp4UniformHandleOf {
++    using type = u64;
++};
++template <typename R>
++struct Rp4UniformHandleOf<R, std::void_t<typename R::Rp4UniformHandle>> {
++    using type = typename R::Rp4UniformHandle;
++};
++
+ template <class P>
+ class BufferCache : public VideoCommon::ChannelSetupCaches<BufferCacheChannelInfo> {
+     // Page size for caching purposes.
+@@ -239,6 +250,17 @@ public:
+ 
+     void BindHostStageBuffers(size_t stage);
+ 
++    /// rp4-tuning (np165 E8a): brackets the BindHostStageBuffers calls of one draw. Streamed
++    /// uniform ranges bound twice within the bracket reuse the first copy.
++    void Rp4BeginDrawUniforms() noexcept {
++        if (rp4_ubo_intradraw) {
++            rp4_ubo_dedup.Begin();
++        }
++    }
++    void Rp4EndDrawUniforms() noexcept {
++        rp4_ubo_dedup.End();
++    }
++
+     void BindHostComputeBuffers();
+ 
+     void SetUniformBuffersState(const std::array<u32, NUM_STAGES>& mask,
+@@ -364,12 +386,43 @@ private:
  
      void BindHostVertexBuffers();
  
@@ -1903,6 +2097,34 @@ index 473cc6842..56f399310 100644
      void BindHostDrawIndirectBuffers();
  
      void BindHostGraphicsUniformBuffers(size_t stage);
+ 
+     void BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 binding_index, bool needs_bind);
+ 
++    /// rp4-tuning (np165 E8): streams [device_addr, +size) as a uniform buffer through the draw
++    /// dedup / reuse cache. Returns false (nothing done) when neither is enabled.
++    bool Rp4StreamUniform(DAddr device_addr, u32 size);
++
++    void Rp4InvalidateUniformReuse(DAddr device_addr, u64 size) noexcept {
++        if (rp4_ubo_reuse) [[unlikely]] {
++            rp4_ubo_reuse->InvalidateRange(device_addr, size);
++        }
++    }
++
++    using Rp4UniformHandle = typename Rp4UniformHandleOf<Runtime>::type;
++    static constexpr bool RP4_UNIFORM_REBIND =
++        requires(Runtime& r, Rp4UniformHandle h) {
++            r.Rp4BindMappedUniformRef(u32{});
++            r.Rp4AllocUniform(u32{});
++            r.Rp4BindUniformRaw(h, u32{}, u32{});
++            r.Rp4UniformTick();
++        };
++    Rp4UniformDrawDedup<Rp4UniformHandle> rp4_ubo_dedup;
++    std::unique_ptr<Rp4UniformReuseCache<Rp4UniformHandle>> rp4_ubo_reuse;
++    bool rp4_ubo_intradraw = false;
++
+     void BindHostGraphicsStorageBuffers(size_t stage);
+ 
+     void BindHostGraphicsTextureBuffers(size_t stage);
 diff --git a/src/video_core/buffer_cache/usage_tracker.h b/src/video_core/buffer_cache/usage_tracker.h
 index ae511ccb6..1cefd2e3f 100644
 --- a/src/video_core/buffer_cache/usage_tracker.h
@@ -2038,6 +2260,187 @@ index ae511ccb6..1cefd2e3f 100644
  };
  
  } // namespace VideoCommon
+diff --git a/src/video_core/dma_pusher.cpp b/src/video_core/dma_pusher.cpp
+index 75f1de58a..2bb1377df 100644
+--- a/src/video_core/dma_pusher.cpp
++++ b/src/video_core/dma_pusher.cpp
+@@ -122,6 +122,41 @@ void DmaPusher::ProcessCommands(std::span<const CommandHeader> commands) {
+             dma_state.is_last_call = true;
+             index += max_write;
+         } else if (dma_state.method_count) {
++            // rp4-tuning (np165 E4): run of incrementing data words to non-executable engine
++            // methods. Each of these would go through CallMethod into the subchannel's method_sink
++            // one at a time; append the whole run at once. dma_state ends up exactly as the
++            // per-word loop leaves it after the last word of the run. The first executable method
++            // (or any other mode) stops the run and takes the regular per-word path below, so
++            // ConsumeSink/CallMethod ordering and is_last_call/current_dma_segment are unchanged.
++            if (!dma_state.non_incrementing && !dma_increment_once &&
++                dma_state.method >= non_puller_methods) {
++                Engines::EngineInterface* const subchannel = subchannels[dma_state.subchannel];
++                const auto& execution_mask = subchannel->execution_mask;
++                const u32 first_method = dma_state.method;
++                const size_t avail =
++                    (std::min)(size_t{dma_state.method_count}, commands.size() - index);
++                size_t run = 0;
++                while (run < avail && !execution_mask[first_method + run]) {
++                    ++run;
++                }
++                if (run != 0) {
++                    auto& sink = subchannel->method_sink;
++                    const size_t old_size = sink.size();
++                    sink.resize(old_size + run);
++                    std::pair<u32, u32>* const out = sink.data() + old_size;
++                    const CommandHeader* const in = commands.data() + index;
++                    for (size_t i = 0; i < run; ++i) {
++                        out[i] = {first_method + static_cast<u32>(i), in[i].argument};
++                    }
++                    const size_t last_index = index + run - 1;
++                    dma_state.dma_word_offset = u32(last_index * sizeof(u32));
++                    dma_state.is_last_call = dma_state.method_count - (run - 1) <= 1;
++                    dma_state.method += static_cast<u32>(run);
++                    dma_state.method_count -= static_cast<u32>(run);
++                    index += run;
++                    continue;
++                }
++            }
+             auto const command_header = commands[index]; //can copy
+             dma_state.dma_word_offset = u32(index * sizeof(u32));
+             dma_state.is_last_call = dma_state.method_count <= 1;
+@@ -171,26 +206,6 @@ void DmaPusher::SetState(const CommandHeader& command_header) {
+     dma_state.method_count = command_header.method_count;
+ }
+ 
+-void DmaPusher::CallMethod(u32 argument) const {
+-    if (dma_state.method < non_puller_methods) {
+-        puller.CallPullerMethod(Engines::Puller::MethodCall{
+-            dma_state.method,
+-            argument,
+-            dma_state.subchannel,
+-            dma_state.method_count,
+-        });
+-    } else {
+-        auto subchannel = subchannels[dma_state.subchannel];
+-        if (subchannel->execution_mask[dma_state.method]) {
+-            subchannel->ConsumeSink();
+-            subchannel->current_dma_segment = dma_state.dma_get + dma_state.dma_word_offset;
+-            subchannel->CallMethod(dma_state.method, argument, dma_state.is_last_call);
+-        } else {
+-            subchannel->method_sink.emplace_back(dma_state.method, argument);
+-        }
+-    }
+-}
+-
+ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) const {
+     if (dma_state.method < non_puller_methods) {
+         puller.CallMultiMethod(dma_state.method, dma_state.subchannel, base_start, num_methods, dma_state.method_count);
+diff --git a/src/video_core/dma_pusher.h b/src/video_core/dma_pusher.h
+index f85051360..e02c89e0f 100644
+--- a/src/video_core/dma_pusher.h
++++ b/src/video_core/dma_pusher.h
+@@ -152,7 +152,26 @@ private:
+ 
+     void SetState(const CommandHeader& command_header);
+ 
+-    void CallMethod(u32 argument) const;
++    // rp4-tuning (np165 E4): defined inline so ProcessCommands' per-word path has no call.
++    void CallMethod(u32 argument) const {
++        if (dma_state.method < non_puller_methods) {
++            puller.CallPullerMethod(Engines::Puller::MethodCall{
++                dma_state.method,
++                argument,
++                dma_state.subchannel,
++                dma_state.method_count,
++            });
++        } else {
++            auto subchannel = subchannels[dma_state.subchannel];
++            if (subchannel->execution_mask[dma_state.method]) {
++                subchannel->ConsumeSink();
++                subchannel->current_dma_segment = dma_state.dma_get + dma_state.dma_word_offset;
++                subchannel->CallMethod(dma_state.method, argument, dma_state.is_last_call);
++            } else {
++                subchannel->method_sink.emplace_back(dma_state.method, argument);
++            }
++        }
++    }
+     void CallMultiMethod(const u32* base_start, u32 num_methods) const;
+ 
+     Common::ScratchBuffer<CommandHeader>
+diff --git a/src/video_core/engines/maxwell_3d.cpp b/src/video_core/engines/maxwell_3d.cpp
+index 7cf351e45..bb0ce0bcb 100644
+--- a/src/video_core/engines/maxwell_3d.cpp
++++ b/src/video_core/engines/maxwell_3d.cpp
+@@ -37,6 +37,7 @@ Maxwell3D::Maxwell3D(Core::System& system_, MemoryManager& memory_manager_)
+     , upload_state{memory_manager, regs.upload}
+ {
+     dirty.flags.flip();
++    dirty.SyncPackedTables();
+     InitializeRegisterDefaults();
+     execution_mask.reset();
+     for (size_t i = 0; i < execution_mask.size(); i++)
+@@ -304,12 +305,6 @@ void Maxwell3D::ConsumeSinkImpl() {
+     method_sink.clear();
+ }
+ 
+-void Maxwell3D::ProcessDirtyRegisters(u32 method, u32 argument) {
+-    regs.reg_array[method] = argument;
+-    for (auto const& table : dirty.tables)
+-        dirty.flags[table[method]] = true;
+-}
+-
+ void Maxwell3D::ProcessMethodCall(u32 method, u32 argument, u32 nonshadow_argument, bool is_last_call) {
+     switch (method) {
+     case MAXWELL3D_REG_INDEX(wait_for_idle):
+diff --git a/src/video_core/engines/maxwell_3d.h b/src/video_core/engines/maxwell_3d.h
+index 864ee27fb..ea954af6c 100644
+--- a/src/video_core/engines/maxwell_3d.h
++++ b/src/video_core/engines/maxwell_3d.h
+@@ -22,6 +22,7 @@
+ #include "video_core/engines/const_buffer_info.h"
+ #include "video_core/engines/engine_interface.h"
+ #include "video_core/engines/engine_upload.h"
++#include "video_core/engines/rp4_dirty_flags.h"
+ #include "video_core/gpu.h"
+ #include "video_core/macro.h"
+ #include "video_core/textures/texture.h"
+@@ -3148,12 +3149,22 @@ public:
+     }
+ 
+     struct DirtyState {
+-        using Flags = std::bitset<(std::numeric_limits<u8>::max)() + 1>;
++        // rp4-tuning (np165 E4): same 256 bits as the old std::bitset<256>, as four u64 words.
++        using Flags = Rp4DirtyFlags;
+         using Table = std::array<u8, Regs::NUM_REGS>;
+         using Tables = std::array<std::array<u8, Regs::NUM_REGS>, 2>;
+ 
+         Flags flags;
+         Tables tables{};
++        /// tables[0][method] | tables[1][method] << 8, so a register write does one load.
++        /// Rebuilt by SyncPackedTables() whenever the state tracker (re)builds tables.
++        std::array<u16, Regs::NUM_REGS> packed_tables{};
++
++        void SyncPackedTables() noexcept {
++            for (std::size_t i = 0; i < Regs::NUM_REGS; ++i) {
++                packed_tables[i] = static_cast<u16>(tables[0][i] | (u32{tables[1][i]} << 8));
++            }
++        }
+     } dirty;
+ 
+     DrawManager draw_manager;
+@@ -3194,7 +3205,13 @@ private:
+ 
+     u32 ProcessShadowRam(u32 method, u32 argument);
+ 
+-    void ProcessDirtyRegisters(u32 method, u32 argument);
++    /// rp4-tuning (np165 E4): inline register write + dirty marking (was two bitset proxy writes).
++    void ProcessDirtyRegisters(u32 method, u32 argument) {
++        regs.reg_array[method] = argument;
++        const u32 packed = dirty.packed_tables[method];
++        dirty.flags.SetFast(static_cast<u8>(packed));
++        dirty.flags.SetFast(static_cast<u8>(packed >> 8));
++    }
+ 
+     void ConsumeSinkImpl() override;
+ 
 diff --git a/src/video_core/engines/maxwell_dma.cpp b/src/video_core/engines/maxwell_dma.cpp
 index 089d118a0..bddc5206e 100644
 --- a/src/video_core/engines/maxwell_dma.cpp
@@ -2305,6 +2708,562 @@ index ac1283a33..a9095f8f5 100644
  
  private:
      /// Pushes a command to be executed by the GPU thread
+diff --git a/src/video_core/macro.cpp b/src/video_core/macro.cpp
+index 606162ba8..597e5e082 100644
+--- a/src/video_core/macro.cpp
++++ b/src/video_core/macro.cpp
+@@ -4,13 +4,18 @@
+ // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include <algorithm>
+ #include <cstring>
++#include <string>
+ #include <fstream>
+ #include <optional>
+ #include <span>
+ 
+ #include <fstream>
+ #include <variant>
++#ifdef __ANDROID__
++#include <android/log.h>
++#endif
+ #ifdef ARCHITECTURE_x86_64
+ // xbyak hates human beings
+ #ifdef __GNUC__
+@@ -29,6 +34,7 @@
+ #include "common/fs/fs.h"
+ #include "common/fs/path_util.h"
+ #include "common/settings.h"
++#include "common/rp4_trace.h"
+ #include "common/container_hash.h"
+ #include "video_core/engines/maxwell_3d.h"
+ #include "video_core/engines/maxwell_3d.h"
+@@ -441,264 +447,12 @@ void HLE_TransformFeedbackSetup::Execute(Engines::Maxwell3D& maxwell3d, std::spa
+     }
+ }
+ 
+-void MacroInterpreterImpl::Execute(Engines::Maxwell3D& maxwell3d, std::span<const u32> params, u32 method) {
+-    Reset();
+-
+-    registers[1] = params[0];
+-    parameters.resize(params.size());
+-    std::memcpy(parameters.data(), params.data(), params.size() * sizeof(u32));
+-
+-    // Execute the code until we hit an exit condition.
+-    bool keep_executing = true;
+-    while (keep_executing) {
+-        keep_executing = Step(maxwell3d, false);
+-    }
+-
+-    // Assert the the macro used all the input parameters
+-    ASSERT(next_parameter_index == parameters.size());
+-}
+-
+-/// Resets the execution engine state, zeroing registers, etc.
+-void MacroInterpreterImpl::Reset() {
+-    registers = {};
+-    pc = 0;
+-    delayed_pc = {};
+-    method_address.raw = 0;
+-    // Vector must hold its last indices otherwise wonky shit will happen
+-    // The next parameter index starts at 1, because $r1 already has the value of the first
+-    // parameter.
+-    next_parameter_index = 1;
+-    carry_flag = false;
+-}
+-
+-/// @brief Executes a single macro instruction located at the current program counter. Returns whether
+-/// the interpreter should keep running.
+-/// @param is_delay_slot Whether the current step is being executed due to a delay slot in a previous instruction.
+-bool MacroInterpreterImpl::Step(Engines::Maxwell3D& maxwell3d, bool is_delay_slot) {
+-    u32 base_address = pc;
+-
+-    Macro::Opcode opcode = GetOpcode();
+-    pc += 4;
+-
+-    // Update the program counter if we were delayed
+-    if (delayed_pc) {
+-        ASSERT(is_delay_slot);
+-        pc = *delayed_pc;
+-        delayed_pc = {};
+-    }
+-
+-    switch (opcode.operation) {
+-    case Macro::Operation::ALU: {
+-        u32 result = GetALUResult(opcode.alu_operation, GetRegister(opcode.src_a), GetRegister(opcode.src_b));
+-        ProcessResult(maxwell3d, opcode.result_operation, opcode.dst, result);
+-        break;
+-    }
+-    case Macro::Operation::AddImmediate: {
+-        ProcessResult(maxwell3d, opcode.result_operation, opcode.dst, GetRegister(opcode.src_a) + opcode.immediate);
+-        break;
+-    }
+-    case Macro::Operation::ExtractInsert: {
+-        u32 dst = GetRegister(opcode.src_a);
+-        u32 src = GetRegister(opcode.src_b);
+-
+-        src = (src >> opcode.bf_src_bit) & opcode.GetBitfieldMask();
+-        dst &= ~(opcode.GetBitfieldMask() << opcode.bf_dst_bit);
+-        dst |= src << opcode.bf_dst_bit;
+-        ProcessResult(maxwell3d, opcode.result_operation, opcode.dst, dst);
+-        break;
+-    }
+-    case Macro::Operation::ExtractShiftLeftImmediate: {
+-        u32 dst = GetRegister(opcode.src_a);
+-        u32 src = GetRegister(opcode.src_b);
+-
+-        u32 result = ((src >> dst) & opcode.GetBitfieldMask()) << opcode.bf_dst_bit;
+-
+-        ProcessResult(maxwell3d, opcode.result_operation, opcode.dst, result);
+-        break;
+-    }
+-    case Macro::Operation::ExtractShiftLeftRegister: {
+-        u32 dst = GetRegister(opcode.src_a);
+-        u32 src = GetRegister(opcode.src_b);
+-
+-        u32 result = ((src >> opcode.bf_src_bit) & opcode.GetBitfieldMask()) << dst;
+-
+-        ProcessResult(maxwell3d, opcode.result_operation, opcode.dst, result);
+-        break;
+-    }
+-    case Macro::Operation::Read: {
+-        u32 result = Read(maxwell3d, GetRegister(opcode.src_a) + opcode.immediate);
+-        ProcessResult(maxwell3d, opcode.result_operation, opcode.dst, result);
+-        break;
+-    }
+-    case Macro::Operation::Branch: {
+-        ASSERT_MSG(!is_delay_slot, "Executing a branch in a delay slot is not valid");
+-        u32 value = GetRegister(opcode.src_a);
+-        bool taken = EvaluateBranchCondition(opcode.branch_condition, value);
+-        if (taken) {
+-            // Ignore the delay slot if the branch has the annul bit.
+-            if (opcode.branch_annul) {
+-                pc = base_address + opcode.GetBranchTarget();
+-                return true;
+-            }
+-
+-            delayed_pc = base_address + opcode.GetBranchTarget();
+-            // Execute one more instruction due to the delay slot.
+-            return Step(maxwell3d, true);
+-        }
+-        break;
+-    }
+-    default:
+-        UNIMPLEMENTED_MSG("Unimplemented macro operation {}", opcode.operation.Value());
+-        break;
+-    }
+-
+-    // An instruction with the Exit flag will not actually
+-    // cause an exit if it's executed inside a delay slot.
+-    if (opcode.is_exit && !is_delay_slot) {
+-        // Exit has a delay slot, execute the next instruction
+-        Step(maxwell3d, true);
+-        return false;
+-    }
+-    return true;
+-}
+-
+-/// Calculates the result of an ALU operation. src_a OP src_b;
+-u32 MacroInterpreterImpl::GetALUResult(Macro::ALUOperation operation, u32 src_a, u32 src_b) {
+-    switch (operation) {
+-    case Macro::ALUOperation::Add: {
+-        const u64 result{static_cast<u64>(src_a) + src_b};
+-        carry_flag = result > 0xffffffff;
+-        return static_cast<u32>(result);
+-    }
+-    case Macro::ALUOperation::AddWithCarry: {
+-        const u64 result{static_cast<u64>(src_a) + src_b + (carry_flag ? 1ULL : 0ULL)};
+-        carry_flag = result > 0xffffffff;
+-        return static_cast<u32>(result);
+-    }
+-    case Macro::ALUOperation::Subtract: {
+-        const u64 result{static_cast<u64>(src_a) - src_b};
+-        carry_flag = result < 0x100000000;
+-        return static_cast<u32>(result);
+-    }
+-    case Macro::ALUOperation::SubtractWithBorrow: {
+-        const u64 result{static_cast<u64>(src_a) - src_b - (carry_flag ? 0ULL : 1ULL)};
+-        carry_flag = result < 0x100000000;
+-        return static_cast<u32>(result);
+-    }
+-    case Macro::ALUOperation::Xor:
+-        return src_a ^ src_b;
+-    case Macro::ALUOperation::Or:
+-        return src_a | src_b;
+-    case Macro::ALUOperation::And:
+-        return src_a & src_b;
+-    case Macro::ALUOperation::AndNot:
+-        return src_a & ~src_b;
+-    case Macro::ALUOperation::Nand:
+-        return ~(src_a & src_b);
+-
+-    default:
+-        UNIMPLEMENTED_MSG("Unimplemented ALU operation {}", operation);
+-        return 0;
+-    }
+-}
+-
+-/// Performs the result operation on the input result and stores it in the specified register (if necessary).
+-void MacroInterpreterImpl::ProcessResult(Engines::Maxwell3D& maxwell3d, Macro::ResultOperation operation, u32 reg, u32 result) {
+-    switch (operation) {
+-    case Macro::ResultOperation::IgnoreAndFetch:
+-        // Fetch parameter and ignore result.
+-        SetRegister(reg, FetchParameter());
+-        break;
+-    case Macro::ResultOperation::Move:
+-        // Move result.
+-        SetRegister(reg, result);
+-        break;
+-    case Macro::ResultOperation::MoveAndSetMethod:
+-        // Move result and use as Method Address.
+-        SetRegister(reg, result);
+-        SetMethodAddress(result);
+-        break;
+-    case Macro::ResultOperation::FetchAndSend:
+-        // Fetch parameter and send result.
+-        SetRegister(reg, FetchParameter());
+-        Send(maxwell3d, result);
+-        break;
+-    case Macro::ResultOperation::MoveAndSend:
+-        // Move and send result.
+-        SetRegister(reg, result);
+-        Send(maxwell3d, result);
+-        break;
+-    case Macro::ResultOperation::FetchAndSetMethod:
+-        // Fetch parameter and use result as Method Address.
+-        SetRegister(reg, FetchParameter());
+-        SetMethodAddress(result);
+-        break;
+-    case Macro::ResultOperation::MoveAndSetMethodFetchAndSend:
+-        // Move result and use as Method Address, then fetch and send parameter.
+-        SetRegister(reg, result);
+-        SetMethodAddress(result);
+-        Send(maxwell3d, FetchParameter());
+-        break;
+-    case Macro::ResultOperation::MoveAndSetMethodSend:
+-        // Move result and use as Method Address, then send bits 12:17 of result.
+-        SetRegister(reg, result);
+-        SetMethodAddress(result);
+-        Send(maxwell3d, (result >> 12) & 0b111111);
+-        break;
+-    default:
+-        UNIMPLEMENTED_MSG("Unimplemented result operation {}", operation);
+-        break;
+-    }
+-}
+-
+-/// Evaluates the branch condition and returns whether the branch should be taken or not.
+-bool MacroInterpreterImpl::EvaluateBranchCondition(Macro::BranchCondition cond, u32 value) const {
+-    switch (cond) {
+-    case Macro::BranchCondition::Zero:
+-        return value == 0;
+-    case Macro::BranchCondition::NotZero:
+-        return value != 0;
+-    }
+-    UNREACHABLE();
+-}
+-
+-/// Reads an opcode at the current program counter location.
+-Macro::Opcode MacroInterpreterImpl::GetOpcode() const {
+-    ASSERT((pc % sizeof(u32)) == 0);
+-    ASSERT(pc < code.size() * sizeof(u32));
+-    return {code[pc / sizeof(u32)]};
+-}
+-
+-/// Returns the specified register's value. Register 0 is hardcoded to always return 0.
+-u32 MacroInterpreterImpl::GetRegister(u32 register_id) const {
+-    return registers[register_id];
+-}
+-
+-/// Sets the register to the input value.
+-void MacroInterpreterImpl::SetRegister(u32 register_id, u32 value) {
+-    // Register 0 is hardwired as the zero register.
+-    // Ensure no writes to it actually occur.
+-    if (register_id == 0)
+-        return;
+-    registers[register_id] = value;
+-}
+-
+-/// Calls a GPU Engine method with the input parameter.
+-void MacroInterpreterImpl::Send(Engines::Maxwell3D& maxwell3d, u32 value) {
+-    maxwell3d.CallMethod(method_address.address, value, true);
+-    // Increment the method address by the method increment.
+-    method_address.address.Assign(method_address.address.Value() + method_address.increment.Value());
+-}
+-
+-/// Reads a GPU register located at the method address.
+-u32 MacroInterpreterImpl::Read(Engines::Maxwell3D& maxwell3d, u32 method) const {
+-    return maxwell3d.GetRegisterValue(method);
++void MacroInterpreterImpl::Execute(Engines::Maxwell3D& maxwell3d, std::span<const u32> params, [[maybe_unused]] u32 method) {
++    Macro::Rp4MacroRunner<false, MacroInterpreterImpl, Engines::Maxwell3D>{*this, maxwell3d, params}.Run();
+ }
+ 
+-/// Returns the next parameter in the parameter queue.
+-u32 MacroInterpreterImpl::FetchParameter() {
+-    ASSERT(next_parameter_index < parameters.size());
+-    return parameters[next_parameter_index++];
++u64 MacroInterpreterImpl::ExecuteCounted(Engines::Maxwell3D& maxwell3d, std::span<const u32> params) {
++    return Macro::Rp4MacroRunner<true, MacroInterpreterImpl, Engines::Maxwell3D>{*this, maxwell3d, params}.Run();
+ }
+ 
+ #ifdef ARCHITECTURE_x86_64
+@@ -1366,42 +1120,90 @@ static void Dump(u64 hash, std::span<const u32> code, bool decompiled = false) {
+     macro_file.write(reinterpret_cast<const char*>(code.data()), code.size_bytes());
+ }
+ 
++// rp4-tuning (np165 E5): debug.eden.macro_stats=1 logs, every 50000 macro calls, the eight most
++// called macros that are not HLE'd (hash, calls, interpreter instructions).
++struct MacroEngine::Rp4MacroStats {
++    struct Entry {
++        u64 calls{};
++        u64 instructions{};
++    };
++    ankerl::unordered_dense::map<u64, Entry> entries;
++    u64 total_calls{};
++};
++
++void MacroEngine::Rp4RecordStats(const CacheInfo& ci, u64 instructions) {
++    if (!rp4_stats) {
++        rp4_stats = std::make_shared<Rp4MacroStats>();
++    }
++    auto& stats = *rp4_stats;
++    if (!ci.can_hle || Settings::values.disable_macro_hle) {
++        auto& entry = stats.entries[ci.hash];
++        ++entry.calls;
++        entry.instructions += instructions;
++    }
++    if (++stats.total_calls % 50000 != 0) {
++        return;
++    }
++    std::vector<std::pair<u64, Rp4MacroStats::Entry>> top(stats.entries.begin(), stats.entries.end());
++    std::sort(top.begin(), top.end(),
++              [](const auto& a, const auto& b) { return a.second.calls > b.second.calls; });
++    top.resize((std::min)(top.size(), size_t{8}));
++    std::string line = fmt::format("macro stats: {} calls, {} non-HLE macros:", stats.total_calls,
++                                   stats.entries.size());
++    for (const auto& [hash, entry] : top) {
++        line += fmt::format(" {:016X}:{}c/{}i", hash, entry.calls, entry.instructions);
++    }
++    LOG_INFO(HW_GPU, "{}", line);
++#ifdef __ANDROID__
++    __android_log_print(ANDROID_LOG_INFO, "eden-rp4", "%s", line.c_str());
++#endif
++}
++
+ void MacroEngine::Execute(Engines::Maxwell3D& maxwell3d, u32 method, std::span<const u32> parameters) {
++    static const bool rp4_macro_stats = Common::Rp4Trace::PropInt("debug.eden.macro_stats", 0) != 0;
++    // rp4-tuning (np165 E5): one dispatch on the variant index instead of 14 get_if tests.
+     auto const execute_variant = [&maxwell3d, &parameters, method](AnyCachedMacro& acm) {
+-        if (auto a = std::get_if<HLE_DrawArraysIndirect>(&acm))
+-            a->Execute(maxwell3d, parameters, method);
+-        if (auto a = std::get_if<HLE_DrawIndexedIndirect>(&acm))
+-            a->Execute(maxwell3d, parameters, method);
+-        if (auto a = std::get_if<HLE_MultiDrawIndexedIndirectCount>(&acm))
+-            a->Execute(maxwell3d, parameters, method);
+-        if (auto a = std::get_if<HLE_MultiLayerClear>(&acm))
+-            a->Execute(maxwell3d, parameters, method);
+-        if (auto a = std::get_if<HLE_C713C83D8F63CCF3>(&acm))
+-            a->Execute(maxwell3d, parameters, method);
+-        if (auto a = std::get_if<HLE_D7333D26E0A93EDE>(&acm))
+-            a->Execute(maxwell3d, parameters, method);
+-        if (auto a = std::get_if<HLE_BindShader>(&acm))
+-            a->Execute(maxwell3d, parameters, method);
+-        if (auto a = std::get_if<HLE_SetRasterBoundingBox>(&acm))
+-            a->Execute(maxwell3d, parameters, method);
+-        if (auto a = std::get_if<HLE_ClearConstBuffer>(&acm))
+-            a->Execute(maxwell3d, parameters, method);
+-        if (auto a = std::get_if<HLE_ClearMemory>(&acm))
+-            a->Execute(maxwell3d, parameters, method);
+-        if (auto a = std::get_if<HLE_TransformFeedbackSetup>(&acm))
+-            a->Execute(maxwell3d, parameters, method);
+-        if (auto a = std::get_if<HLE_DrawIndirectByteCount>(&acm))
+-            a->Execute(maxwell3d, parameters, method);
+-        if (auto a = std::get_if<MacroInterpreterImpl>(&acm))
+-            a->Execute(maxwell3d, parameters, method);
+-        if (auto a = std::get_if<std::unique_ptr<DynamicCachedMacro>>(&acm))
+-            a->get()->Execute(maxwell3d, parameters, method);
++        std::visit(
++            [&](auto& program) {
++                using T = std::decay_t<decltype(program)>;
++                if constexpr (std::is_same_v<T, std::monostate> || std::is_same_v<T, HLEMacro>) {
++                    // Nothing to run.
++                } else if constexpr (std::is_same_v<T, std::unique_ptr<DynamicCachedMacro>>) {
++                    program.get()->Execute(maxwell3d, parameters, method);
++                } else {
++                    program.Execute(maxwell3d, parameters, method);
++                }
++            },
++            acm);
+     };
+-    if (auto const it = macro_cache.find(method); it != macro_cache.end()) {
+-        auto& ci = it->second;
+-        if (!CanBeHLEProgram(ci.hash) || Settings::values.disable_macro_hle)
+-            maxwell3d.RefreshParameters(); //LLE must reload parameters
++    const auto run = [&](CacheInfo& ci) {
++        if (rp4_macro_stats) [[unlikely]] {
++            u64 instructions = 0;
++            if (auto* const interpreter = std::get_if<MacroInterpreterImpl>(&ci.program)) {
++                instructions = interpreter->ExecuteCounted(maxwell3d, parameters);
++            } else {
++                execute_variant(ci.program);
++            }
++            Rp4RecordStats(ci, instructions);
++            return;
++        }
+         execute_variant(ci.program);
++    };
++    CacheInfo* cached = method < FLAT_CACHE_SIZE ? flat_cache[method] : nullptr;
++    if (!cached) {
++        if (auto const it = macro_cache.find(method); it != macro_cache.end()) {
++            cached = &it->second;
++            if (method < FLAT_CACHE_SIZE) {
++                flat_cache[method] = cached;
++                flat_cache_used.push_back(method);
++            }
++        }
++    }
++    if (cached) {
++        auto& ci = *cached;
++        if (!ci.can_hle || Settings::values.disable_macro_hle)
++            maxwell3d.RefreshParameters(); //LLE must reload parameters
++        run(ci);
+     } else {
+         // Macro not compiled, check if it's uploaded and if so, compile it
+         std::optional<u32> mid_method;
+@@ -1418,6 +1220,8 @@ void MacroEngine::Execute(Engines::Maxwell3D& maxwell3d, u32 method, std::span<c
+                 return;
+             }
+         }
++        // Inserting may move every cached entry.
++        InvalidateFlatCache();
+         auto& ci = macro_cache[method];
+         if (mid_method) {
+             const auto& macro_cached = uploaded_macro_code[mid_method.value()];
+@@ -1431,12 +1235,13 @@ void MacroEngine::Execute(Engines::Maxwell3D& maxwell3d, u32 method, std::span<c
+             ci.program = Compile(maxwell3d, macro_code->second);
+             ci.hash = Common::HashValue(macro_code->second);
+         }
+-        if (CanBeHLEProgram(ci.hash) && !Settings::values.disable_macro_hle) {
++        ci.can_hle = CanBeHLEProgram(ci.hash);
++        if (ci.can_hle && !Settings::values.disable_macro_hle) {
+             ci.program = GetHLEProgram(ci.hash);
+         } else {
+             maxwell3d.RefreshParameters();
+         }
+-        execute_variant(ci.program);
++        run(ci);
+         if (Settings::values.dump_macros) {
+             Dump(ci.hash, macro_code->second, !std::holds_alternative<std::monostate>(ci.program));
+         }
+diff --git a/src/video_core/macro.h b/src/video_core/macro.h
+index a9a8f2de0..ee02d5fcf 100644
+--- a/src/video_core/macro.h
++++ b/src/video_core/macro.h
+@@ -7,12 +7,14 @@
+ #pragma once
+ 
+ #include <memory>
++#include <optional>
+ #include <span>
+ #include <variant>
+ #include <vector>
+ #include <ankerl/unordered_dense.h>
+ #include "common/bit_field.h"
+ #include "common/common_types.h"
++#include "video_core/macro_interpreter_fast.h"
+ 
+ namespace Tegra {
+ 
+@@ -153,30 +155,22 @@ struct HLE_ClearMemory final {
+ struct HLE_TransformFeedbackSetup final {
+     void Execute(Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method);
+ };
++/// rp4-tuning (np165 E5): the code is decoded once here and run by Macro::Rp4MacroRunner
++/// (macro_interpreter_fast.h) with its state in locals. The members below hold the same state as
++/// np164's member-based interpreter; they are only written when a Send starts another macro
++/// (re-entrancy) so a nested run of this object leaves exactly the state np164 left.
+ struct MacroInterpreterImpl final {
+     MacroInterpreterImpl() {}
+-    MacroInterpreterImpl(std::span<const u32> code_) : code{code_} {}
++    MacroInterpreterImpl(std::span<const u32> code_) : decoded{Macro::Rp4DecodeMacro(code_)} {}
+     void Execute(Engines::Maxwell3D& maxwell3d, std::span<const u32> params, u32 method);
+-    void Reset();
+-    bool Step(Engines::Maxwell3D& maxwell3d, bool is_delay_slot);
+-    u32 GetALUResult(Macro::ALUOperation operation, u32 src_a, u32 src_b);
+-    void ProcessResult(Engines::Maxwell3D& maxwell3d, Macro::ResultOperation operation, u32 reg, u32 result);
+-    bool EvaluateBranchCondition(Macro::BranchCondition cond, u32 value) const;
+-    Macro::Opcode GetOpcode() const;
+-    u32 GetRegister(u32 register_id) const;
+-    void SetRegister(u32 register_id, u32 value);
+-    /// Sets the method address to use for the next Send instruction.
+-    [[nodiscard]] inline void SetMethodAddress(u32 address) noexcept {
+-        method_address.raw = address;
+-    }
+-    void Send(Engines::Maxwell3D& maxwell3d, u32 value);
+-    u32 Read(Engines::Maxwell3D& maxwell3d, u32 method) const;
+-    u32 FetchParameter();
++    /// Same as Execute, returns the number of instructions stepped (debug.eden.macro_stats).
++    u64 ExecuteCounted(Engines::Maxwell3D& maxwell3d, std::span<const u32> params);
++    /// Pre-decoded program.
++    std::vector<Macro::Rp4DecodedInst> decoded;
+     /// General purpose macro registers.
+     std::array<u32, Macro::NUM_MACRO_REGISTERS> registers = {};
+     /// Input parameters of the current macro.
+     std::vector<u32> parameters;
+-    std::span<const u32> code;
+     /// Program counter to execute at after the delay slot is executed.
+     std::optional<u32> delayed_pc;
+     /// Method address to use for the next Send instruction.
+@@ -186,6 +180,8 @@ struct MacroInterpreterImpl final {
+     /// Index of the next parameter that will be fetched by the 'parm' instruction.
+     u32 next_parameter_index = 0;
+     bool carry_flag = false;
++    /// Number of runs of this object in progress (> 1 only when a macro re-enters itself).
++    u32 rp4_depth = 0;
+ };
+ struct DynamicCachedMacro {
+     virtual ~DynamicCachedMacro() = default;
+@@ -223,7 +219,9 @@ struct MacroEngine {
+     }
+     // Clear the code associated with a method.
+     inline void ClearCode(u32 method) noexcept {
+-        macro_cache.erase(method);
++        if (macro_cache.erase(method) != 0) {
++            InvalidateFlatCache();
++        }
+         uploaded_macro_code.erase(method);
+     }
+     // Compiles the macro if its not in the cache, and executes the compiled macro
+@@ -232,10 +230,28 @@ struct MacroEngine {
+     struct CacheInfo {
+         AnyCachedMacro program;
+         u64 hash{};
++        /// rp4-tuning (np165 E5): CanBeHLEProgram(hash), computed once when hash is set.
++        bool can_hle{};
+     };
+     ankerl::unordered_dense::map<u32, CacheInfo> macro_cache;
+     ankerl::unordered_dense::map<u32, std::vector<u32>> uploaded_macro_code;
+     bool is_interpreted;
++
++    /// rp4-tuning (np165 E5): direct method -> macro_cache entry lookup for methods below
++    /// FLAT_CACHE_SIZE. Pointers into macro_cache are invalidated (all of them) whenever
++    /// macro_cache gains or loses an entry, since that can move every value.
++    static constexpr u32 FLAT_CACHE_SIZE = 0x1000;
++    std::vector<CacheInfo*> flat_cache = std::vector<CacheInfo*>(FLAT_CACHE_SIZE, nullptr);
++    std::vector<u32> flat_cache_used;
++    void InvalidateFlatCache() noexcept {
++        for (const u32 index : flat_cache_used) {
++            flat_cache[index] = nullptr;
++        }
++        flat_cache_used.clear();
++    }
++    struct Rp4MacroStats;
++    std::shared_ptr<Rp4MacroStats> rp4_stats;
++    void Rp4RecordStats(const CacheInfo& ci, u64 instructions);
+ };
+ 
+ } // namespace Tegra
 diff --git a/src/video_core/query_cache/query_cache.h b/src/video_core/query_cache/query_cache.h
 index 6bed91a53..c33889604 100644
 --- a/src/video_core/query_cache/query_cache.h
@@ -2355,6 +3314,19 @@ index 6bed91a53..c33889604 100644
  }
  
  template <typename Traits>
+diff --git a/src/video_core/renderer_opengl/gl_state_tracker.cpp b/src/video_core/renderer_opengl/gl_state_tracker.cpp
+index d53b422ca..f58108a9e 100644
+--- a/src/video_core/renderer_opengl/gl_state_tracker.cpp
++++ b/src/video_core/renderer_opengl/gl_state_tracker.cpp
+@@ -228,6 +228,8 @@ void StateTracker::SetupTables(Tegra::Control::ChannelState& channel_state) {
+     SetupDirtyClipControl(tables);
+     SetupDirtyDepthClampEnabled(tables);
+     SetupDirtyMisc(tables);
++    // rp4-tuning (np165 E4): Maxwell3D::ProcessDirtyRegisters reads the packed copy.
++    channel_state.maxwell_3d->dirty.SyncPackedTables();
+ }
+ 
+ void StateTracker::ChangeChannel(Tegra::Control::ChannelState& channel_state) {
 diff --git a/src/video_core/renderer_vulkan/blit_image.cpp b/src/video_core/renderer_vulkan/blit_image.cpp
 index 789f4da2e..f331ffd58 100644
 --- a/src/video_core/renderer_vulkan/blit_image.cpp
@@ -2664,7 +3636,7 @@ index 75a8c3bf9..cda3cc60f 100644
      if (++image_index >= image_count) {
          image_index = 0;
 diff --git a/src/video_core/renderer_vulkan/vk_buffer_cache.cpp b/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
-index a35950204..3ff0eb64e 100644
+index a35950204..0fc9c3fff 100644
 --- a/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_buffer_cache.cpp
 @@ -10,6 +10,8 @@
@@ -2694,7 +3666,18 @@ index a35950204..3ff0eb64e 100644
      if (runtime.device.HasDebuggingToolAttached()) {
          buffer.SetObjectNameEXT(fmt::format("Buffer 0x{:x}", CpuAddr()).c_str());
      }
-@@ -404,9 +406,25 @@ bool BufferCacheRuntime::CanReorderUpload(const Buffer& buffer,
+@@ -382,6 +384,10 @@ u32 BufferCacheRuntime::GetStorageBufferAlignment() const {
+     return static_cast<u32>(device.GetStorageBufferAlignment());
+ }
+ 
++u64 BufferCacheRuntime::Rp4UniformTick() const noexcept {
++    return scheduler.CurrentTick();
++}
++
+ void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept {
+     for (auto it = slot_buffers.begin(); it != slot_buffers.end(); it++) {
+         it->ResetUsageTracking();
+@@ -404,9 +410,25 @@ bool BufferCacheRuntime::CanReorderUpload(const Buffer& buffer,
      return can_use_upload_cmdbuf;
  }
  
@@ -2720,7 +3703,7 @@ index a35950204..3ff0eb64e 100644
      if (dst_buffer == VK_NULL_HANDLE || src_buffer == VK_NULL_HANDLE) {
          return;
      }
-@@ -434,11 +452,22 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
+@@ -434,11 +456,22 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
          return;
      }
  
@@ -2747,7 +3730,7 @@ index a35950204..3ff0eb64e 100644
          cmdbuf.CopyBuffer(src_buffer, dst_buffer, VideoCommon::FixSmallVectorADL(vk_copies));
          if (barrier) {
 diff --git a/src/video_core/renderer_vulkan/vk_buffer_cache.h b/src/video_core/renderer_vulkan/vk_buffer_cache.h
-index b73fcd162..0d8dc5495 100644
+index b73fcd162..1e4895af7 100644
 --- a/src/video_core/renderer_vulkan/vk_buffer_cache.h
 +++ b/src/video_core/renderer_vulkan/vk_buffer_cache.h
 @@ -45,10 +45,27 @@ public:
@@ -2805,7 +3788,62 @@ index b73fcd162..0d8dc5495 100644
      void PreCopyBarrier();
  
      void CopyBuffer(VkBuffer src_buffer, VkBuffer dst_buffer,
-@@ -162,6 +190,8 @@ public:
+@@ -131,11 +159,26 @@ public:
+ 
+     void BindTransformFeedbackBuffers(VideoCommon::HostBindings<Buffer>& bindings);
+ 
++    // rp4-tuning (np165 E8): where a streamed uniform range went, so it can be bound again later
++    // in the same submission (see buffer_cache/rp4_uniform_reuse.h).
++    using Rp4UniformHandle = VkBuffer;
++    struct Rp4UniformRef {
++        VkBuffer buffer;
++        u32 offset;
++        u8* mapped;
++    };
++
+     std::span<u8> BindMappedUniformBuffer([[maybe_unused]] size_t stage,
+                                           [[maybe_unused]] u32 binding_index,
+-                                          u32 size) {
+-        const StagingBufferRef ref = staging_pool.Request(size, MemoryUsage::Upload);
+-        BindBuffer(ref.buffer, static_cast<u32>(ref.offset), size);
++                                          u32 size, Rp4UniformRef* rp4_ref = nullptr,
++                                          bool rp4_bind = true) {
++        const StagingBufferRef ref = staging_pool.RequestUniformCached(size);
++        if (rp4_bind) {
++            BindBuffer(ref.buffer, static_cast<u32>(ref.offset), size);
++        }
++        if (rp4_ref) {
++            *rp4_ref = Rp4UniformRef{ref.buffer, static_cast<u32>(ref.offset), ref.mapped_span.data()};
++        }
+         return ref.mapped_span;
+     }
+ 
+@@ -143,6 +186,24 @@ public:
+         BindBuffer(buffer, offset, size);
+     }
+ 
++    /// rp4-tuning (np165 E8): the uniform stream allocation alone, without binding it.
++    Rp4UniformRef Rp4AllocUniform(u32 size) {
++        Rp4UniformRef ref{};
++        BindMappedUniformBuffer(0, 0, size, &ref, false);
++        return ref;
++    }
++    /// rp4-tuning (np165 E8): the plain streamed bind, also returning where the bytes go.
++    Rp4UniformRef Rp4BindMappedUniformRef(u32 size) {
++        Rp4UniformRef ref{};
++        BindMappedUniformBuffer(0, 0, size, &ref, true);
++        return ref;
++    }
++    void Rp4BindUniformRaw(VkBuffer buffer, u32 offset, u32 size) {
++        BindBuffer(buffer, offset, size);
++    }
++    /// Staging/stream ranges handed out at this tick stay untouched until the tick completes.
++    u64 Rp4UniformTick() const noexcept;
++
+     void BindStorageBuffer(VkBuffer buffer, u32 offset, u32 size,
+                            [[maybe_unused]] bool is_written) {
+         BindBuffer(buffer, offset, size);
+@@ -162,6 +223,8 @@ public:
      }
  
  private:
@@ -2815,10 +3853,35 @@ index b73fcd162..0d8dc5495 100644
          guest_descriptor_queue.AddBuffer(buffer, offset, size);
      }
 diff --git a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
-index 43fbefe42..09557decf 100644
+index 43fbefe42..f72d97829 100644
 --- a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
 +++ b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
-@@ -513,6 +513,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
+@@ -309,6 +309,7 @@ GraphicsPipeline::GraphicsPipeline(
+ 
+ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
+     transition_keys.push_back(transition->key);
++    transition_tags.push_back(transition->key.FastTag());
+     transitions.push_back(transition);
+ }
+ 
+@@ -491,6 +492,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
+                                  static_cast<float>(regs.surface_clip.height)};
+         }
+     }};
++    // rp4-tuning (np165 E8a): one draw's stage uniform binds share streamed copies.
++    buffer_cache.Rp4BeginDrawUniforms();
+     if constexpr (Spec::enabled_stages[0]) {
+         prepare_stage(0);
+     }
+@@ -506,6 +509,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
+     if constexpr (Spec::enabled_stages[4]) {
+         prepare_stage(4);
+     }
++    buffer_cache.Rp4EndDrawUniforms();
+     if (buffer_cache.any_buffer_uploaded) {
+         buffer_cache.runtime.PostCopyBarrier();
+         buffer_cache.any_buffer_uploaded = false;
+@@ -513,6 +517,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
      texture_cache.UpdateRenderTargets(false);
      texture_cache.CheckFeedbackLoop(std::span<const VideoCommon::ImageViewInOut>{views.data(),
                                                                                   views.size()});
@@ -2831,7 +3894,7 @@ index 43fbefe42..09557decf 100644
      ConfigureDraw(rescaling, render_area);
  
      return true;
-@@ -521,6 +527,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
+@@ -521,6 +531,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
  void GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                       const RenderAreaPushConstant& render_area) {
      scheduler.RequestRenderpass(texture_cache.GetFramebuffer());
@@ -2841,10 +3904,55 @@ index 43fbefe42..09557decf 100644
          // Wait for the pipeline to be built
          scheduler.Record([this](vk::CommandBuffer) {
 diff --git a/src/video_core/renderer_vulkan/vk_graphics_pipeline.h b/src/video_core/renderer_vulkan/vk_graphics_pipeline.h
-index 1a41e50a3..b0843a6d2 100644
+index 1a41e50a3..21ccfd0ae 100644
 --- a/src/video_core/renderer_vulkan/vk_graphics_pipeline.h
 +++ b/src/video_core/renderer_vulkan/vk_graphics_pipeline.h
-@@ -128,6 +128,11 @@ public:
+@@ -43,6 +43,14 @@ struct GraphicsPipelineCacheKey {
+     size_t Size() const noexcept {
+         return sizeof(unique_hashes) + state.Size();
+     }
++
++    /// rp4-tuning (np165 E6): cheap 64-bit tag; equal keys always have equal tags.
++    u64 FastTag() const noexcept {
++        u64 tag = unique_hashes[4] ^ (unique_hashes[1] * 0x9E3779B97F4A7C15ULL) ^
++                  (unique_hashes[0] * 0xC2B2AE3D27D4EB4FULL);
++        tag ^= (static_cast<u64>(state.raw1) << 32) | state.raw2;
++        return tag;
++    }
+ };
+ static_assert(std::has_unique_object_representations_v<GraphicsPipelineCacheKey>);
+ static_assert(std::is_trivially_copyable_v<GraphicsPipelineCacheKey>);
+@@ -109,9 +117,26 @@ public:
+         if (key == current_key) {
+             return this;
+         }
+-        const auto it{std::find(transition_keys.begin(), transition_keys.end(), current_key)};
+-        return it != transition_keys.end() ? transitions[std::distance(transition_keys.begin(), it)]
+-                                           : nullptr;
++        // rp4-tuning (np165 E6): same result as std::find over transition_keys (first match).
++        // Tags reject non-matching keys without a full compare; last_transition is only ever set
++        // to the first index whose key matched, and entries are only appended, so checking it
++        // first cannot skip an earlier match.
++        const size_t count = transition_keys.size();
++        if (count == 0) {
++            return nullptr;
++        }
++        const u64 tag = current_key.FastTag();
++        if (last_transition < count && transition_tags[last_transition] == tag &&
++            transition_keys[last_transition] == current_key) {
++            return transitions[last_transition];
++        }
++        for (size_t i = 0; i < count; ++i) {
++            if (transition_tags[i] == tag && transition_keys[i] == current_key) {
++                last_transition = i;
++                return transitions[i];
++            }
++        }
++        return nullptr;
+     }
+ 
+     [[nodiscard]] bool IsBuilt() const noexcept {
+@@ -128,6 +153,11 @@ public:
          gpu_memory = gpu_memory_;
      }
  
@@ -2856,6 +3964,16 @@ index 1a41e50a3..b0843a6d2 100644
  private:
      template <typename Spec>
      bool ConfigureImpl(bool is_indexed);
+@@ -152,7 +182,9 @@ private:
+     bool (*configure_func)(GraphicsPipeline*, bool){};
+ 
+     std::vector<GraphicsPipelineCacheKey> transition_keys;
++    std::vector<u64> transition_tags; ///< FastTag() of transition_keys[i]
+     std::vector<GraphicsPipeline*> transitions;
++    size_t last_transition = 0;
+ 
+     std::array<vk::ShaderModule, NUM_STAGES> spv_modules;
+ 
 diff --git a/src/video_core/renderer_vulkan/vk_master_semaphore.cpp b/src/video_core/renderer_vulkan/vk_master_semaphore.cpp
 index b535097b3..25c1b2fd7 100644
 --- a/src/video_core/renderer_vulkan/vk_master_semaphore.cpp
@@ -2885,7 +4003,7 @@ index b535097b3..25c1b2fd7 100644
          return SubmitQueueTimeline(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore,
                                     host_tick);
 diff --git a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
-index d0f98091c..4912f7f23 100644
+index d0f98091c..7e6397fec 100644
 --- a/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 +++ b/src/video_core/renderer_vulkan/vk_pipeline_cache.cpp
 @@ -5,6 +5,7 @@
@@ -2926,7 +4044,23 @@ index d0f98091c..4912f7f23 100644
                  const auto pixel_format = VideoCore::Surface::PixelFormatFromRenderTargetFormat(format);
                  if (VideoCore::Surface::IsPixelFormatInteger(pixel_format)) {
                      if (VideoCore::Surface::IsPixelFormatSignedInteger(pixel_format)) {
-@@ -441,6 +460,25 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
+@@ -358,6 +377,15 @@ size_t GraphicsPipelineCacheKey::Hash() const noexcept {
+ }
+ 
+ bool GraphicsPipelineCacheKey::operator==(const GraphicsPipelineCacheKey& rhs) const noexcept {
++    // rp4-tuning (np165 E6): reject on the words that differ most often before the memcmp.
++    // Size() depends only on bits of state.raw1, which is compared first, so for keys that pass
++    // these checks both sides have the same Size() and the result equals the plain memcmp.
++    if (unique_hashes[4] != rhs.unique_hashes[4] || unique_hashes[1] != rhs.unique_hashes[1] ||
++        unique_hashes[0] != rhs.unique_hashes[0] || state.raw1 != rhs.state.raw1 ||
++        state.raw2 != rhs.state.raw2 || unique_hashes[2] != rhs.unique_hashes[2] ||
++        unique_hashes[3] != rhs.unique_hashes[3] || unique_hashes[5] != rhs.unique_hashes[5]) {
++        return false;
++    }
+     return std::memcmp(&rhs, this, Size()) == 0;
+ }
+ 
+@@ -441,6 +469,25 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
          .min_ssbo_alignment = device.GetStorageBufferAlignment(),
          .max_user_clip_distances = device.GetMaxUserClipDistances(),
      };
@@ -3754,18 +4888,27 @@ index 5c7b3c2ae..128f58e5e 100644
              value ^= static_cast<size_t>(key.color_formats[i]) << (i * 6);
          }
 diff --git a/src/video_core/renderer_vulkan/vk_scheduler.cpp b/src/video_core/renderer_vulkan/vk_scheduler.cpp
-index fdaf9baac..02157b974 100644
+index fdaf9baac..bd12dc2b5 100644
 --- a/src/video_core/renderer_vulkan/vk_scheduler.cpp
 +++ b/src/video_core/renderer_vulkan/vk_scheduler.cpp
-@@ -4,6 +4,7 @@
+@@ -4,6 +4,8 @@
  // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
  // SPDX-License-Identifier: GPL-2.0-or-later
  
 +#include "common/rp4_trace.h"
++#include <chrono>
  #include <memory>
  #include <mutex>
  #include <thread>
-@@ -72,6 +73,7 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
+@@ -20,6 +22,7 @@
+ #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
+ #include "video_core/renderer_vulkan/vk_master_semaphore.h"
+ #include "video_core/renderer_vulkan/vk_scheduler.h"
++#include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+ #include "video_core/renderer_vulkan/vk_state_tracker.h"
+ #include "video_core/renderer_vulkan/vk_texture_cache.h"
+ #include "video_core/vulkan_common/vulkan_device.h"
+@@ -72,6 +75,7 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
  }
  
  void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
@@ -3773,7 +4916,7 @@ index fdaf9baac..02157b974 100644
      // When finishing, we need to wait for the submission to have executed on the device.
      const u64 presubmit_tick = CurrentTick();
      SubmitExecution(signal_semaphore, wait_semaphore);
-@@ -80,6 +82,7 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore)
+@@ -80,12 +84,17 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore)
  }
  
  void Scheduler::WaitWorker() {
@@ -3781,12 +4924,32 @@ index fdaf9baac..02157b974 100644
      DispatchWork();
  
      // Ensure the queue is drained.
-@@ -100,10 +103,15 @@ void Scheduler::DispatchWork() {
+     {
+         std::unique_lock ql{queue_mutex};
+-        event_cv.wait(ql, [this] { return work_queue.empty(); });
++        if (!work_queue.empty()) {
++            ++drain_waiters;
++            drain_cv.wait(ql, [this] { return work_queue.empty(); });
++            --drain_waiters;
++        }
+     }
+ 
+     // Now wait for execution to finish.
+@@ -96,14 +105,23 @@ void Scheduler::DispatchWork() {
+     if (chunk->Empty()) {
+         return;
+     }
++    bool wake_worker;
+     {
          std::scoped_lock ql{queue_mutex};
          work_queue.push(std::move(chunk));
-     }
++        wake_worker = worker_waiting;
++    }
 +    ++dispatch_serial;
-     event_cv.notify_all();
++    if (wake_worker) {
++        worker_cv.notify_one();
+     }
+-    event_cv.notify_all();
      AcquireNewChunk();
  }
  
@@ -3797,7 +4960,7 @@ index fdaf9baac..02157b974 100644
  void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
      const VkRenderPass renderpass = framebuffer->RenderPass();
      const VkFramebuffer framebuffer_handle = framebuffer->Handle();
-@@ -111,12 +119,24 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+@@ -111,12 +129,24 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
      if (renderpass == state.renderpass && framebuffer_handle == state.framebuffer &&
          render_area.width == state.render_area.width &&
          render_area.height == state.render_area.height) {
@@ -3823,7 +4986,7 @@ index fdaf9baac..02157b974 100644
  
      // Log render pass begin
      if (Settings::values.gpu_logging_enabled.GetValue() &&
-@@ -127,19 +147,26 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+@@ -127,19 +157,26 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
          GPU::Logging::GPULogger::GetInstance().LogRenderPassBegin(render_pass_info);
      }
  
@@ -3854,7 +5017,7 @@ index fdaf9baac..02157b974 100644
          };
          cmdbuf.BeginRenderPass(renderpass_bi, VK_SUBPASS_CONTENTS_INLINE);
      });
-@@ -148,7 +175,260 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
+@@ -148,7 +185,260 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
      renderpass_image_ranges = framebuffer->ImageRanges();
  }
  
@@ -4115,7 +5278,70 @@ index fdaf9baac..02157b974 100644
      EndRenderPass();
  }
  
-@@ -321,8 +601,37 @@ void Scheduler::EndPendingOperations() {
+@@ -197,7 +487,10 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
+ 
+         work = std::move(work_queue.front());
+         work_queue.pop();
+-        event_cv.notify_all();
++        worker_waiting = false;
++        if (drain_waiters != 0 && work_queue.empty()) {
++            drain_cv.notify_all();
++        }
+         return true;
+     }};
+ 
+@@ -208,7 +501,9 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
+             std::unique_lock lk{queue_mutex};
+ 
+             // Wait for work.
+-            event_cv.wait(lk, stop_token, [&] { return TryPopQueue(work); });
++            worker_waiting = true;
++            worker_cv.wait(lk, stop_token, [&] { return TryPopQueue(work); });
++            worker_waiting = false;
+ 
+             // If we've been asked to stop, we're done.
+             if (stop_token.stop_requested()) {
+@@ -262,7 +557,16 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
+     InvalidateState();
+ 
+     const u64 signal_value = master_semaphore->NextTick();
+-    RecordWithUploadBuffer([signal_semaphore, wait_semaphore, signal_value,
++    // rp4-tuning (np164, rp4_ubo_cached): uniform-ring ranges this submission wrote. Taken here
++    // on the GPU thread after every write for it, cleaned on the worker before the submit.
++    std::array<std::pair<VkDeviceSize, VkDeviceSize>, 2> ubo_flush_ranges{};
++    size_t ubo_flush_count = 0;
++    const vk::Buffer* ubo_flush_buf =
++        rp4_staging_pool
++            ? rp4_staging_pool->TakePendingUboFlushRanges(ubo_flush_ranges, ubo_flush_count)
++            : nullptr;
++    RecordWithUploadBuffer([signal_semaphore, wait_semaphore, signal_value, ubo_flush_buf,
++                            ubo_flush_ranges, ubo_flush_count,
+                             this](vk::CommandBuffer cmdbuf, vk::CommandBuffer upload_cmdbuf) {
+         static constexpr VkMemoryBarrier WRITE_BARRIER{
+             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+@@ -275,6 +579,21 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
+         upload_cmdbuf.End();
+         cmdbuf.End();
+ 
++        // Clean the CPU cache for the uniform ring before the submit, without the submit mutex.
++        if (ubo_flush_buf) {
++            const auto rp4_t = std::chrono::steady_clock::now();
++            for (size_t i = 0; i < ubo_flush_count; ++i) {
++                ubo_flush_buf->FlushRange(ubo_flush_ranges[i].first, ubo_flush_ranges[i].second);
++            }
++            if (rp4_staging_pool) {
++                rp4_staging_pool->rp4_ring_flush_ns.fetch_add(
++                    static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                         std::chrono::steady_clock::now() - rp4_t)
++                                         .count()),
++                    std::memory_order_relaxed);
++            }
++        }
++
+         if (on_submit) {
+             on_submit();
+         }
+@@ -321,8 +640,37 @@ void Scheduler::EndPendingOperations() {
  void Scheduler::EndRenderPass()
      {
          if (!state.renderpass) {
@@ -4153,7 +5379,7 @@ index fdaf9baac..02157b974 100644
  
          query_cache->CounterClose(VideoCommon::QueryType::StreamingByteCount);
  
-@@ -335,9 +644,17 @@ void Scheduler::EndRenderPass()
+@@ -335,9 +683,17 @@ void Scheduler::EndRenderPass()
          query_cache->CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, false);
          query_cache->NotifySegment(false);
  
@@ -4172,7 +5398,7 @@ index fdaf9baac..02157b974 100644
              std::array<VkImageMemoryBarrier, 9> barriers;
              for (size_t i = 0; i < num_images; ++i) {
                  const VkImageSubresourceRange& range = ranges[i];
-@@ -375,10 +692,26 @@ void Scheduler::EndRenderPass()
+@@ -375,10 +731,26 @@ void Scheduler::EndRenderPass()
              }
              cmdbuf.EndRenderPass();
              cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
@@ -4201,7 +5427,7 @@ index fdaf9baac..02157b974 100644
          num_renderpass_images = 0;
      }
 diff --git a/src/video_core/renderer_vulkan/vk_scheduler.h b/src/video_core/renderer_vulkan/vk_scheduler.h
-index 0709c3a37..0b264643e 100644
+index 0709c3a37..c4a59bc65 100644
 --- a/src/video_core/renderer_vulkan/vk_scheduler.h
 +++ b/src/video_core/renderer_vulkan/vk_scheduler.h
 @@ -6,12 +6,16 @@
@@ -4221,15 +5447,16 @@ index 0709c3a37..0b264643e 100644
  #include <queue>
  
  #include "common/alignment.h"
-@@ -32,6 +36,7 @@ class CommandPool;
+@@ -32,6 +36,8 @@ class CommandPool;
  class Device;
  class Framebuffer;
  class GraphicsPipeline;
 +class RenderPassCache;
++class StagingBufferPool;
  class StateTracker;
  
  struct QueryCacheParams;
-@@ -63,6 +68,110 @@ public:
+@@ -63,6 +69,115 @@ public:
      /// of a renderpass.
      void RequestOutsideRenderPassOperationContext();
  
@@ -4317,6 +5544,11 @@ index 0709c3a37..0b264643e 100644
 +    [[nodiscard]] const Rp4DeferredClearStats& Rp4GetDeferredClearStats() const noexcept {
 +        return rp4_dc_stats;
 +    }
++    /// rp4-tuning (np164, rp4_ubo_cached): the pool whose cached uniform ring is cleaned before
++    /// each submit (nullptr: none).
++    void SetRp4StagingPool(StagingBufferPool* pool) noexcept {
++        rp4_staging_pool = pool;
++    }
 +    void SetRenderPassCache(RenderPassCache* cache) noexcept {
 +        rp4_render_pass_cache = cache;
 +    }
@@ -4340,7 +5572,7 @@ index 0709c3a37..0b264643e 100644
      /// Returns true when a render pass is currently active in the scheduler state.
      bool IsRenderPassActive() const {
          return state.renderpass != VK_NULL_HANDLE;
-@@ -241,6 +350,40 @@ private:
+@@ -241,6 +356,40 @@ private:
          alignas(std::max_align_t) std::array<u8, 0x8000> data{};
      };
  
@@ -4381,8 +5613,32 @@ index 0709c3a37..0b264643e 100644
      struct State {
          VkRenderPass renderpass{};
          VkFramebuffer framebuffer{};
+@@ -272,6 +421,7 @@ private:
+     std::unique_ptr<CommandPool> command_pool;
+ 
+     VideoCommon::QueryCacheBase<QueryCacheParams>* query_cache = nullptr;
++    StagingBufferPool* rp4_staging_pool = nullptr;
+ 
+     vk::CommandBuffer current_cmdbuf;
+     vk::CommandBuffer current_upload_cmdbuf;
+@@ -290,7 +440,14 @@ private:
+     std::mutex execution_mutex;
+     std::mutex reserve_mutex;
+     std::mutex queue_mutex;
+-    std::condition_variable_any event_cv;
++    // rp4-tuning (np165 E7): the single event_cv was broadcast on every dispatch and every pop.
++    // The worker sleeps on worker_cv (stop_token aware) and is only notified when it is actually
++    // waiting; WaitWorker sleeps on drain_cv, notified only when the queue empties while someone
++    // waits for that. Both flags/counters are guarded by queue_mutex.
++    std::condition_variable_any worker_cv;
++    std::condition_variable drain_cv;
++    bool worker_waiting = false;
++    u32 drain_waiters = 0;
+     std::jthread worker_thread;
+ 
+     std::chrono::steady_clock::duration frame_interval{};
 diff --git a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
-index 08513d153..75a119b40 100644
+index 08513d153..07311a244 100644
 --- a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
 +++ b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.cpp
 @@ -5,9 +5,15 @@
@@ -4401,10 +5657,11 @@ index 08513d153..75a119b40 100644
  #include <fmt/ranges.h>
  
  #include "common/alignment.h"
-@@ -15,8 +21,11 @@
+@@ -15,8 +21,12 @@
  #include "common/bit_util.h"
  #include "common/common_types.h"
  #include "common/literals.h"
++#include "common/logging.h"
 +#include "common/rp4_trace.h"
 +#include "common/settings.h"
  #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -4413,7 +5670,7 @@ index 08513d153..75a119b40 100644
  #include "video_core/vulkan_common/vulkan_device.h"
  #include "video_core/vulkan_common/vulkan_wrapper.h"
  
-@@ -54,6 +63,8 @@ StagingBufferPool::StagingBufferPool(const Device& device_, MemoryAllocator& mem
+@@ -54,6 +64,8 @@ StagingBufferPool::StagingBufferPool(const Device& device_, MemoryAllocator& mem
      : device{device_}, memory_allocator{memory_allocator_}, scheduler{scheduler_},
        stream_buffer_size{GetStreamBufferSize(device)}, region_size{stream_buffer_size /
                                                                     StagingBufferPool::NUM_SYNCS} {
@@ -4422,7 +5679,213 @@ index 08513d153..75a119b40 100644
      VkBufferCreateInfo stream_ci = {
          .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
          .pNext = nullptr,
-@@ -197,7 +208,39 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
+@@ -74,9 +86,72 @@ StagingBufferPool::StagingBufferPool(const Device& device_, MemoryAllocator& mem
+     }
+     stream_pointer = stream_buffer.Mapped();
+     ASSERT_MSG(!stream_pointer.empty(), "Stream buffer must be host visible!");
++
++    // rp4-tuning (np164, np159 port): uniform buffers from a dedicated 64 MiB ring in
++    // HOST_VISIBLE | HOST_CACHED, non-coherent memory, so PanVK's UBO promotion copies read
++    // from CPU cache instead of write-combined DRAM. Per-game rp4_ubo_cached;
++    // debug.eden.ubo_cached=1 forces it on, =0 off. Without such memory, or if the allocation
++    // fails, uniforms stay in the stream buffer.
++    const long ubo_prop = Common::Rp4Trace::PropInt("debug.eden.ubo_cached", -1);
++    const bool ubo_cached =
++        ubo_prop == 1 || (ubo_prop != 0 && Settings::values.rp4_ubo_cached.GetValue());
++    if (ubo_cached && memory_allocator.CachedNonCoherentTypes() == 0) {
++        LOG_WARNING(Render_Vulkan, "rp4: ubo_cached requested but no cached non-coherent memory");
++#ifdef __ANDROID__
++        __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                            "rp4: cached uniform ring off: no cached non-coherent memory");
++#endif
++    } else if (ubo_cached) {
++        constexpr VkDeviceSize UBO_RING_SIZE = 64_MiB;
++        const VkBufferCreateInfo ubo_ci = {
++            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
++            .pNext = nullptr,
++            .flags = 0,
++            .size = UBO_RING_SIZE,
++            .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
++            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++            .queueFamilyIndexCount = 0,
++            .pQueueFamilyIndices = nullptr,
++        };
++        bool allocated = false;
++        try {
++            ubo_stream_buffer =
++                memory_allocator.CreateBuffer(ubo_ci, MemoryUsage::CachedNonCoherent);
++            allocated = true;
++        } catch (const vk::Exception& e) {
++            LOG_WARNING(Render_Vulkan, "rp4: cached uniform ring not allocated: {}", e.what());
++        }
++        if (allocated) {
++            ubo_stream_pointer = ubo_stream_buffer.Mapped();
++        }
++        if (allocated && !ubo_stream_pointer.empty()) {
++            // Write back whatever the driver or kernel left dirty in the new mapping.
++            ubo_stream_buffer.Flush();
++            ubo_stream_buffer_size = UBO_RING_SIZE;
++            ubo_region_size = UBO_RING_SIZE / StagingBufferPool::NUM_SYNCS;
++            ubo_stream_enabled = true;
++            scheduler.SetRp4StagingPool(this);
++        } else if (allocated) {
++            ubo_stream_buffer = vk::Buffer{};
++        }
++        LOG_INFO(Render_Vulkan, "rp4: cached uniform ring {}, {} MiB, coherent={}",
++                 ubo_stream_enabled ? "on" : "off (allocation failed)", UBO_RING_SIZE >> 20,
++                 ubo_stream_enabled && ubo_stream_buffer.IsHostCoherent());
++#ifdef __ANDROID__
++        __android_log_print(ANDROID_LOG_INFO, "eden-rp4",
++                            "rp4: cached uniform ring %s, %u MiB, coherent=%d",
++                            ubo_stream_enabled ? "on" : "off (allocation failed)",
++                            static_cast<unsigned>(UBO_RING_SIZE >> 20),
++                            ubo_stream_enabled && ubo_stream_buffer.IsHostCoherent() ? 1 : 0);
++#endif
++    }
+ }
+ 
+-StagingBufferPool::~StagingBufferPool() = default;
++StagingBufferPool::~StagingBufferPool() {
++    if (ubo_stream_enabled) {
++        scheduler.SetRp4StagingPool(nullptr);
++    }
++}
+ 
+ StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool deferred) {
+     if (!deferred && usage == MemoryUsage::Upload && size <= region_size) {
+@@ -85,6 +160,62 @@ StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool
+     return GetStagingBuffer(size, usage, deferred);
+ }
+ 
++StagingBufferRef StagingBufferPool::RequestUniformCached(size_t size) {
++    if (ubo_stream_enabled && size <= ubo_region_size) {
++        return GetUboStreamBuffer(size);
++    }
++    return Request(size, MemoryUsage::Upload);
++}
++
++const vk::Buffer* StagingBufferPool::TakePendingUboFlushRanges(
++    std::array<std::pair<VkDeviceSize, VkDeviceSize>, 2>& ranges, size_t& count) noexcept {
++    count = 0;
++    if (!ubo_stream_enabled) {
++        return nullptr;
++    }
++    if (ubo_flush_all) {
++        ranges[count++] = {0, ubo_stream_buffer_size};
++    } else if (ubo_flush_wrapped) {
++        if (ubo_flush_wrap_end > ubo_flush_begin) {
++            ranges[count++] = {static_cast<VkDeviceSize>(ubo_flush_begin),
++                               static_cast<VkDeviceSize>(ubo_flush_wrap_end - ubo_flush_begin)};
++        }
++        if (ubo_iterator > 0) {
++            ranges[count++] = {0, static_cast<VkDeviceSize>(ubo_iterator)};
++        }
++    } else if (ubo_iterator > ubo_flush_begin) {
++        ranges[count++] = {static_cast<VkDeviceSize>(ubo_flush_begin),
++                           static_cast<VkDeviceSize>(ubo_iterator - ubo_flush_begin)};
++    }
++    ubo_flush_begin = ubo_iterator;
++    ubo_flush_wrap_end = 0;
++    ubo_flush_wrapped = false;
++    ubo_flush_all = false;
++    for (size_t i = 0; i < count; ++i) {
++        rp4_ring_flushed += ranges[i].second;
++    }
++    rp4_ring_submits += count > 0 ? 1 : 0;
++    const auto now = std::chrono::steady_clock::now();
++    if (now - rp4_ring_t0 >= std::chrono::seconds(2)) {
++#ifdef __ANDROID__
++        __android_log_print(
++            ANDROID_LOG_INFO, "eden-rp4",
++            "cached uniform ring/2s: %llu KiB in %llu requests, %llu fallbacks, %llu KiB flushed "
++            "in %llu submits, flush %.2f ms",
++            static_cast<unsigned long long>(rp4_ring_bytes >> 10),
++            static_cast<unsigned long long>(rp4_ring_requests),
++            static_cast<unsigned long long>(rp4_ring_fallbacks),
++            static_cast<unsigned long long>(rp4_ring_flushed >> 10),
++            static_cast<unsigned long long>(rp4_ring_submits),
++            static_cast<double>(rp4_ring_flush_ns.exchange(0, std::memory_order_relaxed)) / 1e6);
++#endif
++        rp4_ring_t0 = now;
++        rp4_ring_bytes = rp4_ring_requests = rp4_ring_fallbacks = 0;
++        rp4_ring_flushed = rp4_ring_submits = 0;
++    }
++    return count > 0 ? &ubo_stream_buffer : nullptr;
++}
++
+ void StagingBufferPool::FreeDeferred(StagingBufferRef& ref) {
+     auto& entries = GetCache(ref.usage)[ref.log2_level].entries;
+     const auto is_this_one = [&ref](const StagingBuffer& entry) {
+@@ -141,12 +272,68 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
+     };
+ }
+ 
++StagingBufferRef StagingBufferPool::GetUboStreamBuffer(size_t size) {
++    if (AreUboRegionsActive(UboRegion(ubo_free_iterator) + 1,
++                            (std::min)(UboRegion(ubo_iterator + size) + 1, NUM_SYNCS))) {
++        ++rp4_ring_fallbacks;
++        return Request(size, MemoryUsage::Upload);
++    }
++    // Wrap only when the start of the ring is free. Otherwise nothing changes and this request
++    // uses the old stream buffer; the next one tries the wrap again. (Resetting the iterators
++    // first, as the old stream buffer does, would let the next request write at offset 0 while
++    // the GPU may still read the previous lap there.)
++    if (ubo_iterator + size >= ubo_stream_buffer_size &&
++        AreUboRegionsActive(0, UboRegion(size) + 1)) {
++        ++rp4_ring_fallbacks;
++        return Request(size, MemoryUsage::Upload);
++    }
++    const u64 current_tick = scheduler.CurrentTick();
++    std::fill(ubo_sync_ticks.begin() + UboRegion(ubo_used_iterator),
++              ubo_sync_ticks.begin() + UboRegion(ubo_iterator), current_tick);
++    ubo_used_iterator = ubo_iterator;
++    ubo_free_iterator = (std::max)(ubo_free_iterator, ubo_iterator + size);
++
++    if (ubo_iterator + size >= ubo_stream_buffer_size) {
++        std::fill(ubo_sync_ticks.begin() + UboRegion(ubo_used_iterator),
++                  ubo_sync_ticks.begin() + NUM_SYNCS, current_tick);
++        if (ubo_flush_wrapped) {
++            ubo_flush_all = true;
++        } else {
++            ubo_flush_wrapped = true;
++            ubo_flush_wrap_end = ubo_iterator;
++        }
++        ubo_used_iterator = 0;
++        ubo_iterator = 0;
++        ubo_free_iterator = size;
++    }
++    const size_t offset = ubo_iterator;
++    ++rp4_ring_requests;
++    rp4_ring_bytes += size;
++    // MAX_ALIGNMENT (256B) is a multiple of the 64B CPU cache line, so GPU-thread writes for
++    // the next submit never share a cache line with VulkanWorker's FlushRange().
++    ubo_iterator = Common::AlignUp(ubo_iterator + size, MAX_ALIGNMENT);
++    return StagingBufferRef{
++        .buffer = *ubo_stream_buffer,
++        .offset = static_cast<VkDeviceSize>(offset),
++        .mapped_span = ubo_stream_pointer.subspan(offset, size),
++        .usage{},
++        .log2_level{},
++        .index{},
++    };
++}
++
+ bool StagingBufferPool::AreRegionsActive(size_t region_begin, size_t region_end) const {
+     const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
+     return std::any_of(sync_ticks.begin() + region_begin, sync_ticks.begin() + region_end,
+                        [gpu_tick](u64 sync_tick) { return gpu_tick < sync_tick; });
+ };
+ 
++bool StagingBufferPool::AreUboRegionsActive(size_t region_begin, size_t region_end) const {
++    const u64 gpu_tick = scheduler.GetMasterSemaphore().KnownGpuTick();
++    return std::any_of(ubo_sync_ticks.begin() + region_begin, ubo_sync_ticks.begin() + region_end,
++                       [gpu_tick](u64 sync_tick) { return gpu_tick < sync_tick; });
++}
++
+ StagingBufferRef StagingBufferPool::GetStagingBuffer(size_t size, MemoryUsage usage,
+                                                      bool deferred) {
+     if (const std::optional<StagingBufferRef> ref = TryGetReservedBuffer(size, usage, deferred)) {
+@@ -197,7 +384,39 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
      if (device.IsExtTransformFeedbackSupported()) {
          buffer_ci.usage |= VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT;
      }
@@ -4463,7 +5926,7 @@ index 08513d153..75a119b40 100644
      if (device.HasDebuggingToolAttached()) {
          ++buffer_index;
          buffer.SetObjectNameEXT(fmt::format("Staging Buffer {}", buffer_index).c_str());
-@@ -211,10 +254,37 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
+@@ -211,10 +430,37 @@ StagingBufferRef StagingBufferPool::CreateStagingBuffer(size_t size, MemoryUsage
          .index = unique_ids++,
          .tick = deferred ? (std::numeric_limits<u64>::max)() : scheduler.CurrentTick(),
          .deferred = deferred,
@@ -4502,10 +5965,22 @@ index 08513d153..75a119b40 100644
      switch (usage) {
      case MemoryUsage::DeviceLocal:
 diff --git a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h
-index f63a20327..3461a53ff 100644
+index f63a20327..b30c0d783 100644
 --- a/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h
 +++ b/src/video_core/renderer_vulkan/vk_staging_buffer_pool.h
-@@ -23,8 +23,16 @@ struct StagingBufferRef {
+@@ -3,7 +3,11 @@
+ 
+ #pragma once
+ 
++#include <array>
++#include <atomic>
++#include <chrono>
+ #include <climits>
++#include <utility>
+ #include <vector>
+ 
+ #include "common/common_types.h"
+@@ -23,8 +27,16 @@ struct StagingBufferRef {
      MemoryUsage usage;
      u32 log2_level;
      u64 index;
@@ -4522,7 +5997,22 @@ index f63a20327..3461a53ff 100644
  class StagingBufferPool {
  public:
      static constexpr size_t NUM_SYNCS = 16;
-@@ -56,9 +64,10 @@ private:
+@@ -34,6 +46,14 @@ public:
+     ~StagingBufferPool();
+ 
+     StagingBufferRef Request(size_t size, MemoryUsage usage, bool deferred = false);
++    /// rp4-tuning (np164, rp4_ubo_cached / debug.eden.ubo_cached): a slice of the CPU-cached
++    /// (WB) uniform-only ring when it is on and has room; Request(size, Upload) otherwise.
++    StagingBufferRef RequestUniformCached(size_t size);
++    /// rp4-tuning (np164): ranges of the uniform ring written since the previous call. Called
++    /// on the GPU thread in Scheduler::SubmitExecution; the ranges are cleaned on the worker
++    /// before vkQueueSubmit, outside the submit mutex. Returns nullptr when nothing to clean.
++    const vk::Buffer* TakePendingUboFlushRanges(
++        std::array<std::pair<VkDeviceSize, VkDeviceSize>, 2>& ranges, size_t& count) noexcept;
+     void FreeDeferred(StagingBufferRef& ref);
+ 
+     [[nodiscard]] VkBuffer StreamBuf() const noexcept {
+@@ -56,9 +76,10 @@ private:
          u64 index;
          u64 tick = 0;
          bool deferred{};
@@ -4534,7 +6024,7 @@ index f63a20327..3461a53ff 100644
                  .buffer = *buffer,
                  .offset = 0,
                  .mapped_span = mapped_span,
-@@ -66,6 +75,11 @@ private:
+@@ -66,6 +87,11 @@ private:
                  .log2_level = log2_level,
                  .index = index,
              };
@@ -4546,7 +6036,28 @@ index f63a20327..3461a53ff 100644
          }
      };
  
-@@ -119,6 +133,11 @@ private:
+@@ -79,8 +105,10 @@ private:
+     using StagingBuffersCache = std::array<StagingBuffers, NUM_LEVELS>;
+ 
+     StagingBufferRef GetStreamBuffer(size_t size);
++    StagingBufferRef GetUboStreamBuffer(size_t size);
+ 
+     bool AreRegionsActive(size_t region_begin, size_t region_end) const;
++    bool AreUboRegionsActive(size_t region_begin, size_t region_end) const;
+ 
+     StagingBufferRef GetStagingBuffer(size_t size, MemoryUsage usage, bool deferred = false);
+ 
+@@ -97,6 +125,9 @@ private:
+     size_t Region(size_t iter) const noexcept {
+         return iter / region_size;
+     }
++    size_t UboRegion(size_t iter) const noexcept {
++        return iter / ubo_region_size;
++    }
+ 
+     const Device& device;
+     MemoryAllocator& memory_allocator;
+@@ -119,6 +150,36 @@ private:
      size_t current_delete_level = 0;
      u64 buffer_index = 0;
      u64 unique_ids{};
@@ -4555,11 +6066,49 @@ index f63a20327..3461a53ff 100644
 +    /// debug.eden.dl_cached=1), read when the pool is created.
 +    bool rp4_dl_cached = false;
 +    bool rp4_dl_logged = false;
++
++    // rp4-tuning (np164, rp4_ubo_cached): dedicated WB-mapped uniform-only ring (np159).
++    bool ubo_stream_enabled = false;
++    vk::Buffer ubo_stream_buffer;
++    std::span<u8> ubo_stream_pointer;
++    VkDeviceSize ubo_stream_buffer_size = 0;
++    VkDeviceSize ubo_region_size = 0;
++    size_t ubo_iterator = 0;
++    size_t ubo_used_iterator = 0;
++    size_t ubo_free_iterator = 0;
++    std::array<u64, NUM_SYNCS> ubo_sync_ticks{};
++    size_t ubo_flush_begin = 0;
++    size_t ubo_flush_wrap_end = 0;
++    bool ubo_flush_wrapped = false;
++    bool ubo_flush_all = false;
++    // Ring use, logged every 2 s (GPU thread), and flush time (worker thread).
++    u64 rp4_ring_bytes = 0;
++    u64 rp4_ring_requests = 0;
++    u64 rp4_ring_fallbacks = 0;
++    u64 rp4_ring_flushed = 0;
++    u64 rp4_ring_submits = 0;
++    std::chrono::steady_clock::time_point rp4_ring_t0 = std::chrono::steady_clock::now();
++
++public:
++    std::atomic<u64> rp4_ring_flush_ns{0};
  };
  
  } // namespace Vulkan
+diff --git a/src/video_core/renderer_vulkan/vk_state_tracker.cpp b/src/video_core/renderer_vulkan/vk_state_tracker.cpp
+index a7b7c46f3..772fe291c 100644
+--- a/src/video_core/renderer_vulkan/vk_state_tracker.cpp
++++ b/src/video_core/renderer_vulkan/vk_state_tracker.cpp
+@@ -255,6 +255,8 @@ void StateTracker::SetupTables(Tegra::Control::ChannelState& channel_state) {
+     SetupDirtyVertexBindings(tables);
+     SetupDirtySpecialOps(tables);
+     SetupRasterModes(tables);
++    // rp4-tuning (np165 E4): Maxwell3D::ProcessDirtyRegisters reads the packed copy.
++    channel_state.maxwell_3d->dirty.SyncPackedTables();
+ }
+ 
+ void StateTracker::ChangeChannel(Tegra::Control::ChannelState& channel_state) {
 diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
-index 7e31f9cf6..5c7e97534 100644
+index 7e31f9cf6..3fcd02646 100644
 --- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
 +++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
 @@ -4,6 +4,7 @@
@@ -4570,15 +6119,19 @@ index 7e31f9cf6..5c7e97534 100644
  #include <algorithm>
  #include <array>
  #include <limits>
-@@ -11,6 +12,7 @@
+@@ -11,6 +12,11 @@
  
  #ifdef __ANDROID__
  #include <android/api-level.h>
++#include <android/log.h>
++#include <string>
 +#include <thread>
++#include <time.h>
++#include <fmt/format.h>
  #endif
  
  #include "common/logging.h"
-@@ -27,6 +29,22 @@ namespace Vulkan {
+@@ -27,6 +33,28 @@ namespace Vulkan {
  
  namespace {
  
@@ -4596,12 +6149,18 @@ index 7e31f9cf6..5c7e97534 100644
 +    next += period;
 +    return deadline;
 +}
++
++// rp4-tuning (np164): to the Eden log and to logcat (tag eden-rp4).
++void Rp4PresentLog(const std::string& line) {
++    LOG_INFO(Render_Vulkan, "{}", line);
++    __android_log_print(ANDROID_LOG_INFO, "eden-rp4", "%s", line.c_str());
++}
 +#endif
 +
  VkSurfaceFormatKHR ChooseSwapSurfaceFormat(vk::Span<VkSurfaceFormatKHR> formats) {
      if (formats.size() == 1 && formats[0].format == VK_FORMAT_UNDEFINED) {
          VkSurfaceFormatKHR format;
-@@ -134,6 +152,9 @@ void Swapchain::Create(
+@@ -134,6 +162,9 @@ void Swapchain::Create(
      u32 width_,
      u32 height_)
  {
@@ -4611,15 +6170,140 @@ index 7e31f9cf6..5c7e97534 100644
      is_outdated = false;
      is_suboptimal = false;
      width = width_;
-@@ -156,6 +177,7 @@ void Swapchain::Create(
+@@ -153,9 +184,132 @@ void Swapchain::Create(
+ 
+     resource_ticks.clear();
+     resource_ticks.resize(image_count);
++#ifdef __ANDROID__
++    Rp4SetupPresent();
++#endif
++}
++
++#ifdef __ANDROID__
++namespace {
++// rp4-tuning (np166 E9): steady_clock minus CLOCK_MONOTONIC, in ns. The PLL's slots and call
++// times come from steady_clock (clock_gettime(CLOCK_MONOTONIC) in the NDK's libc++), while
++// actualPresentTime and desiredPresentTime are CLOCK_MONOTONIC (systemTime(SYSTEM_TIME_MONOTONIC)).
++s64 Rp4SteadyMinusMonotonicNs() {
++    const auto mono = [] {
++        timespec ts{};
++        clock_gettime(CLOCK_MONOTONIC, &ts);
++        return static_cast<s64>(ts.tv_sec) * 1'000'000'000 + static_cast<s64>(ts.tv_nsec);
++    };
++    const s64 before = mono();
++    const s64 steady = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                           std::chrono::steady_clock::now().time_since_epoch())
++                           .count();
++    const s64 after = mono();
++    return steady - (before + (after - before) / 2);
++}
++} // namespace
++
++void Swapchain::Rp4SetupPresent() {
++    // E1: PanVK's vkQueueSignalReleaseImageANDROID returns at once with fence -1 when the
++    // present waits on no semaphore, without touching the VkQueue, so vkQueuePresentKHR then
++    // does not need the submit mutex. Any other driver, or a present that waits on the render
++    // semaphore, keeps it.
++    rp4_present_nolock_prop = Common::Rp4Trace::PropInt("debug.eden.present_nolock", 1);
++    rp4_nolock = device.GetDriverID() == VK_DRIVER_ID_MESA_PANVK && rp4_present_nolock_prop != 0;
++    rp4_present_logged = false;
++
++    // E2: debug.eden.vsync_pll=1 forces the PLL on, =0 off; unset follows rp4_vsync_pll.
++    rp4_vsync_pll_prop = Common::Rp4Trace::PropInt("debug.eden.vsync_pll", -1);
++    const bool pll_wanted = rp4_vsync_pll_prop == 1 ||
++                            (rp4_vsync_pll_prop != 0 && Settings::values.rp4_vsync_pll.GetValue());
++    rp4_pll_on = false;
++    rp4_past = nullptr;
++    rp4_pll_no_feedback = 0;
++    s64 driver_refresh = 0;
++    if (pll_wanted && android_get_device_api_level() >= 30 && device.IsDisplayTimingEnabled() &&
++        swapchain) {
++        const auto& dld = device.GetDispatchLoader();
++        rp4_past = reinterpret_cast<PFN_vkGetPastPresentationTimingGOOGLE>(
++            dld.vkGetDeviceProcAddr(*device.GetLogical(), "vkGetPastPresentationTimingGOOGLE"));
++        const auto refresh_fn = reinterpret_cast<PFN_vkGetRefreshCycleDurationGOOGLE>(
++            dld.vkGetDeviceProcAddr(*device.GetLogical(), "vkGetRefreshCycleDurationGOOGLE"));
++        VkRefreshCycleDurationGOOGLE refresh{};
++        if (refresh_fn && refresh_fn(*device.GetLogical(), *swapchain, &refresh) == VK_SUCCESS) {
++            driver_refresh = static_cast<s64>(refresh.refreshDuration);
++        }
++        rp4_pll_on = rp4_past != nullptr;
++    }
++    Rp4Pll::Params params;
++    params.target_ns = Rp4Pll::TargetFromUs(Common::Rp4Trace::PropInt(
++        "debug.eden.pll_target_us", static_cast<long>(Rp4Pll::DEFAULT_TARGET_US)));
++    const long slip_us = Common::Rp4Trace::PropInt("debug.eden.pll_slip_us", -1);
++    params.slip_ns = slip_us < 0 ? Rp4Pll::SlipFromTarget(params.target_ns) : static_cast<s64>(slip_us) * 1000;
++    // E9: debug.eden.pll_dpt=0 sends desiredPresentTime 0 on every frame (np165 behavior). The
++    // hint is a steady_clock time read as CLOCK_MONOTONIC, so it stays off unless the clocks
++    // agree.
++    const s64 clock_skew = Rp4SteadyMinusMonotonicNs();
++    const bool clock_ok = clock_skew > -1'000'000 && clock_skew < 1'000'000;
++    params.desired_present = Common::Rp4Trace::PropInt("debug.eden.pll_dpt", 1) != 0 && clock_ok;
++    Rp4Pll::Init(rp4_pll, driver_refresh, params);
++    if (pll_wanted) {
++        Rp4PresentLog(fmt::format(
++            "rp4 vsync-pll: {} (api {}, display_timing {}), driver refresh {} ns, start T={} ns, "
++            "target {} us, slip {} us, dpt={} (steady-monotonic {} ns)",
++            rp4_pll_on ? "on" : "unavailable", android_get_device_api_level(),
++            device.IsDisplayTimingEnabled() ? 1 : 0, driver_refresh, rp4_pll.Refresh(),
++            params.target_ns / 1000, params.slip_ns / 1000, params.desired_present ? 1 : 0,
++            clock_skew));
++    }
++}
++
++void Swapchain::Rp4PllDrain() {
++    std::array<VkPastPresentationTimingGOOGLE, Rp4Pll::RING_SIZE> past{};
++    u32 count = static_cast<u32>(past.size());
++    const VkResult result = rp4_past(*device.GetLogical(), *swapchain, &count, past.data());
++    if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
++        Rp4PresentLog(fmt::format("rp4 vsync-pll: vkGetPastPresentationTimingGOOGLE returned {}, "
++                                  "back to regular pacing",
++                                  string_VkResult(result)));
++        rp4_past = nullptr;
++        return;
++    }
++    std::array<Rp4Pll::PastTiming, Rp4Pll::RING_SIZE> batch{};
++    count = (std::min)(count, static_cast<u32>(batch.size()));
++    for (u32 i = 0; i < count; ++i) {
++        batch[i] = {past[i].presentID, past[i].actualPresentTime};
++    }
++    const Rp4Pll::UpdateResult r = Rp4Pll::Update(rp4_pll, batch.data(), count);
++    if (r.samples == 0 && !rp4_pll.locked) {
++        // The loader reports nothing (frame timestamps unsupported): keep np162 pacing.
++        if (++rp4_pll_no_feedback >= 240) {
++            Rp4PresentLog("rp4 vsync-pll: no display timing feedback, back to regular pacing");
++            rp4_past = nullptr;
++        }
++        return;
++    }
++    rp4_pll_no_feedback = 0;
++    if (r.locked_now) {
++        Rp4PresentLog(fmt::format(
++            "rp4 vsync-pll: locked T={} ns lat={} us target={} us err={} us shift={} us "
++            "samples={}",
++            rp4_pll.Refresh(), r.median_lat / 1000, rp4_pll.params.target_ns / 1000, r.err / 1000,
++            r.shift / 1000, r.samples));
++    }
++    if (rp4_pll.stats.frames >= 300) {
++        const Rp4Pll::Stats& st = rp4_pll.stats;
++        Rp4PresentLog(fmt::format(
++            "rp4 vsync-pll/{}f: T={} ns lat={} us err={} us moved={} us late={} slips={} "
++            "rebases={} samples={} locked={} dpt_used={} dpt_zero={}",
++            st.frames, rp4_pll.Refresh(), st.last_lat / 1000, st.last_err / 1000,
++            st.shift_sum / 1000, st.late, st.slips, st.rebases, st.samples,
++            rp4_pll.locked ? 1 : 0, st.dpt_used, st.dpt_zero));
++        rp4_pll.stats = {};
++    }
  }
++#endif
  
  bool Swapchain::AcquireNextImage() {
 +    Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::AcquireImage};
      const VkResult result = device.GetLogical().AcquireNextImageKHR(
          *swapchain, (std::numeric_limits<u64>::max)(), *present_semaphores[frame_index],
          VK_NULL_HANDLE, &image_index);
-@@ -211,7 +233,29 @@ bool Swapchain::AcquireNextImage() {
+@@ -211,9 +365,70 @@ bool Swapchain::AcquireNextImage() {
      return is_suboptimal || is_outdated;
  }
  
@@ -4633,28 +6317,102 @@ index 7e31f9cf6..5c7e97534 100644
 +    }
 +
 +#ifdef __ANDROID__
++    // rp4-tuning (np164): the vsync PLL paces only the fence-only path, where the image is
++    // finished when we get here and the present call itself does not wait.
++    bool rp4_pll_frame = false;
 +    if (android_get_device_api_level() >= 30 &&
 +        Settings::values.frame_pacing_mode.GetValue() == Settings::FramePacingMode::Target_30) {
 +        using namespace std::chrono;
 +        const auto now = steady_clock::now();
 +        const auto ready = duration_cast<nanoseconds>(now.time_since_epoch());
-+        const auto deadline = Rp4PresentDeadline(ready, rp4_next_present);
++        if (rp4_pll_on && rp4_past && render_semaphore == VK_NULL_HANDLE) {
++            // Outside the submit mutex.
++            if (Rp4Pll::CheckPause(rp4_pll, ready.count())) {
++                Rp4PresentLog("rp4 vsync-pll: paused > 500 ms, lock reset");
++            }
++            if (Rp4Pll::ShouldDrain(rp4_pll)) {
++                Rp4PllDrain();
++            }
++            rp4_pll_frame = rp4_past != nullptr;
++        }
++        const auto deadline = rp4_pll_frame
++                                  ? nanoseconds{Rp4Pll::Deadline(rp4_pll, ready.count())}
++                                  : Rp4PresentDeadline(ready, rp4_next_present);
 +        if (deadline > ready) {
 +            std::this_thread::sleep_until(now + (deadline - ready));
 +        }
 +    } else {
 +        rp4_next_present = {};
++        if (rp4_pll.next != 0) {
++            Rp4Pll::ResetLock(rp4_pll);
++        }
 +    }
++    VkPresentTimeGOOGLE rp4_time{};
++    const VkPresentTimesInfoGOOGLE rp4_times{
++        .sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE,
++        .pNext = nullptr,
++        .swapchainCount = 1,
++        .pTimes = &rp4_time,
++    };
++    // E1: no submit mutex for a present that waits on nothing, on PanVK.
++    const bool rp4_lockless = rp4_nolock && render_semaphore == VK_NULL_HANDLE;
++    if (!rp4_present_logged) {
++        rp4_present_logged = true;
++        Rp4PresentLog(fmt::format(
++            "rp4 present: lockless={} (panvk={} present_nolock={} fence_only={}), vsync-pll={} "
++            "(rp4_vsync_pll={} vsync_pll prop={}) dpt={}",
++            rp4_lockless ? 1 : 0, device.GetDriverID() == VK_DRIVER_ID_MESA_PANVK ? 1 : 0,
++            rp4_present_nolock_prop, render_semaphore == VK_NULL_HANDLE ? 1 : 0,
++            rp4_pll_on ? 1 : 0, Settings::values.rp4_vsync_pll.GetValue() ? 1 : 0,
++            rp4_vsync_pll_prop, rp4_pll_on && rp4_pll.params.desired_present ? 1 : 0));
++    }
++#else
++    constexpr bool rp4_lockless = false;
 +#endif
 +    Common::Rp4Trace::Scope rp4_scope{Common::Rp4Trace::Ev::QueuePresent};
      const auto present_queue{device.GetPresentQueue()};
-     const VkPresentInfoKHR present_info{
+-    const VkPresentInfoKHR present_info{
++    VkPresentInfoKHR present_info{
          .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+         .pNext = nullptr,
+         .waitSemaphoreCount = render_semaphore ? 1U : 0U,
+@@ -223,8 +438,29 @@ void Swapchain::Present(VkSemaphore render_semaphore) {
+         .pImageIndices = &image_index,
+         .pResults = nullptr,
+     };
+-    std::scoped_lock lock{scheduler.submit_mutex};
+-    switch (const VkResult result = present_queue.Present(present_info)) {
++#ifdef __ANDROID__
++    if (rp4_pll_frame) {
++        // E9: desiredPresentTime a quarter refresh before the refresh this frame is meant for, so
++        // SurfaceFlinger cannot show it one refresh early; 0 (as soon as possible) before the
++        // lock, on frames presented after that time and with debug.eden.pll_dpt=0. steady_clock is
++        // CLOCK_MONOTONIC (checked in Rp4SetupPresent), the clock of actualPresentTime.
++        const s64 call_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                std::chrono::steady_clock::now().time_since_epoch())
++                                .count();
++        const s64 desired_ns = rp4_pll.DesiredPresentTimeNs(call_ns);
++        rp4_time.presentID = Rp4Pll::RecordPresent(rp4_pll, call_ns, desired_ns);
++        rp4_time.desiredPresentTime = static_cast<u64>(desired_ns);
++        present_info.pNext = &rp4_times;
++    }
++#endif
++    const VkResult present_result = [&] {
++        if (rp4_lockless) {
++            return present_queue.Present(present_info);
++        }
++        std::scoped_lock lock{scheduler.submit_mutex};
++        return present_queue.Present(present_info);
++    }();
++    switch (const VkResult result = present_result) {
+     case VK_SUCCESS:
+         break;
+     case VK_SUBOPTIMAL_KHR:
 diff --git a/src/video_core/renderer_vulkan/vk_swapchain.h b/src/video_core/renderer_vulkan/vk_swapchain.h
-index d926cc118..e1918537c 100644
+index d926cc118..d162c395f 100644
 --- a/src/video_core/renderer_vulkan/vk_swapchain.h
 +++ b/src/video_core/renderer_vulkan/vk_swapchain.h
-@@ -6,6 +6,7 @@
+@@ -6,9 +6,11 @@
  
  #pragma once
  
@@ -4662,7 +6420,11 @@ index d926cc118..e1918537c 100644
  #include <vector>
  
  #include "common/common_types.h"
-@@ -40,7 +41,7 @@ public:
++#include "video_core/renderer_vulkan/rp4_present_pll.h"
+ #include "video_core/vulkan_common/vulkan_wrapper.h"
+ 
+ namespace Layout {
+@@ -40,7 +42,7 @@ public:
      bool AcquireNextImage();
  
      /// Presents the rendered image to the swapchain.
@@ -4671,12 +6433,37 @@ index d926cc118..e1918537c 100644
  
      /// Returns true when the swapchain needs to be recreated.
      bool NeedsRecreation() const {
-@@ -136,6 +137,9 @@ private:
+@@ -118,6 +120,13 @@ private:
+ 
+     bool NeedsPresentModeUpdate() const;
+ 
++#ifdef __ANDROID__
++    /// rp4-tuning (np164): read the present switches once per swapchain creation.
++    void Rp4SetupPresent();
++    /// rp4-tuning (np164): drain VK_GOOGLE_display_timing feedback into the vsync PLL.
++    void Rp4PllDrain();
++#endif
++
+     VkSurfaceKHR_T* surface;
+ 
+     const Device& device;
+@@ -136,6 +145,20 @@ private:
  
      u32 image_index{};
      u32 frame_index{};
 +#ifdef __ANDROID__
 +    std::chrono::nanoseconds rp4_next_present{};
++    /// rp4-tuning (np164, debug.eden.present_nolock, default on): present without the submit
++    /// mutex on PanVK when no render semaphore is waited on (rp4_fence_only).
++    bool rp4_nolock{};
++    bool rp4_present_logged{};
++    /// rp4-tuning (np164, rp4_vsync_pll / debug.eden.vsync_pll): closed-loop Target_30 pacing.
++    bool rp4_pll_on{};
++    long rp4_present_nolock_prop{1};
++    long rp4_vsync_pll_prop{-1};
++    u32 rp4_pll_no_feedback{};
++    PFN_vkGetPastPresentationTimingGOOGLE rp4_past{};
++    Rp4Pll::State rp4_pll{};
 +#endif
  
      VkFormat image_view_format{};
@@ -5710,7 +7497,7 @@ index e55d0752e..0f25b0901 100644
              DecompressBCn(input_offset, output.subspan(output_offset), copy, info.format);
              output_offset += copy.image_extent.width * copy.image_extent.height *
 diff --git a/src/video_core/vulkan_common/vulkan_device.cpp b/src/video_core/vulkan_common/vulkan_device.cpp
-index 6e5530607..a9cf0e452 100644
+index 6e5530607..7e4961516 100644
 --- a/src/video_core/vulkan_common/vulkan_device.cpp
 +++ b/src/video_core/vulkan_common/vulkan_device.cpp
 @@ -208,6 +208,11 @@ ankerl::unordered_dense::map<VkFormat, VkFormatProperties> GetFormatProperties(v
@@ -5725,8 +7512,24 @@ index 6e5530607..a9cf0e452 100644
          VK_FORMAT_D16_UNORM,
          VK_FORMAT_D16_UNORM_S8_UINT,
          VK_FORMAT_X8_D24_UNORM_PACK32,
+@@ -922,6 +927,15 @@ bool Device::GetSuitability(bool requires_swapchain) {
+ 
+     FOR_EACH_VK_FEATURE_EXT(FEATURE_EXTENSION);
+     FOR_EACH_VK_EXTENSION(EXTENSION);
++#if defined(ANDROID) && defined(ARCHITECTURE_arm64)
++    // rp4-tuning (np164): Android's loader implements VK_GOOGLE_display_timing itself. Loading
++    // it changes nothing until a present passes VkPresentTimesInfoGOOGLE, which only the vsync
++    // PLL does (rp4_vsync_pll or debug.eden.vsync_pll=1), so one APK can A/B it with a prop.
++    if (requires_swapchain && android_get_device_api_level() >= 30 &&
++        supported_extensions.contains(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME)) {
++        loaded_extensions.insert(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
++    }
++#endif
+ 
+     if (supported_extensions.contains(VK_KHR_ROBUSTNESS_2_EXTENSION_NAME)) {
+         loaded_extensions.erase(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
 diff --git a/src/video_core/vulkan_common/vulkan_device.h b/src/video_core/vulkan_common/vulkan_device.h
-index 13fe1b371..67c4641e2 100644
+index 13fe1b371..7e1655213 100644
 --- a/src/video_core/vulkan_common/vulkan_device.h
 +++ b/src/video_core/vulkan_common/vulkan_device.h
 @@ -363,6 +363,11 @@ public:
@@ -5741,6 +7544,18 @@ index 13fe1b371..67c4641e2 100644
      /// Returns true if descriptor aliasing is natively supported.
      bool IsDescriptorAliasingSupported() const {
          return GetDriverID() != VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+@@ -764,6 +769,11 @@ public:
+         return properties.driver.driverName;
+     }
+ 
++    /// rp4-tuning (np164): VK_GOOGLE_display_timing was loaded (Android 30+ when offered).
++    bool IsDisplayTimingEnabled() const {
++        return loaded_extensions.contains(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
++    }
++
+     /// Returns the list of available extensions.
+     const std::set<std::string, std::less<>>& GetAvailableExtensions() const {
+         return supported_extensions;
 diff --git a/src/video_core/vulkan_common/vulkan_memory_allocator.cpp b/src/video_core/vulkan_common/vulkan_memory_allocator.cpp
 index 9c7cd8a61..87e68e307 100644
 --- a/src/video_core/vulkan_common/vulkan_memory_allocator.cpp
@@ -5908,7 +7723,7 @@ index 581f2e66d..19144860c 100644
  
          /**
 diff --git a/src/video_core/vulkan_common/vulkan_wrapper.cpp b/src/video_core/vulkan_common/vulkan_wrapper.cpp
-index 871ce5267..559bc1d2c 100644
+index 871ce5267..7d62e4590 100644
 --- a/src/video_core/vulkan_common/vulkan_wrapper.cpp
 +++ b/src/video_core/vulkan_common/vulkan_wrapper.cpp
 @@ -102,6 +102,7 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
@@ -5927,8 +7742,21 @@ index 871ce5267..559bc1d2c 100644
      X(vkCmdPushConstants);
      X(vkCmdPushDescriptorSetWithTemplateKHR);
      X(vkCmdSetBlendConstants);
+@@ -506,6 +508,12 @@ void Buffer::Flush() const {
+     }
+ }
+ 
++void Buffer::FlushRange(VkDeviceSize offset, VkDeviceSize size) const {
++    if (!is_coherent && size > 0) {
++        vmaFlushAllocation(allocator, allocation, offset, size);
++    }
++}
++
+ void Buffer::Invalidate() const {
+     if (!is_coherent) {
+         vmaInvalidateAllocation(allocator, allocation, 0, VK_WHOLE_SIZE);
 diff --git a/src/video_core/vulkan_common/vulkan_wrapper.h b/src/video_core/vulkan_common/vulkan_wrapper.h
-index 4a3baad2c..cf64c2a79 100644
+index 4a3baad2c..e66680f20 100644
 --- a/src/video_core/vulkan_common/vulkan_wrapper.h
 +++ b/src/video_core/vulkan_common/vulkan_wrapper.h
 @@ -204,6 +204,7 @@ struct DeviceDispatch : InstanceDispatch {
@@ -5947,10 +7775,13 @@ index 4a3baad2c..cf64c2a79 100644
      PFN_vkCmdPushConstants vkCmdPushConstants{};
      PFN_vkCmdPushDescriptorSetWithTemplateKHR vkCmdPushDescriptorSetWithTemplateKHR{};
      PFN_vkCmdResolveImage vkCmdResolveImage{};
-@@ -778,6 +780,20 @@ public:
+@@ -778,6 +780,23 @@ public:
  
      void Flush() const;
  
++    /// rp4-tuning (np164): clean [offset, offset + size) of a non-coherent mapping.
++    void FlushRange(VkDeviceSize offset, VkDeviceSize size) const;
++
 +    /// rp4-tuning: whether the memory backing this buffer is host coherent.
 +    [[nodiscard]] bool IsHostCoherent() const noexcept {
 +        return is_coherent;
@@ -5968,7 +7799,7 @@ index 4a3baad2c..cf64c2a79 100644
      void Invalidate() const;
  
      void SetObjectNameEXT(const char* name) const;
-@@ -1173,6 +1189,10 @@ public:
+@@ -1173,6 +1192,10 @@ public:
          dld->vkCmdResetQueryPool(handle, query_pool, first_query, query_count);
      }
  
@@ -5979,7 +7810,7 @@ index 4a3baad2c..cf64c2a79 100644
      void BindDescriptorSets(VkPipelineBindPoint bind_point, VkPipelineLayout layout, u32 first,
                              Span<VkDescriptorSet> sets, Span<u32> dynamic_offsets) const noexcept {
          dld->vkCmdBindDescriptorSets(handle, bind_point, layout, first, sets.size(), sets.data(),
-@@ -1255,6 +1275,13 @@ public:
+@@ -1255,6 +1278,13 @@ public:
          dld->vkCmdClearColorImage(handle, image, layout, &color, ranges.size(), ranges.data());
      }
  
