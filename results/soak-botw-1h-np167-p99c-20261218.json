@@ -1,0 +1,5103 @@
+{
+  "started_wall": 1797595877.57,
+  "ended_wall": 1797599478.04,
+  "wall_elapsed_s": 3600.53,
+  "target_s": 3600.0,
+  "layer": "SurfaceView[dev.eden.eden_emulator.rp4/org.yuzu.yuzu_emu.activities.EmulationActivity](BLAST)#37329",
+  "gaps_count": 0,
+  "gaps": [],
+  "all_frames": {
+    "frames": 99791,
+    "span_s": 3599.88,
+    "fps_avg": 27.72,
+    "ft_ms_p50": 33.323,
+    "ft_ms_p90": 49.982,
+    "ft_ms_p95": 49.987,
+    "ft_ms_p99": 66.644,
+    "ft_ms_p999": 83.303,
+    "ft_ms_max": 133.521,
+    "ft_ms_mean": 36.074,
+    "ft_ms_p50_lin": 33.323,
+    "ft_ms_p90_lin": 49.982,
+    "ft_ms_p95_lin": 49.987,
+    "ft_ms_p99_lin": 66.644,
+    "fps_p50": 30.01,
+    "fps_p90": 20.01,
+    "fps_p95": 20.01,
+    "fps_p99": 15.01,
+    "cadence": {
+      "v1_lt25ms": 1605,
+      "v2_25_42ms": 82131,
+      "v3_42_58ms": 14193,
+      "v4_58_75ms": 1723,
+      "v5p_ge75ms": 139,
+      "ontime_le2v_pct": 83.911,
+      "exact_2v_pct": 82.303
+    }
+  },
+  "active_gameplay_le250ms": {
+    "frames": 99791,
+    "span_s": 3599.88,
+    "fps_avg": 27.72,
+    "ft_ms_p50": 33.323,
+    "ft_ms_p90": 49.982,
+    "ft_ms_p95": 49.987,
+    "ft_ms_p99": 66.644,
+    "ft_ms_p999": 83.303,
+    "ft_ms_max": 133.521,
+    "ft_ms_mean": 36.074,
+    "ft_ms_p50_lin": 33.323,
+    "ft_ms_p90_lin": 49.982,
+    "ft_ms_p95_lin": 49.987,
+    "ft_ms_p99_lin": 66.644,
+    "fps_p50": 30.01,
+    "fps_p90": 20.01,
+    "fps_p95": 20.01,
+    "fps_p99": 15.01,
+    "cadence": {
+      "v1_lt25ms": 1605,
+      "v2_25_42ms": 82131,
+      "v3_42_58ms": 14193,
+      "v4_58_75ms": 1723,
+      "v5p_ge75ms": 139,
+      "ontime_le2v_pct": 83.911,
+      "exact_2v_pct": 82.303
+    }
+  },
+  "loading_or_stalls_gt250ms": {
+    "count": 0,
+    "total_s": 0.0,
+    "values_ms_top20": []
+  },
+  "telemetry": {
+    "samples": 1657,
+    "gpu_load_pct": {
+      "min": 3,
+      "avg": 70.5,
+      "max": 96
+    },
+    "gpu_mhz": {
+      "min": 836.0,
+      "avg": 836.0,
+      "max": 836.0
+    },
+    "policy4_mhz": {
+      "min": 1740.0,
+      "avg": 2234.0,
+      "max": 2600.0
+    },
+    "policy7_mhz": {
+      "min": 2600.0,
+      "avg": 2600.0,
+      "max": 2600.0
+    },
+    "cpu_temp_c": {
+      "min": 66.1,
+      "avg": 94.1,
+      "max": 102.3
+    },
+    "ap_temp_c": {
+      "min": 39.7,
+      "avg": 58.0,
+      "max": 62.1
+    },
+    "batt_temp_c": {
+      "min": 25.0,
+      "avg": 25.0,
+      "max": 25.0
+    },
+    "batt_pct": {
+      "min": 100,
+      "avg": 100.0,
+      "max": 100
+    },
+    "rss_mb": {
+      "min": 5292.0,
+      "avg": 6158.5,
+      "max": 6526.1
+    },
+    "in_game_pct": 100.0
+  },
+  "minutes": [
+    {
+      "minute": 1,
+      "elapsed_s": 60.1,
+      "wall_time": "07:12:17",
+      "frame_stats": {
+        "frames": 1801,
+        "span_s": 60.18,
+        "fps_avg": 29.93,
+        "ft_ms_p50": 33.322,
+        "ft_ms_p90": 33.331,
+        "ft_ms_p95": 33.336,
+        "ft_ms_p99": 49.981,
+        "ft_ms_p999": 49.993,
+        "ft_ms_max": 49.999,
+        "ft_ms_mean": 33.415,
+        "ft_ms_p50_lin": 33.322,
+        "ft_ms_p90_lin": 33.331,
+        "ft_ms_p95_lin": 33.336,
+        "ft_ms_p99_lin": 49.981,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 20.01,
+        "cadence": {
+          "v1_lt25ms": 20,
+          "v2_25_42ms": 1751,
+          "v3_42_58ms": 30,
+          "v4_58_75ms": 0,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 98.334,
+          "exact_2v_pct": 97.224
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 74,
+          "avg": 88.1,
+          "max": 95
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2289.1,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 71.3,
+          "avg": 76.8,
+          "max": 81.0
+        },
+        "ap_temp_c": {
+          "min": 39.7,
+          "avg": 42.0,
+          "max": 43.9
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5292.0,
+          "avg": 5317.5,
+          "max": 5380.8
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 2,
+      "elapsed_s": 120.2,
+      "wall_time": "07:13:17",
+      "frame_stats": {
+        "frames": 1801,
+        "span_s": 60.11,
+        "fps_avg": 29.96,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 33.331,
+        "ft_ms_p95": 33.335,
+        "ft_ms_p99": 49.98,
+        "ft_ms_p999": 50.0,
+        "ft_ms_max": 50.002,
+        "ft_ms_mean": 33.378,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 33.331,
+        "ft_ms_p95_lin": 33.335,
+        "ft_ms_p99_lin": 49.98,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 20.01,
+        "cadence": {
+          "v1_lt25ms": 16,
+          "v2_25_42ms": 1763,
+          "v3_42_58ms": 22,
+          "v4_58_75ms": 0,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 98.778,
+          "exact_2v_pct": 97.89
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 78,
+          "avg": 90.7,
+          "max": 95
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2272.7,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 76.6,
+          "avg": 80.1,
+          "max": 85.2
+        },
+        "ap_temp_c": {
+          "min": 44.0,
+          "avg": 45.5,
+          "max": 46.7
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5317.6,
+          "avg": 5348.9,
+          "max": 5386.5
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 3,
+      "elapsed_s": 180.3,
+      "wall_time": "07:14:18",
+      "frame_stats": {
+        "frames": 1819,
+        "span_s": 60.61,
+        "fps_avg": 30.01,
+        "ft_ms_p50": 33.322,
+        "ft_ms_p90": 33.33,
+        "ft_ms_p95": 33.332,
+        "ft_ms_p99": 33.34,
+        "ft_ms_p999": 33.415,
+        "ft_ms_max": 33.426,
+        "ft_ms_mean": 33.322,
+        "ft_ms_p50_lin": 33.322,
+        "ft_ms_p90_lin": 33.33,
+        "ft_ms_p95_lin": 33.332,
+        "ft_ms_p99_lin": 33.34,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 29.99,
+        "cadence": {
+          "v1_lt25ms": 0,
+          "v2_25_42ms": 1819,
+          "v3_42_58ms": 0,
+          "v4_58_75ms": 0,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 100.0,
+          "exact_2v_pct": 100.0
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 77,
+          "avg": 88.8,
+          "max": 95
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2189.9,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 77.6,
+          "avg": 81.9,
+          "max": 89.1
+        },
+        "ap_temp_c": {
+          "min": 46.7,
+          "avg": 47.7,
+          "max": 48.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5338.6,
+          "avg": 5346.4,
+          "max": 5356.3
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 4,
+      "elapsed_s": 240.4,
+      "wall_time": "07:15:18",
+      "frame_stats": {
+        "frames": 1789,
+        "span_s": 59.61,
+        "fps_avg": 30.01,
+        "ft_ms_p50": 33.322,
+        "ft_ms_p90": 33.33,
+        "ft_ms_p95": 33.334,
+        "ft_ms_p99": 33.366,
+        "ft_ms_p999": 49.986,
+        "ft_ms_max": 49.994,
+        "ft_ms_mean": 33.322,
+        "ft_ms_p50_lin": 33.322,
+        "ft_ms_p90_lin": 33.33,
+        "ft_ms_p95_lin": 33.334,
+        "ft_ms_p99_lin": 33.363,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 29.97,
+        "cadence": {
+          "v1_lt25ms": 11,
+          "v2_25_42ms": 1767,
+          "v3_42_58ms": 11,
+          "v4_58_75ms": 0,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 99.385,
+          "exact_2v_pct": 98.77
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 59,
+          "avg": 80.7,
+          "max": 95
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2186.7,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 80.1,
+          "avg": 84.7,
+          "max": 89.1
+        },
+        "ap_temp_c": {
+          "min": 48.8,
+          "avg": 49.7,
+          "max": 50.1
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5352.7,
+          "avg": 5374.1,
+          "max": 5396.4
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 5,
+      "elapsed_s": 300.6,
+      "wall_time": "07:16:18",
+      "frame_stats": {
+        "frames": 1777,
+        "span_s": 60.1,
+        "fps_avg": 29.57,
+        "ft_ms_p50": 33.322,
+        "ft_ms_p90": 33.33,
+        "ft_ms_p95": 33.336,
+        "ft_ms_p99": 49.985,
+        "ft_ms_p999": 66.646,
+        "ft_ms_max": 66.647,
+        "ft_ms_mean": 33.819,
+        "ft_ms_p50_lin": 33.322,
+        "ft_ms_p90_lin": 33.33,
+        "ft_ms_p95_lin": 33.336,
+        "ft_ms_p99_lin": 49.985,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 20.01,
+        "cadence": {
+          "v1_lt25ms": 7,
+          "v2_25_42ms": 1713,
+          "v3_42_58ms": 54,
+          "v4_58_75ms": 3,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 96.792,
+          "exact_2v_pct": 96.398
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 46,
+          "avg": 73.4,
+          "max": 95
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2156.7,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 78.3,
+          "avg": 83.1,
+          "max": 88.5
+        },
+        "ap_temp_c": {
+          "min": 50.0,
+          "avg": 50.5,
+          "max": 50.9
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5394.6,
+          "avg": 5433.4,
+          "max": 5511.0
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 6,
+      "elapsed_s": 360.7,
+      "wall_time": "07:17:18",
+      "frame_stats": {
+        "frames": 1765,
+        "span_s": 60.51,
+        "fps_avg": 29.17,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 33.334,
+        "ft_ms_p95": 49.98,
+        "ft_ms_p99": 66.637,
+        "ft_ms_p999": 66.654,
+        "ft_ms_max": 66.66,
+        "ft_ms_mean": 34.285,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 33.334,
+        "ft_ms_p95_lin": 49.98,
+        "ft_ms_p99_lin": 55.99,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 20.01,
+        "fps_p99": 15.01,
+        "cadence": {
+          "v1_lt25ms": 25,
+          "v2_25_42ms": 1631,
+          "v3_42_58ms": 91,
+          "v4_58_75ms": 18,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 93.824,
+          "exact_2v_pct": 92.408
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 36,
+          "avg": 71.0,
+          "max": 87
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2119.5,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 78.3,
+          "avg": 82.6,
+          "max": 91.8
+        },
+        "ap_temp_c": {
+          "min": 50.8,
+          "avg": 51.1,
+          "max": 51.4
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5438.7,
+          "avg": 5491.7,
+          "max": 5518.1
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 7,
+      "elapsed_s": 420.1,
+      "wall_time": "07:18:17",
+      "frame_stats": {
+        "frames": 1770,
+        "span_s": 58.98,
+        "fps_avg": 30.01,
+        "ft_ms_p50": 33.322,
+        "ft_ms_p90": 33.33,
+        "ft_ms_p95": 33.332,
+        "ft_ms_p99": 33.35,
+        "ft_ms_p999": 49.998,
+        "ft_ms_max": 50.014,
+        "ft_ms_mean": 33.322,
+        "ft_ms_p50_lin": 33.322,
+        "ft_ms_p90_lin": 33.33,
+        "ft_ms_p95_lin": 33.332,
+        "ft_ms_p99_lin": 33.349,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 29.99,
+        "cadence": {
+          "v1_lt25ms": 7,
+          "v2_25_42ms": 1756,
+          "v3_42_58ms": 7,
+          "v4_58_75ms": 0,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 99.605,
+          "exact_2v_pct": 99.209
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 58,
+          "avg": 74.6,
+          "max": 96
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2088.6,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 77.1,
+          "avg": 81.4,
+          "max": 88.0
+        },
+        "ap_temp_c": {
+          "min": 51.2,
+          "avg": 51.4,
+          "max": 51.7
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5507.5,
+          "avg": 5533.4,
+          "max": 5634.6
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 8,
+      "elapsed_s": 480.2,
+      "wall_time": "07:19:18",
+      "frame_stats": {
+        "frames": 1816,
+        "span_s": 60.55,
+        "fps_avg": 29.99,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 33.329,
+        "ft_ms_p95": 33.332,
+        "ft_ms_p99": 49.977,
+        "ft_ms_p999": 49.992,
+        "ft_ms_max": 49.993,
+        "ft_ms_mean": 33.341,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 33.329,
+        "ft_ms_p95_lin": 33.332,
+        "ft_ms_p99_lin": 49.977,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 20.01,
+        "cadence": {
+          "v1_lt25ms": 24,
+          "v2_25_42ms": 1766,
+          "v3_42_58ms": 26,
+          "v4_58_75ms": 0,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 98.568,
+          "exact_2v_pct": 97.247
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 5,
+          "avg": 22.6,
+          "max": 91
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 1918.7,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 69.3,
+          "avg": 75.2,
+          "max": 86.4
+        },
+        "ap_temp_c": {
+          "min": 48.8,
+          "avg": 50.4,
+          "max": 51.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5630.8,
+          "avg": 5693.0,
+          "max": 5765.0
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 9,
+      "elapsed_s": 540.3,
+      "wall_time": "07:20:17",
+      "frame_stats": {
+        "frames": 1790,
+        "span_s": 59.66,
+        "fps_avg": 30.0,
+        "ft_ms_p50": 33.322,
+        "ft_ms_p90": 33.33,
+        "ft_ms_p95": 33.333,
+        "ft_ms_p99": 49.983,
+        "ft_ms_p999": 49.991,
+        "ft_ms_max": 49.991,
+        "ft_ms_mean": 33.332,
+        "ft_ms_p50_lin": 33.322,
+        "ft_ms_p90_lin": 33.33,
+        "ft_ms_p95_lin": 33.333,
+        "ft_ms_p99_lin": 49.982,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 20.01,
+        "cadence": {
+          "v1_lt25ms": 37,
+          "v2_25_42ms": 1715,
+          "v3_42_58ms": 38,
+          "v4_58_75ms": 0,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 97.877,
+          "exact_2v_pct": 95.81
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 3,
+          "avg": 6.4,
+          "max": 7
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 1943.4,
+          "max": 2507.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 66.9,
+          "avg": 70.5,
+          "max": 73.5
+        },
+        "ap_temp_c": {
+          "min": 47.8,
+          "avg": 48.3,
+          "max": 48.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5712.2,
+          "avg": 5714.8,
+          "max": 5717.8
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 10,
+      "elapsed_s": 600.4,
+      "wall_time": "07:21:18",
+      "frame_stats": {
+        "frames": 1804,
+        "span_s": 60.13,
+        "fps_avg": 30.0,
+        "ft_ms_p50": 33.322,
+        "ft_ms_p90": 33.329,
+        "ft_ms_p95": 33.331,
+        "ft_ms_p99": 33.398,
+        "ft_ms_p999": 49.993,
+        "ft_ms_max": 49.994,
+        "ft_ms_mean": 33.332,
+        "ft_ms_p50_lin": 33.322,
+        "ft_ms_p90_lin": 33.329,
+        "ft_ms_p95_lin": 33.331,
+        "ft_ms_p99_lin": 33.398,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 29.94,
+        "cadence": {
+          "v1_lt25ms": 17,
+          "v2_25_42ms": 1769,
+          "v3_42_58ms": 18,
+          "v4_58_75ms": 0,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 99.002,
+          "exact_2v_pct": 98.06
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 5,
+          "avg": 6.5,
+          "max": 7
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 1998.7,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 66.5,
+          "avg": 70.4,
+          "max": 75.8
+        },
+        "ap_temp_c": {
+          "min": 47.3,
+          "avg": 47.5,
+          "max": 47.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5711.7,
+          "avg": 5713.4,
+          "max": 5715.4
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 11,
+      "elapsed_s": 660.5,
+      "wall_time": "07:22:18",
+      "frame_stats": {
+        "frames": 1813,
+        "span_s": 60.51,
+        "fps_avg": 29.96,
+        "ft_ms_p50": 33.322,
+        "ft_ms_p90": 33.329,
+        "ft_ms_p95": 33.331,
+        "ft_ms_p99": 33.356,
+        "ft_ms_p999": 50.009,
+        "ft_ms_max": 99.953,
+        "ft_ms_mean": 33.378,
+        "ft_ms_p50_lin": 33.322,
+        "ft_ms_p90_lin": 33.329,
+        "ft_ms_p95_lin": 33.331,
+        "ft_ms_p99_lin": 33.356,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 29.98,
+        "cadence": {
+          "v1_lt25ms": 13,
+          "v2_25_42ms": 1784,
+          "v3_42_58ms": 15,
+          "v4_58_75ms": 0,
+          "v5p_ge75ms": 1,
+          "ontime_le2v_pct": 99.117,
+          "exact_2v_pct": 98.4
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 5,
+          "avg": 38.0,
+          "max": 85
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 1957.4,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 66.1,
+          "avg": 73.3,
+          "max": 83.8
+        },
+        "ap_temp_c": {
+          "min": 47.1,
+          "avg": 47.8,
+          "max": 49.3
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5715.1,
+          "avg": 5724.2,
+          "max": 5797.0
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 12,
+      "elapsed_s": 720.6,
+      "wall_time": "07:23:18",
+      "frame_stats": {
+        "frames": 1692,
+        "span_s": 59.75,
+        "fps_avg": 28.32,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 49.978,
+        "ft_ms_p95": 49.985,
+        "ft_ms_p99": 49.991,
+        "ft_ms_p999": 66.651,
+        "ft_ms_max": 83.307,
+        "ft_ms_mean": 35.312,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 49.978,
+        "ft_ms_p95_lin": 49.985,
+        "ft_ms_p99_lin": 49.991,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.01,
+        "fps_p99": 20.0,
+        "cadence": {
+          "v1_lt25ms": 3,
+          "v2_25_42ms": 1491,
+          "v3_42_58ms": 192,
+          "v4_58_75ms": 5,
+          "v5p_ge75ms": 1,
+          "ontime_le2v_pct": 88.298,
+          "exact_2v_pct": 88.121
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 54,
+          "avg": 75.4,
+          "max": 90
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2069.3,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 78.3,
+          "avg": 80.1,
+          "max": 82.4
+        },
+        "ap_temp_c": {
+          "min": 49.3,
+          "avg": 50.3,
+          "max": 50.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5690.1,
+          "avg": 5733.0,
+          "max": 5840.7
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 13,
+      "elapsed_s": 780.0,
+      "wall_time": "07:24:18",
+      "frame_stats": {
+        "frames": 1787,
+        "span_s": 59.86,
+        "fps_avg": 29.85,
+        "ft_ms_p50": 33.322,
+        "ft_ms_p90": 33.33,
+        "ft_ms_p95": 33.333,
+        "ft_ms_p99": 49.979,
+        "ft_ms_p999": 66.65,
+        "ft_ms_max": 66.65,
+        "ft_ms_mean": 33.5,
+        "ft_ms_p50_lin": 33.322,
+        "ft_ms_p90_lin": 33.33,
+        "ft_ms_p95_lin": 33.333,
+        "ft_ms_p99_lin": 49.978,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 20.01,
+        "cadence": {
+          "v1_lt25ms": 5,
+          "v2_25_42ms": 1760,
+          "v3_42_58ms": 20,
+          "v4_58_75ms": 2,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 98.769,
+          "exact_2v_pct": 98.489
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 57,
+          "avg": 83.4,
+          "max": 95
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2142.0,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 78.9,
+          "avg": 85.9,
+          "max": 94.9
+        },
+        "ap_temp_c": {
+          "min": 50.9,
+          "avg": 52.0,
+          "max": 53.2
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5771.9,
+          "avg": 5796.8,
+          "max": 5907.1
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 14,
+      "elapsed_s": 840.1,
+      "wall_time": "07:25:17",
+      "frame_stats": {
+        "frames": 1779,
+        "span_s": 59.61,
+        "fps_avg": 29.84,
+        "ft_ms_p50": 33.322,
+        "ft_ms_p90": 33.33,
+        "ft_ms_p95": 33.335,
+        "ft_ms_p99": 49.983,
+        "ft_ms_p999": 66.647,
+        "ft_ms_max": 83.304,
+        "ft_ms_mean": 33.51,
+        "ft_ms_p50_lin": 33.322,
+        "ft_ms_p90_lin": 33.33,
+        "ft_ms_p95_lin": 33.335,
+        "ft_ms_p99_lin": 49.983,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 20.01,
+        "cadence": {
+          "v1_lt25ms": 11,
+          "v2_25_42ms": 1743,
+          "v3_42_58ms": 20,
+          "v4_58_75ms": 4,
+          "v5p_ge75ms": 1,
+          "ontime_le2v_pct": 98.595,
+          "exact_2v_pct": 97.976
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 34,
+          "avg": 73.7,
+          "max": 89
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2342.6,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 75.5,
+          "avg": 92.1,
+          "max": 99.3
+        },
+        "ap_temp_c": {
+          "min": 53.1,
+          "avg": 54.0,
+          "max": 54.7
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5810.1,
+          "avg": 5909.6,
+          "max": 5937.8
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 15,
+      "elapsed_s": 900.2,
+      "wall_time": "07:26:17",
+      "frame_stats": {
+        "frames": 1793,
+        "span_s": 60.11,
+        "fps_avg": 29.83,
+        "ft_ms_p50": 33.322,
+        "ft_ms_p90": 33.33,
+        "ft_ms_p95": 33.336,
+        "ft_ms_p99": 49.983,
+        "ft_ms_p999": 49.996,
+        "ft_ms_max": 66.644,
+        "ft_ms_mean": 33.527,
+        "ft_ms_p50_lin": 33.322,
+        "ft_ms_p90_lin": 33.33,
+        "ft_ms_p95_lin": 33.336,
+        "ft_ms_p99_lin": 49.983,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 20.01,
+        "cadence": {
+          "v1_lt25ms": 12,
+          "v2_25_42ms": 1748,
+          "v3_42_58ms": 32,
+          "v4_58_75ms": 1,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 98.16,
+          "exact_2v_pct": 97.49
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 58,
+          "avg": 75.5,
+          "max": 91
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2217.1,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 88.3,
+          "avg": 94.6,
+          "max": 101.4
+        },
+        "ap_temp_c": {
+          "min": 54.4,
+          "avg": 55.3,
+          "max": 55.7
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5868.4,
+          "avg": 5887.7,
+          "max": 5932.6
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 16,
+      "elapsed_s": 960.3,
+      "wall_time": "07:27:18",
+      "frame_stats": {
+        "frames": 1717,
+        "span_s": 60.46,
+        "fps_avg": 28.4,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 49.979,
+        "ft_ms_p95": 49.985,
+        "ft_ms_p99": 49.994,
+        "ft_ms_p999": 83.309,
+        "ft_ms_max": 99.965,
+        "ft_ms_mean": 35.215,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 49.979,
+        "ft_ms_p95_lin": 49.985,
+        "ft_ms_p99_lin": 49.994,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.01,
+        "fps_p99": 20.0,
+        "cadence": {
+          "v1_lt25ms": 25,
+          "v2_25_42ms": 1483,
+          "v3_42_58ms": 201,
+          "v4_58_75ms": 6,
+          "v5p_ge75ms": 2,
+          "ontime_le2v_pct": 87.828,
+          "exact_2v_pct": 86.372
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 68,
+          "avg": 79.0,
+          "max": 92
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2326.5,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 90.7,
+          "avg": 98.3,
+          "max": 101.4
+        },
+        "ap_temp_c": {
+          "min": 55.7,
+          "avg": 56.5,
+          "max": 57.2
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5886.6,
+          "avg": 5897.1,
+          "max": 5906.6
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 17,
+      "elapsed_s": 1020.5,
+      "wall_time": "07:28:18",
+      "frame_stats": {
+        "frames": 1630,
+        "span_s": 59.75,
+        "fps_avg": 27.28,
+        "ft_ms_p50": 33.324,
+        "ft_ms_p90": 49.983,
+        "ft_ms_p95": 49.987,
+        "ft_ms_p99": 66.64,
+        "ft_ms_p999": 99.965,
+        "ft_ms_max": 133.521,
+        "ft_ms_mean": 36.655,
+        "ft_ms_p50_lin": 33.324,
+        "ft_ms_p90_lin": 49.983,
+        "ft_ms_p95_lin": 49.987,
+        "ft_ms_p99_lin": 66.639,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.01,
+        "fps_p99": 15.01,
+        "cadence": {
+          "v1_lt25ms": 27,
+          "v2_25_42ms": 1281,
+          "v3_42_58ms": 303,
+          "v4_58_75ms": 12,
+          "v5p_ge75ms": 7,
+          "ontime_le2v_pct": 80.245,
+          "exact_2v_pct": 78.589
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 33,
+          "avg": 75.7,
+          "max": 91
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2522.6,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.9,
+          "avg": 99.1,
+          "max": 101.7
+        },
+        "ap_temp_c": {
+          "min": 57.3,
+          "avg": 57.7,
+          "max": 58.2
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 5903.9,
+          "avg": 5987.5,
+          "max": 6065.6
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 18,
+      "elapsed_s": 1080.7,
+      "wall_time": "07:29:18",
+      "frame_stats": {
+        "frames": 1784,
+        "span_s": 60.2,
+        "fps_avg": 29.64,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 33.331,
+        "ft_ms_p95": 33.338,
+        "ft_ms_p99": 49.988,
+        "ft_ms_p999": 50.008,
+        "ft_ms_max": 66.646,
+        "ft_ms_mean": 33.743,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 33.331,
+        "ft_ms_p95_lin": 33.338,
+        "ft_ms_p99_lin": 49.987,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 20.0,
+        "cadence": {
+          "v1_lt25ms": 12,
+          "v2_25_42ms": 1716,
+          "v3_42_58ms": 55,
+          "v4_58_75ms": 1,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 96.861,
+          "exact_2v_pct": 96.188
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 64,
+          "avg": 78.3,
+          "max": 95
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2323.4,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 90.1,
+          "avg": 95.6,
+          "max": 101.2
+        },
+        "ap_temp_c": {
+          "min": 57.5,
+          "avg": 57.9,
+          "max": 58.3
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6062.8,
+          "avg": 6079.1,
+          "max": 6093.3
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 19,
+      "elapsed_s": 1140.1,
+      "wall_time": "07:30:17",
+      "frame_stats": {
+        "frames": 1692,
+        "span_s": 59.43,
+        "fps_avg": 28.47,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 49.979,
+        "ft_ms_p95": 49.985,
+        "ft_ms_p99": 50.0,
+        "ft_ms_p999": 83.309,
+        "ft_ms_max": 99.97,
+        "ft_ms_mean": 35.125,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 49.979,
+        "ft_ms_p95_lin": 49.985,
+        "ft_ms_p99_lin": 49.998,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.01,
+        "fps_p99": 20.0,
+        "cadence": {
+          "v1_lt25ms": 33,
+          "v2_25_42ms": 1460,
+          "v3_42_58ms": 185,
+          "v4_58_75ms": 12,
+          "v5p_ge75ms": 2,
+          "ontime_le2v_pct": 88.239,
+          "exact_2v_pct": 86.288
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 4,
+          "avg": 72.1,
+          "max": 89
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2192.0,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 95.5,
+          "avg": 98.4,
+          "max": 101.5
+        },
+        "ap_temp_c": {
+          "min": 58.4,
+          "avg": 58.5,
+          "max": 58.7
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6097.5,
+          "avg": 6102.5,
+          "max": 6116.5
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 20,
+      "elapsed_s": 1200.2,
+      "wall_time": "07:31:17",
+      "frame_stats": {
+        "frames": 1746,
+        "span_s": 60.13,
+        "fps_avg": 29.04,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 33.336,
+        "ft_ms_p95": 49.982,
+        "ft_ms_p99": 49.991,
+        "ft_ms_p999": 83.306,
+        "ft_ms_max": 83.321,
+        "ft_ms_mean": 34.439,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 33.336,
+        "ft_ms_p95_lin": 49.982,
+        "ft_ms_p99_lin": 49.991,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 20.01,
+        "fps_p99": 20.0,
+        "cadence": {
+          "v1_lt25ms": 27,
+          "v2_25_42ms": 1585,
+          "v3_42_58ms": 127,
+          "v4_58_75ms": 4,
+          "v5p_ge75ms": 3,
+          "ontime_le2v_pct": 92.325,
+          "exact_2v_pct": 90.779
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 52,
+          "avg": 74.1,
+          "max": 90
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2303.4,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 91.4,
+          "avg": 97.5,
+          "max": 101.4
+        },
+        "ap_temp_c": {
+          "min": 58.6,
+          "avg": 59.0,
+          "max": 59.3
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6102.0,
+          "avg": 6118.5,
+          "max": 6179.5
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 21,
+      "elapsed_s": 1260.3,
+      "wall_time": "07:32:18",
+      "frame_stats": {
+        "frames": 1805,
+        "span_s": 60.53,
+        "fps_avg": 29.82,
+        "ft_ms_p50": 33.322,
+        "ft_ms_p90": 33.331,
+        "ft_ms_p95": 33.337,
+        "ft_ms_p99": 49.979,
+        "ft_ms_p999": 66.643,
+        "ft_ms_max": 66.646,
+        "ft_ms_mean": 33.535,
+        "ft_ms_p50_lin": 33.322,
+        "ft_ms_p90_lin": 33.331,
+        "ft_ms_p95_lin": 33.337,
+        "ft_ms_p99_lin": 49.979,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 30.0,
+        "fps_p99": 20.01,
+        "cadence": {
+          "v1_lt25ms": 5,
+          "v2_25_42ms": 1774,
+          "v3_42_58ms": 24,
+          "v4_58_75ms": 2,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 98.56,
+          "exact_2v_pct": 98.283
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 49,
+          "avg": 62.2,
+          "max": 93
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2111.5,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 86.8,
+          "avg": 90.1,
+          "max": 100.8
+        },
+        "ap_temp_c": {
+          "min": 57.5,
+          "avg": 57.9,
+          "max": 58.6
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6119.9,
+          "avg": 6122.3,
+          "max": 6134.1
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 22,
+      "elapsed_s": 1320.4,
+      "wall_time": "07:33:18",
+      "frame_stats": {
+        "frames": 1734,
+        "span_s": 59.65,
+        "fps_avg": 29.07,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 33.334,
+        "ft_ms_p95": 49.981,
+        "ft_ms_p99": 49.992,
+        "ft_ms_p999": 66.647,
+        "ft_ms_max": 83.303,
+        "ft_ms_mean": 34.399,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 33.334,
+        "ft_ms_p95_lin": 49.981,
+        "ft_ms_p99_lin": 49.992,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 20.01,
+        "fps_p99": 20.0,
+        "cadence": {
+          "v1_lt25ms": 20,
+          "v2_25_42ms": 1590,
+          "v3_42_58ms": 117,
+          "v4_58_75ms": 6,
+          "v5p_ge75ms": 1,
+          "ontime_le2v_pct": 92.849,
+          "exact_2v_pct": 91.696
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 70,
+          "avg": 81.6,
+          "max": 95
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2043.6,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 93.7,
+          "avg": 98.2,
+          "max": 101.1
+        },
+        "ap_temp_c": {
+          "min": 58.0,
+          "avg": 58.8,
+          "max": 59.2
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6126.1,
+          "avg": 6131.2,
+          "max": 6136.9
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 23,
+      "elapsed_s": 1380.5,
+      "wall_time": "07:34:18",
+      "frame_stats": {
+        "frames": 1695,
+        "span_s": 60.1,
+        "fps_avg": 28.2,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 49.979,
+        "ft_ms_p95": 49.985,
+        "ft_ms_p99": 49.996,
+        "ft_ms_p999": 83.301,
+        "ft_ms_max": 99.96,
+        "ft_ms_mean": 35.456,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 49.979,
+        "ft_ms_p95_lin": 49.984,
+        "ft_ms_p99_lin": 49.995,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.01,
+        "fps_p99": 20.0,
+        "cadence": {
+          "v1_lt25ms": 13,
+          "v2_25_42ms": 1470,
+          "v3_42_58ms": 197,
+          "v4_58_75ms": 13,
+          "v5p_ge75ms": 2,
+          "ontime_le2v_pct": 87.493,
+          "exact_2v_pct": 86.726
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 29,
+          "avg": 71.1,
+          "max": 91
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2430.7,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 88.7,
+          "avg": 95.7,
+          "max": 102.1
+        },
+        "ap_temp_c": {
+          "min": 58.4,
+          "avg": 59.0,
+          "max": 59.4
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6132.1,
+          "avg": 6195.9,
+          "max": 6221.8
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 24,
+      "elapsed_s": 1440.6,
+      "wall_time": "07:35:18",
+      "frame_stats": {
+        "frames": 1607,
+        "span_s": 60.55,
+        "fps_avg": 26.54,
+        "ft_ms_p50": 33.325,
+        "ft_ms_p90": 49.985,
+        "ft_ms_p95": 49.989,
+        "ft_ms_p99": 66.645,
+        "ft_ms_p999": 66.663,
+        "ft_ms_max": 66.664,
+        "ft_ms_mean": 37.677,
+        "ft_ms_p50_lin": 33.325,
+        "ft_ms_p90_lin": 49.985,
+        "ft_ms_p95_lin": 49.988,
+        "ft_ms_p99_lin": 66.645,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 24,
+          "v2_25_42ms": 1171,
+          "v3_42_58ms": 380,
+          "v4_58_75ms": 32,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 74.362,
+          "exact_2v_pct": 72.869
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 56,
+          "avg": 73.9,
+          "max": 88
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2290.5,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 94.3,
+          "avg": 98.6,
+          "max": 101.5
+        },
+        "ap_temp_c": {
+          "min": 59.5,
+          "avg": 59.7,
+          "max": 59.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6206.2,
+          "avg": 6234.9,
+          "max": 6259.3
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 25,
+      "elapsed_s": 1500.7,
+      "wall_time": "07:36:18",
+      "frame_stats": {
+        "frames": 1621,
+        "span_s": 59.63,
+        "fps_avg": 27.18,
+        "ft_ms_p50": 33.324,
+        "ft_ms_p90": 49.984,
+        "ft_ms_p95": 49.987,
+        "ft_ms_p99": 66.646,
+        "ft_ms_p999": 99.966,
+        "ft_ms_max": 133.288,
+        "ft_ms_mean": 36.786,
+        "ft_ms_p50_lin": 33.324,
+        "ft_ms_p90_lin": 49.984,
+        "ft_ms_p95_lin": 49.987,
+        "ft_ms_p99_lin": 66.646,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.01,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 43,
+          "v2_25_42ms": 1238,
+          "v3_42_58ms": 313,
+          "v4_58_75ms": 20,
+          "v5p_ge75ms": 7,
+          "ontime_le2v_pct": 79.025,
+          "exact_2v_pct": 76.373
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 20,
+          "avg": 68.1,
+          "max": 93
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2243.9,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 82.0,
+          "avg": 97.1,
+          "max": 101.7
+        },
+        "ap_temp_c": {
+          "min": 58.8,
+          "avg": 59.9,
+          "max": 60.3
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6228.8,
+          "avg": 6262.5,
+          "max": 6341.4
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 26,
+      "elapsed_s": 1560.1,
+      "wall_time": "07:37:18",
+      "frame_stats": {
+        "frames": 1659,
+        "span_s": 59.86,
+        "fps_avg": 27.71,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 49.983,
+        "ft_ms_p95": 49.986,
+        "ft_ms_p99": 66.646,
+        "ft_ms_p999": 66.657,
+        "ft_ms_max": 83.303,
+        "ft_ms_mean": 36.084,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 49.983,
+        "ft_ms_p95_lin": 49.986,
+        "ft_ms_p99_lin": 66.645,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.01,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 55,
+          "v2_25_42ms": 1310,
+          "v3_42_58ms": 259,
+          "v4_58_75ms": 34,
+          "v5p_ge75ms": 1,
+          "ontime_le2v_pct": 82.278,
+          "exact_2v_pct": 78.963
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 51,
+          "avg": 74.6,
+          "max": 91
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2180.9,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 95.5,
+          "avg": 98.3,
+          "max": 102.0
+        },
+        "ap_temp_c": {
+          "min": 58.9,
+          "avg": 59.9,
+          "max": 60.0
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6338.3,
+          "avg": 6341.6,
+          "max": 6349.9
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 27,
+      "elapsed_s": 1620.2,
+      "wall_time": "07:38:17",
+      "frame_stats": {
+        "frames": 1659,
+        "span_s": 59.66,
+        "fps_avg": 27.81,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 49.983,
+        "ft_ms_p95": 49.986,
+        "ft_ms_p99": 66.638,
+        "ft_ms_p999": 66.652,
+        "ft_ms_max": 66.662,
+        "ft_ms_mean": 35.964,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 49.983,
+        "ft_ms_p95_lin": 49.986,
+        "ft_ms_p99_lin": 66.636,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.01,
+        "fps_p99": 15.01,
+        "cadence": {
+          "v1_lt25ms": 37,
+          "v2_25_42ms": 1341,
+          "v3_42_58ms": 262,
+          "v4_58_75ms": 19,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 83.062,
+          "exact_2v_pct": 80.832
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 35,
+          "avg": 69.0,
+          "max": 93
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2168.5,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 93.9,
+          "avg": 98.6,
+          "max": 101.2
+        },
+        "ap_temp_c": {
+          "min": 60.0,
+          "avg": 60.3,
+          "max": 60.5
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6342.6,
+          "avg": 6348.2,
+          "max": 6355.6
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 28,
+      "elapsed_s": 1680.5,
+      "wall_time": "07:39:18",
+      "frame_stats": {
+        "frames": 1731,
+        "span_s": 60.25,
+        "fps_avg": 28.73,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 49.97,
+        "ft_ms_p95": 49.983,
+        "ft_ms_p99": 49.994,
+        "ft_ms_p999": 66.646,
+        "ft_ms_max": 66.646,
+        "ft_ms_mean": 34.805,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 49.97,
+        "ft_ms_p95_lin": 49.983,
+        "ft_ms_p99_lin": 49.994,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.01,
+        "fps_p99": 20.0,
+        "cadence": {
+          "v1_lt25ms": 33,
+          "v2_25_42ms": 1519,
+          "v3_42_58ms": 171,
+          "v4_58_75ms": 8,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 89.659,
+          "exact_2v_pct": 87.753
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 60,
+          "avg": 78.6,
+          "max": 95
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2296.9,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 97.0,
+          "avg": 99.5,
+          "max": 101.8
+        },
+        "ap_temp_c": {
+          "min": 60.2,
+          "avg": 60.6,
+          "max": 60.9
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6345.8,
+          "avg": 6359.7,
+          "max": 6374.9
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 29,
+      "elapsed_s": 1740.6,
+      "wall_time": "07:40:18",
+      "frame_stats": {
+        "frames": 1760,
+        "span_s": 60.58,
+        "fps_avg": 29.05,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 33.335,
+        "ft_ms_p95": 49.981,
+        "ft_ms_p99": 49.991,
+        "ft_ms_p999": 66.648,
+        "ft_ms_max": 66.653,
+        "ft_ms_mean": 34.421,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 33.335,
+        "ft_ms_p95_lin": 49.981,
+        "ft_ms_p99_lin": 49.99,
+        "fps_p50": 30.01,
+        "fps_p90": 30.0,
+        "fps_p95": 20.01,
+        "fps_p99": 20.0,
+        "cadence": {
+          "v1_lt25ms": 21,
+          "v2_25_42ms": 1610,
+          "v3_42_58ms": 121,
+          "v4_58_75ms": 8,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 92.67,
+          "exact_2v_pct": 91.477
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 46,
+          "avg": 72.2,
+          "max": 93
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2278.0,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 92.8,
+          "avg": 98.3,
+          "max": 101.7
+        },
+        "ap_temp_c": {
+          "min": 60.2,
+          "avg": 60.5,
+          "max": 60.9
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6369.0,
+          "avg": 6375.5,
+          "max": 6380.8
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 30,
+      "elapsed_s": 1800.7,
+      "wall_time": "07:41:18",
+      "frame_stats": {
+        "frames": 1667,
+        "span_s": 59.65,
+        "fps_avg": 27.95,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 49.981,
+        "ft_ms_p95": 49.985,
+        "ft_ms_p99": 66.644,
+        "ft_ms_p999": 83.312,
+        "ft_ms_max": 99.972,
+        "ft_ms_mean": 35.781,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 49.981,
+        "ft_ms_p95_lin": 49.985,
+        "ft_ms_p99_lin": 66.644,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.01,
+        "fps_p99": 15.01,
+        "cadence": {
+          "v1_lt25ms": 42,
+          "v2_25_42ms": 1367,
+          "v3_42_58ms": 232,
+          "v4_58_75ms": 23,
+          "v5p_ge75ms": 3,
+          "ontime_le2v_pct": 84.523,
+          "exact_2v_pct": 82.004
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 37,
+          "avg": 74.6,
+          "max": 93
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2070.6,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 95.3,
+          "avg": 98.6,
+          "max": 101.4
+        },
+        "ap_temp_c": {
+          "min": 60.7,
+          "avg": 60.9,
+          "max": 60.9
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6373.9,
+          "avg": 6380.1,
+          "max": 6385.5
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 31,
+      "elapsed_s": 1860.1,
+      "wall_time": "07:42:18",
+      "frame_stats": {
+        "frames": 1709,
+        "span_s": 59.71,
+        "fps_avg": 28.62,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 33.381,
+        "ft_ms_p95": 49.984,
+        "ft_ms_p99": 49.991,
+        "ft_ms_p999": 83.309,
+        "ft_ms_max": 133.299,
+        "ft_ms_mean": 34.941,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 33.376,
+        "ft_ms_p95_lin": 49.984,
+        "ft_ms_p99_lin": 49.991,
+        "fps_p50": 30.01,
+        "fps_p90": 29.96,
+        "fps_p95": 20.01,
+        "fps_p99": 20.0,
+        "cadence": {
+          "v1_lt25ms": 17,
+          "v2_25_42ms": 1527,
+          "v3_42_58ms": 152,
+          "v4_58_75ms": 11,
+          "v5p_ge75ms": 2,
+          "ontime_le2v_pct": 90.345,
+          "exact_2v_pct": 89.35
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 38,
+          "avg": 74.7,
+          "max": 93
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2137.9,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 92.8,
+          "avg": 97.8,
+          "max": 101.8
+        },
+        "ap_temp_c": {
+          "min": 60.5,
+          "avg": 60.7,
+          "max": 60.9
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6378.4,
+          "avg": 6385.1,
+          "max": 6395.7
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 32,
+      "elapsed_s": 1920.2,
+      "wall_time": "07:43:17",
+      "frame_stats": {
+        "frames": 1641,
+        "span_s": 59.76,
+        "fps_avg": 27.46,
+        "ft_ms_p50": 33.324,
+        "ft_ms_p90": 49.983,
+        "ft_ms_p95": 49.988,
+        "ft_ms_p99": 66.641,
+        "ft_ms_p999": 83.297,
+        "ft_ms_max": 116.627,
+        "ft_ms_mean": 36.419,
+        "ft_ms_p50_lin": 33.324,
+        "ft_ms_p90_lin": 49.983,
+        "ft_ms_p95_lin": 49.988,
+        "ft_ms_p99_lin": 66.641,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.01,
+        "cadence": {
+          "v1_lt25ms": 30,
+          "v2_25_42ms": 1310,
+          "v3_42_58ms": 271,
+          "v4_58_75ms": 28,
+          "v5p_ge75ms": 2,
+          "ontime_le2v_pct": 81.658,
+          "exact_2v_pct": 79.829
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 37,
+          "avg": 71.2,
+          "max": 83
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2209.7,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.0,
+          "avg": 99.1,
+          "max": 101.1
+        },
+        "ap_temp_c": {
+          "min": 60.7,
+          "avg": 60.9,
+          "max": 61.0
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6386.2,
+          "avg": 6390.8,
+          "max": 6396.2
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 33,
+      "elapsed_s": 1980.3,
+      "wall_time": "07:44:17",
+      "frame_stats": {
+        "frames": 1551,
+        "span_s": 60.13,
+        "fps_avg": 25.79,
+        "ft_ms_p50": 33.326,
+        "ft_ms_p90": 49.986,
+        "ft_ms_p95": 49.991,
+        "ft_ms_p99": 66.646,
+        "ft_ms_p999": 83.301,
+        "ft_ms_max": 83.313,
+        "ft_ms_mean": 38.769,
+        "ft_ms_p50_lin": 33.326,
+        "ft_ms_p90_lin": 49.986,
+        "ft_ms_p95_lin": 49.991,
+        "ft_ms_p99_lin": 66.646,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 41,
+          "v2_25_42ms": 1011,
+          "v3_42_58ms": 452,
+          "v4_58_75ms": 45,
+          "v5p_ge75ms": 2,
+          "ontime_le2v_pct": 67.827,
+          "exact_2v_pct": 65.184
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 33,
+          "avg": 66.8,
+          "max": 88
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2413.2,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 98.1,
+          "avg": 100.0,
+          "max": 101.8
+        },
+        "ap_temp_c": {
+          "min": 61.0,
+          "avg": 61.0,
+          "max": 61.1
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6388.7,
+          "avg": 6398.9,
+          "max": 6404.2
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 34,
+      "elapsed_s": 2040.4,
+      "wall_time": "07:45:18",
+      "frame_stats": {
+        "frames": 1567,
+        "span_s": 60.55,
+        "fps_avg": 25.88,
+        "ft_ms_p50": 33.326,
+        "ft_ms_p90": 49.986,
+        "ft_ms_p95": 49.991,
+        "ft_ms_p99": 66.647,
+        "ft_ms_p999": 83.315,
+        "ft_ms_max": 83.317,
+        "ft_ms_mean": 38.639,
+        "ft_ms_p50_lin": 33.326,
+        "ft_ms_p90_lin": 49.986,
+        "ft_ms_p95_lin": 49.991,
+        "ft_ms_p99_lin": 66.646,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 41,
+          "v2_25_42ms": 1039,
+          "v3_42_58ms": 437,
+          "v4_58_75ms": 46,
+          "v5p_ge75ms": 4,
+          "ontime_le2v_pct": 68.922,
+          "exact_2v_pct": 66.305
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 37,
+          "avg": 74.4,
+          "max": 93
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2298.2,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.7,
+          "avg": 99.4,
+          "max": 102.1
+        },
+        "ap_temp_c": {
+          "min": 61.1,
+          "avg": 61.3,
+          "max": 61.4
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6397.9,
+          "avg": 6409.3,
+          "max": 6414.9
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 35,
+      "elapsed_s": 2100.6,
+      "wall_time": "07:46:18",
+      "frame_stats": {
+        "frames": 1569,
+        "span_s": 59.78,
+        "fps_avg": 26.25,
+        "ft_ms_p50": 33.325,
+        "ft_ms_p90": 49.985,
+        "ft_ms_p95": 49.992,
+        "ft_ms_p99": 66.647,
+        "ft_ms_p999": 66.654,
+        "ft_ms_max": 66.655,
+        "ft_ms_mean": 38.101,
+        "ft_ms_p50_lin": 33.325,
+        "ft_ms_p90_lin": 49.985,
+        "ft_ms_p95_lin": 49.992,
+        "ft_ms_p99_lin": 66.647,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 28,
+          "v2_25_42ms": 1117,
+          "v3_42_58ms": 370,
+          "v4_58_75ms": 54,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 72.976,
+          "exact_2v_pct": 71.192
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 42,
+          "avg": 73.0,
+          "max": 89
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2341.7,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 97.1,
+          "avg": 99.0,
+          "max": 101.1
+        },
+        "ap_temp_c": {
+          "min": 61.3,
+          "avg": 61.4,
+          "max": 61.4
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6405.6,
+          "avg": 6411.2,
+          "max": 6415.8
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 36,
+      "elapsed_s": 2160.0,
+      "wall_time": "07:47:17",
+      "frame_stats": {
+        "frames": 1496,
+        "span_s": 59.66,
+        "fps_avg": 25.07,
+        "ft_ms_p50": 33.326,
+        "ft_ms_p90": 49.989,
+        "ft_ms_p95": 66.639,
+        "ft_ms_p99": 66.651,
+        "ft_ms_p999": 83.305,
+        "ft_ms_max": 83.308,
+        "ft_ms_mean": 39.882,
+        "ft_ms_p50_lin": 33.326,
+        "ft_ms_p90_lin": 49.989,
+        "ft_ms_p95_lin": 66.639,
+        "ft_ms_p99_lin": 66.65,
+        "fps_p50": 30.01,
+        "fps_p90": 20.0,
+        "fps_p95": 15.01,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 31,
+          "v2_25_42ms": 946,
+          "v3_42_58ms": 424,
+          "v4_58_75ms": 89,
+          "v5p_ge75ms": 6,
+          "ontime_le2v_pct": 65.307,
+          "exact_2v_pct": 63.235
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 35,
+          "avg": 71.6,
+          "max": 91
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2281.5,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.9,
+          "avg": 99.5,
+          "max": 102.1
+        },
+        "ap_temp_c": {
+          "min": 61.3,
+          "avg": 61.4,
+          "max": 61.5
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6410.5,
+          "avg": 6416.3,
+          "max": 6421.3
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 37,
+      "elapsed_s": 2220.1,
+      "wall_time": "07:48:17",
+      "frame_stats": {
+        "frames": 1513,
+        "span_s": 59.83,
+        "fps_avg": 25.29,
+        "ft_ms_p50": 33.327,
+        "ft_ms_p90": 49.987,
+        "ft_ms_p95": 49.997,
+        "ft_ms_p99": 66.65,
+        "ft_ms_p999": 83.305,
+        "ft_ms_max": 83.315,
+        "ft_ms_mean": 39.544,
+        "ft_ms_p50_lin": 33.327,
+        "ft_ms_p90_lin": 49.987,
+        "ft_ms_p95_lin": 49.997,
+        "ft_ms_p99_lin": 66.65,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 39,
+          "v2_25_42ms": 941,
+          "v3_42_58ms": 466,
+          "v4_58_75ms": 63,
+          "v5p_ge75ms": 4,
+          "ontime_le2v_pct": 64.772,
+          "exact_2v_pct": 62.194
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 53,
+          "avg": 73.2,
+          "max": 90
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2249.6,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 95.5,
+          "avg": 98.8,
+          "max": 101.8
+        },
+        "ap_temp_c": {
+          "min": 61.3,
+          "avg": 61.4,
+          "max": 61.5
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6414.1,
+          "avg": 6419.1,
+          "max": 6423.6
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 38,
+      "elapsed_s": 2280.3,
+      "wall_time": "07:49:17",
+      "frame_stats": {
+        "frames": 1684,
+        "span_s": 60.18,
+        "fps_avg": 27.98,
+        "ft_ms_p50": 33.324,
+        "ft_ms_p90": 49.982,
+        "ft_ms_p95": 49.986,
+        "ft_ms_p99": 66.639,
+        "ft_ms_p999": 83.302,
+        "ft_ms_max": 83.305,
+        "ft_ms_mean": 35.737,
+        "ft_ms_p50_lin": 33.324,
+        "ft_ms_p90_lin": 49.982,
+        "ft_ms_p95_lin": 49.986,
+        "ft_ms_p99_lin": 66.638,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.01,
+        "fps_p99": 15.01,
+        "cadence": {
+          "v1_lt25ms": 65,
+          "v2_25_42ms": 1334,
+          "v3_42_58ms": 264,
+          "v4_58_75ms": 18,
+          "v5p_ge75ms": 3,
+          "ontime_le2v_pct": 83.076,
+          "exact_2v_pct": 79.216
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 38,
+          "avg": 74.4,
+          "max": 93
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2316.9,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.7,
+          "avg": 99.3,
+          "max": 101.4
+        },
+        "ap_temp_c": {
+          "min": 61.5,
+          "avg": 61.6,
+          "max": 61.7
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6413.4,
+          "avg": 6419.7,
+          "max": 6426.3
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 39,
+      "elapsed_s": 2340.5,
+      "wall_time": "07:50:18",
+      "frame_stats": {
+        "frames": 1615,
+        "span_s": 60.56,
+        "fps_avg": 26.67,
+        "ft_ms_p50": 33.324,
+        "ft_ms_p90": 49.985,
+        "ft_ms_p95": 49.992,
+        "ft_ms_p99": 66.647,
+        "ft_ms_p999": 83.301,
+        "ft_ms_max": 83.313,
+        "ft_ms_mean": 37.501,
+        "ft_ms_p50_lin": 33.324,
+        "ft_ms_p90_lin": 49.985,
+        "ft_ms_p95_lin": 49.992,
+        "ft_ms_p99_lin": 66.647,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 32,
+          "v2_25_42ms": 1214,
+          "v3_42_58ms": 305,
+          "v4_58_75ms": 60,
+          "v5p_ge75ms": 4,
+          "ontime_le2v_pct": 77.152,
+          "exact_2v_pct": 75.17
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 38,
+          "avg": 73.6,
+          "max": 91
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2287.3,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 95.2,
+          "avg": 99.3,
+          "max": 102.1
+        },
+        "ap_temp_c": {
+          "min": 61.5,
+          "avg": 61.6,
+          "max": 61.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6420.2,
+          "avg": 6425.2,
+          "max": 6431.7
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 40,
+      "elapsed_s": 2400.6,
+      "wall_time": "07:51:18",
+      "frame_stats": {
+        "frames": 1434,
+        "span_s": 59.76,
+        "fps_avg": 23.99,
+        "ft_ms_p50": 33.329,
+        "ft_ms_p90": 49.99,
+        "ft_ms_p95": 66.643,
+        "ft_ms_p99": 66.652,
+        "ft_ms_p999": 83.313,
+        "ft_ms_max": 99.963,
+        "ft_ms_mean": 41.676,
+        "ft_ms_p50_lin": 33.329,
+        "ft_ms_p90_lin": 49.99,
+        "ft_ms_p95_lin": 66.643,
+        "ft_ms_p99_lin": 66.652,
+        "fps_p50": 30.0,
+        "fps_p90": 20.0,
+        "fps_p95": 15.01,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 14,
+          "v2_25_42ms": 794,
+          "v3_42_58ms": 524,
+          "v4_58_75ms": 98,
+          "v5p_ge75ms": 4,
+          "ontime_le2v_pct": 56.346,
+          "exact_2v_pct": 55.37
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 41,
+          "avg": 73.0,
+          "max": 92
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2142.0,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.7,
+          "avg": 98.9,
+          "max": 102.1
+        },
+        "ap_temp_c": {
+          "min": 61.5,
+          "avg": 61.6,
+          "max": 61.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6420.0,
+          "avg": 6428.4,
+          "max": 6432.1
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 41,
+      "elapsed_s": 2460.1,
+      "wall_time": "07:52:18",
+      "frame_stats": {
+        "frames": 1496,
+        "span_s": 59.88,
+        "fps_avg": 24.98,
+        "ft_ms_p50": 33.327,
+        "ft_ms_p90": 49.987,
+        "ft_ms_p95": 50.0,
+        "ft_ms_p99": 66.649,
+        "ft_ms_p999": 83.304,
+        "ft_ms_max": 83.316,
+        "ft_ms_mean": 40.027,
+        "ft_ms_p50_lin": 33.327,
+        "ft_ms_p90_lin": 49.987,
+        "ft_ms_p95_lin": 49.998,
+        "ft_ms_p99_lin": 66.648,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 41,
+          "v2_25_42ms": 884,
+          "v3_42_58ms": 503,
+          "v4_58_75ms": 64,
+          "v5p_ge75ms": 4,
+          "ontime_le2v_pct": 61.832,
+          "exact_2v_pct": 59.091
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 27,
+          "avg": 70.0,
+          "max": 93
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2222.6,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.3,
+          "avg": 99.0,
+          "max": 101.6
+        },
+        "ap_temp_c": {
+          "min": 61.6,
+          "avg": 61.7,
+          "max": 61.7
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6414.8,
+          "avg": 6417.7,
+          "max": 6423.7
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 42,
+      "elapsed_s": 2520.2,
+      "wall_time": "07:53:17",
+      "frame_stats": {
+        "frames": 1604,
+        "span_s": 59.75,
+        "fps_avg": 26.85,
+        "ft_ms_p50": 33.324,
+        "ft_ms_p90": 49.984,
+        "ft_ms_p95": 49.989,
+        "ft_ms_p99": 66.646,
+        "ft_ms_p999": 83.306,
+        "ft_ms_max": 83.307,
+        "ft_ms_mean": 37.249,
+        "ft_ms_p50_lin": 33.324,
+        "ft_ms_p90_lin": 49.984,
+        "ft_ms_p95_lin": 49.989,
+        "ft_ms_p99_lin": 66.646,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 33,
+          "v2_25_42ms": 1206,
+          "v3_42_58ms": 321,
+          "v4_58_75ms": 42,
+          "v5p_ge75ms": 2,
+          "ontime_le2v_pct": 77.244,
+          "exact_2v_pct": 75.187
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 43,
+          "avg": 73.9,
+          "max": 93
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2308.4,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.2,
+          "avg": 99.3,
+          "max": 101.3
+        },
+        "ap_temp_c": {
+          "min": 61.7,
+          "avg": 61.8,
+          "max": 61.9
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6416.3,
+          "avg": 6422.0,
+          "max": 6426.0
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 43,
+      "elapsed_s": 2580.4,
+      "wall_time": "07:54:17",
+      "frame_stats": {
+        "frames": 1587,
+        "span_s": 60.16,
+        "fps_avg": 26.38,
+        "ft_ms_p50": 33.325,
+        "ft_ms_p90": 49.986,
+        "ft_ms_p95": 49.991,
+        "ft_ms_p99": 66.647,
+        "ft_ms_p999": 83.304,
+        "ft_ms_max": 83.311,
+        "ft_ms_mean": 37.91,
+        "ft_ms_p50_lin": 33.325,
+        "ft_ms_p90_lin": 49.986,
+        "ft_ms_p95_lin": 49.991,
+        "ft_ms_p99_lin": 66.645,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 42,
+          "v2_25_42ms": 1118,
+          "v3_42_58ms": 379,
+          "v4_58_75ms": 44,
+          "v5p_ge75ms": 4,
+          "ontime_le2v_pct": 73.094,
+          "exact_2v_pct": 70.447
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 35,
+          "avg": 67.9,
+          "max": 88
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2248.6,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.6,
+          "avg": 99.3,
+          "max": 101.6
+        },
+        "ap_temp_c": {
+          "min": 61.7,
+          "avg": 61.8,
+          "max": 61.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6421.3,
+          "avg": 6424.4,
+          "max": 6428.2
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 44,
+      "elapsed_s": 2640.5,
+      "wall_time": "07:55:18",
+      "frame_stats": {
+        "frames": 1582,
+        "span_s": 60.5,
+        "fps_avg": 26.15,
+        "ft_ms_p50": 33.325,
+        "ft_ms_p90": 49.986,
+        "ft_ms_p95": 49.991,
+        "ft_ms_p99": 66.649,
+        "ft_ms_p999": 83.312,
+        "ft_ms_max": 99.97,
+        "ft_ms_mean": 38.241,
+        "ft_ms_p50_lin": 33.325,
+        "ft_ms_p90_lin": 49.986,
+        "ft_ms_p95_lin": 49.991,
+        "ft_ms_p99_lin": 66.648,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 41,
+          "v2_25_42ms": 1090,
+          "v3_42_58ms": 399,
+          "v4_58_75ms": 48,
+          "v5p_ge75ms": 4,
+          "ontime_le2v_pct": 71.492,
+          "exact_2v_pct": 68.9
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 49,
+          "avg": 69.3,
+          "max": 88
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2273.6,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.3,
+          "avg": 98.9,
+          "max": 101.4
+        },
+        "ap_temp_c": {
+          "min": 61.4,
+          "avg": 61.6,
+          "max": 61.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6418.2,
+          "avg": 6422.4,
+          "max": 6427.7
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 45,
+      "elapsed_s": 2700.6,
+      "wall_time": "07:56:18",
+      "frame_stats": {
+        "frames": 1606,
+        "span_s": 59.7,
+        "fps_avg": 26.9,
+        "ft_ms_p50": 33.324,
+        "ft_ms_p90": 49.984,
+        "ft_ms_p95": 49.99,
+        "ft_ms_p99": 66.644,
+        "ft_ms_p999": 83.307,
+        "ft_ms_max": 116.623,
+        "ft_ms_mean": 37.171,
+        "ft_ms_p50_lin": 33.324,
+        "ft_ms_p90_lin": 49.984,
+        "ft_ms_p95_lin": 49.99,
+        "ft_ms_p99_lin": 66.644,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.01,
+        "cadence": {
+          "v1_lt25ms": 17,
+          "v2_25_42ms": 1252,
+          "v3_42_58ms": 291,
+          "v4_58_75ms": 43,
+          "v5p_ge75ms": 3,
+          "ontime_le2v_pct": 79.016,
+          "exact_2v_pct": 77.958
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 44,
+          "avg": 71.4,
+          "max": 89
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2296.5,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 94.7,
+          "avg": 98.9,
+          "max": 101.9
+        },
+        "ap_temp_c": {
+          "min": 61.5,
+          "avg": 61.6,
+          "max": 61.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6420.6,
+          "avg": 6427.1,
+          "max": 6434.2
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 46,
+      "elapsed_s": 2760.0,
+      "wall_time": "07:57:18",
+      "frame_stats": {
+        "frames": 1731,
+        "span_s": 59.88,
+        "fps_avg": 28.91,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 33.339,
+        "ft_ms_p95": 49.981,
+        "ft_ms_p99": 49.994,
+        "ft_ms_p999": 83.312,
+        "ft_ms_max": 99.972,
+        "ft_ms_mean": 34.593,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 33.339,
+        "ft_ms_p95_lin": 49.981,
+        "ft_ms_p99_lin": 49.993,
+        "fps_p50": 30.01,
+        "fps_p90": 29.99,
+        "fps_p95": 20.01,
+        "fps_p99": 20.0,
+        "cadence": {
+          "v1_lt25ms": 27,
+          "v2_25_42ms": 1563,
+          "v3_42_58ms": 128,
+          "v4_58_75ms": 9,
+          "v5p_ge75ms": 4,
+          "ontime_le2v_pct": 91.854,
+          "exact_2v_pct": 90.295
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 36,
+          "avg": 68.7,
+          "max": 93
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2107.4,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 84.0,
+          "avg": 97.7,
+          "max": 102.1
+        },
+        "ap_temp_c": {
+          "min": 60.3,
+          "avg": 61.4,
+          "max": 61.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6381.4,
+          "avg": 6444.5,
+          "max": 6526.1
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 47,
+      "elapsed_s": 2820.2,
+      "wall_time": "07:58:17",
+      "frame_stats": {
+        "frames": 1663,
+        "span_s": 59.75,
+        "fps_avg": 27.83,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 49.983,
+        "ft_ms_p95": 49.987,
+        "ft_ms_p99": 66.642,
+        "ft_ms_p999": 66.655,
+        "ft_ms_max": 83.308,
+        "ft_ms_mean": 35.927,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 49.983,
+        "ft_ms_p95_lin": 49.987,
+        "ft_ms_p99_lin": 66.641,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.01,
+        "fps_p99": 15.01,
+        "cadence": {
+          "v1_lt25ms": 33,
+          "v2_25_42ms": 1359,
+          "v3_42_58ms": 250,
+          "v4_58_75ms": 20,
+          "v5p_ge75ms": 1,
+          "ontime_le2v_pct": 83.704,
+          "exact_2v_pct": 81.72
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 39,
+          "avg": 71.6,
+          "max": 94
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2331.2,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.6,
+          "avg": 98.9,
+          "max": 101.3
+        },
+        "ap_temp_c": {
+          "min": 61.5,
+          "avg": 61.6,
+          "max": 61.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6389.2,
+          "avg": 6414.1,
+          "max": 6457.9
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 48,
+      "elapsed_s": 2880.4,
+      "wall_time": "07:59:17",
+      "frame_stats": {
+        "frames": 1620,
+        "span_s": 60.11,
+        "fps_avg": 26.95,
+        "ft_ms_p50": 33.324,
+        "ft_ms_p90": 49.984,
+        "ft_ms_p95": 49.989,
+        "ft_ms_p99": 66.645,
+        "ft_ms_p999": 83.298,
+        "ft_ms_max": 83.307,
+        "ft_ms_mean": 37.107,
+        "ft_ms_p50_lin": 33.324,
+        "ft_ms_p90_lin": 49.984,
+        "ft_ms_p95_lin": 49.989,
+        "ft_ms_p99_lin": 66.645,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 14,
+          "v2_25_42ms": 1275,
+          "v3_42_58ms": 282,
+          "v4_58_75ms": 47,
+          "v5p_ge75ms": 2,
+          "ontime_le2v_pct": 79.568,
+          "exact_2v_pct": 78.704
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 39,
+          "avg": 76.9,
+          "max": 90
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2236.5,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 93.7,
+          "avg": 98.7,
+          "max": 101.4
+        },
+        "ap_temp_c": {
+          "min": 61.6,
+          "avg": 61.8,
+          "max": 62.0
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6389.6,
+          "avg": 6395.2,
+          "max": 6400.5
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 49,
+      "elapsed_s": 2940.6,
+      "wall_time": "08:00:18",
+      "frame_stats": {
+        "frames": 1551,
+        "span_s": 60.7,
+        "fps_avg": 25.55,
+        "ft_ms_p50": 33.326,
+        "ft_ms_p90": 49.987,
+        "ft_ms_p95": 49.995,
+        "ft_ms_p99": 66.648,
+        "ft_ms_p999": 66.682,
+        "ft_ms_max": 66.723,
+        "ft_ms_mean": 39.134,
+        "ft_ms_p50_lin": 33.326,
+        "ft_ms_p90_lin": 49.987,
+        "ft_ms_p95_lin": 49.995,
+        "ft_ms_p99_lin": 66.648,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 20,
+          "v2_25_42ms": 1034,
+          "v3_42_58ms": 433,
+          "v4_58_75ms": 64,
+          "v5p_ge75ms": 0,
+          "ontime_le2v_pct": 67.956,
+          "exact_2v_pct": 66.667
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 59,
+          "avg": 76.1,
+          "max": 94
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2380.5,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.3,
+          "avg": 99.8,
+          "max": 102.3
+        },
+        "ap_temp_c": {
+          "min": 61.5,
+          "avg": 61.6,
+          "max": 61.7
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6398.0,
+          "avg": 6402.8,
+          "max": 6408.7
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 50,
+      "elapsed_s": 3000.6,
+      "wall_time": "08:01:18",
+      "frame_stats": {
+        "frames": 1517,
+        "span_s": 59.58,
+        "fps_avg": 25.46,
+        "ft_ms_p50": 33.326,
+        "ft_ms_p90": 49.987,
+        "ft_ms_p95": 49.997,
+        "ft_ms_p99": 66.649,
+        "ft_ms_p999": 83.302,
+        "ft_ms_max": 83.307,
+        "ft_ms_mean": 39.275,
+        "ft_ms_p50_lin": 33.326,
+        "ft_ms_p90_lin": 49.987,
+        "ft_ms_p95_lin": 49.997,
+        "ft_ms_p99_lin": 66.649,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 20,
+          "v2_25_42ms": 1001,
+          "v3_42_58ms": 432,
+          "v4_58_75ms": 62,
+          "v5p_ge75ms": 2,
+          "ontime_le2v_pct": 67.304,
+          "exact_2v_pct": 65.985
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 39,
+          "avg": 68.8,
+          "max": 94
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2381.6,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 97.8,
+          "avg": 99.3,
+          "max": 102.3
+        },
+        "ap_temp_c": {
+          "min": 61.5,
+          "avg": 61.6,
+          "max": 61.7
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6398.3,
+          "avg": 6405.5,
+          "max": 6414.8
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 51,
+      "elapsed_s": 3060.1,
+      "wall_time": "08:02:18",
+      "frame_stats": {
+        "frames": 1538,
+        "span_s": 59.93,
+        "fps_avg": 25.66,
+        "ft_ms_p50": 33.326,
+        "ft_ms_p90": 49.986,
+        "ft_ms_p95": 49.991,
+        "ft_ms_p99": 66.647,
+        "ft_ms_p999": 83.304,
+        "ft_ms_max": 83.306,
+        "ft_ms_mean": 38.967,
+        "ft_ms_p50_lin": 33.326,
+        "ft_ms_p90_lin": 49.986,
+        "ft_ms_p95_lin": 49.991,
+        "ft_ms_p99_lin": 66.647,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 47,
+          "v2_25_42ms": 974,
+          "v3_42_58ms": 469,
+          "v4_58_75ms": 45,
+          "v5p_ge75ms": 3,
+          "ontime_le2v_pct": 66.385,
+          "exact_2v_pct": 63.329
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 30,
+          "avg": 72.7,
+          "max": 88
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2443.9,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 97.1,
+          "avg": 99.4,
+          "max": 102.2
+        },
+        "ap_temp_c": {
+          "min": 61.6,
+          "avg": 61.7,
+          "max": 61.8
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6403.3,
+          "avg": 6407.5,
+          "max": 6411.4
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 52,
+      "elapsed_s": 3120.2,
+      "wall_time": "08:03:17",
+      "frame_stats": {
+        "frames": 1615,
+        "span_s": 59.66,
+        "fps_avg": 27.07,
+        "ft_ms_p50": 33.324,
+        "ft_ms_p90": 49.984,
+        "ft_ms_p95": 49.989,
+        "ft_ms_p99": 66.643,
+        "ft_ms_p999": 83.303,
+        "ft_ms_max": 83.308,
+        "ft_ms_mean": 36.944,
+        "ft_ms_p50_lin": 33.324,
+        "ft_ms_p90_lin": 49.984,
+        "ft_ms_p95_lin": 49.989,
+        "ft_ms_p99_lin": 66.643,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.01,
+        "cadence": {
+          "v1_lt25ms": 44,
+          "v2_25_42ms": 1212,
+          "v3_42_58ms": 325,
+          "v4_58_75ms": 32,
+          "v5p_ge75ms": 2,
+          "ontime_le2v_pct": 77.771,
+          "exact_2v_pct": 75.046
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 36,
+          "avg": 68.1,
+          "max": 86
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2247.0,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.6,
+          "avg": 99.2,
+          "max": 102.0
+        },
+        "ap_temp_c": {
+          "min": 61.8,
+          "avg": 61.8,
+          "max": 62.0
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6407.8,
+          "avg": 6413.1,
+          "max": 6418.5
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 53,
+      "elapsed_s": 3180.3,
+      "wall_time": "08:04:17",
+      "frame_stats": {
+        "frames": 1659,
+        "span_s": 60.03,
+        "fps_avg": 27.64,
+        "ft_ms_p50": 33.323,
+        "ft_ms_p90": 49.982,
+        "ft_ms_p95": 49.987,
+        "ft_ms_p99": 66.646,
+        "ft_ms_p999": 66.657,
+        "ft_ms_max": 83.306,
+        "ft_ms_mean": 36.185,
+        "ft_ms_p50_lin": 33.323,
+        "ft_ms_p90_lin": 49.982,
+        "ft_ms_p95_lin": 49.987,
+        "ft_ms_p99_lin": 66.646,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.01,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 34,
+          "v2_25_42ms": 1346,
+          "v3_42_58ms": 240,
+          "v4_58_75ms": 38,
+          "v5p_ge75ms": 1,
+          "ontime_le2v_pct": 83.183,
+          "exact_2v_pct": 81.133
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 39,
+          "avg": 70.8,
+          "max": 93
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2212.1,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.2,
+          "avg": 98.5,
+          "max": 101.0
+        },
+        "ap_temp_c": {
+          "min": 61.7,
+          "avg": 61.9,
+          "max": 62.0
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6410.1,
+          "avg": 6416.3,
+          "max": 6424.6
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 54,
+      "elapsed_s": 3240.5,
+      "wall_time": "08:05:18",
+      "frame_stats": {
+        "frames": 1516,
+        "span_s": 60.65,
+        "fps_avg": 25.0,
+        "ft_ms_p50": 33.326,
+        "ft_ms_p90": 49.988,
+        "ft_ms_p95": 66.64,
+        "ft_ms_p99": 66.65,
+        "ft_ms_p999": 83.308,
+        "ft_ms_max": 83.315,
+        "ft_ms_mean": 40.005,
+        "ft_ms_p50_lin": 33.326,
+        "ft_ms_p90_lin": 49.988,
+        "ft_ms_p95_lin": 66.639,
+        "ft_ms_p99_lin": 66.649,
+        "fps_p50": 30.01,
+        "fps_p90": 20.0,
+        "fps_p95": 15.01,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 19,
+          "v2_25_42ms": 969,
+          "v3_42_58ms": 434,
+          "v4_58_75ms": 89,
+          "v5p_ge75ms": 5,
+          "ontime_le2v_pct": 65.172,
+          "exact_2v_pct": 63.918
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 46,
+          "avg": 73.2,
+          "max": 94
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2300.4,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.9,
+          "avg": 99.2,
+          "max": 101.6
+        },
+        "ap_temp_c": {
+          "min": 61.9,
+          "avg": 62.0,
+          "max": 62.1
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6413.0,
+          "avg": 6419.9,
+          "max": 6424.9
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 55,
+      "elapsed_s": 3300.6,
+      "wall_time": "08:06:18",
+      "frame_stats": {
+        "frames": 1587,
+        "span_s": 59.73,
+        "fps_avg": 26.57,
+        "ft_ms_p50": 33.325,
+        "ft_ms_p90": 49.985,
+        "ft_ms_p95": 49.99,
+        "ft_ms_p99": 66.646,
+        "ft_ms_p999": 83.31,
+        "ft_ms_max": 99.967,
+        "ft_ms_mean": 37.637,
+        "ft_ms_p50_lin": 33.325,
+        "ft_ms_p90_lin": 49.985,
+        "ft_ms_p95_lin": 49.99,
+        "ft_ms_p99_lin": 66.645,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 46,
+          "v2_25_42ms": 1130,
+          "v3_42_58ms": 372,
+          "v4_58_75ms": 33,
+          "v5p_ge75ms": 6,
+          "ontime_le2v_pct": 74.102,
+          "exact_2v_pct": 71.204
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 54,
+          "avg": 73.4,
+          "max": 92
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2344.5,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 97.3,
+          "avg": 99.4,
+          "max": 101.8
+        },
+        "ap_temp_c": {
+          "min": 61.8,
+          "avg": 62.0,
+          "max": 62.1
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6414.2,
+          "avg": 6419.9,
+          "max": 6424.7
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 56,
+      "elapsed_s": 3360.0,
+      "wall_time": "08:07:17",
+      "frame_stats": {
+        "frames": 1611,
+        "span_s": 59.73,
+        "fps_avg": 26.97,
+        "ft_ms_p50": 33.324,
+        "ft_ms_p90": 49.984,
+        "ft_ms_p95": 49.989,
+        "ft_ms_p99": 66.645,
+        "ft_ms_p999": 83.307,
+        "ft_ms_max": 83.309,
+        "ft_ms_mean": 37.077,
+        "ft_ms_p50_lin": 33.324,
+        "ft_ms_p90_lin": 49.984,
+        "ft_ms_p95_lin": 49.989,
+        "ft_ms_p99_lin": 66.645,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 46,
+          "v2_25_42ms": 1198,
+          "v3_42_58ms": 329,
+          "v4_58_75ms": 34,
+          "v5p_ge75ms": 4,
+          "ontime_le2v_pct": 77.219,
+          "exact_2v_pct": 74.364
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 57,
+          "avg": 73.5,
+          "max": 92
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2367.4,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.5,
+          "avg": 98.7,
+          "max": 101.8
+        },
+        "ap_temp_c": {
+          "min": 61.9,
+          "avg": 62.0,
+          "max": 62.1
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6415.4,
+          "avg": 6421.9,
+          "max": 6428.5
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 57,
+      "elapsed_s": 3420.2,
+      "wall_time": "08:08:17",
+      "frame_stats": {
+        "frames": 1616,
+        "span_s": 59.8,
+        "fps_avg": 27.02,
+        "ft_ms_p50": 33.324,
+        "ft_ms_p90": 49.985,
+        "ft_ms_p95": 49.989,
+        "ft_ms_p99": 66.647,
+        "ft_ms_p999": 99.968,
+        "ft_ms_max": 99.977,
+        "ft_ms_mean": 37.003,
+        "ft_ms_p50_lin": 33.324,
+        "ft_ms_p90_lin": 49.985,
+        "ft_ms_p95_lin": 49.989,
+        "ft_ms_p99_lin": 66.647,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 42,
+          "v2_25_42ms": 1225,
+          "v3_42_58ms": 306,
+          "v4_58_75ms": 38,
+          "v5p_ge75ms": 5,
+          "ontime_le2v_pct": 78.403,
+          "exact_2v_pct": 75.804
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 57,
+          "avg": 76.2,
+          "max": 91
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2208.0,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.8,
+          "avg": 99.2,
+          "max": 101.9
+        },
+        "ap_temp_c": {
+          "min": 61.9,
+          "avg": 62.0,
+          "max": 62.1
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6418.8,
+          "avg": 6429.9,
+          "max": 6453.4
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 58,
+      "elapsed_s": 3480.3,
+      "wall_time": "08:09:17",
+      "frame_stats": {
+        "frames": 1592,
+        "span_s": 60.11,
+        "fps_avg": 26.48,
+        "ft_ms_p50": 33.324,
+        "ft_ms_p90": 49.985,
+        "ft_ms_p95": 49.993,
+        "ft_ms_p99": 66.651,
+        "ft_ms_p999": 83.309,
+        "ft_ms_max": 83.311,
+        "ft_ms_mean": 37.76,
+        "ft_ms_p50_lin": 33.324,
+        "ft_ms_p90_lin": 49.985,
+        "ft_ms_p95_lin": 49.993,
+        "ft_ms_p99_lin": 66.65,
+        "fps_p50": 30.01,
+        "fps_p90": 20.01,
+        "fps_p95": 20.0,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 29,
+          "v2_25_42ms": 1189,
+          "v3_42_58ms": 303,
+          "v4_58_75ms": 63,
+          "v5p_ge75ms": 8,
+          "ontime_le2v_pct": 76.508,
+          "exact_2v_pct": 74.686
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 66,
+          "avg": 77.8,
+          "max": 92
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2236.5,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 96.6,
+          "avg": 98.9,
+          "max": 101.8
+        },
+        "ap_temp_c": {
+          "min": 61.9,
+          "avg": 62.0,
+          "max": 62.1
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6449.3,
+          "avg": 6454.7,
+          "max": 6460.1
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 59,
+      "elapsed_s": 3540.4,
+      "wall_time": "08:10:18",
+      "frame_stats": {
+        "frames": 1543,
+        "span_s": 60.53,
+        "fps_avg": 25.49,
+        "ft_ms_p50": 33.326,
+        "ft_ms_p90": 49.988,
+        "ft_ms_p95": 66.639,
+        "ft_ms_p99": 66.653,
+        "ft_ms_p999": 83.311,
+        "ft_ms_max": 99.967,
+        "ft_ms_mean": 39.229,
+        "ft_ms_p50_lin": 33.326,
+        "ft_ms_p90_lin": 49.988,
+        "ft_ms_p95_lin": 66.639,
+        "ft_ms_p99_lin": 66.653,
+        "fps_p50": 30.01,
+        "fps_p90": 20.0,
+        "fps_p95": 15.01,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 34,
+          "v2_25_42ms": 1023,
+          "v3_42_58ms": 400,
+          "v4_58_75ms": 78,
+          "v5p_ge75ms": 8,
+          "ontime_le2v_pct": 68.503,
+          "exact_2v_pct": 66.299
+        }
+      },
+      "telemetry": {
+        "samples": 28,
+        "gpu_load_pct": {
+          "min": 45,
+          "avg": 74.4,
+          "max": 92
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2303.7,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 97.9,
+          "avg": 99.5,
+          "max": 101.4
+        },
+        "ap_temp_c": {
+          "min": 62.0,
+          "avg": 62.1,
+          "max": 62.1
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6450.6,
+          "avg": 6455.0,
+          "max": 6459.6
+        },
+        "in_game_pct": 100.0
+      }
+    },
+    {
+      "minute": 60,
+      "elapsed_s": 3600.5,
+      "wall_time": "08:11:17",
+      "frame_stats": {
+        "frames": 1475,
+        "span_s": 59.03,
+        "fps_avg": 24.99,
+        "ft_ms_p50": 33.326,
+        "ft_ms_p90": 49.989,
+        "ft_ms_p95": 66.641,
+        "ft_ms_p99": 66.652,
+        "ft_ms_p999": 83.318,
+        "ft_ms_max": 83.344,
+        "ft_ms_mean": 40.021,
+        "ft_ms_p50_lin": 33.326,
+        "ft_ms_p90_lin": 49.989,
+        "ft_ms_p95_lin": 66.641,
+        "ft_ms_p99_lin": 66.651,
+        "fps_p50": 30.01,
+        "fps_p90": 20.0,
+        "fps_p95": 15.01,
+        "fps_p99": 15.0,
+        "cadence": {
+          "v1_lt25ms": 13,
+          "v2_25_42ms": 959,
+          "v3_42_58ms": 409,
+          "v4_58_75ms": 85,
+          "v5p_ge75ms": 9,
+          "ontime_le2v_pct": 65.898,
+          "exact_2v_pct": 65.017
+        }
+      },
+      "telemetry": {
+        "samples": 27,
+        "gpu_load_pct": {
+          "min": 50,
+          "avg": 74.8,
+          "max": 92
+        },
+        "gpu_mhz": {
+          "min": 836.0,
+          "avg": 836.0,
+          "max": 836.0
+        },
+        "policy4_mhz": {
+          "min": 1740.0,
+          "avg": 2228.7,
+          "max": 2600.0
+        },
+        "policy7_mhz": {
+          "min": 2600.0,
+          "avg": 2600.0,
+          "max": 2600.0
+        },
+        "cpu_temp_c": {
+          "min": 97.8,
+          "avg": 99.3,
+          "max": 102.0
+        },
+        "ap_temp_c": {
+          "min": 62.0,
+          "avg": 62.0,
+          "max": 62.1
+        },
+        "batt_temp_c": {
+          "min": 25.0,
+          "avg": 25.0,
+          "max": 25.0
+        },
+        "batt_pct": {
+          "min": 100,
+          "avg": 100.0,
+          "max": 100
+        },
+        "rss_mb": {
+          "min": 6454.9,
+          "avg": 6467.8,
+          "max": 6474.3
+        },
+        "in_game_pct": 100.0
+      }
+    }
+  ]
+}
