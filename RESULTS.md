@@ -10915,43 +10915,50 @@ temperature (26.29–26.50 fps, p90 49.99 ms, 73–75% on time), p90 and p95 now
 stay at 33.33–33.34 ms through the whole soak, and the last five minutes are
 as good as the first.
 
-### Tier 3: a one-hour playthrough
+### Tier 3: one hour on the same route as the `np167` hour
 
-The promoted profile, zero `debug.*` properties, started cold and recorded for
-3,600 s with the same recorder (`SurfaceFlinger --latency`, ~0.75 s poll), the
-same Kakariko starting save and the same settings as the `np167` + `p99c` hour
-above ([summary](results/soak-botw-1h-np168b-p99e-20261219.json),
+The `np167` + `p99c` hour above was played live, without a script, from a
+Kakariko save. Its button presses can't be replayed: they were reactions to
+the screen, and at a different frame rate the same presses move Link a
+different distance. So the `np168b` + `p99e` hour was played to the same
+timeline instead ([route](docs/botw-1h-route.md),
+[screenshots of both hours every 5 minutes](shots/botw-1h-route-match.jpg)).
+It used the same save, settings and recorder (`SurfaceFlinger --latency`,
+~0.75 s poll), started cold, and set no `debug.*` properties. Link stayed in
+the yard below Impa's house for the first minutes, then talked to Impa and
+watched her cutscene (minutes 11.5–15 here, 8–11 in the `np167` hour). He
+climbed a cliff around minute 19, then roamed the village and the waterfall
+pond until the end. He never left Kakariko and did not die
+([summary](results/soak-botw-1h-np168b-p99e-matched-20261219.json),
 [`np167` summary](results/soak-botw-1h-np167-p99c-20261218.json),
-[card](shots/botw-np168b-p99e-1h-playthrough.png)).
+[card](shots/botw-np168b-p99e-1h-matched.png)).
 
-The play is unscripted, so the route is not the same. Both runs spent minutes
-0–40 inside Kakariko Village. The `np167` hour stayed there throughout and
-included Impa's quest cutscene. This one skipped the cutscene and left the
-village at about minute 43 for the canyon, a ridge and open meadows, with two
-deaths and reloads (about 25–30 s in all). The last quarter was lighter on the
-GPU (70.4% against 78.5–84.6% earlier).
+The two hours reached the same heat: AP peaked at 61.9 °C here and 62.1 °C
+before.
 
-| 1-hour playthrough | Frames | fps | p50 ms | p90 ms | p95 ms | p99 ms | ≤ 2v | AP °C avg |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `np167` + `p99c`, all 3,600.5 s | 99,791 | 27.72 | 33.32 | 49.98 | 49.99 | 66.64 | 83.91% | 58.0 (max 62.1) |
-| **`np168b` + `p99e`, all 3,600.7 s** | **107,695** | **29.91** | 33.32 | **33.33** | **33.34** | 49.98 | **98.66%** | 56.7 (max 60.5) |
-| Q1 (minutes 0–15) | 26,965 | 29.96 | 33.32 | 33.33 | 33.33 | 33.38 | 99.20% | 51.8 |
-| Q2 (minutes 15–30) | 26,796 | 29.79 | 33.32 | 33.33 | 33.34 | 49.98 | 97.64% | 58.6 |
-| Q3 (minutes 30–45) | 26,921 | 29.91 | 33.32 | 33.33 | 33.34 | 49.98 | 98.62% | 59.3 |
-| Q4 (minutes 45–60) | 27,013 | 29.99 | 33.32 | 33.33 | 33.33 | 33.41 | 99.16% | 57.0 |
+| Window | fps `np167` → `np168b` | p90 ms | p95 ms | p99 ms | ≤ 2v | AP °C avg |
+|---|---:|---:|---:|---:|---:|---:|
+| **All hour** | 27.72 → **29.65** | 49.98 → **33.33** | 49.99 → **33.34** | 66.64 → 49.99 | 83.91% → **96.60%** | 58.0 / 56.9 |
+| Q1 (minutes 0–15) | 29.76 → 29.98 | 33.33 → 33.33 | 33.34 → 33.33 | 49.98 → 49.98 | 97.72% → 98.81% | 49.5 / 48.9 |
+| Q2 (minutes 15–30) | 28.33 → 29.72 | 49.98 → 33.33 | 49.98 → 33.34 | 50.00 → 49.98 | 87.55% → 97.32% | 59.1 / 56.5 |
+| Q3 (minutes 30–45) | 26.29 → 29.44 | 49.99 → 33.33 | 49.99 → 33.49 | 66.65 → 49.99 | 73.15% → 95.03% | 61.4 / 60.7 |
+| Q4 (minutes 45–60) | 26.50 → 29.47 | 49.98 → 33.33 | 49.99 → 33.38 | 66.65 → 49.99 | 75.19% → 95.18% | 61.8 / 61.4 |
+| While AP ≥ 61 °C (26 / 19 min) | 26.25 → **29.54** | 49.99 → 33.33 | 49.99 → 33.35 | 66.65 → 49.99 | 73.07% → **95.61%** | 61.7 / 61.4 |
 
-No gaps, no stalls over 250 ms (longest frame 100.0 ms), and 1,409
-three-refresh, 30 four-refresh and 9 longer frames in the hour, against 14,193,
-1,723 and 139 for `np167`. p90 stayed at 33.33 ms in all 60 minutes (21 of 60
-for `np167`) and p95 in 59 of 60 (15 of 60). p99 for the hour is still
-49.98 ms: it was 33.4 ms or less in 29 of the 60 minutes.
+The hour had 106,740 frames, no gaps and no stalls over 250 ms. 3,508 frames
+took three refreshes, 120 took four and 5 took longer, against 14,193, 1,723
+and 139 for `np167`. The longest frame was 149.9 ms (133.5 ms before). By
+minute, p90 was 33.3 ms in 55 of 60 minutes (21 before), p95 in 46 (15) and
+p99 in 11 (5). In the hottest half about 5% of frames still take three
+refreshes, so p95 sits on the edge (33.38–33.49 ms in Q3–Q4) and p99 stays at
+50 ms.
 
-The closest like-for-like stretch is minutes 22–40, when both runs were inside
-Kakariko: **27.01 → 29.81 fps**, p90 49.98 → 33.33 ms, within two refreshes
-78.4% → 97.8%. That stretch ran cooler on `np168b` (AP 58.9 °C against
-60.8 °C), and this hour never reached the 61.4–61.8 °C plateau of the `np167`
-hour. The 15-minute soak above is the result at that temperature
-(29.69 fps at AP 61.3–61.9 °C).
+An earlier `np168b` + `p99e` hour on an unscripted route measured 29.91 fps
+(p90 33.33 ms, p95 33.34 ms, 98.66% within two refreshes;
+[summary](results/soak-botw-1h-np168b-p99e-20261219.json),
+[card](shots/botw-np168b-p99e-1h-playthrough.png)). It left the village at
+minute 43 for lighter open ground and peaked at AP 60.5 °C, so it flattered
+the build. The route-matched hour is the comparison to use.
 
 ### Eden RP4 `np168b` (`eden/experiments/np168b.patch`)
 
