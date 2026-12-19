@@ -17,7 +17,7 @@ export function driverName(text, fallback) {
 }
 
 export function snapshot(status, folder, build, date) {
-  if (!/^np\d+$/.test(build) || !/^\d{4}-\d\d-\d\d$/.test(date))
+  if (!/^np\d+[a-z]?$/.test(build) || !/^\d{4}-\d\d-\d\d$/.test(date))
     throw Error('Supply the verified build and snapshot date')
   const global = readFileSync(resolve(folder, 'config.ini'), 'utf8')
   const driver = driverName(global)

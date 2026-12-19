@@ -17,6 +17,14 @@
 #include <cstddef>
 #include <cstdint>
 
+// rp4-tuning (np168 E12): the per-register-write accessors must never be outlined (a call per
+// method write). Compile-time only: no behaviour change, so there is no property for it.
+#if defined(__GNUC__) || defined(__clang__)
+#define RP4_DIRTY_FLAGS_INLINE [[gnu::always_inline]]
+#else
+#define RP4_DIRTY_FLAGS_INLINE
+#endif
+
 namespace Tegra::Engines {
 
 class Rp4DirtyFlags {
@@ -26,11 +34,11 @@ public:
 
     class reference {
     public:
-        constexpr reference(std::uint64_t* word_, std::uint64_t mask_) noexcept
+        RP4_DIRTY_FLAGS_INLINE constexpr reference(std::uint64_t* word_, std::uint64_t mask_) noexcept
             : word{word_}, mask{mask_} {}
         constexpr reference(const reference&) noexcept = default;
 
-        constexpr reference& operator=(bool value) noexcept {
+        RP4_DIRTY_FLAGS_INLINE constexpr reference& operator=(bool value) noexcept {
             if (value) {
                 *word |= mask;
             } else {
@@ -41,7 +49,7 @@ public:
         constexpr reference& operator=(const reference& other) noexcept {
             return operator=(static_cast<bool>(other));
         }
-        constexpr operator bool() const noexcept {
+        RP4_DIRTY_FLAGS_INLINE constexpr operator bool() const noexcept {
             return (*word & mask) != 0;
         }
         constexpr bool operator~() const noexcept {
@@ -60,14 +68,14 @@ public:
     constexpr Rp4DirtyFlags() noexcept = default;
 
     /// Branchless set of one bit. bit is a u8, so it is always in range.
-    constexpr void SetFast(std::uint8_t bit) noexcept {
+    RP4_DIRTY_FLAGS_INLINE constexpr void SetFast(std::uint8_t bit) noexcept {
         words[bit >> 6] |= std::uint64_t{1} << (bit & 63);
     }
 
-    constexpr reference operator[](std::size_t pos) noexcept {
+    RP4_DIRTY_FLAGS_INLINE constexpr reference operator[](std::size_t pos) noexcept {
         return reference{&words[pos >> 6], std::uint64_t{1} << (pos & 63)};
     }
-    constexpr bool operator[](std::size_t pos) const noexcept {
+    RP4_DIRTY_FLAGS_INLINE constexpr bool operator[](std::size_t pos) const noexcept {
         return ((words[pos >> 6] >> (pos & 63)) & 1) != 0;
     }
     constexpr bool test(std::size_t pos) const noexcept {

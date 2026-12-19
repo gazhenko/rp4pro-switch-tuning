@@ -785,3 +785,43 @@ fence thread relies on the vendored VMA 3.3.0 taking no lock.
       `p99 33.35 ms`; Great Plateau Forest `30.01 / 30.01 fps`, `p99 33.34 ms`) and
       cross-game verified on Link's Awakening (`59.79 fps`, `p99 16.69 ms`, `99.61%` on 1v).
       See [BotW Wave 2 & Wave 3 results](../RESULTS.md#botw-p99-30-fps-locked-across-all-scenes-and-60-s-kakariko-soak-2026-12-18).
+
+77. **np168b, GPU-thread CPU work (E11–E16) and direct intra-library calls**
+    (released 2026-12-19, [incremental np167 → np168b patch](experiments/np168b.patch),
+    [cumulative np162 → np168b patch](experiments/np162-to-np168b.patch), 25 and 50 files,
+    source tree `f214f70aba7404d25f0ac71e4ac97fb6bdcf8d28`,
+    APK SHA-256 `865f1de5936200cec8df3547d6af7541cac5908859b1608c1e78be80ebefbbe6`):
+    - New header `rp4_np168.h` → `src/video_core/` reads each switch once into a static.
+      Every switch is a `debug.eden.*` property that defaults on; `0` restores `np167`:
+
+      | Property | Default | Change |
+      |---|---|---|
+      | `worker_draws` | 32 | E11: hand recorded work to `VulkanWorker` every 32 draws instead of 4 (`4` or `0` = np167); the 512-draw flush points are unchanged |
+      | `fast_tickwork` | 1 | E12: lockless atomic early-out in `TickWork` |
+      | `rt_alias_gate` | 1 | E12: reuse the `AliasedRenderTargetDropMask` computed in `PrepareDraw` |
+      | `usage_reset_range` | 1 | E12: `ResetUsageTracking` clears only the touched range |
+      | `fast_settings` | 1 | E12: cached `debug.eden.ubo_skip` and hot Settings reads |
+      | `ubo_faststream` | 1 | E13: streamed uniform buffers skip `FindBuffer`, `CreateBuffer` and `TouchBuffer` |
+      | `fast_desc` | 1 | E14: TIC/TSC and texture-handle reads through cached host pointers, invalidated by page-table and device-map epochs |
+      | `fast_cbuf_flush` | 1 | E15: `FlushCaching` passes a span instead of a heap copy and batches query and shader invalidation |
+      | `fast_vtx` | 1 | E16: vertex and index buffers skip `SynchronizeBuffer` while a per-range CPU-write counter is unchanged, and mark usage once per frame |
+
+    - `rp4_dirty_flags.h` (copied again here) marks the `Rp4DirtyFlags` accessors
+      `always_inline`. It changes code generation only and has no switch.
+    - **E13 crash fix.** In `np168`, a binding that skipped `FindBuffer` kept `BufferId{}`
+      (`0xFFFFFFFF`), not `NULL_BUFFER_ID`, and the bind indexed `slot_buffers` with it: BotW
+      crashed on its first draw. `np168b` streams such a binding and returns before any
+      `slot_buffers`, `TouchBuffer` or `Offset` use. A regression test compiles the real
+      `common/slot_vector.h` and reproduces the old crash under ASan.
+    - **`-Wl,-Bsymbolic-functions`** on `libyuzu-android.so` (`jni/CMakeLists.txt`):
+      `R_AARCH64_JUMP_SLOT` relocations fall from 24,922 to 376 (−98.5%, all imports), and the
+      library shrinks by 1.18 MB. Exports, `JNI_OnLoad` and the `Java_*` entry points are unchanged.
+    - Offline: `test_np168` (36), `test_np167_on_np168` (32), `test_np164` (33), `test_np165` (8)
+      and `test_np162` (8), 117 in all, pass under ASan/UBSan/TSan.
+    - `rp4-tuning.diff` is refreshed to the `np168b` tree; copy `rp4_np168.h` and
+      `rp4_dirty_flags.h` alongside it.
+    - Promoted with PanVK `6g-afbc-h16-distinct-ta-p99e` for BotW, zero debug props: pre-heated
+      120 s Kakariko Road **29.85 fps, p90 33.33 ms, p95 33.34 ms** (98.21% within two refreshes);
+      15-minute hot soak **29.69 fps, p90 33.33 ms, p95 33.34 ms** (96.77%, AP 61.3 °C). Link's
+      Awakening on its untouched profile measured 59.89 fps (p99 16.69 ms).
+      See [the BotW thermal steady-state results](../RESULTS.md#botw-thermal-steady-state-p90-30-fps-on-np168b-and-p99e-2026-12-19).

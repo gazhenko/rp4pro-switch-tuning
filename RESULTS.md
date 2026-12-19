@@ -10850,3 +10850,152 @@ Promoted `Eden RP4 np167` + `PanVK 6g-afbc-h16-distinct-ta-p99c` +
 2026-12-18 while leaving all other 35 profiles untouched.
 
 
+## BotW thermal steady-state p90 30 fps on np168b and p99e (2026-12-19)
+
+The 2026-12-18 release held 30 fps in short and 60-second runs, but a one-hour
+real playthrough on the promoted `np167` profile (PanVK `distinct-ta-p99c`)
+showed that it did not stay there once the handheld was fully heat-soaked:
+
+| 1-hour playthrough | fps | p50 ms | p90 ms | p95 ms | p99 ms | ≤ 2v | AP °C |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| All 3,600.5 s (99,791 frames, 0 gaps) | 27.72 | 33.32 | 49.98 | 49.99 | 66.64 | 83.91% | 58.0 avg |
+| Q1 (minutes 0–15) | 29.76 | 33.32 | **33.33** | **33.34** | 49.98 | 97.72% | 49.5 |
+| Q2 (minutes 15–30) | 28.33 | 33.32 | 49.98 | 49.98 | 50.00 | 87.55% | 59.1 |
+| Q3 (minutes 30–45) | 26.29 | 33.33 | 49.99 | 49.99 | 66.65 | 73.15% | 61.4 |
+| Q4 (minutes 45–60) | 26.50 | 33.32 | 49.98 | 49.99 | 66.65 | 75.19% | 61.8 |
+
+That recording read the big core's clock from `scaling_cur_freq`, which showed
+2,600 MHz in every sample of the hour. The fixed-scene hot benchmark below reads
+MediaTek's `/proc/cpufreq/MT_CPU_DVFS_B/cpufreq_freq` instead, and there the
+thermal policy (`PPM_POLICY_THERMAL` active in 100% of samples) pulls `cpu7`
+down to **484–659 MHz** at times. PanVK's default `0xf0` pin keeps Eden's
+`GPU`, `VulkanWorker` and fence threads on the four A78s, so when `cpu7` drops,
+those threads wait on it.
+
+### Method
+
+Every run below is a 120-second Tier 1 capture on Kakariko Road (BotW v1.9.0,
+720p 1× handheld, NCE, `rp4_vsync_pll=true`) after pre-heating the handheld to
+an AP temperature of at least 59.5 °C, the Q3–Q4 steady state of the hour. The
+cadence columns count frames by refresh: `≤ 2v` is frames shorter than 42 ms.
+`B` is the average `MT_CPU_DVFS_B` clock in MHz, with its minimum.
+
+| Run | Setup | fps | p50 | p90 | p95 | p99 | max ms | ≤ 2v | 3v / 4v+ | B MHz avg (min) | AP °C avg / max |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| [baseline](results/bench-botw-hot-baseline-np167-p99c-120s-201442.json) | `np167` + `p99c` promoted, zero props | 25.59 | 33.33 | 49.99 | 49.99 | 66.65 | 83.31 | 66.05% | 966 / 73 | 1,686 (659) | 60.0 / 60.4 |
+| [bigcore70](results/bench-botw-hot-probe-bigcore70-120s-202619.json) | as baseline, test prop `debug.mesa.panvk.bigcore=70` | 27.42 | 33.32 | 49.98 | 49.99 | 49.99 | 83.30 | 80.44% | 623 / 18 | 2,482 (659) | 60.4 / 60.8 |
+| [bigcore0](results/bench-botw-hot-probe-bigcore0-120s-204052.json) | as baseline, test prop `debug.mesa.panvk.bigcore=0` (no pinning) | 27.65 | 33.32 | 49.98 | 49.99 | 50.00 | 50.08 | 80.50% | 644 / 0 | 2,551 (1,937) | 60.1 / 60.6 |
+| [p99d](results/bench-botw-hot-np167-p99d-bigcore0-120s-223650.json) | `np167` + PanVK `p99d`, test props `bigcore=0`, `ubo_gather=0` | 29.44 | 33.32 | 33.34 | 49.98 | 49.99 | 66.64 | 93.60% | 224 / 1 | 2,551 (1,744) | 60.0 / 60.4 |
+| **[np168b + p99e](results/bench-botw-hot-np168b-p99e-zeroprop-120s-232258.json)** | **promoted `np168b` + `p99e`, zero props** | **29.85** | **33.32** | **33.33** | **33.34** | 49.98 | 66.65 | **98.21%** | 61 / 3 | 2,230 (484) | 60.4 / 60.9 |
+| [np168b + p99e mode 7](results/bench-botw-hot-np168b-p99e-mode7-120s-233135.json) | as above, test prop `debug.mesa.panvk.rp4.affinity_mode=7` | 30.00 | 33.32 | 33.33 | 33.33 | 49.98 | 49.99 | 97.60% | 86 / 0 | 2,433 (1,631) | 60.4 / 60.9 |
+
+Screenshots of the promoted run: [pre](shots/botw-np168b-p99e-hot120s-pre.png) /
+[end](shots/botw-np168b-p99e-hot120s-end.png).
+
+The `bigcore` probes confirmed the theory: letting the critical threads leave
+the throttled `cpu7` lifted the hot road from 25.59 to 27.4–27.7 fps. The rest
+came from taking CPU work off Eden's `GPU` thread and PanVK's `VulkanWorker`.
+
+### Tier 2: 15 minutes of continuous hot play
+
+The promoted profile, zero `debug.*` properties, starting pre-heated
+([JSON](results/bench-botw-hot-np168b-p99e-soak15m-235858.json),
+[pre](shots/botw-np168b-p99e-soak15m-pre.png) / [end](shots/botw-np168b-p99e-soak15m-end.png)):
+
+| Window | Frames | fps | p50 ms | p90 ms | p95 ms | p99 ms | ≤ 2v | AP °C avg |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **All 900.01 s** | **26,724** | **29.69** | 33.32 | **33.33** | **33.34** | 49.99 | **96.77%** | 61.3 (max 61.9) |
+| Minutes 0–5 | 8,906 | 29.69 | 33.32 | 33.33 | 33.34 | 49.99 | 96.74% | 60.7 |
+| Minutes 5–10 | 8,900 | 29.67 | 33.32 | 33.33 | 33.34 | 49.99 | 96.72% | 61.5 |
+| Minutes 10–15 | 8,918 | 29.72 | 33.32 | 33.33 | 33.34 | 49.99 | 96.85% | 61.7 |
+
+No gaps and no frames of five refreshes or more (807 three-refresh and 56
+four-refresh frames in 15 minutes). Against the hour's Q3–Q4 at the same AP
+temperature (26.29–26.50 fps, p90 49.99 ms, 73–75% on time), p90 and p95 now
+stay at 33.33–33.34 ms through the whole soak, and the last five minutes are
+as good as the first.
+
+### Eden RP4 `np168b` (`eden/experiments/np168b.patch`)
+
+Six changes to Eden's `GPU` thread, E11–E16, each behind a `debug.eden.*`
+property that is on by default (`0` restores `np167`), plus one link option.
+`np168b` fixes a first-draw crash that `np168` had with E13 on.
+
+- **E11** (`debug.eden.worker_draws=32`): hands recorded work to `VulkanWorker`
+  every 32 draws instead of every 4. The 512-draw flush points are unchanged.
+- **E12:** a lockless atomic early-out in `TickWork`; the per-draw
+  `AliasedRenderTargetDropMask` result reused from `PrepareDraw`; a
+  range-limited `ResetUsageTracking`; cached `debug.eden.ubo_skip` and hot
+  Settings reads; and `always_inline` on `Rp4DirtyFlags`.
+- **E13** (`ubo_faststream`): streamed uniform buffers skip `FindBuffer`,
+  `CreateBuffer` and `TouchBuffer`. In `np168` the skipped binding kept
+  `BufferId{}` (`0xFFFFFFFF`), and the bind indexed `slot_buffers` with it.
+  `np168b` streams and returns before any `slot_buffers` access; a regression
+  test compiles the real `slot_vector.h` and reproduces the old crash.
+- **E14** (`fast_desc`): TIC/TSC entries and texture handles are read through
+  cached host pointers, invalidated by page-table and device-map epochs.
+- **E15** (`fast_cbuf_flush`): `FlushCaching` passes a span instead of a heap
+  copy, and query and shader invalidation are batched per call.
+- **E16** (`fast_vtx`): vertex and index buffers skip `SynchronizeBuffer` when a
+  per-range CPU-write counter is unchanged, and mark usage once per frame.
+- **`-Wl,-Bsymbolic-functions`** on `libyuzu-android.so`: `R_AARCH64_JUMP_SLOT`
+  relocations fall from 24,922 to 376 (−98.5%), and the library shrinks by
+  1.18 MB.
+
+Offline: `test_np168` 36, `test_np167_on_np168` 32, `test_np164` 33,
+`test_np165` 8 and `test_np162` 8 suites pass (117 in all) under
+ASan/UBSan/TSan. APK `eden-rp4-np168b.apk`, SHA-256
+`865f1de5936200cec8df3547d6af7541cac5908859b1608c1e78be80ebefbbe6`, source tree
+`f214f70aba7404d25f0ac71e4ac97fb6bdcf8d28`.
+
+### PanVK `6g-afbc-h16-distinct-ta-p99e` (`panvk/experiments/6g-p99d.patch`, `6g-p99e.patch`)
+
+`p99d` added four switches on top of `p99c`; `p99e` rewrote two of them. All
+default on, and `0` gives the `p99c` path.
+
+- **P7 v2, thermal-adaptive placement** (`debug.mesa.panvk.rp4.affinity_mode`,
+  default 5): reads `/proc/cpufreq/MT_CPU_DVFS_B/cpufreq_freq` once a second.
+  Below 1.9 GHz it trips at once; it recovers after 5 straight samples at
+  2.3 GHz or more. At speed, the critical (`GPU`, `VulkanWorker`,
+  `GPUFencingThrea`), guest and timing threads share all four A78s (`0xf0`).
+  When throttled, the critical threads move to the 2.6 GHz `cpu4–6` (`0x70`)
+  and guest and timing threads may use any core (`0xff`). The 13 audio and
+  helper threads always run on the A55s (`0x0f`). In the promoted hot run the
+  log shows the switch following `cpu7` between 2,600 MHz and 1,107–1,820 MHz.
+- **P8 v2, per-shader template GPU gather** (`ubo_gather`): each VS/FS variant
+  uploads a template of its pushed-UBO words. A draw records one 24-byte item
+  per UBO, and one 64-thread `panlib_rp4_ubo_gather_tpl` compute job at the
+  head of each batch copies them. In a `rp4.prof=1` hot run, write-combined CPU
+  UBO copies fell from 523k–584k/s (70.5–81.4 MB/s, `p99d` with the gather off,
+  cool and hot) to **0/s**, with 7.77–8.19 M words/s gathered and 0 fallbacks.
+  `VulkanWorker` draw time fell from 324–356 ms/s (cool) and 450–470 ms/s (hot)
+  to 184–202 ms/s, and `endR` was 24–28 ms/s.
+- **P9** (`wait_noflush`): a timed kbase wait flushes the submit queue only if
+  its own atom is still queued: 0–2 flushes and 56–75 skipped per second.
+- **P10** (`attr_cache`): a per-command-buffer VS attribute descriptor cache,
+  91.2% hits (124k–132k/s).
+
+Offline: 77 `test_p99e` tests plus re-runs of `p99a` (22), `p99b` (21), `p99c`
+(35) and `p99d` (61), 216 in all, pass under ASan/UBSan/TSan. Zip SHA-256
+`31350d3fcd9bf0f4b0c6db5bec0676a56f18cd152523b50b06abae470f296616`, `.so`
+SHA-256 `e26eded54728b04625e246c41347c8637ef255c0442b9b00823e2d94ffb82ca0`,
+`refs/p99e/tip` `5df02f1c`.
+
+### Cool scenes and Link's Awakening on the promoted builds
+
+All with zero `debug.*` properties:
+
+| Scene | Run | fps | p50 ms | p90 ms | p99 ms | 1% low | max ms | ≤ 2v (1v for LA) | GPU load | Shots |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Impa's Gate | [r1](results/bench-botw-np168b-p99e-gate-r1-000522.json) / [r2](results/bench-botw-np168b-p99e-gate-r2-000545.json) | 29.98 / 29.98 | 33.32 | 33.33 | 33.38 / 49.98 | 29.95 / 20.01 | 49.99 | 596/600 / 593/600 | 92.5% / 91.0% | [pre](shots/botw-np168b-p99e-gate-r1-pre.png) / [end](shots/botw-np168b-p99e-gate-r1-end.png) |
+| Great Plateau Forest | [r1](results/bench-botw-np168b-p99e-forest-r1-000750.json) / [r2](results/bench-botw-np168b-p99e-forest-r2-000813.json) | 30.01 / 30.01 | 33.32 | 33.33 | 33.36 / 33.34 | 29.98 / 29.99 | 49.98 | 599/601 / 600/601 | 89.1% / 91.9% | [pre](shots/botw-np168b-p99e-forest-r1-pre.png) / [end](shots/botw-np168b-p99e-forest-r1-end.png) |
+| Link's Awakening, Mabe Village (untouched LA profile, `np168b`) | [r1](results/bench-la-np168b-check-r1-000235.json) | 59.89 | 16.66 | 16.67 | 16.69 | 59.92 | 33.36 | 1,793/1,797 (99.78%) on 1v | 91.2% | [spawn](shots/la-np168b-check-r1-spawn.png) / [end](shots/la-np168b-check-r1-end.png) |
+
+Link's Awakening rose from 59.79 fps on `np167` to 59.89 fps. Grass,
+campfires, banners, NPCs, shadows and the HUD rendered correctly in every
+linked screenshot. Promoted `Eden RP4 np168b` + `PanVK 6g-afbc-h16-distinct-ta-p99e`
+into BotW's profile
+([01007EF00011E000.ini](configs/per-game-rp4/01007EF00011E000.ini)) on
+2026-12-19; only its driver path changed, and the other 35 profiles are
+untouched.
+

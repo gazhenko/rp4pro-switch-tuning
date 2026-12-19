@@ -1,0 +1,974 @@
+diff --git a/src/panfrost/libpan/libpan_copy.cl b/src/panfrost/libpan/libpan_copy.cl
+index 2293b71b6fd99b90b9177530e7377cce1881626f..210b8031ffce974b3cb7bc598665fd4bbfdac502 100644
+--- a/src/panfrost/libpan/libpan_copy.cl
++++ b/src/panfrost/libpan/libpan_copy.cl
+@@ -82,25 +82,27 @@ panlib_rp4_ubo_gather(global const uint64_t *pairs, uint32_t count)
+    }
+ }
+ 
+-/* rp4 p99d (P8): the pushed UBO words of every draw of a batch, copied by
+- * one job at the head of the batch's vertex/tiler chain. runs[2 * r] is the
+- * destination (FAU table words), runs[2 * r + 1] the source address with
+- * the word count (1..16) in bits 48..63 (panvk_rp4_p99d.h). One workgroup
+- * of 16 threads per run, one word per thread. */
+-KERNEL(16)
+-panlib_rp4_ubo_gather_runs(global const uint64_t *runs, uint32_t count)
++/* rp4 p99e (P8 v2): the pushed UBO words of every draw of a batch, copied
++ * by one job at the head of the batch's vertex/tiler chain. An item is
++ * three 64-bit words (panvk_rp4_p99d.h): the FAU table with the word count
++ * n (1..255) in bits 48..63, the UBO, and the shader's template entries for
++ * that UBO (FAU word in bits 0..15, UBO word in bits 16..31). Four items per
++ * 64-thread workgroup, one per 16-lane sub-group (a Mali-G77 warp); lane l
++ * copies the words l, l + 16, ... */
++KERNEL(64)
++panlib_rp4_ubo_gather_tpl(global const uint64_t *items, uint32_t count)
+ {
+-   const uint32_t r = cl_group_id.x;
+-   const uint32_t lane = cl_local_id.x;
+-   if (r < count) {
+-      const uint64_t d = runs[2 * r];
+-      const uint64_t s = runs[2 * r + 1];
+-      if (lane < (uint32_t)(s >> 48)) {
+-         global uint32_t *dst = (global uint32_t *)(d + 4 * (uint64_t)lane);
+-         global const uint32_t *src =
+-            (global const uint32_t *)((s & 0xffffffffffffUL) +
+-                                      4 * (uint64_t)lane);
+-         *dst = *src;
++   const uint32_t item = (cl_group_id.x << 2) | (cl_local_id.x >> 4);
++   const uint32_t lane = cl_local_id.x & 15u;
++   if (item < count) {
++      const uint64_t w0 = items[3 * item];
++      const uint32_t n = (uint32_t)(w0 >> 48);
++      global uint32_t *dst = (global uint32_t *)(w0 & 0xffffffffffffUL);
++      global const uint32_t *src = (global const uint32_t *)items[3 * item + 1];
++      global const uint32_t *tpl = (global const uint32_t *)items[3 * item + 2];
++      for (uint32_t k = lane; k < n; k += 16u) {
++         const uint32_t e = tpl[k];
++         dst[e & 0xffffu] = src[e >> 16];
+       }
+    }
+ }
+diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+index db9bbb074fa69ee3d1c631cd422a6d930274b8bb..9b002eb128b029f30ec2a04375e98c04a5127356 100644
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -261,11 +261,12 @@ struct panvk_cmd_buffer {
+    struct panvk_rp4_p99b_cache *rp4_p99b;
+    /* rp4 p99d (P8): the UBO words of the open batch gathered by its head
+     * job (panvk_rp4_p99d.h). batch: the batch they belong to (NULL: none),
+-    * index: the job index reserved for the head job, runs: n of cap runs
+-    * (malloc'ed, kept across batches, freed on destroy). */
++    * index: the job index reserved for the head job, items: n of cap
++    * items of RP4_BG_ITEM_U64 words (p99e; malloc'ed, kept across batches,
++    * freed on destroy). */
+    struct panvk_rp4_bg {
+       struct panvk_batch *batch;
+-      uint64_t *runs;
++      uint64_t *items;
+       uint32_t n, cap;
+       uint32_t words, fallback;
+       uint16_t index;
+@@ -415,7 +416,7 @@ bool panvk_per_arch(rp4_bg_enabled)(void);
+ /* Queues the head gather job of `batch` (called when it closes). */
+ void panvk_per_arch(rp4_bg_finish)(struct panvk_cmd_buffer *cmdbuf,
+                                    struct panvk_batch *batch);
+-/* Forgets the gathered words (reset, begin); destroy frees the run array. */
++/* Forgets the gathered words (reset, begin); destroy frees the item array. */
+ void panvk_per_arch(rp4_bg_reset)(struct panvk_cmd_buffer *cmdbuf,
+                                   bool destroy);
+ enum libpan_shaders_program;
+@@ -426,8 +427,9 @@ bool panvk_per_arch(rp4_dispatch_precomp_head)(
+    struct panvk_cmd_buffer *cmdbuf, struct panvk_batch *batch,
+    const struct panlib_precomp_grid *grid, enum libpan_shaders_program idx,
+    void *data, size_t data_size, uint16_t index);
+-/* panvk_rp4_p99d_stat[]: 0 gather batches, 1 runs, 2 words, 3 words left on
+- * the CPU path (fallback), 4 attribute cache hits, 5 misses. */
++/* panvk_rp4_p99d_stat[]: 0 gather batches, 1 items (p99e; p99d: runs),
++ * 2 words, 3 words left on the CPU path (fallback), 4 attribute cache hits,
++ * 5 misses. */
+ extern uint64_t panvk_rp4_p99d_stat[8];
+ #endif
+ 
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+index 773275c3f5dd4da21add7291aa8b71295c914f1b..8f8755b98185337f663ba0551a58f31cfaa88e06 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -319,10 +319,17 @@ rp4_get_dev_tls(struct panvk_cmd_buffer *cmdbuf, uint32_t *stack,
+  * word the compiler promoted from a UBO into the FAU table on the CPU, at
+  * record time. For write-combined memory (Eden's stream buffer) each read
+  * is a DRAM round trip: ~27% of VulkanWorker when hot. With this on, the
+- * draws of v9_cmd_draw_layer() record (FAU table word, UBO word) runs
+- * instead, and the batch's vertex/tiler chain gets one COMPUTE job in front
+- * of all its other jobs that copies them all (panlib_rp4_ubo_gather_runs,
+- * one 16-thread workgroup per run, spread over the shader cores).
++ * draws of v9_cmd_draw_layer() record what to copy instead, and the batch's
++ * vertex/tiler chain gets one COMPUTE job in front of all its other jobs
++ * that copies it all.
++ *
++ * p99e (P8 v2): p99d recorded (FAU word, UBO word) runs, 1.9 words each on
++ * BotW, so the CPU wrote 63 MB/s of runs and the GPU ran 4M nearly empty
++ * workgroups a second. Now each VS/FS variant uploads at creation a
++ * template of its plan (FAU word | UBO word << 16, panvk_vX_shader.c), a
++ * draw records one 24-byte item per gathered UBO (FAU table | count << 48,
++ * UBO address, template address), and panlib_rp4_ubo_gather_tpl runs four
++ * items per 64-thread workgroup, one 16-lane sub-group each.
+  *
+  * Ordering and visibility:
+  *  - the job is the first of the chain and has its own index, reserved when
+@@ -350,7 +357,7 @@ rp4_get_dev_tls(struct panvk_cmd_buffer *cmdbuf, uint32_t *stack,
+  * never earlier than the p99c read at record time. Write-back cached
+  * sources keep the CPU path (p99a direct reads or invalidate + read).
+  *
+- * The head job and every dependent job are in the same batch: the runs, the
++ * The head job and every dependent job are in the same batch: the items, the
+  * reserved index and the batch are tracked together, and a draw only
+  * depends on the index when the batch matches. */
+ static int rp4_bg_mode = -1;
+@@ -363,8 +370,9 @@ panvk_per_arch(rp4_bg_enabled)(void)
+       const int v = rp4_p99d_option("PANVK_RP4_UBO_GATHER",
+                                     "debug.mesa.panvk.rp4.ubo_gather", 1, 0, 1);
+       if (p_atomic_cmpxchg(&rp4_bg_mode, -1, v) == -1)
+-         mesa_logi("rp4: ubo gather %s (p99d: write-combined UBO words "
+-                   "copied by one GPU job per batch)", v ? "on" : "off");
++         mesa_logi("rp4: ubo gather %s (p99e: write-combined UBO words "
++                   "copied by one GPU job per batch, per-shader templates)",
++                   v ? "on" : "off");
+       m = p_atomic_read_relaxed(&rp4_bg_mode);
+    }
+    return m > 0;
+@@ -380,8 +388,8 @@ panvk_per_arch(rp4_bg_reset)(struct panvk_cmd_buffer *cmdbuf, bool destroy)
+    bg->fallback = 0;
+    bg->index = 0;
+    if (destroy) {
+-      free(bg->runs);
+-      bg->runs = NULL;
++      free(bg->items);
++      bg->items = NULL;
+       bg->cap = 0;
+    }
+ }
+@@ -404,23 +412,25 @@ panvk_per_arch(rp4_bg_finish)(struct panvk_cmd_buffer *cmdbuf,
+    bg->n = 0;
+    bg->words = 0;
+    bg->index = 0;
+-   /* A batch reserves its index together with its first run. */
++   /* A batch reserves its index together with its first item. */
+    assert(n && index);
+    if (!n || !index)
+       return;
+ 
+-   struct pan_ptr runs =
+-      panvk_cmd_alloc_dev_mem(cmdbuf, desc, n * 2 * sizeof(uint64_t), 16);
+-   if (!runs.gpu) {
++   struct pan_ptr items =
++      panvk_cmd_alloc_dev_mem(cmdbuf, desc, n * RP4_BG_ITEM_BYTES, 16);
++   if (!items.gpu) {
+       vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+       return;
+    }
+-   memcpy(runs.cpu, bg->runs, n * 2 * sizeof(uint64_t));
++   memcpy(items.cpu, bg->items, n * RP4_BG_ITEM_BYTES);
+ 
+-   struct panlib_rp4_ubo_gather_runs_args args = {runs.gpu, n};
+-   const struct panlib_precomp_grid grid = panlib_1d(n);
++   /* p99e: RP4_BG_ITEMS_PER_WG items per 64-thread workgroup. */
++   struct panlib_rp4_ubo_gather_tpl_args args = {items.gpu, n};
++   const struct panlib_precomp_grid grid =
++      panlib_1d(DIV_ROUND_UP(n, RP4_BG_ITEMS_PER_WG));
+    if (!panvk_per_arch(rp4_dispatch_precomp_head)(
+-          cmdbuf, batch, &grid, PANLIB_RP4_UBO_GATHER_RUNS, &args,
++          cmdbuf, batch, &grid, PANLIB_RP4_UBO_GATHER_TPL, &args,
+           sizeof(args), index)) {
+       vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+       return;
+@@ -429,7 +439,7 @@ panvk_per_arch(rp4_bg_finish)(struct panvk_cmd_buffer *cmdbuf,
+    static bool logged;
+    if (unlikely(!logged)) {
+       logged = true;
+-      mesa_logi("rp4: ubo gather: first batch, %u runs, %u words (p99d)", n,
++      mesa_logi("rp4: ubo gather: first batch, %u items, %u words (p99e)", n,
+                 words);
+    }
+    p_atomic_inc(&panvk_rp4_p99d_stat[0]);
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+index 2792e45b376d818f9a5d0b73bae2bcb3ae1c7cf1..d3bfd49ecb74d4af18f0d2b11bb06d0436145639 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -1159,7 +1159,7 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+                ds[q] = __atomic_exchange_n(&panvk_rp4_p99d_stat[q], 0, __ATOMIC_RELAXED);
+             const uint64_t wf = __atomic_exchange_n(&kbase_rp4_wait_flush, 0, __ATOMIC_RELAXED);
+             const uint64_t wn = __atomic_exchange_n(&kbase_rp4_wait_noflush, 0, __ATOMIC_RELAXED);
+-            mesa_logi("rp4 p99d/s: ubo-gather batches %.0f runs %.0f words %.0f fallback %.0f; "
++            mesa_logi("rp4 p99e/s: ubo-gather batches %.0f items %.0f words %.0f fallback %.0f; "
+                       "attr-cache hits %.0f misses %.0f; kbase wait flushes %.0f skipped %.0f",
+                       ds[0] / s, ds[1] / s, ds[2] / s, ds[3] / s, ds[4] / s, ds[5] / s,
+                       wf / s, wn / s);
+diff --git a/src/panfrost/vulkan/panvk_rp4_p99d.h b/src/panfrost/vulkan/panvk_rp4_p99d.h
+index 5d5ffecae04501c975002f1a8a27a4f89624798d..d9058c2ec8112b423a3c3b6bcf3d1dce5b76c9b7 100644
+--- a/src/panfrost/vulkan/panvk_rp4_p99d.h
++++ b/src/panfrost/vulkan/panvk_rp4_p99d.h
+@@ -2,12 +2,16 @@
+  * Copyright © 2026 rp4pro
+  * SPDX-License-Identifier: MIT
+  *
+- * rp4 p99d: pure helpers of the p99d changes, kept free of driver types so
+- * the offline tests (test_p99d.py) compile this very header.
++ * rp4 p99d/p99e: pure helpers of the p99d and p99e changes, kept free of
++ * driver types so the offline tests (test_p99d.py, test_p99e.py) compile
++ * this very header.
+  *
+- *  P7  role-based CPU placement (vulkan/panvk_vX_device.c)
++ *  P7  role-based CPU placement (vulkan/panvk_vX_device.c); p99e adds the
++ *      thermal-adaptive modes 5..7
+  *  P8  per-batch GPU gather of pushed UBO words (vulkan/panvk_vX_cmd_push_constant.c,
+- *      jm/panvk_vX_cmd_buffer.c, jm/panvk_vX_cmd_precomp.c, libpan/libpan_copy.cl)
++ *      jm/panvk_vX_cmd_buffer.c, jm/panvk_vX_cmd_precomp.c, libpan/libpan_copy.cl);
++ *      p99e: one item per (draw, UBO) over a per-shader template
++ *      (vulkan/panvk_vX_shader.c)
+  *  P10 VS attribute descriptor cache key (jm/panvk_vX_cmd_draw.c)
+  *
+  * P9 (kbase waits) lives in lib/kmod/kbase_kmod.c.
+@@ -67,8 +71,9 @@ rp4_p99d_option(const char *env, const char *prop, int def, int lo, int hi)
+  * policy slows first, to 659 MHz when hot, while L holds 2.6 GHz and LL
+  * 2.0 GHz).
+  * ------------------------------------------------------------------------ */
+-#define RP4_AFF_MODE_MAX 4
+-#define RP4_AFF_DEFAULT_MODE 1
++#define RP4_AFF_MODE_MAX 7
++/* p99e: mode 5, B-core aware (p99d: mode 1). */
++#define RP4_AFF_DEFAULT_MODE 5
+ #define RP4_AFF_LL 0x0fu   /* cpu0-3 */
+ #define RP4_AFF_L 0x70u    /* cpu4-6 */
+ #define RP4_AFF_B 0x80u    /* cpu7 */
+@@ -83,11 +88,26 @@ rp4_p99d_option(const char *env, const char *prop, int def, int lo, int hi)
+ #define RP4_AFF_WARM_MS 15000u
+ #define RP4_AFF_STABLE_PASSES 4u
+ 
++/* p99e, modes 5 and 6: the B core's current frequency (MediaTek PPM; one
++ * line, "658750 KHz\n"), read at most every RP4_AFF_THERMAL_MS. One sample
++ * below RP4_AFF_B_TRIP_KHZ marks the B core throttled; it takes
++ * RP4_AFF_B_RECOVER_SAMPLES consecutive samples at or above
++ * RP4_AFF_B_RECOVER_KHZ to clear it. */
++#define RP4_AFF_B_FREQ_PATH "/proc/cpufreq/MT_CPU_DVFS_B/cpufreq_freq"
++#define RP4_AFF_THERMAL_MS 1000u
++#define RP4_AFF_B_TRIP_KHZ 1900000u
++#define RP4_AFF_B_RECOVER_KHZ 2300000u
++#define RP4_AFF_B_RECOVER_SAMPLES 5u
++
+ enum rp4_aff_role {
+    RP4_AFF_NONE = 0,
+    RP4_AFF_CRIT,   /* GPU, VulkanWorker, GPUFencingThrea */
+    RP4_AFF_GUEST,  /* CPUCore_0..2 (and every other CPUCore_N but 3, CPUThread) */
+-   RP4_AFF_HELPER, /* CPUCore_3, timing, present, services, audio */
++   /* p99d's "helpers", split in p99e (modes 1..4 treat both alike): */
++   RP4_AFF_TIMING, /* CPUCore_3, HostTiming, VulkanPresent, nvservices */
++   RP4_AFF_AUDIO,  /* DSP_AudioRender, AudioRenderSyst, audio, AudioTrack,
++                    * VSyncThread, FS, vi */
++   RP4_AFF_ROLES,
+ };
+ 
+ /* comm is the kernel's thread name, at most 15 characters. */
+@@ -97,17 +117,22 @@ rp4_aff_role_of(const char *comm)
+    static const char *const crit[] = {
+       "GPU", "VulkanWorker", "GPUFencingThrea",
+    };
+-   static const char *const helper[] = {
++   static const char *const timing[] = {
+       "CPUCore_3", "HostTiming", "VulkanPresent", "nvservices",
++   };
++   static const char *const audio[] = {
+       "DSP_AudioRender", "AudioRenderSyst", "audio", "AudioTrack",
+       "VSyncThread", "vi", "FS",
+    };
+    for (unsigned i = 0; i < sizeof(crit) / sizeof(crit[0]); i++)
+       if (!strcmp(comm, crit[i]))
+          return RP4_AFF_CRIT;
+-   for (unsigned i = 0; i < sizeof(helper) / sizeof(helper[0]); i++)
+-      if (!strcmp(comm, helper[i]))
+-         return RP4_AFF_HELPER;
++   for (unsigned i = 0; i < sizeof(timing) / sizeof(timing[0]); i++)
++      if (!strcmp(comm, timing[i]))
++         return RP4_AFF_TIMING;
++   for (unsigned i = 0; i < sizeof(audio) / sizeof(audio[0]); i++)
++      if (!strcmp(comm, audio[i]))
++         return RP4_AFF_AUDIO;
+    if (!strcmp(comm, "CPUThread"))
+       return RP4_AFF_GUEST;
+    if (!strncmp(comm, "CPUCore_", 8) && comm[8] >= '0' && comm[8] <= '9')
+@@ -115,23 +140,58 @@ rp4_aff_role_of(const char *comm)
+    return RP4_AFF_NONE;
+ }
+ 
+-/* The mask a role asks for in a role mode (1..4); 0 = leave the thread
++/* Modes that follow the B core's frequency. */
++static inline bool
++rp4_aff_mode_thermal(int mode)
++{
++   return mode == 5 || mode == 6;
++}
++
++/* The mask a role asks for in a role mode (1..7); 0 = leave the thread
+  * alone. Mode 0 (legacy) and an explicit PANVK_BIGCORE mask do not use
+- * roles. */
++ * roles. `throttled` (the B core, modes 5 and 6) is ignored elsewhere.
++ *
++ *  mode       crit   guest  timing audio
++ *  1          0x70   0x70   0x0f   0x0f   (p99d, timing + audio = helpers)
++ *  2          0x70   0x7f   0x0f   0x0f
++ *  3          0x70   0x0f   0x0f   0x0f
++ *  4          0x70   0x8f   0x0f   0x0f
++ *  5, 6 cool  0xf0   0xf0   0xf0   0x0f
++ *  5 hot      0x70   0xff   0xff   0x0f
++ *  6 hot      0xff   0xff   0xff   0x0f
++ *  7          0x70   0xf0   0xf0   0x0f
++ */
+ static inline uint32_t
+-rp4_aff_role_mask(int mode, enum rp4_aff_role role)
++rp4_aff_role_mask(int mode, enum rp4_aff_role role, bool throttled)
+ {
+    if (mode < 1 || mode > RP4_AFF_MODE_MAX)
+       return 0;
++   if (mode <= 4) {
++      switch (role) {
++      case RP4_AFF_CRIT:
++         return RP4_AFF_L;
++      case RP4_AFF_GUEST:
++         return mode == 1 ? RP4_AFF_L :
++                mode == 2 ? (RP4_AFF_LL | RP4_AFF_L) :
++                mode == 3 ? RP4_AFF_LL :
++                            (RP4_AFF_LL | RP4_AFF_B);
++      case RP4_AFF_TIMING:
++      case RP4_AFF_AUDIO:
++         return RP4_AFF_LL;
++      default:
++         return 0;
++      }
++   }
++   const bool hot = throttled && rp4_aff_mode_thermal(mode);
+    switch (role) {
+    case RP4_AFF_CRIT:
+-      return RP4_AFF_L;
++      if (mode == 7)
++         return RP4_AFF_L;
++      return !hot ? RP4_AFF_BIG : mode == 5 ? RP4_AFF_L : RP4_AFF_ALL;
+    case RP4_AFF_GUEST:
+-      return mode == 1 ? RP4_AFF_L :
+-             mode == 2 ? (RP4_AFF_LL | RP4_AFF_L) :
+-             mode == 3 ? RP4_AFF_LL :
+-                         (RP4_AFF_LL | RP4_AFF_B);
+-   case RP4_AFF_HELPER:
++   case RP4_AFF_TIMING:
++      return hot ? RP4_AFF_ALL : RP4_AFF_BIG;
++   case RP4_AFF_AUDIO:
+       return RP4_AFF_LL;
+    default:
+       return 0;
+@@ -220,20 +280,115 @@ rp4_aff_sig_add(uint64_t sig, int tid, enum rp4_aff_role role)
+    return sig + (x ^ (x >> 29)) + (1ull << 48);
+ }
+ 
++/* p99e (modes 5..7): the available CPUs and the B-core state of a pass are
++ * part of its signature, so a change of either counts as a change of the
++ * thread set (rescans go back to RP4_AFF_FAST_MS). */
++static inline uint64_t
++rp4_aff_sig_state(uint64_t sig, uint32_t avail, bool throttled)
++{
++   uint64_t x = ((uint64_t)avail << 1 | (uint64_t)throttled) + 0x5bd1e995ull;
++   x *= 0xc2b2ae3d27d4eb4full;
++   return sig ^ (x ^ (x >> 31));
++}
++
++/* p99e: the B core's frequency from RP4_AFF_B_FREQ_PATH ("658750 KHz\n"):
++ * leading blanks, a decimal number of kHz that fits 32 bits, then the end,
++ * a blank or the unit. False for anything else (empty, EOF, garbage). */
++static inline bool
++rp4_aff_parse_khz(const char *s, uint32_t *khz)
++{
++   if (!s)
++      return false;
++   while (*s == ' ' || *s == '\t')
++      s++;
++   if (*s < '0' || *s > '9')
++      return false;
++   uint64_t v = 0;
++   for (; *s >= '0' && *s <= '9'; s++) {
++      v = v * 10u + (uint64_t)(*s - '0');
++      if (v > UINT32_MAX)
++         return false;
++   }
++   if (*s && *s != ' ' && *s != '\t' && *s != '\n' && *s != 'K' && *s != 'k')
++      return false;
++   *khz = (uint32_t)v;
++   return true;
++}
++
++/* p99e: B-core throttle state of modes 5 and 6, with hysteresis. */
++struct rp4_aff_thermal {
++   bool throttled;
++   uint32_t good; /* consecutive valid samples >= RP4_AFF_B_RECOVER_KHZ */
++   uint32_t khz;  /* the last valid sample, 0 before the first */
++};
++
++/* Takes one sample (valid = it was read and parsed). An invalid sample
++ * carries no information and changes nothing. Returns true when
++ * `throttled` flipped. */
++static inline bool
++rp4_aff_thermal_sample(struct rp4_aff_thermal *t, bool valid, uint32_t khz)
++{
++   if (!valid)
++      return false;
++   t->khz = khz;
++   if (!t->throttled) {
++      if (khz > 0 && khz < RP4_AFF_B_TRIP_KHZ) {
++         t->throttled = true;
++         t->good = 0;
++         return true;
++      }
++      return false;
++   }
++   if (khz < RP4_AFF_B_RECOVER_KHZ) {
++      t->good = 0;
++      return false;
++   }
++   if (++t->good < RP4_AFF_B_RECOVER_SAMPLES)
++      return false;
++   t->throttled = false;
++   t->good = 0;
++   return true;
++}
++
++/* p99e, modes 5 and 6: the delay before the next wake-up, the next rescan
++ * (`scan_ms` after the last one) or the next B-core read
++ * (RP4_AFF_THERMAL_MS after the last one), whichever comes first. The
++ * `since` values are measured from the start of the current wake-up, after
++ * it did whatever was due. */
++static inline unsigned
++rp4_aff_tick_ms(unsigned scan_ms, uint64_t since_scan_ms,
++                uint64_t since_read_ms)
++{
++   const uint64_t a = since_scan_ms < scan_ms ? scan_ms - since_scan_ms : 0;
++   const uint64_t b = since_read_ms < RP4_AFF_THERMAL_MS ?
++                         RP4_AFF_THERMAL_MS - since_read_ms : 0;
++   const uint64_t d = a < b ? a : b;
++   return d ? (unsigned)d : 1u;
++}
++
+ /* --------------------------------------------------------------------------
+- * P8: runs of UBO words copied by panlib_rp4_ubo_gather_runs().
++ * P8: UBO words copied by panlib_rp4_ubo_gather_tpl() (p99e).
+  *
+- * A run is two 64-bit words: the destination (a FAU table word) and the
+- * source address with the word count (1..RP4_BG_RUN_MAX) in bits 48..63.
+- * Consecutive words whose destination and source both follow the previous
+- * word extend the last run. The kernel runs one workgroup of RP4_BG_RUN_MAX
+- * threads per run.
++ * At shader creation, each VS/FS variant with a pushed-UBO plan uploads a
++ * template: entry k is the plan's k-th word, its FAU word index in bits
++ * 0..15 and its UBO byte offset / 4 in bits 16..31 (rp4_bg_tpl_entry()).
++ * A draw then records one item per gathered UBO: three 64-bit words, the
++ * FAU table address with the word count (1..RP4_BG_MAX_WORDS) in bits
++ * 48..63, the UBO address, and the address of the UBO's first template
++ * entry. The kernel runs 64-thread workgroups, four 16-lane sub-groups, one
++ * item each; a lane copies the words k = lane, lane + 16, ...
+  * ------------------------------------------------------------------------ */
+-#define RP4_BG_RUN_MAX 16u
+ #define RP4_BG_VA_BITS 48
+ #define RP4_BG_VA_MASK ((UINT64_C(1) << RP4_BG_VA_BITS) - 1)
+-/* Runs per batch; a span that does not fit takes the CPU path. */
+-#define RP4_BG_MAX_RUNS 16384u
++/* Items per batch; a UBO that does not fit takes the CPU path. */
++#define RP4_BG_MAX_ITEMS 16384u
++/* Words per item. */
++#define RP4_BG_MAX_WORDS 255u
++#define RP4_BG_ITEM_U64 3u
++#define RP4_BG_ITEM_BYTES (RP4_BG_ITEM_U64 * 8u)
++/* Items per 64-thread workgroup (16 lanes each). */
++#define RP4_BG_ITEMS_PER_WG 4u
++#define RP4_BG_LANES 16u
+ 
+ static inline bool
+ rp4_bg_va_ok(uint64_t va, uint32_t bytes)
+@@ -242,33 +397,25 @@ rp4_bg_va_ok(uint64_t va, uint32_t bytes)
+           ((va + bytes - 1) >> RP4_BG_VA_BITS) == 0;
+ }
+ 
+-/* Adds one word; false when a new run is needed and `cap` runs are used. */
++/* One template entry: the FAU word `dst` and the UBO byte offset `off`.
++ * False when it does not fit the encoding (the shader keeps the CPU path). */
+ static inline bool
+-rp4_bg_push(uint64_t *runs, uint32_t *n, uint32_t cap, uint64_t dst,
+-            uint64_t src)
++rp4_bg_tpl_entry(uint32_t dst, uint32_t off, uint32_t *e)
+ {
+-   if (*n) {
+-      uint64_t *r = &runs[2 * (*n - 1)];
+-      const uint32_t cnt = (uint32_t)(r[1] >> RP4_BG_VA_BITS);
+-      const uint64_t rs = r[1] & RP4_BG_VA_MASK;
+-      if (cnt < RP4_BG_RUN_MAX && r[0] + 4ull * cnt == dst &&
+-          rs + 4ull * cnt == src) {
+-         r[1] += UINT64_C(1) << RP4_BG_VA_BITS;
+-         return true;
+-      }
+-   }
+-   if (*n >= cap)
++   if (dst > 0xffffu || (off & 3u) || (off >> 2) > 0xffffu)
+       return false;
+-   runs[2 * *n] = dst;
+-   runs[2 * *n + 1] = src | (UINT64_C(1) << RP4_BG_VA_BITS);
+-   (*n)++;
++   *e = dst | ((off >> 2) << 16);
+    return true;
+ }
+ 
+-static inline uint32_t
+-rp4_bg_run_words(const uint64_t *runs, uint32_t i)
++/* Writes item `it` (RP4_BG_ITEM_U64 words). */
++static inline void
++rp4_bg_item(uint64_t *it, uint64_t fau_gpu, uint32_t words, uint64_t ubo_va,
++            uint64_t tpl_gpu)
+ {
+-   return (uint32_t)(runs[2 * i + 1] >> RP4_BG_VA_BITS);
++   it[0] = fau_gpu | ((uint64_t)words << RP4_BG_VA_BITS);
++   it[1] = ubo_va;
++   it[2] = tpl_gpu;
+ }
+ 
+ /* --------------------------------------------------------------------------
+diff --git a/src/panfrost/vulkan/panvk_shader.h b/src/panfrost/vulkan/panvk_shader.h
+index 9cf84702c16589f1529195828596bed2d33bb801..dbf9cd04521e9c35534880a8e6a24df909ebc693 100644
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -604,6 +604,13 @@ struct panvk_shader_variant {
+ #if PAN_ARCH >= 9
+    struct rp4_ubo_plan rp4_plan;
+ #endif
++#if PAN_ARCH == 9
++   /* rp4 p99e (P8 v2): the plan's gather template (rp4_plan.count 32-bit
++    * entries, FAU word | UBO word << 16) in device memory, uploaded with the
++    * shader and freed with it; rp4_tpl_gpu = 0: none, the CPU path. */
++   struct panvk_priv_mem rp4_tpl_mem;
++   uint64_t rp4_tpl_gpu;
++#endif
+ 
+    const void *bin_ptr;
+    uint32_t bin_size;
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
+index 3fa5cd441ba924c054da6dd9d759e3f63235e539..6b0bebf18ac0571e08c2143c2fb77e8d1a402df9 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
+@@ -53,49 +53,52 @@ rp4_uc_mode(void)
+ #include "panvk_rp4_p99d.h"
+ 
+ /* rp4 p99d (P8): this FAU table may get words gathered at the head of the
+- * batch (see rp4_bg_finish() in jm/panvk_vX_cmd_buffer.c). */
++ * batch (see rp4_bg_finish() in jm/panvk_vX_cmd_buffer.c). p99e: only a
++ * shader with a gather template (panvk_vX_shader.c) can. */
+ static bool
+ rp4_bg_table(const struct panvk_cmd_buffer *cmdbuf,
+              const struct panvk_shader_variant *shader, uint32_t repeat_count)
+ {
+    return cmdbuf->state.gfx.rp4_bg_allow && repeat_count == 1 &&
+           cmdbuf->cur_batch && shader->rp4_plan.count &&
++          shader->rp4_tpl_gpu &&
+           (shader->info.stage == MESA_SHADER_VERTEX ||
+            shader->info.stage == MESA_SHADER_FRAGMENT) &&
+           panvk_per_arch(rp4_bg_enabled)();
+ }
+ 
+ /* rp4 p99d (P8): the words [j, end) of the plan (one UBO, every word inside
+- * its descriptor range) become runs of the open batch's head gather; their
+- * FAU slots are zeroed on the CPU and written by the GPU before any reader
+- * of the table runs. False (nothing recorded): the caller reads them on the
+- * CPU as in p99c. */
++ * its descriptor range) are copied by the open batch's head gather, which
++ * writes them before any reader of the table runs. p99e (P8 v2): one item
++ * of three 64-bit words for the whole UBO, pointing at the plan's entries
++ * [j, end) of the shader's template; no per-word work, and the CPU leaves
++ * the slots alone (the GPU overwrites every one of them). False (nothing
++ * recorded): the caller reads the words on the CPU as in p99c. */
+ static bool
+ rp4_bg_take(struct panvk_cmd_buffer *cmdbuf,
+             const struct panvk_shader_variant *shader, unsigned j,
+-            unsigned end, uint64_t *repeat_faus, uint64_t fau_gpu,
+-            uint64_t ubo_va, uint32_t ubo_size)
++            unsigned end, uint64_t fau_gpu, uint64_t ubo_va,
++            uint32_t ubo_size)
+ {
+    const struct rp4_ubo_plan *plan = &shader->rp4_plan;
+-   const struct pan_fau_layout *fau = &shader->info.fau;
+    struct panvk_rp4_bg *bg = &cmdbuf->rp4_bg;
+    struct panvk_batch *batch = cmdbuf->cur_batch;
+    const uint32_t words = end - j;
+ 
+-   if (!batch || (bg->batch && bg->batch != batch) || !words ||
++   if (!batch || (bg->batch && bg->batch != batch) || !shader->rp4_tpl_gpu ||
++       !words || words > RP4_BG_MAX_WORDS || j >= end || end > plan->count ||
+        !rp4_bg_va_ok(ubo_va, ubo_size) ||
+        !rp4_bg_va_ok(fau_gpu, shader->fau.total_count * sizeof(uint64_t)) ||
+-       bg->n + words > RP4_BG_MAX_RUNS)
++       !rp4_bg_va_ok(shader->rp4_tpl_gpu, plan->count * sizeof(uint32_t)) ||
++       bg->n >= RP4_BG_MAX_ITEMS)
+       return false;
+-   if (bg->n + words > bg->cap) {
+-      uint32_t cap = MAX2(bg->cap * 2, 256u);
+-      while (cap < bg->n + words)
+-         cap *= 2;
+-      cap = MIN2(cap, RP4_BG_MAX_RUNS);
+-      uint64_t *runs = realloc(bg->runs, cap * 2 * sizeof(uint64_t));
+-      if (!runs)
++   if (bg->n >= bg->cap) {
++      const uint32_t cap = MIN2(MAX2(bg->cap * 2, 256u), RP4_BG_MAX_ITEMS);
++      uint64_t *items =
++         realloc(bg->items, (size_t)cap * RP4_BG_ITEM_BYTES);
++      if (!items)
+          return false;
+-      bg->runs = runs;
++      bg->items = items;
+       bg->cap = cap;
+    }
+    if (!bg->index) {
+@@ -105,14 +108,9 @@ rp4_bg_take(struct panvk_cmd_buffer *cmdbuf,
+       bg->index = ++batch->vtc_jc.job_index;
+       bg->batch = batch;
+    }
+-   for (unsigned k = j; k < end; ++k) {
+-      const unsigned dst = plan->indices[k];
+-      const uint32_t off = fau->words[dst].relocation.offset;
+-      ASSERTED const bool ok = rp4_bg_push(bg->runs, &bg->n, bg->cap,
+-                                           fau_gpu + 4ull * dst, ubo_va + off);
+-      assert(ok);
+-      memset((uint8_t *)repeat_faus + 4 * dst, 0, 4);
+-   }
++   rp4_bg_item(&bg->items[RP4_BG_ITEM_U64 * bg->n], fau_gpu, words, ubo_va,
++               shader->rp4_tpl_gpu + 4ull * j);
++   bg->n++;
+    bg->words += words;
+    if (shader->info.stage == MESA_SHADER_VERTEX)
+       cmdbuf->state.gfx.rp4_bg_vs = true;
+@@ -219,8 +217,8 @@ rp4_fill_ubo_relocs(struct panvk_cmd_buffer *cmdbuf,
+              * bulk copy below reads word by word from DRAM. */
+             const struct rp4_ubo_span *span = &plan->spans[ubo];
+             if ((uint32_t)span->last + 4u <= cached_size &&
+-                rp4_bg_take(cmdbuf, shader, j, span->end, repeat_faus,
+-                            repeat_faus_gpu, cached_va, cached_size)) {
++                rp4_bg_take(cmdbuf, shader, j, span->end, repeat_faus_gpu,
++                            cached_va, cached_size)) {
+                bg_words += span->end - j;
+                j = span->end - 1;
+                continue;
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index 9f6e22a83e9c83a8e37e246635c3c92beee2a1ac..358fb587a6f9da3b655efa6bc8c9557ca147a6c9 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -799,7 +799,8 @@ rp4_adpf_refresh(const int32_t *tids, unsigned n)
+ 
+ /* rp4 p99d (P7): -1 = an explicit PANVK_BIGCORE mask (one mask for the
+  * p99c thread list), 0 = legacy (0xf0 for that list, the p99c default),
+- * 1..4 = role-based placement (panvk_rp4_p99d.h). */
++ * 1..7 = role-based placement (panvk_rp4_p99d.h; 5..7 since p99e, 5 and 6
++ * follow the B core's frequency). */
+ static int rp4_aff_mode = -1;
+ 
+ static uint32_t
+@@ -840,6 +841,20 @@ rp4_aff_set(cpu_set_t *set, uint32_t mask)
+          CPU_SET(c, set);
+ }
+ 
++/* rp4 p99e (P7 v2): one sample of the B core's current frequency (MediaTek
++ * PPM, world-readable); false when it cannot be read or parsed. */
++static bool
++rp4_aff_read_b_khz(uint32_t *khz)
++{
++   char buf[64];
++   FILE *f = fopen(RP4_AFF_B_FREQ_PATH, "r");
++   if (!f)
++      return false;
++   const bool got = fgets(buf, sizeof(buf), f) != NULL;
++   fclose(f);
++   return got && rp4_aff_parse_khz(buf, khz);
++}
++
+ static void *
+ rp4_bigcore_thread(void *arg)
+ {
+@@ -851,27 +866,61 @@ rp4_bigcore_thread(void *arg)
+          CPU_SET(c, &set);
+    const int mode = rp4_aff_mode;
+    const bool roles = mode >= 1;
++   /* p99e: modes 5 and 6 also wake every RP4_AFF_THERMAL_MS to read the B
++    * core's frequency (one small file); /proc/self/task is only rescanned
++    * when the rescan is due or the B-core state flipped. */
++   const bool thermal = rp4_aff_mode_thermal(mode);
+    const int64_t t0 = os_time_get_nano();
+    uint64_t last_sig = 0;
+    unsigned stable = 0;
+    uint32_t last_avail = UINT32_MAX;
++   struct rp4_aff_thermal th = {0};
++   bool first = true, read_fail_logged = false;
++   uint64_t last_scan_ms = 0, last_read_ms = 0;
++   unsigned scan_ms = RP4_AFF_FAST_MS;
+    for (;;) {
++      bool flip = false;
++      if (thermal) {
++         const uint64_t now_ms =
++            (uint64_t)(os_time_get_nano() - t0) / 1000000ull;
++         if (first || now_ms - last_read_ms >= RP4_AFF_THERMAL_MS) {
++            uint32_t khz = 0;
++            const bool valid = rp4_aff_read_b_khz(&khz);
++            if (!valid && !read_fail_logged) {
++               read_fail_logged = true;
++               mesa_logi("rp4 affinity: %s unreadable, B core taken as not "
++                         "throttled (p99e)", RP4_AFF_B_FREQ_PATH);
++            }
++            flip = rp4_aff_thermal_sample(&th, valid, khz);
++            last_read_ms = now_ms;
++         }
++         if (!first && !flip && now_ms - last_scan_ms < scan_ms) {
++            /* an intermediate tick: no rescan */
++            usleep(rp4_aff_tick_ms(scan_ms, now_ms - last_scan_ms,
++                                   now_ms - last_read_ms) * 1000u);
++            continue;
++         }
++         last_scan_ms = now_ms;
++      }
++      first = false;
+       /* p99d: role masks follow CPU hotplug and isolation (PPM). */
+       const uint32_t avail = roles ? rp4_aff_read_avail() : RP4_AFF_ALL;
+-      cpu_set_t role_set[4];
+-      uint32_t role_mask[4] = {0};
++      cpu_set_t role_set[RP4_AFF_ROLES];
++      uint32_t role_mask[RP4_AFF_ROLES] = {0};
+       if (roles) {
+-         for (unsigned r = RP4_AFF_CRIT; r <= RP4_AFF_HELPER; r++) {
++         for (unsigned r = RP4_AFF_CRIT; r < RP4_AFF_ROLES; r++) {
+             role_mask[r] = rp4_aff_effective(
+-               rp4_aff_role_mask(mode, (enum rp4_aff_role)r), avail);
++               rp4_aff_role_mask(mode, (enum rp4_aff_role)r, th.throttled),
++               avail);
+             rp4_aff_set(&role_set[r], role_mask[r]);
+          }
+       }
+       DIR *d = opendir("/proc/self/task");
+       uint64_t sig = 0;
++      unsigned by_role[RP4_AFF_ROLES] = {0};
+       if (d) {
+          struct dirent *e;
+-         unsigned pinned = 0, by_role[4] = {0};
++         unsigned pinned = 0;
+          int32_t tids[64];
+          unsigned ntids = 0;
+          while ((e = readdir(d))) {
+@@ -914,14 +963,29 @@ rp4_bigcore_thread(void *arg)
+             logged = true;
+          }
+          if (roles && pinned && avail != last_avail) {
+-            mesa_logi("rp4 affinity: mode=%d avail 0x%02x: crit %u -> 0x%02x, "
+-                      "guest %u -> 0x%02x, helper %u -> 0x%02x (p99d)",
+-                      mode, avail, by_role[RP4_AFF_CRIT], role_mask[RP4_AFF_CRIT],
++            mesa_logi("rp4 affinity: mode=%d avail 0x%02x%s: crit %u -> 0x%02x, "
++                      "guest %u -> 0x%02x, timing %u -> 0x%02x, audio %u -> 0x%02x (p99e)",
++                      mode, avail,
++                      !thermal ? "" : th.throttled ? " B throttled" : " B at speed",
++                      by_role[RP4_AFF_CRIT], role_mask[RP4_AFF_CRIT],
+                       by_role[RP4_AFF_GUEST], role_mask[RP4_AFF_GUEST],
+-                      by_role[RP4_AFF_HELPER], role_mask[RP4_AFF_HELPER]);
++                      by_role[RP4_AFF_TIMING], role_mask[RP4_AFF_TIMING],
++                      by_role[RP4_AFF_AUDIO], role_mask[RP4_AFF_AUDIO]);
+             last_avail = avail;
+          }
+       }
++      if (flip)
++         mesa_logi("rp4 affinity: mode=%d b_khz=%u -> %s: crit %u -> 0x%02x, "
++                   "guest %u -> 0x%02x, timing %u -> 0x%02x, audio %u -> 0x%02x (p99e)",
++                   mode, th.khz, th.throttled ? "throttled" : "at speed",
++                   by_role[RP4_AFF_CRIT], role_mask[RP4_AFF_CRIT],
++                   by_role[RP4_AFF_GUEST], role_mask[RP4_AFF_GUEST],
++                   by_role[RP4_AFF_TIMING], role_mask[RP4_AFF_TIMING],
++                   by_role[RP4_AFF_AUDIO], role_mask[RP4_AFF_AUDIO]);
++      /* p99e (modes 5..7): a change of the available CPUs or of the B-core
++       * state is a change of the set, as a thread change is. */
++      if (mode >= 5)
++         sig = rp4_aff_sig_state(sig, avail, th.throttled);
+       /* p99d: role modes back off to 5 s once the threads are stable; the
+        * explicit and legacy masks keep the p99c 500 ms. */
+       unsigned ms = RP4_AFF_FAST_MS;
+@@ -931,6 +995,14 @@ rp4_bigcore_thread(void *arg)
+          ms = rp4_aff_interval_ms(
+             (uint64_t)(os_time_get_nano() - t0) / 1000000ull, stable);
+       }
++      if (thermal) {
++         /* p99e: wake for the next B-core read, rescan after `ms`. */
++         scan_ms = ms;
++         const uint64_t now_ms =
++            (uint64_t)(os_time_get_nano() - t0) / 1000000ull;
++         ms = rp4_aff_tick_ms(scan_ms, now_ms - last_scan_ms,
++                              now_ms - last_read_ms);
++      }
+       usleep(ms * 1000u);
+    }
+    return NULL;
+@@ -1106,26 +1178,46 @@ rp4_bigcore_start(void)
+    /* rp4 profile: default 0xf0 (the A78 cores of the Dimensity 1100); "0" = off. */
+    rp4_bigcore_mask = e && e[0] ? strtoul(e, NULL, 16) : 0xf0;
+    /* rp4 p99d (P7): with no PANVK_BIGCORE, PANVK_RP4_AFFINITY_MODE
+-    * (debug.mesa.panvk.rp4.affinity_mode) picks the placement, default 1:
+-    * GPU, VulkanWorker, GPUFencingThrea and CPUCore_0..2 on cpu4-6, helpers
+-    * and audio on cpu0-3, never cpu7 (the core PPM slows first when hot).
+-    * 0 = the p99c blanket 0xf0. An explicit PANVK_BIGCORE wins verbatim. */
++    * (debug.mesa.panvk.rp4.affinity_mode) picks the placement, default 5
++    * since p99e: GPU, VulkanWorker, GPUFencingThrea, the guest cores and
++    * the timing threads on cpu4-7 while the B core (cpu7) runs at speed;
++    * once PPM slows it (MT_CPU_DVFS_B below 1.9 GHz), the critical threads
++    * move to cpu4-6 and the guest and timing threads may use every core.
++    * Audio always on cpu0-3. 1..4 = the p99d role modes, 6 = 5 with
++    * everything on 0xff when hot, 7 = a static split, 0 = the p99c blanket
++    * 0xf0. An explicit PANVK_BIGCORE wins verbatim. */
+    if (e && e[0]) {
+       rp4_aff_mode = -1;
+-      mesa_logi("rp4 affinity: mode=explicit bigcore mask 0x%lx (p99d)",
++      mesa_logi("rp4 affinity: mode=explicit bigcore mask 0x%lx (p99e)",
+                 rp4_bigcore_mask);
+    } else {
+       rp4_aff_mode = rp4_p99d_option("PANVK_RP4_AFFINITY_MODE",
+                                      "debug.mesa.panvk.rp4.affinity_mode",
+                                      RP4_AFF_DEFAULT_MODE, 0, RP4_AFF_MODE_MAX);
+-      if (rp4_aff_mode >= 1)
+-         mesa_logi("rp4 affinity: mode=%d crit 0x%02x guest 0x%02x helper 0x%02x, "
+-                   "online/isolated-aware, rescan 500 ms then 5 s (p99d)",
+-                   rp4_aff_mode, rp4_aff_role_mask(rp4_aff_mode, RP4_AFF_CRIT),
+-                   rp4_aff_role_mask(rp4_aff_mode, RP4_AFF_GUEST),
+-                   rp4_aff_role_mask(rp4_aff_mode, RP4_AFF_HELPER));
++      const int m = rp4_aff_mode;
++      if (rp4_aff_mode_thermal(m))
++         mesa_logi("rp4 affinity: mode=%d crit 0x%02x guest 0x%02x timing 0x%02x "
++                   "audio 0x%02x; B throttled: crit 0x%02x guest 0x%02x "
++                   "timing 0x%02x audio 0x%02x; B-core poll %u ms, "
++                   "online/isolated-aware, rescan 500 ms then 5 s (p99e)",
++                   m, rp4_aff_role_mask(m, RP4_AFF_CRIT, false),
++                   rp4_aff_role_mask(m, RP4_AFF_GUEST, false),
++                   rp4_aff_role_mask(m, RP4_AFF_TIMING, false),
++                   rp4_aff_role_mask(m, RP4_AFF_AUDIO, false),
++                   rp4_aff_role_mask(m, RP4_AFF_CRIT, true),
++                   rp4_aff_role_mask(m, RP4_AFF_GUEST, true),
++                   rp4_aff_role_mask(m, RP4_AFF_TIMING, true),
++                   rp4_aff_role_mask(m, RP4_AFF_AUDIO, true),
++                   RP4_AFF_THERMAL_MS);
++      else if (m >= 1)
++         mesa_logi("rp4 affinity: mode=%d crit 0x%02x guest 0x%02x timing 0x%02x "
++                   "audio 0x%02x, online/isolated-aware, rescan 500 ms then 5 s (p99e)",
++                   m, rp4_aff_role_mask(m, RP4_AFF_CRIT, false),
++                   rp4_aff_role_mask(m, RP4_AFF_GUEST, false),
++                   rp4_aff_role_mask(m, RP4_AFF_TIMING, false),
++                   rp4_aff_role_mask(m, RP4_AFF_AUDIO, false));
+       else
+-         mesa_logi("rp4 affinity: mode=0 legacy mask 0x%lx (p99d)",
++         mesa_logi("rp4 affinity: mode=0 legacy mask 0x%lx (p99e)",
+                    rp4_bigcore_mask);
+    }
+    const char *sp = os_get_option("PANVK_CPU_SPIN");
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index a241a6288b1880866b009c75538cb7c945d7dd22..a9ee8d350a81b50dce5d4b5947b51d7f9e432fb5 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -22,6 +22,10 @@
+ #include "panvk_physical_device.h"
+ #include "panvk_sampler.h"
+ #include "panvk_shader.h"
++#if PAN_ARCH == 9
++/* rp4 p99e (P8 v2): rp4_bg_tpl_entry() */
++#include "panvk_rp4_p99d.h"
++#endif
+ #include "panvk_v7_knobs.h"
+ #if PAN_ARCH >= 9
+ #include "panvk_gpu_prerast.h"
+@@ -4221,12 +4225,67 @@ shader_ftz_mode(struct panvk_shader_variant *shader)
+ }
+ #endif
+ 
++#if PAN_ARCH == 9
++/* rp4 p99e (P8 v2): the gather template of a plan (rp4_ubo_plan, see
++ * panvk_shader.h): entry k = the plan's k-th FAU word | its UBO word << 16
++ * (rp4_bg_tpl_entry()). False when a word does not fit. */
++static bool
++rp4_shader_tpl_build(const struct pan_fau_layout *fau,
++                     const struct rp4_ubo_plan *plan, uint32_t *tpl)
++{
++   for (unsigned k = 0; k < plan->count; ++k) {
++      const uint32_t dst = plan->indices[k];
++      if (dst >= fau->count ||
++          !rp4_bg_tpl_entry(dst, fau->words[dst].relocation.offset, &tpl[k]))
++         return false;
++   }
++   return true;
++}
++
++/* rp4 p99e (P8 v2): uploads the template of a VS or FS variant with pushed
++ * UBO words, from the device's RW pool like the shader's other descriptors
++ * (written and flushed once here, never written again, freed by
++ * panvk_shader_variant_destroy()). Without one (gather off, no plan, a word
++ * that does not fit, no memory) every draw of the shader takes the p99c CPU
++ * path. */
++static void
++rp4_shader_upload_tpl(struct panvk_device *dev,
++                      struct panvk_shader_variant *shader)
++{
++   const struct rp4_ubo_plan *plan = &shader->rp4_plan;
++   uint32_t tpl[PAN_MAX_PUSH];
++
++   STATIC_ASSERT(ARRAY_SIZE(plan->indices) <= ARRAY_SIZE(tpl));
++   if (!plan->count || plan->count > ARRAY_SIZE(tpl) ||
++       (shader->info.stage != MESA_SHADER_VERTEX &&
++        shader->info.stage != MESA_SHADER_FRAGMENT) ||
++       !panvk_per_arch(rp4_bg_enabled)() ||
++       !rp4_shader_tpl_build(&shader->info.fau, plan, tpl))
++      return;
++
++   struct panvk_priv_mem mem = panvk_pool_upload_aligned(
++      &dev->mempools.rw, tpl, plan->count * sizeof(uint32_t), 64);
++   if (!panvk_priv_mem_check_alloc(mem))
++      return;
++   if (!panvk_priv_mem_host_addr(mem)) {
++      panvk_pool_free_mem(&mem);
++      return;
++   }
++   shader->rp4_tpl_mem = mem;
++   shader->rp4_tpl_gpu = panvk_priv_mem_dev_addr(mem);
++}
++#endif
++
+ static VkResult
+ panvk_shader_upload(struct panvk_device *dev,
+                     struct panvk_shader_variant *shader,
+                     const VkAllocationCallbacks *pAllocator)
+ {
+    shader->code_mem = (struct panvk_priv_mem){0};
++#if PAN_ARCH == 9
++   shader->rp4_tpl_mem = (struct panvk_priv_mem){0};
++   shader->rp4_tpl_gpu = 0;
++#endif
+ 
+ #if PAN_ARCH < 9
+    shader->data_mem = (struct panvk_priv_mem){0};
+@@ -4381,6 +4440,11 @@ panvk_shader_upload(struct panvk_device *dev,
+    }
+ #endif
+ 
++#if PAN_ARCH == 9
++   /* rp4 p99e (P8 v2): last, after every step that can fail. */
++   rp4_shader_upload_tpl(dev, shader);
++#endif
++
+    return VK_SUCCESS;
+ }
+ 
+@@ -4391,6 +4455,10 @@ panvk_shader_variant_destroy(struct panvk_shader_variant *shader)
+    ralloc_free((void *)shader->nir_str);
+ 
+    panvk_pool_free_mem(&shader->code_mem);
++#if PAN_ARCH == 9
++   panvk_pool_free_mem(&shader->rp4_tpl_mem);
++   shader->rp4_tpl_gpu = 0;
++#endif
+ 
+ #if PAN_ARCH < 9
+    panvk_pool_free_mem(&shader->data_mem);

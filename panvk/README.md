@@ -541,6 +541,69 @@ CPU time by 31%, and skip 93% of redundant end-of-atom L2 cache cleans safely:
 
 See [BotW p99 Wave 2 & Wave 3 results](../RESULTS.md#botw-p99-30-fps-locked-across-all-scenes-and-60-s-kakariko-soak-2026-12-18).
 
+#### BotW thermal steady-state series (`p99d` → `p99e`)
+
+Two more cumulative patches on top of `p99c` (or the combined
+[distinct-ta-to-p99e patch](experiments/6g-distinct-ta-to-p99e.patch), 27 files,
++3374/−184, applying to `refs/p99a/base`) hold BotW's p90 and p95 at 33.33–33.34 ms
+once the handheld is heat-soaked. Every switch defaults to 1, and `0` gives the `p99c` path.
+
+- **[`6g-p99d.patch`](experiments/6g-p99d.patch)** (12 files, +1076/−47, applies to
+  `refs/p99d/base` = `refs/p99c/tip`):
+  - **P9, kbase waits flush only their own atom (`PANVK_RP4_WAIT_NOFLUSH` /
+    `debug.mesa.panvk.rp4.wait_noflush`):** a timed `kbase_wait_atom()` flushes `pend_buf`
+    only while its atom is still queued, checked on every 1 ms poll. On BotW: 0–2 flushes
+    and 56–75 skipped per second. Offline TSan run: `JOB_SUBMIT` ioctls 3,772 → 2,141 for
+    9,000 atoms.
+  - **P10, VS attribute descriptor cache (`PANVK_RP4_ATTR_CACHE` /
+    `debug.mesa.panvk.rp4.attr_cache`):** keeps the last 4 attribute layouts per command
+    buffer, keyed by value with an FNV-1a hash and a full `memcmp`. On BotW: 91.2% hits
+    (124k–132k/s).
+  - P7 (role-based placement, modes 1–4) and P8 (per-word GPU gather runs) were rewritten in
+    `p99e`.
+- **[`6g-p99e.patch`](experiments/6g-p99e.patch)** (`Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct-ta-p99e.zip`,
+  9 files, +468/−142, applies to `refs/p99e/base` = `refs/p99d/tip`,
+  zip SHA-256 `31350d3fcd9bf0f4b0c6db5bec0676a56f18cd152523b50b06abae470f296616`,
+  `.so` SHA-256 `e26eded54728b04625e246c41347c8637ef255c0442b9b00823e2d94ffb82ca0`,
+  `refs/p99e/tip` `5df02f1c92f975fd5fa6fc31ef758975bb48734b`,
+  **promoted in the BotW profile on 2026-12-19**):
+  - **P7 v2, thermal-adaptive placement (`PANVK_RP4_AFFINITY_MODE` /
+    `debug.mesa.panvk.rp4.affinity_mode`, default 5):** reads
+    `/proc/cpufreq/MT_CPU_DVFS_B/cpufreq_freq` at most once a second. A sample below
+    1.9 GHz trips at once; recovery needs 5 straight samples at 2.3 GHz or more, and
+    unreadable or invalid samples change nothing. Masks (cpu0–3 A55, cpu4–6 A78, cpu7 the
+    B core), each intersected with online, non-isolated CPUs:
+
+    | mode | crit (`GPU`, `VulkanWorker`, `GPUFencingThrea`) | guest | timing | audio |
+    |---|---|---|---|---|
+    | 5, B at speed | 0xf0 | 0xf0 | 0xf0 | 0x0f |
+    | 5, B throttled | 0x70 | 0xff | 0xff | 0x0f |
+    | 6, B at speed | 0xf0 | 0xf0 | 0xf0 | 0x0f |
+    | 6, B throttled | 0xff | 0xff | 0xff | 0x0f |
+    | 7 (static) | 0x70 | 0xf0 | 0xf0 | 0x0f |
+
+    Modes 1–4 give `p99d`'s placement, mode 0 the `p99c` blanket `0xf0`, and an explicit
+    `PANVK_BIGCORE` still wins. `scaling_cur_freq` read 2,600 MHz for `cpu7` through a whole
+    hot hour, while this file showed it falling to 484–659 MHz, so it is the one to poll.
+  - **P8 v2, per-shader template GPU gather (`PANVK_RP4_UBO_GATHER` /
+    `debug.mesa.panvk.rp4.ubo_gather`):** at shader upload each VS/FS variant gets a
+    64-byte aligned template whose entry k is `dst | (off >> 2) << 16`. A draw records one
+    24-byte item per UBO (`fau_gpu | words << 48`, `ubo_va`, `tpl_gpu + 4 * j`), with no CPU
+    word loop. At batch close one `panlib_rp4_ubo_gather_tpl` job (`KERNEL(64)`, four 16-lane
+    subwarps per workgroup) runs at the head of the vertex/tiler chain, and the draws that
+    read gathered words depend on it. On BotW, write-combined CPU UBO copies fell from
+    523k–584k/s (70.5–81.4 MB/s with the gather off) to 0/s, 7.77–8.19 M words/s were
+    gathered with 0 fallbacks, and `VulkanWorker` draw time fell to 184–202 ms/s
+    (324–470 ms/s before).
+  - 77 `test_p99e` tests (P8Gather 24 with 15 mutants, P7Affinity 28 with 16 mutants,
+    Source 12, Patches 4, Binary 5, EarlierSuites 4) plus re-runs of `p99a` (22), `p99b`
+    (21), `p99c` (35) and `p99d` (61): 216 offline tests pass.
+
+With Eden RP4 `np168b` and zero debug props, BotW held **p90 33.33 ms and p95 33.34 ms**
+over a pre-heated 120 s Kakariko Road run (29.85 fps, 98.21% within two refreshes) and a
+continuous 15-minute hot soak (29.69 fps, 96.77%, AP 61.3 °C).
+See [the BotW thermal steady-state results](../RESULTS.md#botw-thermal-steady-state-p90-30-fps-on-np168b-and-p99e-2026-12-19).
+
 
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at

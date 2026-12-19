@@ -1,0 +1,1318 @@
+diff --git a/src/android/app/src/main/jni/CMakeLists.txt b/src/android/app/src/main/jni/CMakeLists.txt
+index c68e206d24217d7ae2bad72b6b4d1fab799fd69b..4f26329799c58f465517b1a36f3da6dc2bf7d0df 100644
+--- a/src/android/app/src/main/jni/CMakeLists.txt
++++ b/src/android/app/src/main/jni/CMakeLists.txt
+@@ -28,6 +28,11 @@ if (ARCHITECTURE_arm64)
+ endif()
+ 
+ target_link_libraries(yuzu-android PRIVATE OpenSSL::SSL cpp-jwt::cpp-jwt)
++
++# rp4-tuning (np168b): bind calls to functions defined in this library directly instead of through
++# the PLT. Nothing interposes on them (no LD_PRELOAD on Android apps; the executable defines none of
++# them), so only the PLT trampolines go away. Data symbols (vtables, typeinfo) and exports are unchanged.
++target_link_options(yuzu-android PRIVATE "-Wl,-Bsymbolic-functions")
+ if (ENABLE_UPDATE_CHECKER)
+     target_compile_definitions(yuzu-android PUBLIC ENABLE_UPDATE_CHECKER)
+ endif()
+diff --git a/src/core/device_memory_manager.h b/src/core/device_memory_manager.h
+index 3d97fdcc5c7ada3e72687ac469263121c57829b4..3c11bf1f67c691aa980ab61567d116e21b15062b 100644
+--- a/src/core/device_memory_manager.h
++++ b/src/core/device_memory_manager.h
+@@ -123,10 +123,22 @@ public:
+ 
+     void UpdatePagesCachedCount(DAddr addr, size_t size, s32 delta);
+ 
++    /// rp4-tuning (np168 E14): raised around every Map / Unmap (and by the rasterizer on unmap, GPU
++    /// mapping changes and cache invalidation). Any pointer GetPointer returned is only reused by
++    /// callers while this value is unchanged.
++    [[nodiscard]] u64 Rp4MapEpoch() const noexcept {
++        return rp4_map_epoch.load(std::memory_order_acquire);
++    }
++    void Rp4BumpMapEpoch() noexcept {
++        rp4_map_epoch.fetch_add(1, std::memory_order_acq_rel);
++    }
++
+     // New batch API to update multiple ranges with a single lock acquisition.
+     void UpdatePagesCachedBatch(std::span<const std::pair<DAddr, size_t>> ranges, s32 delta);
+ 
+ private:
++    std::atomic<u64> rp4_map_epoch{1};
++
+     struct TranslationEntry {
+         DAddr guest_page{};
+         u8* host_ptr{};
+diff --git a/src/core/device_memory_manager.inc b/src/core/device_memory_manager.inc
+index 15e3a1ad521de825612ae3b39e6eab34c3edaaf5..6aa1b2d92d00e2821bb127e34c971db92f2b093b 100644
+--- a/src/core/device_memory_manager.inc
++++ b/src/core/device_memory_manager.inc
+@@ -216,6 +216,10 @@ void DeviceMemoryManager<Traits>::Map(DAddr address, VAddr virtual_address, size
+     size_t start_page_d = address >> Memory::YUZU_PAGEBITS;
+     size_t num_pages = Common::AlignUp(size, Memory::YUZU_PAGESIZE) >> Memory::YUZU_PAGEBITS;
+     std::scoped_lock lk(mapping_guard);
++    Rp4BumpMapEpoch(); // rp4-tuning (np168 E14)
++    SCOPE_EXIT {
++        Rp4BumpMapEpoch();
++    };
+     for (size_t i = 0; i < num_pages; i++) {
+         const VAddr new_vaddress = virtual_address + i * Memory::YUZU_PAGESIZE;
+         auto* ptr = process_memory->GetPointerSilent(Common::ProcessAddress(new_vaddress));
+@@ -251,6 +255,10 @@ void DeviceMemoryManager<Traits>::Unmap(DAddr address, size_t size) {
+     size_t num_pages = Common::AlignUp(size, Memory::YUZU_PAGESIZE) >> Memory::YUZU_PAGEBITS;
+     device_inter->InvalidateRegion(address, size);
+     std::scoped_lock lk(mapping_guard);
++    Rp4BumpMapEpoch(); // rp4-tuning (np168 E14)
++    SCOPE_EXIT {
++        Rp4BumpMapEpoch();
++    };
+     for (size_t i = 0; i < num_pages; i++) {
+         auto phys_addr = tracked_entries[start_page_d + i].compressed_physical_ptr;
+         tracked_entries[start_page_d + i].compressed_physical_ptr = 0;
+diff --git a/src/video_core/CMakeLists.txt b/src/video_core/CMakeLists.txt
+index 8851bc35d7648738e7c0a93850f279789f352258..d6305bbd53d42319741a6e49710357c2d67895c0 100644
+--- a/src/video_core/CMakeLists.txt
++++ b/src/video_core/CMakeLists.txt
+@@ -98,6 +98,7 @@ add_library(video_core STATIC
+     gpu_thread.h
+     guest_memory.h
+     invalidation_accumulator.h
++    rp4_np168.h
+     memory_manager.cpp
+     memory_manager.h
+     present.h
+diff --git a/src/video_core/buffer_cache/buffer_cache.h b/src/video_core/buffer_cache/buffer_cache.h
+index 82ec2b8ba875d85c54a893901f215ba0a8e0d7f2..5bf62b94862f1cbfa6d4f2f994abbd48bee18ef8 100644
+--- a/src/video_core/buffer_cache/buffer_cache.h
++++ b/src/video_core/buffer_cache/buffer_cache.h
+@@ -20,6 +20,7 @@
+ #endif
+ #include "video_core/buffer_cache/buffer_cache_base.h"
+ #include "video_core/rp4_invalidate_download.h"
++#include "video_core/rp4_np168.h"
+ #include "video_core/guest_memory.h"
+ #include "video_core/host1x/gpu_device_memory_manager.h"
+ #include "video_core/texture_cache/util.h"
+@@ -122,6 +123,7 @@ void BufferCache<P>::RunGarbageCollector() {
+ 
+ template <class P>
+ void BufferCache<P>::TickFrame() {
++    rp4_use_optimized_vertex_buffers = Settings::values.use_optimized_vertex_buffers.GetValue();
+     // Homebrew console apps don't create or bind any channels, so this will be nullptr.
+     if (!channel_state) {
+         return;
+@@ -150,7 +152,11 @@ void BufferCache<P>::TickFrame() {
+     // rp4: debug.eden.ubo_skip=<bytes> always streams uniform buffers up to that size (mapped stream
+     // buffer, no in-order CopyBuffer + barriers), whatever the cache hit rate. 0/unset = stock heuristic.
+     // Per-game rp4_ubo_stream does the same at 64 KiB (the Maxwell constant buffer maximum).
+-    if (const long rp4_skip = Common::Rp4Trace::PropInt("debug.eden.ubo_skip", 0); rp4_skip > 0) {
++    // rp4-tuning (np168 E12, debug.eden.fast_settings): the property is read once, not every frame.
++    static const long rp4_skip_once = Common::Rp4Trace::PropInt("debug.eden.ubo_skip", 0);
++    if (const long rp4_skip = Rp4Np168::FastSettings() ? rp4_skip_once
++                                  : Common::Rp4Trace::PropInt("debug.eden.ubo_skip", 0);
++        rp4_skip > 0) {
+         channel_state->uniform_buffer_skip_cache_size = static_cast<u32>(rp4_skip);
+     } else if (Settings::values.rp4_ubo_stream.GetValue()) {
+         channel_state->uniform_buffer_skip_cache_size = static_cast<u32>(64_KiB);
+@@ -812,9 +818,11 @@ void BufferCache<P>::BindHostIndexBuffer() {
+     const u32 offset = buffer.Offset(channel_state->index_buffer.device_addr);
+     const u32 size = channel_state->index_buffer.size;
+     const auto& draw_state = maxwell3d->draw_manager.draw_state;
+-    if (draw_state.inline_index_draw_indexes.empty()) {
++    const bool rp4_inline_index = !draw_state.inline_index_draw_indexes.empty();
++    if (!rp4_inline_index) {
+         Common::Rp4Trace::up_site = 3;
+-        SynchronizeBuffer(buffer, channel_state->index_buffer.device_addr, size);
++        Rp4SynchronizeGeometry(NUM_VERTEX_BUFFERS, buffer, channel_state->index_buffer.buffer_id,
++                               channel_state->index_buffer.device_addr, size);
+     } else {
+         if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
+             auto upload_staging = runtime.UploadStagingBuffer(size);
+@@ -829,7 +837,13 @@ void BufferCache<P>::BindHostIndexBuffer() {
+         const u32 new_offset = offset + draw_state.index_buffer.first * u32(draw_state.index_buffer.FormatSizeInBytes());
+         runtime.BindIndexBuffer(buffer, new_offset, size);
+     } else {
+-        buffer.MarkUsage(offset, size);
++        if (rp4_inline_index) {
++            buffer.MarkUsage(offset, size);
++        } else {
++            Rp4MarkGeometryUsage(NUM_VERTEX_BUFFERS, channel_state->index_buffer.buffer_id,
++                                 channel_state->index_buffer.device_addr, size,
++                                 [&] { buffer.MarkUsage(offset, size); });
++        }
+         runtime.BindIndexBuffer(draw_state.topology, draw_state.index_buffer.format, draw_state.index_buffer.first, draw_state.index_buffer.count, buffer, offset, size);
+     }
+ }
+@@ -874,7 +888,9 @@ template <class P>
+ void BufferCache<P>::BindHostVertexBuffers() {
+ 
+ #ifdef ANDROID
+-    const bool use_optimized_vertex_buffers = Settings::values.use_optimized_vertex_buffers.GetValue();
++    // rp4-tuning (np168 E12): per-frame copy of the setting (debug.eden.fast_settings=0 reads it every draw).
++    const bool use_optimized_vertex_buffers = Rp4Np168::FastSettings()
++        ? rp4_use_optimized_vertex_buffers : Settings::values.use_optimized_vertex_buffers.GetValue();
+ #else
+     constexpr bool use_optimized_vertex_buffers = true;
+ #endif
+@@ -900,11 +916,13 @@ void BufferCache<P>::BindHostVertexBuffers() {
+             Buffer& buffer = slot_buffers[binding.buffer_id];
+             TouchBuffer(buffer, binding.buffer_id);
+             Common::Rp4Trace::up_site = 4;
+-            SynchronizeBuffer(buffer, binding.device_addr, binding.size);
++            Rp4SynchronizeGeometry(index, buffer, binding.buffer_id, binding.device_addr, binding.size);
+             if (!flags[Dirty::VertexBuffer0 + index]) {
+                 // A persistent binding can outlive the per-frame usage mask.
+                 if constexpr (!IS_OPENGL) {
+-                    Rp4MarkVertexUsage(buffer, buffer.Offset(binding.device_addr), binding.size);
++                    Rp4MarkGeometryUsage(index, binding.buffer_id, binding.device_addr, binding.size, [&] {
++                        Rp4MarkVertexUsage(buffer, buffer.Offset(binding.device_addr), binding.size);
++                    });
+                 }
+                 flush_bindings();
+                 continue;
+@@ -912,7 +930,8 @@ void BufferCache<P>::BindHostVertexBuffers() {
+             flags[Dirty::VertexBuffer0 + index] = false;
+             const u32 stride = maxwell3d->regs.vertex_streams[index].stride;
+             const u32 offset = buffer.Offset(binding.device_addr);
+-            Rp4MarkVertexUsage(buffer, offset, binding.size);
++            Rp4MarkGeometryUsage(index, binding.buffer_id, binding.device_addr, binding.size,
++                                 [&] { Rp4MarkVertexUsage(buffer, offset, binding.size); });
+             if (!bindings.buffers.empty() && index != last_index + 1) {
+                 flush_bindings();
+             }
+@@ -943,11 +962,13 @@ void BufferCache<P>::BindHostVertexBuffers() {
+             Buffer& buffer = slot_buffers[binding.buffer_id];
+             TouchBuffer(buffer, binding.buffer_id);
+             Common::Rp4Trace::up_site = 5;
+-            SynchronizeBuffer(buffer, binding.device_addr, binding.size);
++            Rp4SynchronizeGeometry(index, buffer, binding.buffer_id, binding.device_addr, binding.size);
+             if (!flags[Dirty::VertexBuffer0 + index]) {
+                 // A persistent binding can outlive the per-frame usage mask.
+                 if constexpr (!IS_OPENGL) {
+-                    Rp4MarkVertexUsage(buffer, buffer.Offset(binding.device_addr), binding.size);
++                    Rp4MarkGeometryUsage(index, binding.buffer_id, binding.device_addr, binding.size, [&] {
++                        Rp4MarkVertexUsage(buffer, buffer.Offset(binding.device_addr), binding.size);
++                    });
+                 }
+                 continue;
+             }
+@@ -968,7 +989,8 @@ void BufferCache<P>::BindHostVertexBuffers() {
+ 
+                 const u32 stride = maxwell3d->regs.vertex_streams[index].stride;
+                 const u32 offset = buffer.Offset(binding.device_addr);
+-                Rp4MarkVertexUsage(buffer, offset, binding.size);
++                Rp4MarkGeometryUsage(index, binding.buffer_id, binding.device_addr, binding.size,
++                                     [&] { Rp4MarkVertexUsage(buffer, offset, binding.size); });
+ 
+                 host_bindings.buffers.push_back(&buffer);
+                 host_bindings.offsets.push_back(offset);
+@@ -980,6 +1002,61 @@ void BufferCache<P>::BindHostVertexBuffers() {
+     }
+ }
+ 
++template <class P>
++typename BufferCache<P>::Rp4GeometryMemo* BufferCache<P>::Rp4GeometryMemoFor(
++    u32 slot, BufferId buffer_id, DAddr device_addr, u32 size) noexcept {
++    // rp4-tuning (np168 E16, debug.eden.fast_vtx=0 restores np167): no memo for unbound slots.
++    if (!Rp4Np168::FastVtx() || buffer_id == NULL_BUFFER_ID || size == 0 || device_addr == 0) {
++        return nullptr;
++    }
++    Rp4GeometryMemo& memo = rp4_geometry_memo[slot];
++    if (memo.buffer_id != buffer_id || memo.buffer_gen != rp4_buffer_gen ||
++        memo.device_addr != device_addr || memo.size != size) {
++        memo = Rp4GeometryMemo{
++            .buffer_id = buffer_id,
++            .buffer_gen = rp4_buffer_gen,
++            .device_addr = device_addr,
++            .size = size,
++        };
++    }
++    return &memo;
++}
++
++template <class P>
++void BufferCache<P>::Rp4SynchronizeGeometry(u32 slot, Buffer& buffer, BufferId buffer_id,
++                                            DAddr device_addr, u32 size) {
++    // SynchronizeBuffer uploads the pages whose CPU-modified bit is set, and clears the CPU-modified and
++    // untracked bits of every page in [device_addr, device_addr + size) (re-tracking untracked pages).
++    // Those bits are set again only by WordManager::ChangeRegionState(CPU or CachedCPU, true),
++    // WordManager::FlushCachedWrites and a new WordManager, and each of those raises the generation
++    // Rp4CpuGen sums. An unchanged non-zero sum therefore means the range still has neither bit, and
++    // SynchronizeBuffer would upload nothing and change no tracking state.
++    Rp4GeometryMemo* const memo = Rp4GeometryMemoFor(slot, buffer_id, device_addr, size);
++    if (memo && memo->cpu_gen != 0 && memory_tracker.Rp4CpuGen(device_addr, size) == memo->cpu_gen) {
++        return;
++    }
++    SynchronizeBuffer(buffer, device_addr, size);
++    if (memo) {
++        memo->cpu_gen = memory_tracker.Rp4CpuGen(device_addr, size);
++    }
++}
++
++template <class P>
++template <typename Mark>
++void BufferCache<P>::Rp4MarkGeometryUsage(u32 slot, BufferId buffer_id, DAddr device_addr, u32 size,
++                                          Mark&& mark) {
++    // Usage bits only grow between the per-frame resets (BufferCacheRuntime::TickFrame, right before
++    // ++frame_tick), so the same range of the same buffer needs marking once per frame.
++    Rp4GeometryMemo* const memo = Rp4GeometryMemoFor(slot, buffer_id, device_addr, size);
++    if (memo && memo->marked_frame == frame_tick) {
++        return;
++    }
++    mark();
++    if (memo) {
++        memo->marked_frame = frame_tick;
++    }
++}
++
+ template <class P>
+ void BufferCache<P>::BindHostDrawIndirectBuffers() {
+     const auto bind_buffer = [this](const Binding& binding) {
+@@ -1019,6 +1096,25 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32
+     const Binding& binding = channel_state->uniform_buffers[stage][index];
+     const DAddr device_addr = binding.device_addr;
+     const u32 size = (std::min)(binding.size, (*channel_state->uniform_buffer_sizes)[stage][index]);
++    if constexpr (!IS_OPENGL && !HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
++        // rp4-tuning (np168b E13): UpdateUniformBuffers proved this binding streams and left it
++        // without a host buffer. Its buffer_id is still BindGraphicsUniformBuffer's BufferId{}
++        // (SlotId::INVALID_INDEX, not NULL_BUFFER_ID), so it must not reach slot_buffers[] or
++        // TouchBuffer: stream it here, exactly as np167's use_fast_buffer branch does.
++        const bool rp4_fast_stream = ((rp4_ubo_fast_mask[stage] >> index) & 1) != 0;
++        if (rp4_fast_stream) {
++            channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
++            channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
++            if constexpr (RP4_UNIFORM_REBIND) {
++                if (Rp4StreamUniform(device_addr, size)) {
++                    return;
++                }
++            }
++            const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
++            device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
++            return;
++        }
++    }
+     Buffer& buffer = slot_buffers[binding.buffer_id];
+     TouchBuffer(buffer, binding.buffer_id);
+     const bool has_host_buffer = binding.buffer_id != NULL_BUFFER_ID;
+@@ -1327,6 +1423,8 @@ void BufferCache<P>::BindHostComputeTextureBuffers() {
+ template <class P>
+ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed) {
+     BufferOperations([&]() {
++        // rp4-tuning (np168 E13): decided afresh on every pass (a pass that deleted buffers repeats).
++        rp4_ubo_fast_mask.fill(0);
+         if (is_indexed) {
+             UpdateIndexBuffer();
+         }
+@@ -1371,6 +1469,7 @@ void BufferCache<P>::UpdateIndexBuffer() {
+         }
+         if (slot_buffers[inline_buffer_id].SizeBytes() < buffer_size) [[unlikely]] {
+             slot_buffers.erase(inline_buffer_id);
++            ++rp4_buffer_gen; // rp4-tuning (np168 E16): a BufferId was released
+             inline_buffer_id = CreateBuffer(0, buffer_size);
+         }
+         channel_state->index_buffer = Binding{
+@@ -1522,11 +1621,46 @@ void BufferCache<P>::UpdateUniformBuffers(size_t stage) {
+         if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
+             channel_state->dirty_uniform_buffers[stage] |= 1U << index;
+         }
++        if constexpr (!IS_OPENGL && !HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
++            if (Rp4CanFastStreamUniform(stage, index, binding)) {
++                // rp4-tuning (np168 E13): BindHostGraphicsUniformBuffer would stream it anyway; it
++                // needs no host buffer, so buffer_id stays BufferId{} (INVALID_INDEX: re-checked
++                // next draw). The bind streams it before any slot_buffers[] access (np168b).
++                rp4_ubo_fast_mask[stage] |= 1U << index;
++                return;
++            }
++        }
+         // Resolve buffer
+         binding.buffer_id = FindBuffer(binding.device_addr, binding.size);
+     });
+ }
+ 
++template <class P>
++bool BufferCache<P>::Rp4CanFastStreamUniform(size_t stage, u32 index, const Binding& binding) {
++    // rp4-tuning (np168 E13, debug.eden.ubo_faststream=0 restores np167).
++    // In np167 BindHostGraphicsUniformBuffer streams a binding (use_fast_buffer) whenever it has a host
++    // buffer, size <= uniform_buffer_skip_cache_size and the range is not GPU-modified. A non-zero
++    // address always gets a host buffer from FindBuffer. The GPU-modified test moves here from the bind,
++    // so nothing between this point and the bind may mark buffer memory GPU-modified. Only
++    // MarkWrittenBuffer does that during a draw: written storage buffers, written texture buffers and
++    // transform feedback. When any of them is present this draw keeps the np167 path.
++    if (!Rp4Np168::UboFastStream() || binding.device_addr == 0) {
++        return false;
++    }
++    if (maxwell3d->regs.transform_feedback_enabled != 0) {
++        return false;
++    }
++    for (size_t s = 0; s < NUM_STAGES; ++s) {
++        if (channel_state->written_storage_buffers[s] != 0 ||
++            channel_state->written_texture_buffers[s] != 0) {
++            return false;
++        }
++    }
++    const u32 size = (std::min)(binding.size, (*channel_state->uniform_buffer_sizes)[stage][index]);
++    return size <= channel_state->uniform_buffer_skip_cache_size &&
++           !memory_tracker.IsRegionGpuModified(binding.device_addr, size);
++}
++
+ template <class P>
+ void BufferCache<P>::UpdateStorageBuffers(size_t stage) {
+     ForEachEnabledBit(channel_state->enabled_storage_buffers[stage], [&](u32 index) {
+@@ -1761,6 +1895,7 @@ BufferId BufferCache<P>::CreateBuffer(DAddr device_addr, u32 wanted_size) {
+     const OverlapResult overlap = ResolveOverlaps(device_addr, wanted_size);
+     const u32 size = static_cast<u32>(overlap.end - overlap.begin);
+     const BufferId new_buffer_id = slot_buffers.insert(runtime, overlap.begin, size);
++    ++rp4_buffer_gen; // rp4-tuning (np168 E16): a BufferId may be reused
+     auto& new_buffer = slot_buffers[new_buffer_id];
+     const size_t size_bytes = new_buffer.SizeBytes();
+     runtime.ClearBuffer(new_buffer, 0, size_bytes, 0);
+@@ -2116,6 +2251,7 @@ void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
+         delayed_destruction_ring.Push(std::move(slot_buffers[buffer_id]));
+ 
+     slot_buffers.erase(buffer_id);
++    ++rp4_buffer_gen; // rp4-tuning (np168 E16): a BufferId was released
+ 
+     if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
+         channel_state->dirty_uniform_buffers.fill(~u32{0});
+diff --git a/src/video_core/buffer_cache/buffer_cache_base.h b/src/video_core/buffer_cache/buffer_cache_base.h
+index 3a8e93d8c0fa49cb49392245d2e33b74221290ea..b7730fa56080e66c36d873e490c0af76f9e2c8e7 100644
+--- a/src/video_core/buffer_cache/buffer_cache_base.h
++++ b/src/video_core/buffer_cache/buffer_cache_base.h
+@@ -423,6 +423,36 @@ private:
+     std::unique_ptr<Rp4UniformReuseCache<Rp4UniformHandle>> rp4_ubo_reuse;
+     bool rp4_ubo_intradraw = false;
+ 
++    /// rp4-tuning (np168 E12, debug.eden.fast_settings): use_optimized_vertex_buffers, re-read every TickFrame.
++    bool rp4_use_optimized_vertex_buffers = Settings::values.use_optimized_vertex_buffers.GetValue();
++
++    /// rp4-tuning (np168 E13, debug.eden.ubo_faststream): graphics uniform buffers of the draw being
++    /// configured that UpdateUniformBuffers left without a host buffer because they will be streamed.
++    /// Their buffer_id stays BufferId{} (INVALID_INDEX); BindHostGraphicsUniformBuffer streams them
++    /// before any slot_buffers[] access (np168b).
++    std::array<u32, NUM_STAGES> rp4_ubo_fast_mask{};
++    [[nodiscard]] bool Rp4CanFastStreamUniform(size_t stage, u32 index, const Binding& binding);
++
++    /// rp4-tuning (np168 E16, debug.eden.fast_vtx): what the last SynchronizeBuffer and usage mark of a
++    /// vertex binding ([0, NUM_VERTEX_BUFFERS)) or of the index buffer ([NUM_VERTEX_BUFFERS]) established.
++    struct Rp4GeometryMemo {
++        BufferId buffer_id{};
++        u64 buffer_gen = 0;   ///< rp4_buffer_gen when buffer_id was recorded
++        DAddr device_addr = 0;
++        u32 size = 0;
++        u64 cpu_gen = 0;      ///< memory_tracker.Rp4CpuGen right after the last sync (0: none)
++        u64 marked_frame = ~u64{0}; ///< frame_tick of the last usage mark
++    };
++    std::array<Rp4GeometryMemo, NUM_VERTEX_BUFFERS + 1> rp4_geometry_memo{};
++    /// Bumped whenever a buffer is created or deleted: a recorded buffer_id then names the same Buffer.
++    u64 rp4_buffer_gen = 1;
++
++    [[nodiscard]] Rp4GeometryMemo* Rp4GeometryMemoFor(u32 slot, BufferId buffer_id, DAddr device_addr,
++                                                      u32 size) noexcept;
++    void Rp4SynchronizeGeometry(u32 slot, Buffer& buffer, BufferId buffer_id, DAddr device_addr, u32 size);
++    template <typename Mark>
++    void Rp4MarkGeometryUsage(u32 slot, BufferId buffer_id, DAddr device_addr, u32 size, Mark&& mark);
++
+     void BindHostGraphicsStorageBuffers(size_t stage);
+ 
+     void BindHostGraphicsTextureBuffers(size_t stage);
+diff --git a/src/video_core/buffer_cache/memory_tracker_base.h b/src/video_core/buffer_cache/memory_tracker_base.h
+index 2c571271d6da6837bb87745910f78bd23fe7292a..c464c0a7ad4efb1afe4dbc14a3807d3ab687dd9a 100644
+--- a/src/video_core/buffer_cache/memory_tracker_base.h
++++ b/src/video_core/buffer_cache/memory_tracker_base.h
+@@ -137,6 +137,30 @@ public:
+     }
+ 
+     /// Call 'func' for each CPU modified range and unmark those pages as CPU modified
++    /// rp4-tuning (np168 E16): sum of rp4_cpu_gen over the managers covering [addr, addr + size), or 0 when
++    /// one of them does not exist yet (ForEachUploadRange would create it with every page CPU-modified).
++    /// Every generation only grows, so an unchanged sum means no CPU-modified or untracked bit was set in the
++    /// range (see WordManager::rp4_cpu_gen).
++    [[nodiscard]] u64 Rp4CpuGen(VAddr addr, u64 size) const noexcept {
++        if (size == 0) {
++            return 0;
++        }
++        const u64 first = addr >> HIGHER_PAGE_BITS;
++        const u64 last = (addr + size - 1) >> HIGHER_PAGE_BITS;
++        if (last >= NUM_HIGH_PAGES || last < first) {
++            return 0;
++        }
++        u64 sum = 0;
++        for (u64 index = first; index <= last; ++index) {
++            const Manager* const manager = top_tier[index];
++            if (!manager) {
++                return 0;
++            }
++            sum += manager->rp4_cpu_gen;
++        }
++        return sum;
++    }
++
+     template <typename Func>
+     void ForEachUploadRange(VAddr query_cpu_range, u64 query_size, Func&& func) {
+         IteratePages<true>(query_cpu_range, query_size, [&func](Manager* manager, u64 offset, size_t size) {
+@@ -250,6 +274,7 @@ private:
+         }
+         Manager* new_manager = free_managers.front();
+         new_manager->cpu_addr = base_cpu_address;
++        ++new_manager->rp4_cpu_gen; // rp4-tuning (np168 E16): a new region
+         free_managers.pop_front();
+         return new_manager;
+     }
+diff --git a/src/video_core/buffer_cache/usage_tracker.h b/src/video_core/buffer_cache/usage_tracker.h
+index 1cefd2e3feca2df0ee6a9d44fffe342379ea32e6..a3ab290d68729a21957f41273b2246dbfbf84d88 100644
+--- a/src/video_core/buffer_cache/usage_tracker.h
++++ b/src/video_core/buffer_cache/usage_tracker.h
+@@ -5,9 +5,11 @@
+ 
+ #include <algorithm>
+ #include <cstddef>
++#include <cstdint>
+ #include <vector>
+ 
+ #include "common/common_types.h"
++#include "video_core/rp4_np168.h"
+ 
+ namespace VideoCommon {
+ 
+@@ -33,7 +35,17 @@ public:
+     explicit UsageTracker(size_t size) : capacity{size}, pages((size >> 12) + (size % 4096 != 0)) {}
+ 
+     void Reset() noexcept {
+-        std::ranges::fill(pages, 0ULL);
++        // rp4-tuning (np168 E12, debug.eden.usage_reset_range): every non-zero page lies in
++        // [touched_first, touched_last] (only Track writes pages, and it widens that range first), so
++        // clearing just that range leaves exactly the all-zero state the full fill leaves.
++        static const bool ranged = VideoCommon::Rp4Np168::UsageResetRange();
++        if (!ranged) {
++            std::ranges::fill(pages, 0ULL);
++        } else if (touched_first <= touched_last) {
++            std::fill(pages.begin() + touched_first, pages.begin() + touched_last + 1, 0ULL);
++        }
++        touched_first = SIZE_MAX;
++        touched_last = 0;
+         unknown = false;
+     }
+ 
+@@ -47,6 +59,8 @@ public:
+             return;
+         }
+         const auto [first, last, head, tail] = Blocks(offset, size);
++        touched_first = (std::min)(touched_first, first);
++        touched_last = (std::max)(touched_last, last);
+         if (first == last) {
+             pages[first] |= head & tail;
+             return;
+@@ -83,6 +97,8 @@ public:
+ private:
+     u64 capacity;
+     std::vector<u64> pages;
++    size_t touched_first = SIZE_MAX; ///< rp4 (np168): pages written since Reset, empty when first > last
++    size_t touched_last = 0;
+     bool unknown = false;
+ };
+ 
+diff --git a/src/video_core/buffer_cache/word_manager.h b/src/video_core/buffer_cache/word_manager.h
+index 76d608bbe0dc375a496201daae4796aa4cd8e71c..0527f537601236c0949058bff064606a8c53a9f0 100644
+--- a/src/video_core/buffer_cache/word_manager.h
++++ b/src/video_core/buffer_cache/word_manager.h
+@@ -116,6 +116,9 @@ struct WordManager {
+     /// @param dirty_addr    Base address to mark or unmark as modified
+     /// @param size          Size in bytes to mark or unmark as modified
+     void ChangeRegionState(Type type, bool enable, u64 dirty_addr, u64 size) noexcept {
++        if ((type == Type::CPU || type == Type::CachedCPU) && enable) {
++            ++rp4_cpu_gen; // rp4-tuning (np168 E16): CPU-modified / untracked bits may be set below
++        }
+         std::span<u64> state_words = Span(type);
+         [[maybe_unused]] std::span<u64> untracked_words = Span(Type::Untracked);
+         [[maybe_unused]] std::span<u64> cached_words = Span(Type::CachedCPU);
+@@ -244,6 +247,7 @@ struct WordManager {
+     }
+ 
+     void FlushCachedWrites() noexcept {
++        ++rp4_cpu_gen; // rp4-tuning (np168 E16): cached writes become CPU-modified bits below
+         auto const cached_words = Span(Type::CachedCPU);
+         auto const untracked_words = Span(Type::Untracked);
+         auto const cpu_words = Span(Type::CPU);
+@@ -322,6 +326,12 @@ struct WordManager {
+     std::array<u64, size_t(Type::Max) * num_words> heap = {};
+     DeviceTracker* tracker = nullptr;
+     VAddr cpu_addr = 0;
++    /// rp4-tuning (np168 E16): bumped before anything can set a CPU-modified or an untracked bit in this
++    /// manager: the constructor's all-ones state counts as generation 1 (MemoryTrackerBase bumps it when it
++    /// hands a manager a region), ChangeRegionState(CPU or CachedCPU, true) and FlushCachedWrites. Nothing
++    /// else sets those bits, so while it is unchanged a range whose CPU and untracked bits were cleared by
++    /// ForEachUploadRange still has none, and ForEachUploadRange over it again would change nothing.
++    u64 rp4_cpu_gen = 1;
+ };
+ 
+ } // namespace VideoCommon
+diff --git a/src/video_core/engines/maxwell_3d.h b/src/video_core/engines/maxwell_3d.h
+index ea954af6c81bb9047ee8570282455a3e854178e8..bcfa404a1a7c0cda765fd42bd41a669ca910cd09 100644
+--- a/src/video_core/engines/maxwell_3d.h
++++ b/src/video_core/engines/maxwell_3d.h
+@@ -3167,6 +3167,14 @@ public:
+         }
+     } dirty;
+ 
++    /// rp4-tuning (np168 E12, debug.eden.rt_alias_gate): VideoCore::AliasedRenderTargetDropMask(regs) of the
++    /// draw being prepared. The rasterizer sets rp4_draw_scope to a fresh non-zero value for one PrepareDraw
++    /// and back to 0 at its end; FixedPipelineState::Refresh stores its result here only inside a scope and
++    /// the texture cache reuses it only in that same scope, when no register can have changed in between.
++    u64 rp4_draw_scope = 0;
++    u64 rp4_rt_drop_scope = 0;
++    u32 rp4_rt_drop_mask = 0;
++
+     DrawManager draw_manager;
+ 
+     GPUVAddr GetMacroAddress(size_t index) const {
+diff --git a/src/video_core/engines/rp4_dirty_flags.h b/src/video_core/engines/rp4_dirty_flags.h
+index 33b77716ca29ca333e04742e79a912da1fa6a0ef..09a160fc943cb976adebb290b6daf2d089577e22 100644
+--- a/src/video_core/engines/rp4_dirty_flags.h
++++ b/src/video_core/engines/rp4_dirty_flags.h
+@@ -17,6 +17,14 @@
+ #include <cstddef>
+ #include <cstdint>
+ 
++// rp4-tuning (np168 E12): the per-register-write accessors must never be outlined (a call per
++// method write). Compile-time only: no behaviour change, so there is no property for it.
++#if defined(__GNUC__) || defined(__clang__)
++#define RP4_DIRTY_FLAGS_INLINE [[gnu::always_inline]]
++#else
++#define RP4_DIRTY_FLAGS_INLINE
++#endif
++
+ namespace Tegra::Engines {
+ 
+ class Rp4DirtyFlags {
+@@ -26,11 +34,11 @@ public:
+ 
+     class reference {
+     public:
+-        constexpr reference(std::uint64_t* word_, std::uint64_t mask_) noexcept
++        RP4_DIRTY_FLAGS_INLINE constexpr reference(std::uint64_t* word_, std::uint64_t mask_) noexcept
+             : word{word_}, mask{mask_} {}
+         constexpr reference(const reference&) noexcept = default;
+ 
+-        constexpr reference& operator=(bool value) noexcept {
++        RP4_DIRTY_FLAGS_INLINE constexpr reference& operator=(bool value) noexcept {
+             if (value) {
+                 *word |= mask;
+             } else {
+@@ -41,7 +49,7 @@ public:
+         constexpr reference& operator=(const reference& other) noexcept {
+             return operator=(static_cast<bool>(other));
+         }
+-        constexpr operator bool() const noexcept {
++        RP4_DIRTY_FLAGS_INLINE constexpr operator bool() const noexcept {
+             return (*word & mask) != 0;
+         }
+         constexpr bool operator~() const noexcept {
+@@ -60,14 +68,14 @@ public:
+     constexpr Rp4DirtyFlags() noexcept = default;
+ 
+     /// Branchless set of one bit. bit is a u8, so it is always in range.
+-    constexpr void SetFast(std::uint8_t bit) noexcept {
++    RP4_DIRTY_FLAGS_INLINE constexpr void SetFast(std::uint8_t bit) noexcept {
+         words[bit >> 6] |= std::uint64_t{1} << (bit & 63);
+     }
+ 
+-    constexpr reference operator[](std::size_t pos) noexcept {
++    RP4_DIRTY_FLAGS_INLINE constexpr reference operator[](std::size_t pos) noexcept {
+         return reference{&words[pos >> 6], std::uint64_t{1} << (pos & 63)};
+     }
+-    constexpr bool operator[](std::size_t pos) const noexcept {
++    RP4_DIRTY_FLAGS_INLINE constexpr bool operator[](std::size_t pos) const noexcept {
+         return ((words[pos >> 6] >> (pos & 63)) & 1) != 0;
+     }
+     constexpr bool test(std::size_t pos) const noexcept {
+diff --git a/src/video_core/gpu.cpp b/src/video_core/gpu.cpp
+index 73c76881fca493cb08583095c2ea0549c0e6be34..864f795f661e161073017493dc0d09bb8996b615 100644
+--- a/src/video_core/gpu.cpp
++++ b/src/video_core/gpu.cpp
+@@ -35,6 +35,7 @@
+ #include "video_core/host1x/syncpoint_manager.h"
+ #include "video_core/memory_manager.h"
+ #include "video_core/renderer_base.h"
++#include "video_core/rp4_np168.h"
+ #include "video_core/shader_notify.h"
+ 
+ namespace Tegra {
+@@ -116,6 +117,9 @@ struct GPU::Impl {
+         std::unique_lock lck{sync_request_mutex};
+         const u64 fence = ++last_sync_fence;
+         sync_requests.emplace_back(action);
++        // rp4-tuning (np168 E12): counted under the mutex, after the request is queued. Whoever then tells
++        // the GPU thread to tick (GPUTickCommand, or the next draw) does so after this store.
++        sync_requests_pending.fetch_add(1, std::memory_order_release);
+         return fence;
+     }
+ 
+@@ -131,10 +135,18 @@ struct GPU::Impl {
+ 
+     /// Tick pending requests within the GPU.
+     void TickWork() {
++        // rp4-tuning (np168 E12, debug.eden.fast_tickwork): every draw ticks; skip the mutex when no request
++        // is queued. A request queued concurrently is taken by the next tick, as it would be if this tick had
++        // taken the mutex first.
++        static const bool fast = VideoCommon::Rp4Np168::FastTickWork();
++        if (fast && sync_requests_pending.load(std::memory_order_acquire) == 0) {
++            return;
++        }
+         std::unique_lock lck{sync_request_mutex};
+         while (!sync_requests.empty()) {
+             auto request = std::move(sync_requests.front());
+             sync_requests.pop_front();
++            sync_requests_pending.fetch_sub(1, std::memory_order_relaxed);
+             sync_request_mutex.unlock();
+             request();
+             current_sync_fence.fetch_add(1, std::memory_order_release);
+@@ -366,6 +378,8 @@ struct GPU::Impl {
+     std::condition_variable sync_cv;
+ 
+     std::list<std::function<void()>> sync_requests;
++    std::atomic<u64> sync_requests_pending{0}; ///< rp4 (np168 E12): sync_requests.size(), for TickWork
++
+     std::atomic<u64> current_sync_fence{};
+     u64 last_sync_fence{};
+     std::mutex sync_request_mutex;
+diff --git a/src/video_core/memory_manager.cpp b/src/video_core/memory_manager.cpp
+index c583fbdf7d4cf9662c3a126a417e208d4f63fe6e..a05e57aa1dcd52ad0a8754a5b79900d56f4a8403 100644
+--- a/src/video_core/memory_manager.cpp
++++ b/src/video_core/memory_manager.cpp
+@@ -9,12 +9,14 @@
+ #include "common/alignment.h"
+ #include "common/assert.h"
+ #include "common/logging.h"
++#include "common/scope_exit.h"
+ #include "core/core.h"
+ #include "core/hle/kernel/k_page_table.h"
+ #include "core/hle/kernel/k_process.h"
+ #include "memory_manager.h"
+ #include "video_core/guest_memory.h"
+ #include "video_core/host1x/host1x.h"
++#include "video_core/rp4_np168.h"
+ #include "video_core/invalidation_accumulator.h"
+ #include "video_core/memory_manager.h"
+ #include "video_core/rasterizer_interface.h"
+@@ -111,6 +113,11 @@ inline void MemoryManager::SetBigPageContinuous(size_t big_page_index, bool valu
+ template <MemoryManager::EntryType entry_type>
+ GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size,
+                                     PTEKind kind) {
++    // rp4-tuning (np168 E14): pointers cached under an older epoch are dropped.
++    rp4_map_epoch.fetch_add(1, std::memory_order_acq_rel);
++    SCOPE_EXIT {
++        rp4_map_epoch.fetch_add(1, std::memory_order_acq_rel);
++    };
+     [[maybe_unused]] u64 remaining_size{size};
+     if constexpr (entry_type == EntryType::Mapped) {
+         page_table.ReserveRange(gpu_addr, size);
+@@ -137,6 +144,11 @@ GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr de
+ template <MemoryManager::EntryType entry_type>
+ GPUVAddr MemoryManager::BigPageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr,
+                                        size_t size, PTEKind kind) {
++    // rp4-tuning (np168 E14): pointers cached under an older epoch are dropped.
++    rp4_map_epoch.fetch_add(1, std::memory_order_acq_rel);
++    SCOPE_EXIT {
++        rp4_map_epoch.fetch_add(1, std::memory_order_acq_rel);
++    };
+     [[maybe_unused]] u64 remaining_size{size};
+     for (u64 offset{}; offset < size; offset += big_page_size) {
+         const GPUVAddr current_gpu_addr = gpu_addr + offset;
+@@ -407,6 +419,33 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
+     MemoryOperation<true>(gpu_src_addr, size, mapped_big, set_to_zero, read_short_pages);
+ }
+ 
++const u8* MemoryManager::Rp4PagePointer(GPUVAddr gpu_addr) const {
++    // Mirrors ReadBlockImpl for a read inside one 4 KiB-aligned window: a big mapped page reads the
++    // device page through big_page_table_dev, a big reserved page reads zeros, and a big free page
++    // falls back to the small page table (mapped: device page, otherwise zeros). GPU pages are at least
++    // 4 KiB and device pages are 4 KiB, so the whole window is one device page. Zero reads and
++    // unbacked device pages return nullptr: the caller keeps ReadBlockUnsafe for those.
++    if (page_bits < cpu_page_bits || big_page_bits < cpu_page_bits ||
++        !IsWithinGPUAddressRange(gpu_addr)) {
++        return nullptr;
++    }
++    constexpr DAddr window_mask = (DAddr{1} << cpu_page_bits) - 1;
++    const EntryType big_entry = GetEntry<true>(gpu_addr);
++    if (big_entry == EntryType::Mapped) {
++        const DAddr dev_addr =
++            (static_cast<DAddr>(big_page_table_dev[PageEntryIndex<true>(gpu_addr)]) << cpu_page_bits) +
++            (gpu_addr & big_page_mask);
++        return memory.GetPointer<u8>(dev_addr & ~window_mask);
++    }
++    if (big_entry == EntryType::Reserved || GetEntry<false>(gpu_addr) != EntryType::Mapped) {
++        return nullptr;
++    }
++    const DAddr dev_addr =
++        (static_cast<DAddr>(page_table[PageEntryIndex<false>(gpu_addr)]) << cpu_page_bits) +
++        (gpu_addr & page_mask);
++    return memory.GetPointer<u8>(dev_addr & ~window_mask);
++}
++
+ void MemoryManager::ReadBlock(GPUVAddr gpu_src_addr, void* dest_buffer, std::size_t size,
+                               VideoCommon::CacheType which) const {
+     ReadBlockImpl<true>(gpu_src_addr, dest_buffer, size, which);
+@@ -756,7 +795,15 @@ void MemoryManager::FlushCaching() {
+     if (accumulator.InvalidateAll([this](GPUVAddr addr, size_t size) {
+         GetSubmappedRangeImpl<false>(addr, size, page_stash2);
+     })) {
+-        rasterizer->InnerInvalidation(VideoCommon::FixSmallVectorADL(page_stash2));
++        if (VideoCommon::Rp4Np168::FastCbufFlush()) {
++            // rp4-tuning (np168 E15): hand the stash itself to the caches. page_stash2 is only written
++            // here, and InnerInvalidation never reaches FlushCaching, so the span stays valid and
++            // unchanged for the whole call. np167 copied it into a heap std::vector every time.
++            rasterizer->InnerInvalidation(std::span<const std::pair<DAddr, std::size_t>>(
++                page_stash2.data(), page_stash2.size()));
++        } else {
++            rasterizer->InnerInvalidation(VideoCommon::FixSmallVectorADL(page_stash2));
++        }
+         page_stash2.clear();
+     }
+ }
+diff --git a/src/video_core/memory_manager.h b/src/video_core/memory_manager.h
+index 868198677cce27860a4276765b4f2e888ac39d93..15425b5b64b6b9819c30a8d11b67f01ea0a62958 100644
+--- a/src/video_core/memory_manager.h
++++ b/src/video_core/memory_manager.h
+@@ -159,6 +159,16 @@ public:
+     const u8* GetSpan(const GPUVAddr src_addr, const std::size_t size) const;
+     u8* GetSpan(const GPUVAddr src_addr, const std::size_t size);
+ 
++    /// rp4-tuning (np168 E14): host pointer to the 4 KiB GPU window holding gpu_addr (its first byte),
++    /// or nullptr when ReadBlockUnsafe would not simply copy from one plainly mapped host page there
++    /// (reserved, free or unbacked pages). Valid only while Rp4MapEpoch() is unchanged.
++    [[nodiscard]] const u8* Rp4PagePointer(GPUVAddr gpu_addr) const;
++
++    /// rp4-tuning (np168 E14): changes whenever this address space or the device mapping changes.
++    [[nodiscard]] u64 Rp4MapEpoch() const noexcept {
++        return rp4_map_epoch.load(std::memory_order_acquire) + memory.Rp4MapEpoch();
++    }
++
+ private:
+     template <bool is_big_pages, typename FuncMapped, typename FuncReserved, typename FuncUnmapped>
+     inline void MemoryOperation(GPUVAddr gpu_src_addr, std::size_t size, FuncMapped&& func_mapped,
+@@ -251,6 +261,8 @@ private:
+     static std::atomic<size_t> unique_identifier_generator;
+ 
+     Common::ScratchBuffer<u8> tmp_buffer;
++
++    std::atomic<u64> rp4_map_epoch{1};
+ };
+ 
+ } // namespace Tegra
+diff --git a/src/video_core/query_cache/query_cache_base.h b/src/video_core/query_cache/query_cache_base.h
+index 242e24388f70bc5d609b62aa2936f1e91f43e77a..a90f639f6c81e82fa51a1cbb40673f42947759f0 100644
+--- a/src/video_core/query_cache/query_cache_base.h
++++ b/src/video_core/query_cache/query_cache_base.h
+@@ -62,6 +62,15 @@ public:
+                            [this](QueryLocation location) { InvalidateQuery(location); });
+     }
+ 
++    /// rp4-tuning (np168 E15): InvalidateRegion for every range under one cache_mutex hold.
++    void InvalidateRegions(std::span<const std::pair<VAddr, std::size_t>> ranges) {
++        std::scoped_lock lock(cache_mutex);
++        for (const auto& [addr, size] : ranges) {
++            IterateCacheLocked<true>(addr, size,
++                                     [this](QueryLocation location) { InvalidateQuery(location); });
++        }
++    }
++
+     void FlushRegion(VAddr addr, std::size_t size) {
+         bool result = false;
+         IterateCache<false>(addr, size, [this, &result](QueryLocation location) {
+@@ -120,13 +129,19 @@ public:
+ protected:
+     template <bool remove_from_cache, typename Func>
+     void IterateCache(VAddr addr, std::size_t size, Func&& func) {
++        std::scoped_lock lock(cache_mutex);
++        IterateCacheLocked<remove_from_cache>(addr, size, std::forward<Func>(func));
++    }
++
++    /// The body of IterateCache; the caller holds cache_mutex.
++    template <bool remove_from_cache, typename Func>
++    void IterateCacheLocked(VAddr addr, std::size_t size, Func&& func) {
+         static constexpr bool RETURNS_BOOL =
+             std::is_same_v<std::invoke_result<Func, QueryLocation>, bool>;
+         const u64 addr_begin = addr;
+         const u64 addr_end = addr_begin + size;
+ 
+         const u64 page_end = addr_end >> Core::DEVICE_PAGEBITS;
+-        std::scoped_lock lock(cache_mutex);
+         for (u64 page = addr_begin >> Core::DEVICE_PAGEBITS; page <= page_end; ++page) {
+             const u64 page_start = page << Core::DEVICE_PAGEBITS;
+             const auto in_range = [page_start, addr_begin, addr_end](const u32 query_location) {
+diff --git a/src/video_core/renderer_vulkan/fixed_pipeline_state.cpp b/src/video_core/renderer_vulkan/fixed_pipeline_state.cpp
+index 1059f134ebf1ed0dfa22e01129940c5e6a06fad4..e91ecf4d9b76f20c16cd3aca5b491260b57edc74 100644
+--- a/src/video_core/renderer_vulkan/fixed_pipeline_state.cpp
++++ b/src/video_core/renderer_vulkan/fixed_pipeline_state.cpp
+@@ -16,6 +16,7 @@
+ #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
+ #include "video_core/renderer_vulkan/vk_state_tracker.h"
+ #include "video_core/rp4_rt_alias.h"
++#include "video_core/rp4_np168.h"
+ 
+ namespace Vulkan {
+ namespace {
+@@ -122,6 +123,11 @@ void FixedPipelineState::Refresh(Tegra::Engines::Maxwell3D& maxwell3d, DynamicFe
+     // rp4-tuning: a masked-off duplicate of another colour target is left unbound (see rp4_rt_alias.h); the
+     // pipeline's render pass has to agree with the framebuffer the texture cache builds.
+     const u32 rt_drop = VideoCore::AliasedRenderTargetDropMask(regs);
++    // rp4-tuning (np168 E12): the texture cache reuses this mask for the same draw (rp4_draw_scope).
++    if (maxwell3d.rp4_draw_scope != 0 && VideoCommon::Rp4Np168::RtAliasGate()) {
++        maxwell3d.rp4_rt_drop_scope = maxwell3d.rp4_draw_scope;
++        maxwell3d.rp4_rt_drop_mask = rt_drop;
++    }
+     for (size_t i = 0; i < regs.rt.size(); ++i) {
+         color_formats[i] = (rt_drop >> i) & 1 ? u8{0} : static_cast<u8>(regs.rt[i].format);
+     }
+diff --git a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+index f72d978291ed307c65ba149c311628c7dcc28571..346b7529d7a2bf9f9f23c2aac2e1a84ba753274a 100644
+--- a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -5,6 +5,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include <algorithm>
++#include <cstring>
+ #include <iostream>
+ #include <span>
+ 
+@@ -13,6 +14,7 @@
+ #include <fmt/format.h>
+ 
+ #include "video_core/renderer_vulkan/pipeline_helper.h"
++#include "video_core/rp4_np168.h"
+ 
+ #include "common/bit_field.h"
+ #include "video_core/renderer_vulkan/maxwell_to_vk.h"
+@@ -326,6 +328,36 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
+ 
+     const auto& regs{maxwell3d->regs};
+     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
++    // rp4-tuning (np168 E14, debug.eden.fast_desc=0 restores np167): texture handles come from a few
++    // constant-buffer pages per draw. Remember the host pointer of the last two 4 KiB windows, checked
++    // against the mapping epoch on every read; anything else reads through MemoryManager::Read.
++    struct Rp4HandlePage {
++        GPUVAddr page{~GPUVAddr{0}};
++        u64 epoch{};
++        const u8* ptr{};
++    };
++    std::array<Rp4HandlePage, 2> rp4_handle_pages{};
++    const bool rp4_fast_desc{VideoCommon::Rp4Np168::FastDesc()};
++    const auto read_u32{[&](GPUVAddr handle_addr) LAMBDA_FORCEINLINE -> u32 {
++        constexpr GPUVAddr window{0x1000};
++        const GPUVAddr window_offset{handle_addr & (window - 1)};
++        if (rp4_fast_desc && window_offset + sizeof(u32) <= window) {
++            const GPUVAddr page{handle_addr - window_offset};
++            Rp4HandlePage& slot{rp4_handle_pages[(page >> 12) & 1]};
++            const u64 epoch{gpu_memory->Rp4MapEpoch()};
++            if (slot.page != page || slot.epoch != epoch) {
++                slot.page = page;
++                slot.epoch = epoch;
++                slot.ptr = gpu_memory->Rp4PagePointer(page);
++            }
++            if (slot.ptr != nullptr) {
++                u32 value;
++                std::memcpy(&value, slot.ptr + window_offset, sizeof(value));
++                return value;
++            }
++        }
++        return gpu_memory->Read<u32>(handle_addr);
++    }};
+     const auto config_stage{[&](size_t stage) LAMBDA_FORCEINLINE {
+         const Shader::Info& info{stage_infos[stage]};
+         buffer_cache.UnbindGraphicsStorageBuffers(stage);
+@@ -351,14 +383,13 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
+                     const u32 second_offset{desc.secondary_cbuf_offset + index_offset};
+                     const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
+                                                  second_offset};
+-                    const u32 lhs_raw{gpu_memory->Read<u32>(addr) << desc.shift_left};
+-                    const u32 rhs_raw{gpu_memory->Read<u32>(separate_addr)
+-                                      << desc.secondary_shift_left};
++                    const u32 lhs_raw{read_u32(addr) << desc.shift_left};
++                    const u32 rhs_raw{read_u32(separate_addr) << desc.secondary_shift_left};
+                     const u32 raw{lhs_raw | rhs_raw};
+                     return TexturePair(raw, via_header_index);
+                 }
+             }
+-            return TexturePair(gpu_memory->Read<u32>(addr), via_header_index);
++            return TexturePair(read_u32(addr), via_header_index);
+         }};
+         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
+             for (u32 index = 0; index < desc.count; ++index) {
+diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.cpp b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+index 6b7c1913f1a80243f679aab23235cba66a41df1b..0f433602c581f001e895df009a4b4730a4ad9085 100644
+--- a/src/video_core/renderer_vulkan/vk_rasterizer.cpp
++++ b/src/video_core/renderer_vulkan/vk_rasterizer.cpp
+@@ -45,6 +45,7 @@
+ #include "video_core/renderer_vulkan/vk_state_tracker.h"
+ #include "video_core/renderer_vulkan/vk_texture_cache.h"
+ #include "video_core/renderer_vulkan/vk_update_descriptor.h"
++#include "video_core/rp4_np168.h"
+ #include "video_core/shader_cache.h"
+ #include "video_core/texture_cache/texture_cache_base.h"
+ #include "video_core/vulkan_common/vulkan_device.h"
+@@ -384,6 +385,12 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
+     SCOPE_EXIT {
+         gpu.TickWork();
+     };
++    // rp4-tuning (np168 E12): no register can change inside one PrepareDraw, so the pipeline key's
++    // AliasedRenderTargetDropMask is valid for the texture cache's UpdateRenderTargets(false) in this scope.
++    maxwell3d->rp4_draw_scope = ++rp4_draw_scope_counter;
++    SCOPE_EXIT {
++        maxwell3d->rp4_draw_scope = 0;
++    };
+     FlushWork();
+     gpu_memory->FlushCaching();
+ 
+@@ -1036,6 +1043,14 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
+             buffer_cache.WriteMemory(addr, size);
+         }
+     }
++    if (VideoCommon::Rp4Np168::FastCbufFlush()) {
++        // rp4-tuning (np168 E15): the query cache and the shader cache share no state, so invalidating
++        // every range in one cache and then in the other ends in the same state as np167's
++        // range-by-range interleave, with one lock per cache instead of one per range.
++        query_cache.InvalidateRegions(sequences);
++        pipeline_cache.InvalidateRegions(sequences);
++        return;
++    }
+     {
+         for (const auto& [addr, size] : sequences) {
+             query_cache.InvalidateRegion(addr, size);
+@@ -1064,6 +1079,9 @@ void RasterizerVulkan::OnCacheInvalidation(DAddr addr, u64 size) {
+     if (addr == 0 || size == 0) {
+         return;
+     }
++    if (VideoCommon::Rp4Np168::FastDesc()) {
++        device_memory.Rp4BumpMapEpoch(); // rp4-tuning (np168 E14): drop cached descriptor page pointers
++    }
+ 
+     {
+         std::scoped_lock lock{texture_cache.mutex};
+@@ -1081,6 +1099,9 @@ void RasterizerVulkan::InvalidateGPUCache() {
+ }
+ 
+ void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
++    if (VideoCommon::Rp4Np168::FastDesc()) {
++        device_memory.Rp4BumpMapEpoch(); // rp4-tuning (np168 E14): drop cached descriptor page pointers
++    }
+     {
+         std::scoped_lock lock{texture_cache.mutex};
+         texture_cache.UnmapMemory(addr, size);
+@@ -1093,6 +1114,9 @@ void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
+ }
+ 
+ void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
++    if (VideoCommon::Rp4Np168::FastDesc()) {
++        device_memory.Rp4BumpMapEpoch(); // rp4-tuning (np168 E14): drop cached descriptor page pointers
++    }
+     {
+         std::scoped_lock lock{texture_cache.mutex};
+         texture_cache.UnmapGPUMemory(as_id, addr, size);
+@@ -1387,6 +1411,17 @@ void RasterizerVulkan::FlushWork() {
+         return;
+     }
+     if (draw_counter < DRAWS_TO_DISPATCH) {
++#ifdef ANDROID
++        // rp4-tuning (np168 E11): hand the chunk to VulkanWorker every WorkerDrawMask() + 1 draws (32 by
++        // default; debug.eden.worker_draws=4 or 0 = every 4, np167) instead of every 4: each hand-off takes
++        // queue_mutex and usually a futex wake. The submit point is unchanged: the 512-draw Flush below is
++        // still tested every CHECK_MASK + 1 draws. A pass's begin stays patchable while its chunk is not
++        // handed off (Rp4PatchableBegin compares dispatch_serial), so wider chunks only widen that window.
++        static const u32 worker_mask = VideoCommon::Rp4Np168::WorkerDrawMask();
++        if ((draw_counter & worker_mask) != worker_mask) {
++            return;
++        }
++#endif
+         scheduler.DispatchWork();
+         return;
+     }
+diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.h b/src/video_core/renderer_vulkan/vk_rasterizer.h
+index bdd9250557a11e68a1e31faf2f1aad7b4f96dd44..47706c5168f00e77c11422686d33eec146da0f6e 100644
+--- a/src/video_core/renderer_vulkan/vk_rasterizer.h
++++ b/src/video_core/renderer_vulkan/vk_rasterizer.h
+@@ -229,6 +229,7 @@ private:
+     boost::container::static_vector<VkSampler, MAX_TEXTURES> sampler_handles;
+ 
+     u32 draw_counter = 0;
++    u64 rp4_draw_scope_counter = 0; ///< rp4 (np168 E12): Maxwell3D::rp4_draw_scope values
+ };
+ 
+ } // namespace Vulkan
+diff --git a/src/video_core/rp4_np168.h b/src/video_core/rp4_np168.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..f809314e0df3bb953077856400205cb590d15979
+--- /dev/null
++++ b/src/video_core/rp4_np168.h
+@@ -0,0 +1,84 @@
++// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++// rp4-tuning (np168): GPU-thread per-draw cost cuts. Every one is on by default and has an Android
++// debug property that turns it off ("0"), which restores the np167 behaviour of that path exactly.
++// Each property is read once, the first time its path runs (setprop before starting the game).
++//
++//   E11 debug.eden.worker_draws      hand recorded draws to VulkanWorker every N draws (power of two,
++//                                    8..128, default 32); 0 or 4 = np167 (every 4 draws)
++//   E12 debug.eden.fast_tickwork     GPU::TickWork returns without the mutex when nothing is queued
++//       debug.eden.rt_alias_gate     one AliasedRenderTargetDropMask per draw, shared by the pipeline
++//                                    key and the texture cache
++//       debug.eden.usage_reset_range per-frame usage-tracker reset clears only the touched pages
++//       debug.eden.fast_settings     per-frame copies of the settings read on every draw
++//   E13 debug.eden.ubo_faststream    streamed uniform buffers skip the host-buffer lookup
++//   E14 debug.eden.fast_desc         TIC / TSC entries and texture handles read through cached host
++//                                    page pointers (validated by the GPU / device mapping epoch)
++//   E15 debug.eden.fast_cbuf_flush   FlushCaching hands its page list to the caches without a heap
++//                                    copy, one lock per cache for all ranges
++//   E16 debug.eden.fast_vtx          vertex / index bindings skip SynchronizeBuffer and usage marking
++//                                    when nothing in their range can have changed
++
++#pragma once
++
++#include "common/common_types.h"
++#include "common/rp4_trace.h"
++
++namespace VideoCommon::Rp4Np168 {
++
++namespace detail {
++inline bool On(const char* name) {
++    return Common::Rp4Trace::PropFlag(name, true);
++}
++} // namespace detail
++
++/// E11: draws per VulkanWorker hand-off, minus one (a CHECK_MASK). 3 = np167.
++[[nodiscard]] inline u32 WorkerDrawMask() {
++    static const u32 mask = [] {
++        const long v = Common::Rp4Trace::PropInt("debug.eden.worker_draws", 32);
++        if (v == 0 || v == 4) {
++            return u32{3};
++        }
++        if (v >= 8 && v <= 128 && (v & (v - 1)) == 0) {
++            return static_cast<u32>(v - 1);
++        }
++        return u32{31};
++    }();
++    return mask;
++}
++
++[[nodiscard]] inline bool FastTickWork() {
++    static const bool on = detail::On("debug.eden.fast_tickwork");
++    return on;
++}
++[[nodiscard]] inline bool RtAliasGate() {
++    static const bool on = detail::On("debug.eden.rt_alias_gate");
++    return on;
++}
++[[nodiscard]] inline bool UsageResetRange() {
++    static const bool on = detail::On("debug.eden.usage_reset_range");
++    return on;
++}
++[[nodiscard]] inline bool FastSettings() {
++    static const bool on = detail::On("debug.eden.fast_settings");
++    return on;
++}
++[[nodiscard]] inline bool UboFastStream() {
++    static const bool on = detail::On("debug.eden.ubo_faststream");
++    return on;
++}
++[[nodiscard]] inline bool FastDesc() {
++    static const bool on = detail::On("debug.eden.fast_desc");
++    return on;
++}
++[[nodiscard]] inline bool FastCbufFlush() {
++    static const bool on = detail::On("debug.eden.fast_cbuf_flush");
++    return on;
++}
++[[nodiscard]] inline bool FastVtx() {
++    static const bool on = detail::On("debug.eden.fast_vtx");
++    return on;
++}
++
++} // namespace VideoCommon::Rp4Np168
+diff --git a/src/video_core/shader_cache.cpp b/src/video_core/shader_cache.cpp
+index 8a349bfe2aae0378a86d6c4ca816e52ad51c4714..c90583a8e0ed30ce378e2efb5566a87100c399ce 100644
+--- a/src/video_core/shader_cache.cpp
++++ b/src/video_core/shader_cache.cpp
+@@ -30,6 +30,14 @@ void ShaderCache::InvalidateRegion(VAddr addr, size_t size) {
+     RemovePendingShaders();
+ }
+ 
++void ShaderCache::InvalidateRegions(std::span<const std::pair<VAddr, std::size_t>> ranges) {
++    std::scoped_lock lock{invalidation_mutex};
++    for (const auto& [addr, size] : ranges) {
++        InvalidatePagesInRegion(addr, size);
++    }
++    RemovePendingShaders();
++}
++
+ void ShaderCache::OnCacheInvalidation(VAddr addr, size_t size) {
+     std::scoped_lock lock{invalidation_mutex};
+     InvalidatePagesInRegion(addr, size);
+diff --git a/src/video_core/shader_cache.h b/src/video_core/shader_cache.h
+index 7d93a542ef9a5247359c7740ebbe4f43553088a2..bc783053caaf41f56790fe5d6bd4a368a457f5ce 100644
+--- a/src/video_core/shader_cache.h
++++ b/src/video_core/shader_cache.h
+@@ -63,6 +63,10 @@ public:
+     /// @param size Number of bytes of the invalidation
+     void InvalidateRegion(VAddr addr, size_t size);
+ 
++    /// rp4-tuning (np168 E15): InvalidateRegion for every range under one lock, with one
++    /// RemovePendingShaders at the end. Same final state as one InvalidateRegion per range.
++    void InvalidateRegions(std::span<const std::pair<VAddr, std::size_t>> ranges);
++
+     /// @brief Unmarks a memory region as cached and marks it for removal
+     /// @param addr Start address of the CPU write operation
+     /// @param size Number of bytes of the CPU write operation
+diff --git a/src/video_core/texture_cache/descriptor_table.h b/src/video_core/texture_cache/descriptor_table.h
+index 1bad83fb4aa078502d89cec1051697b579e3728b..f8d5d5a143c1935ffbab66d1da34d34ab8c34051 100644
+--- a/src/video_core/texture_cache/descriptor_table.h
++++ b/src/video_core/texture_cache/descriptor_table.h
+@@ -4,12 +4,15 @@
+ #pragma once
+ 
+ #include <algorithm>
++#include <array>
++#include <cstring>
+ #include <vector>
+ 
+ #include "common/common_types.h"
+ #include "common/div_ceil.h"
+ #include "video_core/memory_manager.h"
+ #include "video_core/rasterizer_interface.h"
++#include "video_core/rp4_np168.h"
+ 
+ namespace VideoCommon {
+ 
+@@ -26,13 +29,16 @@ public:
+ 
+     void Invalidate() noexcept {
+         std::ranges::fill(read_descriptors, 0);
++        rp4_pages.fill(Rp4PageSlot{});
+     }
+ 
+     [[nodiscard]] std::pair<Descriptor, bool> Read(u32 index) {
+         DEBUG_ASSERT(index <= current_limit);
+         const GPUVAddr gpu_addr = current_gpu_addr + index * sizeof(Descriptor);
+         std::pair<Descriptor, bool> result;
+-        gpu_memory.ReadBlockUnsafe(gpu_addr, &result.first, sizeof(Descriptor));
++        if (!Rp4ReadDirect(gpu_addr, &result.first)) {
++            gpu_memory.ReadBlockUnsafe(gpu_addr, &result.first, sizeof(Descriptor));
++        }
+         if (IsDescriptorRead(index)) {
+             result.second = result.first != descriptors[index];
+         } else {
+@@ -50,9 +56,42 @@ public:
+     }
+ 
+ private:
++    /// rp4-tuning (np168 E14, debug.eden.fast_desc=0 restores np167): copy the descriptor straight from
++    /// the host page ReadBlockUnsafe would copy it from. Only the GPU-page -> host-pointer translation is
++    /// remembered, never descriptor contents; it is dropped whenever the GPU or device mapping epoch
++    /// moves and on Refresh / Invalidate. Returns false to make the caller use ReadBlockUnsafe.
++    bool Rp4ReadDirect(GPUVAddr gpu_addr, Descriptor* out) {
++        if (!Rp4Np168::FastDesc()) {
++            return false;
++        }
++        constexpr GPUVAddr window = 0x1000;
++        const GPUVAddr window_offset = gpu_addr & (window - 1);
++        if (window_offset + sizeof(Descriptor) > window) {
++            return false;
++        }
++        const u64 epoch = gpu_memory.Rp4MapEpoch();
++        if (epoch != rp4_epoch) {
++            rp4_pages.fill(Rp4PageSlot{});
++            rp4_epoch = epoch;
++        }
++        const GPUVAddr page = gpu_addr - window_offset;
++        Rp4PageSlot& slot = rp4_pages[(page >> 12) % rp4_pages.size()];
++        if (!slot.valid || slot.page != page) {
++            slot.page = page;
++            slot.ptr = gpu_memory.Rp4PagePointer(page);
++            slot.valid = true;
++        }
++        if (slot.ptr == nullptr) {
++            return false;
++        }
++        std::memcpy(out, slot.ptr + window_offset, sizeof(Descriptor));
++        return true;
++    }
++
+     void Refresh(GPUVAddr gpu_addr, u32 limit) {
+         current_gpu_addr = gpu_addr;
+         current_limit = limit;
++        rp4_pages.fill(Rp4PageSlot{});
+ 
+         const size_t num_descriptors = static_cast<size_t>(limit) + 1;
+         read_descriptors.clear();
+@@ -73,6 +112,14 @@ private:
+     u32 current_limit{};
+     std::vector<u64> read_descriptors;
+     std::vector<Descriptor> descriptors;
++
++    struct Rp4PageSlot {
++        GPUVAddr page{};
++        const u8* ptr{};
++        bool valid{};
++    };
++    std::array<Rp4PageSlot, 16> rp4_pages{};
++    u64 rp4_epoch{};
+ };
+ 
+ } // namespace VideoCommon
+diff --git a/src/video_core/texture_cache/texture_cache.h b/src/video_core/texture_cache/texture_cache.h
+index a4219e5b5bd40412f18deede36f9ee126c031532..9de2ed122e8b2665f606e813a8047513b88975c8 100644
+--- a/src/video_core/texture_cache/texture_cache.h
++++ b/src/video_core/texture_cache/texture_cache.h
+@@ -25,6 +25,7 @@
+ #include "video_core/guest_memory.h"
+ #include "video_core/host1x/gpu_device_memory_manager.h"
+ #include "video_core/rp4_invalidate_download.h"
++#include "video_core/rp4_np168.h"
+ #include "video_core/rp4_rt_alias.h"
+ #include "video_core/texture_cache/image_view_base.h"
+ #include "video_core/texture_cache/samples_helper.h"
+@@ -176,6 +177,7 @@ void TextureCache<P>::RunGarbageCollector() {
+ 
+ template <class P>
+ void TextureCache<P>::TickFrame() {
++    rp4_barrier_feedback_loops = Settings::values.barrier_feedback_loops.GetValue();
+     // If we can obtain the memory info, use it instead of the estimate.
+     if (runtime.CanReportMemoryUsage()) {
+         total_used_memory = runtime.GetDeviceMemoryUsage();
+@@ -302,7 +304,9 @@ bool TextureCache<P>::ViewsReadRenderTargets(std::span<const ImageViewInOut> vie
+ 
+ template <class P>
+ void TextureCache<P>::CheckFeedbackLoop(std::span<const ImageViewInOut> views) {
+-    if (!Settings::values.barrier_feedback_loops.GetValue()) {
++    // rp4-tuning (np168 E12): per-frame copy of the setting (debug.eden.fast_settings=0 reads it every draw).
++    if (!(VideoCommon::Rp4Np168::FastSettings() ? rp4_barrier_feedback_loops
++                                                 : Settings::values.barrier_feedback_loops.GetValue())) {
+         return;
+     }
+ 
+@@ -628,7 +632,13 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
+     auto& flags = maxwell3d->dirty.flags;
+     // rp4-tuning: masked-off duplicate colour targets are left unbound (see rp4_rt_alias.h). Which slot of a
+     // pair that is depends on the colour masks, so look the targets up again when the answer changes.
+-    const u32 rt_drop = VideoCore::AliasedRenderTargetDropMask(
++    // rp4-tuning (np168 E12, debug.eden.rt_alias_gate): a draw's mask was already computed for its pipeline
++    // key (FixedPipelineState::Refresh) in this PrepareDraw; with clear_rt = -1 `previous` is unused, so it is
++    // the same value. Clears and draws outside PrepareDraw (scope 0) still compute it here.
++    const bool rp4_reuse_drop = !is_clear && maxwell3d->rp4_draw_scope != 0 &&
++                                maxwell3d->rp4_rt_drop_scope == maxwell3d->rp4_draw_scope;
++    const u32 rt_drop = rp4_reuse_drop ? maxwell3d->rp4_rt_drop_mask
++        : VideoCore::AliasedRenderTargetDropMask(
+         maxwell3d->regs, is_clear ? static_cast<s32>(maxwell3d->regs.clear_surface.RT.Value()) : -1,
+         rp4_rt_drop_mask);
+     if (rt_drop != rp4_rt_drop_mask) {
+diff --git a/src/video_core/texture_cache/texture_cache_base.h b/src/video_core/texture_cache/texture_cache_base.h
+index 1d6da06abcfaf03be10c797ee1f837e4459af478..b5fe6fae0e1b5f27aa4def43649622d53fc44550 100644
+--- a/src/video_core/texture_cache/texture_cache_base.h
++++ b/src/video_core/texture_cache/texture_cache_base.h
+@@ -467,6 +467,8 @@ private:
+     u64 last_feedback_texture_serial = 0;
+     bool last_feedback_loop_result = false;
+     u32 rp4_rt_drop_mask = 0; ///< rp4-tuning: colour render target slots left unbound (rp4_rt_alias.h)
++    /// rp4-tuning (np168 E12, debug.eden.fast_settings): barrier_feedback_loops, re-read every TickFrame.
++    bool rp4_barrier_feedback_loops = Settings::values.barrier_feedback_loops.GetValue();
+     FramebufferId last_framebuffer_id{};
+     u64 last_framebuffer_serial = 0;
+ 

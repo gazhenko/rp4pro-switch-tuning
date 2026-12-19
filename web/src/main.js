@@ -103,7 +103,7 @@ function gallery() {
   })
 }
 
-function chart({ avg, p99, seconds, peaks, file }) {
+function chart({ avg, p95, p99, seconds, peaks, file }) {
   const max = Math.max(35, ...peaks)
   const height = (value) => (value * 72) / max
   const bars = peaks
@@ -123,7 +123,7 @@ function chart({ avg, p99, seconds, peaks, file }) {
   return `<figure>
     <figcaption>Sample run <span>${seconds}s</span></figcaption>
     <svg class="plot" viewBox="0 0 ${peaks.length * 4} 76" preserveAspectRatio="none" role="img" aria-label="Peak frame times by interval. Worst frame ${Math.max(...peaks)} milliseconds.">${bars}</svg>
-    <div class="measure"><span>Average <b>${avg} FPS</b></span><span>99th percentile <b>${p99} ms</b></span></div>
+    <div class="measure"><span>Average <b>${avg} FPS</b></span>${p95 === undefined ? '' : `<span>95th percentile <b>${p95} ms</b></span>`}<span>99th percentile <b>${p99} ms</b></span></div>
     <small>Each bar shows the slowest frame in a group of consecutive frames. ${source('results/' + file, 'Raw data')}</small>
   </figure>`
 }

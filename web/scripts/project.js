@@ -49,7 +49,7 @@ const samples = {
   'Kirby and the Forgotten Land': 'kirby45',
   'Super Mario Odyssey': 'sv-new2-smo',
   'Metroid Prime Remastered': 'mpr-np162-distinct-ta-rel-ball2',
-  'The Legend of Zelda: Breath of the Wild': 'botw-np167-p99c2-road-rel1-soak60',
+  'The Legend of Zelda: Breath of the Wild': 'botw-hot-np168b-p99e-soak15m',
   'The Legend of Zelda: Tears of the Kingdom': 'totk-np46-knobs-b',
   'Paper Mario: The Origami King': 'pm-np162-x-c-walk',
   "Pokémon: Let's Go, Pikachu!": 'lgp-room',
@@ -74,7 +74,10 @@ function sampleRun(name, files) {
   for (let n = 0; n < frames.length; n += width) {
     peaks.push(+Math.max(...frames.slice(n, n + width)).toFixed(2))
   }
-  return { file, label, peaks, seconds: Math.round(run.seconds), avg: run.fps_avg, p99: run.ft_ms_p99 }
+  const sample = { file, label, peaks, seconds: Math.round(run.seconds), avg: run.fps_avg, p99: run.ft_ms_p99 }
+  // Thermal steady-state runs also report p95; older 20-second runs do not.
+  if (typeof run.ft_ms_p95 === 'number') sample.p95 = run.ft_ms_p95
+  return sample
 }
 
 export function gamesFrom(status, readme, files = []) {
@@ -168,7 +171,7 @@ export function project() {
   const games = gamesFrom(status, read('README.md'), readdirSync(resolve(root, 'results')).sort())
   const demos = demosFrom(read('demos/README.md'))
   const inventory = read('configs/OPTIMIZATION_PROFILES.md')
-  const snapshot = inventory.match(/^Eden RP4 (np\d+) · (\d{4}-\d\d-\d\d) · Global driver (.+)$/m)
+  const snapshot = inventory.match(/^Eden RP4 (np\d+[a-z]?) · (\d{4}-\d\d-\d\d) · Global driver (.+)$/m)
   if (!snapshot) throw Error('Missing library settings header')
   const profiles = { build: snapshot[1], date: snapshot[2], driver: snapshot[3] }
   const saved = new Map(rows(inventory).slice(2).map(([name, driver, switches]) => [

@@ -46,6 +46,14 @@ test('chart buckets preserve the worst frame of each example run', () => {
   }
 })
 
+test('the Breath of the Wild sample is the 15-minute hot soak with its p95', () => {
+  const { run } = dataset.games.find((g) => g.name === 'The Legend of Zelda: Breath of the Wild')
+  const raw = JSON.parse(readFileSync(root + 'results/' + run.file, 'utf8'))
+  assert.match(run.file, /^bench-botw-hot-np168b-p99e-soak15m-\d+\.json$/)
+  assert.deepEqual([run.seconds, run.avg, run.p95, run.p99], [Math.round(raw.seconds), raw.fps_avg, raw.ft_ms_p95, raw.ft_ms_p99])
+  for (const g of dataset.games) if (g.run && !('ft_ms_p95' in JSON.parse(readFileSync(root + 'results/' + g.run.file, 'utf8')))) assert.equal(g.run.p95, undefined, g.name)
+})
+
 test('scene-specific rates and new titles survive a refresh', () => {
   const status = `
 | Mario Kart 8 Deluxe | 0100152000022000 | ok | 🟠 **ghost replay 59.0–59.9; Grand Prix 47–52** | Grand Prix race | |

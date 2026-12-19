@@ -1,0 +1,4690 @@
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index dfc5d0b60a14edac3bafc7eed0be36ff2b0bfa1b..b8e6cee42cab1c2218e63ee28bbd8b123ba92116 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -43,6 +43,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <strings.h>
+ #include <sys/ioctl.h>
+ #include <poll.h>
+ #include <sys/mman.h>
+@@ -59,6 +60,11 @@
+ #include "util/log.h"
+ #include "util/list.h"
+ #include "util/u_debug.h"
++#include "util/detect_os.h"
++#include "util/os_misc.h"
++#if DETECT_OS_ANDROID
++#include <sys/system_properties.h>
++#endif
+ 
+ #include "drm-uapi/mali_kbase_ioctl.h"
+ /* Only used as the interchange format for CSF interface information; no
+@@ -352,6 +358,14 @@ struct kbase_kmod_dev {
+    bool atom_failed[KBASE_MAX_ATOMS];
+    uint64_t last_done_atom_ctx[KBASE_MAX_ATOMS];
+    uint32_t last_done_code_ctx[KBASE_MAX_ATOMS];
++   /* rp4 p99a: serial of the newest atom given each number, and the serials
++    * of the last atoms that failed (GPU fault or rejected JOB_SUBMIT), both
++    * under atoms_lock. They let waits on an atom handle (number | serial <<
++    * 8, kbase_kmod_atom_handle()) tell their own atom from a later one that
++    * reused the number. */
++   uint64_t num_serial[KBASE_MAX_ATOMS];
++   uint64_t fail_serial[32];
++   unsigned fail_next;
+ 
+    /* v9 JM: CPU-mapped dma-buf imports the kernel did not make coherent
+     * (kbase_kmod_jm_clean_imports()). */
+@@ -3645,6 +3659,89 @@ kbase_kmod_bo_set_label(UNUSED struct pan_kmod_dev *dev,
+  * ops vtable
+  * ---------------------------------------------------------------------- */
+ 
++/* rp4 p99a: PANVK_RP4_KBASE_DRAIN (debug.mesa.panvk.rp4.kbase.drain).
++ * 0/false/off: the old atom-table behaviour. Otherwise (default 16, a number
++ * >= 2 sets it): completed atoms are harvested without a premature
++ * JOB_SUBMIT flush, a stalled allocation waits until this many slots are
++ * free (or until the GPU completes nothing for 1 ms), and waits/dependencies
++ * use atom handles (number | serial << 8) so a recycled atom number can no
++ * longer make a waiter wait for, or a dependency follow, a newer atom. */
++#define KBASE_RP4_HANDLE_SHIFT 8
++#define KBASE_RP4_HARVEST_LOW 64
++unsigned
++kbase_kmod_rp4_drain_want(void)
++{
++   static int want = -1;
++   int w = p_atomic_read_relaxed(&want);
++   if (unlikely(w < 0)) {
++      const char *e = os_get_option("PANVK_RP4_KBASE_DRAIN");
++      w = 16;
++      if (e && e[0]) {
++         if (!strcmp(e, "0") || !strcasecmp(e, "false") ||
++             !strcasecmp(e, "off") || !strcasecmp(e, "no") ||
++             !strcasecmp(e, "n")) {
++            w = 0;
++         } else {
++            char *end = NULL;
++            long n = strtol(e, &end, 10);
++            if (end != e && *end == '\0' && n >= 2)
++               w = (int)MIN2(n, 128);
++         }
++      }
++      if (p_atomic_cmpxchg(&want, -1, w) == -1)
++         mesa_logi("rp4: kbase drain %s (want %d free slots after a stall)",
++                   w ? "on" : "off", w);
++      w = p_atomic_read_relaxed(&want);
++   }
++   return (unsigned)w;
++}
++
++uint64_t kbase_rp4_drain_noflush, kbase_rp4_drain_flush,
++   kbase_rp4_drain_harvest;
++
++static void
++kbase_rp4_fail_serial_locked(struct kbase_kmod_dev *kd, uint64_t serial)
++{
++   if (!serial)
++      return;
++   kd->fail_serial[kd->fail_next++ % ARRAY_SIZE(kd->fail_serial)] = serial;
++}
++
++static bool
++kbase_rp4_serial_failed_locked(const struct kbase_kmod_dev *kd,
++                               uint64_t serial)
++{
++   for (unsigned i = 0; i < ARRAY_SIZE(kd->fail_serial); i++) {
++      if (kd->fail_serial[i] == serial)
++         return true;
++   }
++   return false;
++}
++
++/* State of the atom a handle names. Returns the slot index while that very
++ * atom still holds its slot, else -1: the atom is done, because a slot is
++ * only freed after its atom completed (or JOB_SUBMIT rejected it), and a
++ * newer atom can only get the number after that. */
++static int
++kbase_rp4_handle_slot_locked(const struct kbase_kmod_dev *kd, unsigned num,
++                             uint64_t serial)
++{
++   for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++) {
++      if (kd->atoms[i].atom_number == num)
++         return kd->atoms[i].serial == serial ? (int)i : -1;
++   }
++   return -1;
++}
++
++static unsigned
++kbase_count_free_locked(const struct kbase_kmod_dev *kd)
++{
++   unsigned n = 0;
++   for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++)
++      n += kd->atoms[i].atom_number == 0;
++   return n;
++}
++
+ static struct kbase_atom_slot *
+ kbase_atom_alloc_try(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
+                       uint32_t nbo, uint32_t core_req, bool no_waiter)
+@@ -3664,7 +3761,6 @@ kbase_atom_alloc_try(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
+    }
+    if (free_slot < 0) {
+       simple_mtx_unlock(&kd->atoms_lock);
+-      __atomic_fetch_add(&kbase_rp4_alloc_stalls, 1, __ATOMIC_RELAXED);
+       return NULL;
+    }
+    for (unsigned attempt = 0; attempt < 255; attempt++) {
+@@ -3678,6 +3774,7 @@ kbase_atom_alloc_try(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
+             struct kbase_atom_slot *s = &kd->atoms[free_slot];
+             s->atom_number = num;
+             s->serial = ++kd->next_atom_serial;
++            kd->num_serial[num] = s->serial;
+             s->completed = s->errored = false;
+             s->waiters = no_waiter ? 0 : 1;
+             s->core_req = core_req;
+@@ -3695,7 +3792,6 @@ kbase_atom_alloc_try(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
+    }
+ 
+    simple_mtx_unlock(&kd->atoms_lock);
+-   __atomic_fetch_add(&kbase_rp4_alloc_stalls, 1, __ATOMIC_RELAXED);
+    return NULL;
+ }
+ 
+@@ -3722,6 +3818,7 @@ kbase_atom_process_event_locked(struct kbase_kmod_dev *kd,
+                kd->busy_ns += os_time_get_nano() - kd->busy_start_ns;
+          }
+          if (errored) {
++            kbase_rp4_fail_serial_locked(kd, s->serial);
+             mesa_loge("kbase: JM atom %u failed: event=0x%x core_req=0x%x",
+                       num, ev->event_code, s->core_req);
+             kbase_rp4_dump_chain(num, s->jc, s->core_req);
+@@ -3872,11 +3969,11 @@ kbase_kmod_flush_submits(struct pan_kmod_dev *dev)
+    kbase_pend_flush(container_of(dev, struct kbase_kmod_dev, base));
+ }
+ 
++/* rp4 p99d (P9): kbase_drain_events() without the flush of the queued
++ * atoms. */
+ static int
+-kbase_drain_events(struct kbase_kmod_dev *kd, int timeout_ms)
++kbase_drain_events_nf(struct kbase_kmod_dev *kd, int timeout_ms)
+ {
+-   if (timeout_ms)
+-      kbase_pend_flush(kd);
+    struct pollfd pfd = { .fd = kd->base.fd, .events = POLLIN };
+    int ret = poll(&pfd, 1, timeout_ms);
+    if (ret <= 0)
+@@ -3933,6 +4030,105 @@ kbase_drain_events(struct kbase_kmod_dev *kd, int timeout_ms)
+    return ret;
+ }
+ 
++static int
++kbase_drain_events(struct kbase_kmod_dev *kd, int timeout_ms)
++{
++   if (timeout_ms)
++      kbase_pend_flush(kd);
++   return kbase_drain_events_nf(kd, timeout_ms);
++}
++
++/* rp4 p99d (P9): PANVK_RP4_WAIT_NOFLUSH (debug.mesa.panvk.rp4.wait_noflush),
++ * default 1. Before, every wait for an atom (Eden's fence thread on every
++ * completion event, present, vkGetEventStatus) submitted the atoms queued so
++ * far (kbase_pend_flush()), once at the start and once per 1 ms poll,
++ * splitting the batch the submitting thread was building. Now a wait
++ * submits them only when the atom it waits for is one of them. The queue is
++ * FIFO and an atom only depends on earlier atoms, so an atom that is not
++ * queued is in the kernel together with everything it waits for: the
++ * submitting thread's own flush (end of its queue submit, a full queue or a
++ * full atom table) is enough. 0 = the old flushes. */
++uint64_t kbase_rp4_wait_flush, kbase_rp4_wait_noflush;
++
++static bool
++kbase_rp4_wait_noflush_on(void)
++{
++   static int v = -1;
++   int cur = p_atomic_read_relaxed(&v);
++   if (unlikely(cur < 0)) {
++      const char *e = getenv("PANVK_RP4_WAIT_NOFLUSH");
++#if DETECT_OS_ANDROID
++      char prop[PROP_VALUE_MAX];
++      if ((!e || !e[0]) &&
++          __system_property_get("debug.mesa.panvk.rp4.wait_noflush", prop) > 0)
++         e = prop;
++#endif
++      if (!e || !e[0])
++         e = os_get_option("PANVK_RP4_WAIT_NOFLUSH");
++      const int on = !(e && e[0] == '0');
++      if (p_atomic_cmpxchg(&v, -1, on) == -1)
++         mesa_logi("rp4: kbase wait noflush %s (p99d)", on ? "on" : "off");
++      cur = p_atomic_read_relaxed(&v);
++   }
++   return cur;
++}
++
++/* An atom numbered `num` is queued in pend_buf (pend_lock held). */
++static bool
++kbase_pend_holds_locked(const struct kbase_kmod_dev *kd, unsigned num)
++{
++   const size_t off = kd->atom_seq_nr ? 8 : 0;
++   for (unsigned i = 0; i < kd->pend_n; i++) {
++      const struct base_jd_atom *ja =
++         (const void *)(kd->pend_buf + i * kd->atom_stride + off);
++      if (ja->atom_number == num)
++         return true;
++   }
++   return false;
++}
++
++/* The flush of a waiter for the atom numbered `num` (a handle's number: a
++ * newer atom with the same number queued here only costs a flush). The
++ * queue is only read under pend_lock: an uncontended lock per wait and per
++ * 1 ms poll. */
++static void
++kbase_pend_flush_for(struct kbase_kmod_dev *kd, unsigned num)
++{
++   if (!kd->pend_on)
++      return;
++   if (!kbase_rp4_wait_noflush_on()) {
++      kbase_pend_flush(kd);
++      return;
++   }
++   simple_mtx_lock(&kd->pend_lock);
++   const bool queued = kd->pend_n != 0;
++   const bool held = queued && kbase_pend_holds_locked(kd, num);
++   simple_mtx_unlock(&kd->pend_lock);
++   if (!queued)
++      return;
++   if (held) {
++      __atomic_fetch_add(&kbase_rp4_wait_flush, 1, __ATOMIC_RELAXED);
++      kbase_pend_flush(kd);
++   } else {
++      __atomic_fetch_add(&kbase_rp4_wait_noflush, 1, __ATOMIC_RELAXED);
++   }
++}
++
++/* One poll of a waiter for the atom numbered `num`. The check is repeated
++ * on every poll (at most every 1 ms, 64 records under pend_lock): a waiter
++ * never sleeps on an atom that sits in the queue, whatever order its handle
++ * reached the waiter in. */
++static int
++kbase_drain_events_for(struct kbase_kmod_dev *kd, int timeout_ms,
++                       unsigned num)
++{
++   if (!kbase_rp4_wait_noflush_on())
++      return kbase_drain_events(kd, timeout_ms);
++   if (timeout_ms)
++      kbase_pend_flush_for(kd, num);
++   return kbase_drain_events_nf(kd, timeout_ms);
++}
++
+ static unsigned
+ kbase_reclaim_completed(struct kbase_kmod_dev *kd)
+ {
+@@ -3952,15 +4148,57 @@ static struct kbase_atom_slot *
+ kbase_atom_alloc(struct kbase_kmod_dev *kd, struct pan_kmod_bo **bos,
+                  uint32_t nbo, uint32_t core_req, bool no_waiter)
+ {
++   const unsigned want = kbase_kmod_rp4_drain_want();
+    for (unsigned tries = 0; tries < 10000; tries++) {
+       struct kbase_atom_slot *s =
+          kbase_atom_alloc_try(kd, bos, nbo, core_req, no_waiter);
+       if (s)
+          return s;
++      /* PANVK_RP4_PROF: one per failed attempt, as before p99a. */
++      __atomic_fetch_add(&kbase_rp4_alloc_stalls, 1, __ATOMIC_RELAXED);
++      if (want) {
++         /* rp4 p99a: completed atoms whose events are queued (no-waiter
++          * atoms free their slot when the event is read), or whose slot
++          * still waits for a waiter, free slots without a JOB_SUBMIT of the
++          * atoms queued so far (which split the submit's batch). */
++         if (kbase_drain_events(kd, 0) < 0)
++            return NULL;
++         kbase_reclaim_completed(kd);
++         s = kbase_atom_alloc_try(kd, bos, nbo, core_req, no_waiter);
++         if (s) {
++            __atomic_fetch_add(&kbase_rp4_drain_noflush, 1, __ATOMIC_RELAXED);
++            return s;
++         }
++         __atomic_fetch_add(&kbase_rp4_drain_flush, 1, __ATOMIC_RELAXED);
++      }
+       kbase_pend_flush(kd);
+       if (kbase_drain_events(kd, 0) < 0)
+          return NULL;
+-      if (!kbase_reclaim_completed(kd) && kbase_drain_events(kd, 1) < 0)
++      const unsigned reclaimed = kbase_reclaim_completed(kd);
++      if (want) {
++         /* rp4 p99a: every slot is held by an atom on the GPU. Wait until
++          * `want` slots are free, so the atoms that follow go to the kernel
++          * together instead of one JOB_SUBMIT (and one wakeup) per completed
++          * atom. Stop as soon as 1 ms passes without a completion: a slot
++          * that is free then is used, and the outer loop keeps the old
++          * bound when none is. */
++         simple_mtx_lock(&kd->atoms_lock);
++         unsigned nfree = kbase_count_free_locked(kd);
++         simple_mtx_unlock(&kd->atoms_lock);
++         while (nfree < want) {
++            if (kbase_drain_events(kd, 1) < 0)
++               return NULL;
++            kbase_reclaim_completed(kd);
++            simple_mtx_lock(&kd->atoms_lock);
++            const unsigned now_free = kbase_count_free_locked(kd);
++            simple_mtx_unlock(&kd->atoms_lock);
++            if (now_free <= nfree)
++               break;
++            nfree = now_free;
++         }
++         continue;
++      }
++      if (!reclaimed && kbase_drain_events(kd, 1) < 0)
+          return NULL;
+    }
+ 
+@@ -3975,13 +4213,48 @@ kbase_wait_atom(struct kbase_kmod_dev *kd, uint64_t atom_num,
+    if (!atom_num)
+       return true;
+    if (atom_num >= KBASE_MAX_ATOMS) {
+-      errno = EINVAL;
+-      return false;
++      /* rp4 p99a: an atom handle (kbase_kmod_atom_handle()). */
++      const unsigned num = atom_num & (KBASE_MAX_ATOMS - 1);
++      const uint64_t serial = atom_num >> KBASE_RP4_HANDLE_SHIFT;
++      if (!num || !serial) {
++         errno = EINVAL;
++         return false;
++      }
++      int64_t deadline = timeout_ns < 0 ? -1 :
++                         os_time_get_absolute_timeout(timeout_ns);
++      kbase_pend_flush_for(kd, num);
++      if (kbase_drain_events(kd, 0) < 0)
++         return false;
++      for (;;) {
++         simple_mtx_lock(&kd->atoms_lock);
++         const int i = kbase_rp4_handle_slot_locked(kd, num, serial);
++         if (i < 0) {
++            /* Done, and its slot already went to a reclaim, another waiter
++             * or a newer atom. */
++            const bool ok = !kbase_rp4_serial_failed_locked(kd, serial);
++            simple_mtx_unlock(&kd->atoms_lock);
++            return ok;
++         }
++         struct kbase_atom_slot *s = &kd->atoms[i];
++         if (s->completed) {
++            const bool ok = !s->errored;
++            if (s->waiters > 0 && --s->waiters == 0)
++               s->atom_number = 0;
++            simple_mtx_unlock(&kd->atoms_lock);
++            return ok;
++         }
++         simple_mtx_unlock(&kd->atoms_lock);
++
++         if (deadline >= 0 && os_time_get_nano() >= deadline)
++            return false;
++         if (kbase_drain_events_for(kd, 1, num) < 0)
++            return false;
++      }
+    }
+ 
+    int64_t deadline = timeout_ns < 0 ? -1 :
+                       os_time_get_absolute_timeout(timeout_ns);
+-   kbase_pend_flush(kd);
++   kbase_pend_flush_for(kd, (unsigned)atom_num);
+    if (kbase_drain_events(kd, 0) < 0)
+       return false;
+ 
+@@ -4018,7 +4291,7 @@ kbase_wait_atom(struct kbase_kmod_dev *kd, uint64_t atom_num,
+ 
+       if (deadline >= 0 && os_time_get_nano() >= deadline)
+          return false;
+-      if (kbase_drain_events(kd, 1) < 0)
++      if (kbase_drain_events_for(kd, 1, (unsigned)atom_num) < 0)
+          return false;
+    }
+ }
+@@ -4087,12 +4360,19 @@ kbase_kmod_jm_busy_ns(struct pan_kmod_dev *dev)
+  * Diagnostic: measures the L2 clean/invalidate cost around each atom. */
+ #define RP4_JD_SKIP_CACHE_START (1u << 15)
+ #define RP4_JD_SKIP_CACHE_END   (1u << 16)
+-static uint32_t
+-kbase_rp4_skipcache(uint64_t jc, uint32_t core_req)
++int
++kbase_kmod_rp4_skipcache_mask(void)
+ {
+    static int mask = -1;
+    if (mask < 0)
+       mask = (int)debug_get_num_option("PANVK_RP4_SKIPCACHE", 0);
++   return mask;
++}
++
++static uint32_t
++kbase_rp4_skipcache(uint64_t jc, uint32_t core_req)
++{
++   const int mask = kbase_kmod_rp4_skipcache_mask();
+    if (!mask || !jc)
+       return 0;
+    unsigned sh;
+@@ -4161,6 +4441,7 @@ kbase_kmod_job_submit(struct pan_kmod_dev *dev, uint64_t jc,
+       mesa_loge("kbase: JOB_SUBMIT failed: %s", strerror(errno));
+       simple_mtx_lock(&kd->atoms_lock);
+       kbase_busy_cancel_locked(kd, slot);
++      kbase_rp4_fail_serial_locked(kd, slot->serial);
+       slot->atom_number = 0;
+       simple_mtx_unlock(&kd->atoms_lock);
+       return 0;
+@@ -4209,6 +4490,21 @@ kbase_kmod_job_submit_dep_slot(struct pan_kmod_dev *dev, uint64_t jc,
+    }
+    uint64_t deps[2] = { dep0, dep1 };
+    uint8_t types[2] = { dep0_type, dep1_type };
++   /* rp4 p99a: a handle is a dependency on its own atom only while that
++    * atom holds its slot; once it is done (slot freed, number maybe reused)
++    * there is nothing to wait for, and the number may name a newer atom. */
++   if (deps[0] >= KBASE_MAX_ATOMS || deps[1] >= KBASE_MAX_ATOMS) {
++      simple_mtx_lock(&kd->atoms_lock);
++      for (unsigned i = 0; i < 2; i++) {
++         if (deps[i] < KBASE_MAX_ATOMS)
++            continue;
++         const unsigned num = deps[i] & (KBASE_MAX_ATOMS - 1);
++         deps[i] = kbase_rp4_handle_slot_locked(
++                      kd, num, deps[i] >> KBASE_RP4_HANDLE_SHIFT) >= 0
++                      ? num : 0;
++      }
++      simple_mtx_unlock(&kd->atoms_lock);
++   }
+    if (deps[1] == deps[0])
+       deps[1] = 0;
+    for (unsigned i = 0; i < 2; i++) {
+@@ -4234,6 +4530,7 @@ kbase_kmod_job_submit_dep_slot(struct pan_kmod_dev *dev, uint64_t jc,
+       mesa_loge("kbase: JOB_SUBMIT(dep) failed: %s", strerror(errno));
+       simple_mtx_lock(&kd->atoms_lock);
+       kbase_busy_cancel_locked(kd, slot);
++      kbase_rp4_fail_serial_locked(kd, slot->serial);
+       slot->atom_number = 0;
+       simple_mtx_unlock(&kd->atoms_lock);
+       return 0;
+@@ -4251,12 +4548,17 @@ kbase_kmod_atom_release(struct pan_kmod_dev *dev, uint64_t atom_num)
+    }
+    if (!atom_num)
+       return;
++   /* rp4 p99a: a handle releases only its own atom. */
++   const uint64_t want_serial = atom_num >> KBASE_RP4_HANDLE_SHIFT;
++   atom_num &= KBASE_MAX_ATOMS - 1;
+ 
+    simple_mtx_lock(&kd->atoms_lock);
+    for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++) {
+       struct kbase_atom_slot *s = &kd->atoms[i];
+       if (s->atom_number != atom_num)
+          continue;
++      if (want_serial && s->serial != want_serial)
++         break;
+       if (s->waiters > 0)
+          s->waiters--;
+       if (s->waiters == 0 && s->completed)
+@@ -4345,6 +4647,8 @@ kbase_kmod_atom_serial(struct pan_kmod_dev *dev, uint64_t atom_num)
+    uint64_t serial = 0;
+    if (!atom_num || kd->is_csf)
+       return 0;
++   const uint64_t want_serial = atom_num >> KBASE_RP4_HANDLE_SHIFT;
++   atom_num &= KBASE_MAX_ATOMS - 1;
+    simple_mtx_lock(&kd->atoms_lock);
+    for (unsigned i = 0; i < KBASE_MAX_ATOMS; i++) {
+       if (kd->atoms[i].atom_number == atom_num) {
+@@ -4353,7 +4657,43 @@ kbase_kmod_atom_serial(struct pan_kmod_dev *dev, uint64_t atom_num)
+       }
+    }
+    simple_mtx_unlock(&kd->atoms_lock);
+-   return serial;
++   return want_serial && serial != want_serial ? 0 : serial;
++}
++
++/* rp4 p99a: a handle for the newest atom given this number (number | serial
++ * << 8), to store where the atom may be waited for or depended on long after
++ * its number was recycled. Call right after the submit that returned the
++ * number. Handles pass through; with PANVK_RP4_KBASE_DRAIN=0 numbers do. */
++uint64_t
++kbase_kmod_atom_handle(struct pan_kmod_dev *dev, uint64_t atom_num)
++{
++   struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
++   if (!atom_num || atom_num >= KBASE_MAX_ATOMS || kd->is_csf ||
++       !kbase_kmod_rp4_drain_want())
++      return atom_num;
++   simple_mtx_lock(&kd->atoms_lock);
++   const uint64_t serial = kd->num_serial[atom_num];
++   simple_mtx_unlock(&kd->atoms_lock);
++   return serial ? atom_num | (serial << KBASE_RP4_HANDLE_SHIFT) : atom_num;
++}
++
++/* rp4 p99a: called before each JM queue submit. Reads the completion events
++ * already queued (no wait) and, when fewer than KBASE_RP4_HARVEST_LOW slots
++ * are free, frees the slots of completed atoms, so the submit's atoms rarely
++ * meet a full table (which forces a JOB_SUBMIT of the atoms queued so far). */
++void
++kbase_kmod_rp4_harvest(struct pan_kmod_dev *dev)
++{
++   struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
++   if (kd->is_csf || !kbase_kmod_rp4_drain_want())
++      return;
++   if (kbase_drain_events(kd, 0) < 0)
++      return;
++   simple_mtx_lock(&kd->atoms_lock);
++   const unsigned nfree = kbase_count_free_locked(kd);
++   simple_mtx_unlock(&kd->atoms_lock);
++   if (nfree < KBASE_RP4_HARVEST_LOW && kbase_reclaim_completed(kd))
++      __atomic_fetch_add(&kbase_rp4_drain_harvest, 1, __ATOMIC_RELAXED);
+ }
+ 
+ /* rp4pro: true while that exact atom (number + serial) has not completed.
+@@ -4365,6 +4705,7 @@ kbase_kmod_atom_pending(struct pan_kmod_dev *dev, uint64_t atom_num,
+    struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
+    if (!atom_num || !serial || kd->is_csf)
+       return false;
++   atom_num &= KBASE_MAX_ATOMS - 1;
+    kbase_drain_events(kd, 0);
+    bool pending = false;
+    simple_mtx_lock(&kd->atoms_lock);
+@@ -4379,6 +4720,30 @@ kbase_kmod_atom_pending(struct pan_kmod_dev *dev, uint64_t atom_num,
+    return pending;
+ }
+ 
++/* rp4 p99c: true when the atom a handle (number | serial << 8) names has
++ * completed (or JOB_SUBMIT rejected it), as far as the events read so far
++ * tell; never reads events. Only handles are trusted: a bare atom number may
++ * have been given to a newer atom, so it is never reported done. The handle
++ * names its own atom while that atom holds its slot; once the slot is gone
++ * (or holds a newer serial) the atom is done, because a slot is only freed
++ * after its atom completed or was rejected. */
++bool
++kbase_kmod_atom_is_done(struct pan_kmod_dev *dev, uint64_t handle)
++{
++   struct kbase_kmod_dev *kd = container_of(dev, struct kbase_kmod_dev, base);
++   if (kd->is_csf || handle < KBASE_MAX_ATOMS)
++      return false;
++   const unsigned num = handle & (KBASE_MAX_ATOMS - 1);
++   const uint64_t serial = handle >> KBASE_RP4_HANDLE_SHIFT;
++   if (!num || !serial)
++      return false;
++   simple_mtx_lock(&kd->atoms_lock);
++   const int i = kbase_rp4_handle_slot_locked(kd, num, serial);
++   const bool done = i < 0 || kd->atoms[i].completed;
++   simple_mtx_unlock(&kd->atoms_lock);
++   return done;
++}
++
+ const struct pan_kmod_ops kbase_kmod_ops = {
+    .dev_create             = kbase_kmod_dev_create,
+    .dev_destroy            = kbase_kmod_dev_destroy,
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+index 45c7b06580011e858b45777f8c567f3e1eb5f725..8af53f306205c3d99111ec03baa40644d97050c0 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -34,6 +34,7 @@ struct base_external_resource {
+ #define BASE_JD_REQ_EXTERNAL_RESOURCES (1u << 8)
+ #define BASE_JD_REQ_ONLY_COMPUTE       (1u << 10)
+ /* Run on base_jd_atom::jobslot instead of the slot kbase derives. */
++#define BASE_JD_REQ_SKIP_CACHE_END     (1u << 16)
+ #define BASE_JD_REQ_JOB_SLOT           (1u << 17)
+ 
+ uint64_t kbase_kmod_job_submit(struct pan_kmod_dev *dev, uint64_t jc,
+@@ -66,6 +67,17 @@ void kbase_kmod_atom_release(struct pan_kmod_dev *dev, uint64_t atom_num);
+ uint64_t kbase_kmod_atom_serial(struct pan_kmod_dev *dev, uint64_t atom_num);
+ bool kbase_kmod_atom_pending(struct pan_kmod_dev *dev, uint64_t atom_num,
+                              uint64_t serial);
++/* rp4 p99a (PANVK_RP4_KBASE_DRAIN, see kbase_kmod.c): atom handles
++ * (number | serial << 8) are accepted wherever an atom number is, and name
++ * only their own atom even after the number is recycled. */
++uint64_t kbase_kmod_atom_handle(struct pan_kmod_dev *dev, uint64_t atom_num);
++void kbase_kmod_rp4_harvest(struct pan_kmod_dev *dev);
++/* rp4 p99c: the atom an atom handle names has completed (see kbase_kmod.c);
++ * false for bare atom numbers. */
++bool kbase_kmod_atom_is_done(struct pan_kmod_dev *dev, uint64_t handle);
++/* rp4 p99c: the explicit PANVK_RP4_SKIPCACHE mask (0 = unset). */
++int kbase_kmod_rp4_skipcache_mask(void);
++unsigned kbase_kmod_rp4_drain_want(void);
+ void kbase_kmod_jm_clean_imports(struct pan_kmod_dev *dev);
+ /* JM only: track the time with atoms in flight (enable once, for
+  * PANVK_GPU_STATS), and read it in ns. */
+diff --git a/src/panfrost/libpan/libpan_copy.cl b/src/panfrost/libpan/libpan_copy.cl
+index 280a9caf414fc345a687e60282eda3a2cbfcd352..210b8031ffce974b3cb7bc598665fd4bbfdac502 100644
+--- a/src/panfrost/libpan/libpan_copy.cl
++++ b/src/panfrost/libpan/libpan_copy.cl
+@@ -82,6 +82,31 @@ panlib_rp4_ubo_gather(global const uint64_t *pairs, uint32_t count)
+    }
+ }
+ 
++/* rp4 p99e (P8 v2): the pushed UBO words of every draw of a batch, copied
++ * by one job at the head of the batch's vertex/tiler chain. An item is
++ * three 64-bit words (panvk_rp4_p99d.h): the FAU table with the word count
++ * n (1..255) in bits 48..63, the UBO, and the shader's template entries for
++ * that UBO (FAU word in bits 0..15, UBO word in bits 16..31). Four items per
++ * 64-thread workgroup, one per 16-lane sub-group (a Mali-G77 warp); lane l
++ * copies the words l, l + 16, ... */
++KERNEL(64)
++panlib_rp4_ubo_gather_tpl(global const uint64_t *items, uint32_t count)
++{
++   const uint32_t item = (cl_group_id.x << 2) | (cl_local_id.x >> 4);
++   const uint32_t lane = cl_local_id.x & 15u;
++   if (item < count) {
++      const uint64_t w0 = items[3 * item];
++      const uint32_t n = (uint32_t)(w0 >> 48);
++      global uint32_t *dst = (global uint32_t *)(w0 & 0xffffffffffffUL);
++      global const uint32_t *src = (global const uint32_t *)items[3 * item + 1];
++      global const uint32_t *tpl = (global const uint32_t *)items[3 * item + 2];
++      for (uint32_t k = lane; k < n; k += 16u) {
++         const uint32_t e = tpl[k];
++         dst[e & 0xffffu] = src[e >> 16];
++      }
++   }
++}
++
+ #if PAN_ARCH >= 10
+ /* The workgroup count is derived from the copy size on the command stream
+  * and may be capped, so each thread loops until the whole size is covered.
+diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+index 6b2d0c5560521c02af949b27de30b8d6ddcd820a..9b002eb128b029f30ec2a04375e98c04a5127356 100644
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -141,6 +141,18 @@ struct panvk_batch {
+    uint32_t rp4_dbox_n;
+    bool rp4_dbox_full;
+    int32_t rp4_dbox[4];
++   /* rp4 p99c: a draw of this batch counts into query memory (occlusion
++    * or statistics counter), written by its fragment job. */
++   bool rp4_oq;
++   /* rp4 p99c: every query this batch counted into ended in it, and its
++    * fragment chain writes their availability behind its own L2 clean
++    * (rp4_frag_avail()). Otherwise a later atom publishes a count this
++    * batch left in L2, and the fragment atom keeps its END clean. */
++   bool rp4_oq_flushed;
++   /* rp4 p99c: writes query memory other than through the occlusion
++    * counter: begin-query zeroing, or draws while a primitives generated,
++    * transform feedback or pipeline statistics query is active. */
++   bool rp4_qw;
+    /* rp4pro: occlusion queries whose availability this batch's fragment
+     * chain writes (after its fragment job). */
+    uint8_t rp4_navail;
+@@ -244,6 +256,21 @@ struct panvk_cmd_buffer {
+    /* rp4pro: transfer writes recorded in this command buffer
+     * (panvk_rp4_gpu_write), released on reset/destroy. */
+    struct util_dynarray rp4_writes;
++   /* rp4 p99b: descriptor reuse state (jm/panvk_vX_cmd_draw.c), allocated
++    * on first use, v9 only. */
++   struct panvk_rp4_p99b_cache *rp4_p99b;
++   /* rp4 p99d (P8): the UBO words of the open batch gathered by its head
++    * job (panvk_rp4_p99d.h). batch: the batch they belong to (NULL: none),
++    * index: the job index reserved for the head job, items: n of cap
++    * items of RP4_BG_ITEM_U64 words (p99e; malloc'ed, kept across batches,
++    * freed on destroy). */
++   struct panvk_rp4_bg {
++      struct panvk_batch *batch;
++      uint64_t *items;
++      uint32_t n, cap;
++      uint32_t words, fallback;
++      uint16_t index;
++   } rp4_bg;
+ 
+ 
+    struct list_head batches;
+@@ -375,4 +402,35 @@ void panvk_v9_calc_task_axis_and_increment(
+    enum mali_task_axis *task_axis, unsigned *task_increment);
+ #endif
+ 
++#if PAN_ARCH == 9
++#include "panvk_rp4_p99b.h"
++void panvk_per_arch(rp4_p99b_invalidate)(struct panvk_cmd_buffer *cmdbuf,
++                                         bool destroy);
++uint64_t panvk_per_arch(rp4_dd_upload)(struct panvk_cmd_buffer *cmdbuf,
++                                       int slot, const void *bytes,
++                                       uint32_t size, uint32_t align);
++
++/* rp4 p99d (P8): PANVK_RP4_UBO_GATHER (debug.mesa.panvk.rp4.ubo_gather),
++ * default 1; 0 = the p99c CPU copies. */
++bool panvk_per_arch(rp4_bg_enabled)(void);
++/* Queues the head gather job of `batch` (called when it closes). */
++void panvk_per_arch(rp4_bg_finish)(struct panvk_cmd_buffer *cmdbuf,
++                                   struct panvk_batch *batch);
++/* Forgets the gathered words (reset, begin); destroy frees the item array. */
++void panvk_per_arch(rp4_bg_reset)(struct panvk_cmd_buffer *cmdbuf,
++                                  bool destroy);
++enum libpan_shaders_program;
++struct panlib_precomp_grid;
++/* A precompiled kernel as a COMPUTE job put in front of every job of
++ * `batch`'s vertex/tiler chain, with the job index `index`. */
++bool panvk_per_arch(rp4_dispatch_precomp_head)(
++   struct panvk_cmd_buffer *cmdbuf, struct panvk_batch *batch,
++   const struct panlib_precomp_grid *grid, enum libpan_shaders_program idx,
++   void *data, size_t data_size, uint16_t index);
++/* panvk_rp4_p99d_stat[]: 0 gather batches, 1 items (p99e; p99d: runs),
++ * 2 words, 3 words left on the CPU path (fallback), 4 attribute cache hits,
++ * 5 misses. */
++extern uint64_t panvk_rp4_p99d_stat[8];
++#endif
++
+ #endif
+diff --git a/src/panfrost/vulkan/jm/panvk_queue.h b/src/panfrost/vulkan/jm/panvk_queue.h
+index 0ab8d1dbfb48c6b9b60a56bd407fe2d780a84a92..0ef6abee5c1e2a42070d05ed7177c5baf5360665 100644
+--- a/src/panfrost/vulkan/jm/panvk_queue.h
++++ b/src/panfrost/vulkan/jm/panvk_queue.h
+@@ -16,6 +16,8 @@
+ 
+ #include "util/bitset.h"
+ 
++#include "panvk_rp4_p99c.h"
++
+ #include "vk_queue.h"
+ #include "vk_sync.h"
+ 
+@@ -61,6 +63,8 @@ struct panvk_gpu_queue {
+    bool rp4_cmp_fresh, rp4_cmp_cov_frag;
+    /* last_frag_atom follows last_vtc_atom (its batch's own vertex atom). */
+    bool rp4_frag_covers_vtc;
++   /* rp4 p99c: SKIP_CACHE_END state of the current vkQueueSubmit. */
++   struct rp4_sc_submit rp4_sc;
+    /* PANVK_GPU_STATS: kbase_kmod_jm_busy_ns() at the last report. */
+    uint64_t stats_busy_ns;
+ #if PAN_ARCH == 9
+diff --git a/src/panfrost/vulkan/jm/panvk_rp4_p99c.h b/src/panfrost/vulkan/jm/panvk_rp4_p99c.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d1526f60aad22a5e9ba5b490741348dd23e8021a
+--- /dev/null
++++ b/src/panfrost/vulkan/jm/panvk_rp4_p99c.h
+@@ -0,0 +1,240 @@
++/*
++ * Copyright © 2026 rp4pro
++ * SPDX-License-Identifier: MIT
++ *
++ * rp4 p99c (P5): submit-scoped BASE_JD_REQ_SKIP_CACHE_END.
++ *
++ * kbase ends every job chain with an L2 clean unless the atom sets
++ * SKIP_CACHE_END. Inside the GPU the L2 is the point of coherence, so the
++ * clean only matters to observers outside it: the CPU and the display. Those
++ * only look after host synchronisation on this queue's atoms:
++ *
++ *  - fences, semaphores, vkQueueWaitIdle and sync_file exports wait for
++ *    every target atom of the submit (jm/panvk_vX_gpu_queue.c), the newest
++ *    fragment atom included (directly or through the final chain join);
++ *  - vkGetEventStatus() polls the atoms recorded by vkCmdSetEvent();
++ *  - vkGetQueryPoolResults() polls availability words in memory.
++ *
++ * An atom may skip its END clean only when an atom that does clean starts
++ * after it completed and completes before any of the above can see it:
++ *
++ *  - the vertex/tiler atom of a render batch: its own fragment atom depends
++ *    on it (DATA) and is submitted right after it;
++ *  - a fragment atom that is not the last one of the submit: the next
++ *    fragment atom of the submit depends on it (its second dependency is
++ *    the newest fragment atom; otherwise it is added, see rp4_sc_take()),
++ *    and the last fragment atom of the submit always cleans;
++ *  - mode 2 only: a vertex/compute atom without a fragment job, when a later
++ *    fragment atom exists in the submit; that atom is made to depend on it.
++ *
++ * Never skipped: batches with timestamps or after_frag work, every batch up
++ * to the last vkCmdSetEvent() of the submit, submits that re-run already
++ * issued batches, the warm-up atoms, PANVK_DEBUG=sync/trace. START flushes
++ * are never skipped, but they are not counted on either: with flush
++ * reduction the hardware drops one when any flush ran since the submit.
++ * An explicit PANVK_RP4_SKIPCACHE mask (debug.mesa.panvk.rp4.skipcache)
++ * disables all of this and is applied verbatim by kbase_kmod.
++ *
++ * Queries. vkGetQueryPoolResults() reads the availability word, then the
++ * counts, from memory, at any time. L2 lines may be evicted in any order, so
++ * an atom may only skip its END clean if no availability word that says
++ * "available" can reach memory before the counts it covers:
++ *
++ *  - render batch, occlusion counts published by its own fragment chain
++ *    (rp4_frag_avail(): CACHE_FLUSH with L2 clean, then WRITE_VALUE 1) and
++ *    no query still counting at its end: may skip, both atoms. The counts
++ *    are in memory before the word is written; the word itself reaches
++ *    memory with a later cleaning atom of the submit (liveness), unless a
++ *    host-side vkCmdWaitEvents() spin comes after it in the submit (avail);
++ *  - render batch whose counts a later atom publishes (a query still active
++ *    at its end, an end outside the render pass, the after_frag fallback):
++ *    that atom writes the word with no clean before it, so this fragment
++ *    atom keeps its END clean (oq_open); its vertex/tiler atom may skip;
++ *  - render batch with deferred vkCmdResetQueryPool() clears in its vertex
++ *    chain: may skip. They only write "unavailable" and zero counts, which
++ *    the host may see late: like any reset it has not synchronised with,
++ *    vkGetQueryPoolResults() may return the previous result until then;
++ *  - other query writes (reset-only and overflowed reset batches, query
++ *    work in batches without a fragment job, begin-query zeroing, draws
++ *    while a primitives generated / transform feedback / pipeline
++ *    statistics query is active: their counts are published by an after_frag
++ *    batch with no clean before it): never skipped (query).
++ *
++ * Plain C, no Mesa dependencies: included by the driver and by the host tests.
++ */
++#ifndef PANVK_RP4_P99C_H
++#define PANVK_RP4_P99C_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <strings.h>
++
++/* BASE_JD_REQ_SKIP_CACHE_END */
++#define RP4_SC_SKIP_END (1u << 16)
++/* Skipped atoms a later fragment atom has to depend on (mode 2 can have
++ * several; mode 1 at most one). */
++#define RP4_SC_MAX_OPEN 8
++
++/* PANVK_RP4_SMART_SKIPCACHE / debug.mesa.panvk.rp4.skipcache_smart value:
++ * unset or empty = def, 0/false/off/no/n = 0, else a number (clamped to
++ * 0..2; garbage = def). */
++static inline int
++rp4_sc_parse(const char *e, int def)
++{
++   if (!e || !e[0])
++      return def;
++   if (!strcasecmp(e, "false") || !strcasecmp(e, "off") ||
++       !strcasecmp(e, "no") || !strcasecmp(e, "n"))
++      return 0;
++   if (!strcasecmp(e, "true") || !strcasecmp(e, "on") ||
++       !strcasecmp(e, "yes") || !strcasecmp(e, "y"))
++      return 1;
++   char *end = NULL;
++   const long v = strtol(e, &end, 0);
++   if (end == e || *end)
++      return def;
++   return v <= 0 ? 0 : v >= 2 ? 2 : (int)v;
++}
++
++/* Effective mode: an explicit PANVK_RP4_SKIPCACHE mask wins. */
++static inline unsigned
++rp4_sc_mode_from(long explicit_mask, int smart)
++{
++   if (explicit_mask)
++      return 0;
++   return smart <= 0 ? 0 : smart >= 2 ? 2 : 1;
++}
++
++/* What the decisions need to know about one batch. */
++struct rp4_sc_batch {
++   bool frag;      /* has a fragment job chain */
++   bool ts;        /* batch_has_timestamps(): timestamps or after_frag */
++   bool query;     /* writes query memory that a later atom publishes */
++   bool oq_open;   /* its fragment job counts into a query whose
++                    * availability is not written by its own chain */
++   bool avail;     /* its fragment chain writes availability, behind an
++                    * L2 clean (rp4_frag_avail()) */
++   bool set_event; /* has a vkCmdSetEvent() */
++};
++
++/* Queue state the decisions depend on. */
++struct rp4_sc_state {
++   bool frag_warmed; /* queue->frag_warmed_up */
++   bool sync_trace;  /* PANVK_DEBUG(SYNC) || PANVK_DEBUG(TRACE) */
++   bool frag_nodep;  /* PANVK_FRAG_NODEP */
++};
++
++struct rp4_sc_open {
++   uint64_t atom; /* atom handle */
++   bool frag;     /* a fragment atom (then the newest one) */
++};
++
++/* Per-vkQueueSubmit state, in struct panvk_gpu_queue. */
++struct rp4_sc_submit {
++   uint8_t mode;           /* 0 off (this submit), 1, 2 */
++   int32_t idx;            /* index of the batch being submitted */
++   int32_t last_frag;      /* index of the last fragment batch, -1 none */
++   int32_t last_set_event; /* index of the last vkCmdSetEvent batch, -1 */
++   int32_t last_wait_event; /* index of the last vkCmdWaitEvents batch, -1 */
++   uint32_t nopen;
++   struct rp4_sc_open open[RP4_SC_MAX_OPEN];
++   /* stats: FS/T atoms submitted with a dependency path, and skipped */
++   uint32_t atoms, skipped;
++};
++
++static inline void
++rp4_sc_begin(struct rp4_sc_submit *s, unsigned mode)
++{
++   s->mode = (uint8_t)mode;
++   s->idx = -1;
++   s->last_frag = -1;
++   s->last_set_event = -1;
++   s->last_wait_event = -1;
++   s->nopen = 0;
++   s->atoms = s->skipped = 0;
++}
++
++/* Pre-scan, in submission order. issued = the batch was submitted before
++ * (a re-run: its descriptors are reset by the CPU, see NOTES.md).
++ * wait_event: vkCmdWaitEvents(), which may spin on the host before the
++ * batch is submitted (panvk_wait_event_ops()). */
++static inline void
++rp4_sc_scan(struct rp4_sc_submit *s, int32_t i, bool frag, bool set_event,
++            bool wait_event, bool issued)
++{
++   if (frag)
++      s->last_frag = i;
++   if (set_event)
++      s->last_set_event = i;
++   if (wait_event)
++      s->last_wait_event = i;
++   if (issued)
++      s->mode = 0;
++}
++
++static inline bool
++rp4_sc_common(const struct rp4_sc_submit *s, const struct rp4_sc_state *st,
++              const struct rp4_sc_batch *b)
++{
++   return s->mode && st->frag_warmed && !st->sync_trace &&
++          s->idx > s->last_set_event && !b->set_event && !b->ts && !b->query;
++}
++
++/* The vertex/tiler/compute atom of the current batch. */
++static inline bool
++rp4_sc_skip_vtc(const struct rp4_sc_submit *s, const struct rp4_sc_state *st,
++                const struct rp4_sc_batch *b)
++{
++   if (!rp4_sc_common(s, st, b))
++      return false;
++   if (b->frag)
++      return true;
++   /* Mode 2 makes the next fragment atom wait for these atoms. With
++    * PANVK_FRAG_NODEP fragment atoms do not wait for each other, so that
++    * delayed fragment atom could complete after a later one the fence
++    * waits for: no compute skips then. */
++   return s->mode >= 2 && !st->frag_nodep && s->idx < s->last_frag &&
++          s->nopen < RP4_SC_MAX_OPEN;
++}
++
++/* The fragment atom of the current batch. Availability it writes reaches
++ * memory with the next cleaning atom: none may wait behind a host spin the
++ * host could be running vkGetQueryPoolResults(WAIT) for. */
++static inline bool
++rp4_sc_skip_frag(const struct rp4_sc_submit *s, const struct rp4_sc_state *st,
++                 const struct rp4_sc_batch *b)
++{
++   return rp4_sc_common(s, st, b) && b->frag && !b->oq_open &&
++          (!b->avail || s->idx >= s->last_wait_event) && !st->frag_nodep &&
++          s->idx < s->last_frag && s->nopen < RP4_SC_MAX_OPEN;
++}
++
++/* Record a skipped atom a later fragment atom must follow. */
++static inline void
++rp4_sc_push(struct rp4_sc_submit *s, uint64_t atom, bool frag)
++{
++   if (s->nopen < RP4_SC_MAX_OPEN)
++      s->open[s->nopen++] = (struct rp4_sc_open){ atom, frag };
++}
++
++/* Called by every fragment atom before it is submitted: the open atoms it
++ * must add as dependencies (all of them, except the open fragment atom when
++ * f2_is_newest_frag, i.e. its second dependency already names the newest
++ * fragment atom). Empties the list. Returns the count written to out[]. */
++static inline unsigned
++rp4_sc_take(struct rp4_sc_submit *s, bool f2_is_newest_frag,
++            uint64_t out[RP4_SC_MAX_OPEN])
++{
++   unsigned n = 0;
++   for (uint32_t i = 0; i < s->nopen; i++) {
++      if (s->open[i].frag && f2_is_newest_frag)
++         continue;
++      out[n++] = s->open[i].atom;
++   }
++   s->nopen = 0;
++   return n;
++}
++
++#endif /* PANVK_RP4_P99C_H */
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+index bd62985de4e751caef42dcc3c18dbb2608d37399..8f8755b98185337f663ba0551a58f31cfaa88e06 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -28,6 +28,9 @@
+ #include "panvk_cmd_frame_shaders.h"
+ #include "panvk_cmd_pool.h"
+ #include "panvk_cmd_push_constant.h"
++#include "panvk_cmd_precomp.h"
++#define RP4_P99D_WITH_OPTIONS
++#include "panvk_rp4_p99d.h"
+ #include "panvk_device.h"
+ #include "panvk_entrypoints.h"
+ #include "panvk_instance.h"
+@@ -193,7 +196,12 @@ rp4_tls_slot(const struct panvk_batch *batch)
+ 
+ /* rp4pro (PANVK_RP4_SCHED): write the availability of the occlusion queries
+  * ended in a render pass batch from its own fragment chain: an L2 clean (the
+- * counters reach memory first), then one WRITE_VALUE per query. JS0 runs
++ * counters reach memory first), then one WRITE_VALUE per query.
++ * rp4 p99c relies on this: it is the only place that sets rp4_navail, and the
++ * CACHE_FLUSH job (a barrier after the fragment job, shader core L/S and L2
++ * clean) always comes before the availability writes, so no L2 eviction can
++ * make an availability word visible before the counts. That is what lets the
++ * fragment atom skip its END clean (panvk_rp4_p99c.h). JS0 runs
+  * WRITE_VALUE and CACHE_FLUSH jobs (JS0_FEATURES 0x20e on the G77), so no
+  * vertex/compute atom has to wait for the fragment job, which would block
+  * every later vertex job (kbase pulls a slot's atoms in order). */
+@@ -304,6 +312,142 @@ rp4_get_dev_tls(struct panvk_cmd_buffer *cmdbuf, uint32_t *stack,
+    return addr;
+ }
+ 
++#if PAN_ARCH == 9
++/* rp4 p99d (P8): pushed UBO words gathered on the GPU once per batch.
++ *
++ * rp4_fill_ubo_relocs() (panvk_vX_cmd_push_constant.c) used to read every
++ * word the compiler promoted from a UBO into the FAU table on the CPU, at
++ * record time. For write-combined memory (Eden's stream buffer) each read
++ * is a DRAM round trip: ~27% of VulkanWorker when hot. With this on, the
++ * draws of v9_cmd_draw_layer() record what to copy instead, and the batch's
++ * vertex/tiler chain gets one COMPUTE job in front of all its other jobs
++ * that copies it all.
++ *
++ * p99e (P8 v2): p99d recorded (FAU word, UBO word) runs, 1.9 words each on
++ * BotW, so the CPU wrote 63 MB/s of runs and the GPU ran 4M nearly empty
++ * workgroups a second. Now each VS/FS variant uploads at creation a
++ * template of its plan (FAU word | UBO word << 16, panvk_vX_shader.c), a
++ * draw records one 24-byte item per gathered UBO (FAU table | count << 48,
++ * UBO address, template address), and panlib_rp4_ubo_gather_tpl runs four
++ * items per 64-thread workgroup, one 16-lane sub-group each.
++ *
++ * Ordering and visibility:
++ *  - the job is the first of the chain and has its own index, reserved when
++ *    the batch gathered its first word (cmdbuf->rp4_bg.index);
++ *  - a MALLOC_VERTEX job whose VS words were gathered depends on that index
++ *    (v9_emit_malloc_vertex_job()); an indirect draw's patch job has a
++ *    barrier, which waits for every job before it, the gather included;
++ *  - FS words are read by the batch's fragment atom, which has a DATA
++ *    dependency on the vertex/tiler atom, so it starts after every job of
++ *    the chain completed;
++ *  - completed jobs' writes are in the L2, the coherence point of the shader
++ *    cores (the reads go through it); BASE_JD_REQ_SKIP_CACHE_END (p99c) only
++ *    skips the L2 clean to memory, which no GPU reader needs;
++ *  - FAU tables with gathered words are 64-byte aligned and padded
++ *    (prepare_push_uniforms()), so no line of one is shared with anything a
++ *    job that does not wait for the gather could pull into a shader core's
++ *    cache before the gather writes it.
++ *
++ * Sources: only what the CPU path would read through a write-combined or
++ * uncached mapping (no recorded GPU writes or storage use of those pages:
++ * panvk_rp4_mapped_host_ptr_wb2() returns no mapping for those, and they
++ * keep their p99c path). Every GPU write to such memory that a draw may see
++ * is in an earlier batch: a pipeline barrier closes the batch. Reading at
++ * the head of the batch is therefore the same as reading at the draw, and
++ * never earlier than the p99c read at record time. Write-back cached
++ * sources keep the CPU path (p99a direct reads or invalidate + read).
++ *
++ * The head job and every dependent job are in the same batch: the items, the
++ * reserved index and the batch are tracked together, and a draw only
++ * depends on the index when the batch matches. */
++static int rp4_bg_mode = -1;
++
++bool
++panvk_per_arch(rp4_bg_enabled)(void)
++{
++   int m = p_atomic_read_relaxed(&rp4_bg_mode);
++   if (unlikely(m < 0)) {
++      const int v = rp4_p99d_option("PANVK_RP4_UBO_GATHER",
++                                    "debug.mesa.panvk.rp4.ubo_gather", 1, 0, 1);
++      if (p_atomic_cmpxchg(&rp4_bg_mode, -1, v) == -1)
++         mesa_logi("rp4: ubo gather %s (p99e: write-combined UBO words "
++                   "copied by one GPU job per batch, per-shader templates)",
++                   v ? "on" : "off");
++      m = p_atomic_read_relaxed(&rp4_bg_mode);
++   }
++   return m > 0;
++}
++
++void
++panvk_per_arch(rp4_bg_reset)(struct panvk_cmd_buffer *cmdbuf, bool destroy)
++{
++   struct panvk_rp4_bg *bg = &cmdbuf->rp4_bg;
++   bg->batch = NULL;
++   bg->n = 0;
++   bg->words = 0;
++   bg->fallback = 0;
++   bg->index = 0;
++   if (destroy) {
++      free(bg->items);
++      bg->items = NULL;
++      bg->cap = 0;
++   }
++}
++
++void
++panvk_per_arch(rp4_bg_finish)(struct panvk_cmd_buffer *cmdbuf,
++                              struct panvk_batch *batch)
++{
++   struct panvk_rp4_bg *bg = &cmdbuf->rp4_bg;
++   if (bg->fallback) {
++      p_atomic_add(&panvk_rp4_p99d_stat[3], bg->fallback);
++      bg->fallback = 0;
++   }
++   if (bg->batch != batch)
++      return;
++
++   const uint32_t n = bg->n, words = bg->words;
++   const uint16_t index = bg->index;
++   bg->batch = NULL;
++   bg->n = 0;
++   bg->words = 0;
++   bg->index = 0;
++   /* A batch reserves its index together with its first item. */
++   assert(n && index);
++   if (!n || !index)
++      return;
++
++   struct pan_ptr items =
++      panvk_cmd_alloc_dev_mem(cmdbuf, desc, n * RP4_BG_ITEM_BYTES, 16);
++   if (!items.gpu) {
++      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      return;
++   }
++   memcpy(items.cpu, bg->items, n * RP4_BG_ITEM_BYTES);
++
++   /* p99e: RP4_BG_ITEMS_PER_WG items per 64-thread workgroup. */
++   struct panlib_rp4_ubo_gather_tpl_args args = {items.gpu, n};
++   const struct panlib_precomp_grid grid =
++      panlib_1d(DIV_ROUND_UP(n, RP4_BG_ITEMS_PER_WG));
++   if (!panvk_per_arch(rp4_dispatch_precomp_head)(
++          cmdbuf, batch, &grid, PANLIB_RP4_UBO_GATHER_TPL, &args,
++          sizeof(args), index)) {
++      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      return;
++   }
++
++   static bool logged;
++   if (unlikely(!logged)) {
++      logged = true;
++      mesa_logi("rp4: ubo gather: first batch, %u items, %u words (p99e)", n,
++                words);
++   }
++   p_atomic_inc(&panvk_rp4_p99d_stat[0]);
++   p_atomic_add(&panvk_rp4_p99d_stat[1], n);
++   p_atomic_add(&panvk_rp4_p99d_stat[2], words);
++}
++#endif
++
+ void
+ panvk_per_arch(cmd_close_batch)(struct panvk_cmd_buffer *cmdbuf)
+ {
+@@ -356,11 +500,18 @@ panvk_per_arch(cmd_close_batch)(struct panvk_cmd_buffer *cmdbuf)
+       struct panvk_batch *closing = cmdbuf->cur_batch;
+       /* A batch with a framebuffer is kept and gets a fragment job. */
+       const bool closing_frag = closing->fb.desc.gpu != 0;
++      /* rp4 p99c: still counting (a query left active, or the pipeline
++       * statistics query took the counter back): a later batch publishes
++       * those counts. */
++      const bool oq_live = cmdbuf->state.gfx.occlusion_query.mode !=
++                           MALI_OCCLUSION_MODE_DISABLED;
+       cmd_close_batch_impl(cmdbuf);
+ 
+       if (panvk_rp4_sched() && closing_frag && closing->frag_jc.first_job &&
+-          rp4_frag_avail(cmdbuf, closing, ends, end_pools, end_queries, n))
++          rp4_frag_avail(cmdbuf, closing, ends, end_pools, end_queries, n)) {
++         closing->rp4_oq_flushed = !oq_live;
+          return;
++      }
+ 
+       struct panvk_batch *batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
+       batch->after_frag = true;
+@@ -394,6 +545,11 @@ cmd_close_batch_impl(struct panvk_cmd_buffer *cmdbuf)
+    if (!batch)
+       return;
+ 
++#if PAN_ARCH == 9
++   /* rp4 p99d (P8): before the TLS descriptor is emitted below. */
++   panvk_per_arch(rp4_bg_finish)(cmdbuf, batch);
++#endif
++
+ 
+    assert(batch);
+ 
+@@ -859,6 +1015,15 @@ panvk_per_arch(cmd_open_batch)(struct panvk_cmd_buffer *cmdbuf)
+ #endif
+    cmdbuf->cur_batch->event_ops = UTIL_DYNARRAY_INIT;
+    cmdbuf->cur_batch->vary_infos = UTIL_DYNARRAY_INIT;
++   /* rp4 p99c: draws and dispatches of this batch may count into an active
++    * non-occlusion query. */
++   {
++      const struct panvk_cmd_graphics_state *g = &cmdbuf->state.gfx;
++      cmdbuf->cur_batch->rp4_qw =
++         g->prims_generated_query.ptr || g->pstats_query.report ||
++         g->xfb.queries[0] || g->xfb.queries[1] || g->xfb.queries[2] ||
++         g->xfb.queries[3];
++   }
+    if (cmdbuf->rp4_pending_wait) {
+       cmdbuf->cur_batch->rp4_wait_frag = true;
+       cmdbuf->rp4_pending_wait = false;
+@@ -1281,6 +1446,11 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
+       vk_free(&cmdbuf->vk.pool->alloc, batch);
+    }
+ 
++#if PAN_ARCH == 9
++   /* rp4 p99b: before desc_pool memory can be reused. */
++   panvk_per_arch(rp4_p99b_invalidate)(cmdbuf, false);
++   panvk_per_arch(rp4_bg_reset)(cmdbuf, false);
++#endif
+    panvk_pool_reset(&cmdbuf->desc_pool);
+    panvk_pool_reset(&cmdbuf->tls_pool);
+    memset(cmdbuf->tls_half, 0, sizeof(cmdbuf->tls_half));
+@@ -1323,6 +1493,10 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
+    panvk_shader_link_cleanup(&cmdbuf->state.gfx.link);
+ #endif
+ 
++#if PAN_ARCH == 9
++   panvk_per_arch(rp4_p99b_invalidate)(cmdbuf, true);
++   panvk_per_arch(rp4_bg_reset)(cmdbuf, true);
++#endif
+    panvk_pool_cleanup(&cmdbuf->desc_pool);
+    panvk_pool_cleanup(&cmdbuf->tls_pool);
+    panvk_pool_cleanup(&cmdbuf->varying_pool);
+@@ -1445,6 +1619,11 @@ panvk_per_arch(BeginCommandBuffer)(VkCommandBuffer commandBuffer,
+    cmdbuf->rp4_xfer_gfx = true;
+ 
+    vk_command_buffer_begin(&cmdbuf->vk, pBeginInfo);
++#if PAN_ARCH == 9
++   /* rp4 p99b: a new recording never reuses descriptors of an older one. */
++   panvk_per_arch(rp4_p99b_invalidate)(cmdbuf, false);
++   panvk_per_arch(rp4_bg_reset)(cmdbuf, false);
++#endif
+    cmdbuf->one_time_submit =
+       cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY &&
+       (pBeginInfo->flags & VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+index 1336972881464733b6f8a06e8015f4160ccf084f..fde5d1a172186e1bd5988fa4b08460a4145bad16 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+@@ -289,9 +289,12 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+     * with the job barrier bit, and this dispatch's first job also has the
+     * barrier bit, which is what the atom boundary gave. Barriers that wait
+     * for fragment work still start a new batch. */
++   /* rp4 p99a: default cap 256 (was 64). Kakariko hit the cap on 201 of
++    * 20000 dispatches, each a new compute atom (kernel scheduling, start and
++    * end cache flushes); the chain is still bounded by job_index < 60000. */
+    static int cmp_merge = -1;
+    if (cmp_merge < 0)
+-      cmp_merge = debug_get_num_option("PANVK_RP4_CMP_MERGE", 64);
++      cmp_merge = debug_get_num_option("PANVK_RP4_CMP_MERGE", 256);
+    struct panvk_batch *batch = NULL;
+    bool rp4_bar = false;
+    bool rp4_wls_bar = false;
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 896f416d21ad672c70cbdbaf0739217d46a2ffdb..525a9263b77610a8e75f72c7eb782300a96ed5d0 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -42,7 +42,12 @@
+ #include "pan_jc.h"
+ #include "pan_props.h"
+ #include "pan_shader.h"
++#define RP4_P99D_WITH_OPTIONS
++#include "panvk_rp4_p99d.h"
+ 
++#include "util/log.h"
++#include "util/u_debug.h"
++#include "vk_alloc.h"
+ #include "vk_format.h"
+ #include "vk_meta.h"
+ #include "vk_pipeline_layout.h"
+@@ -1715,6 +1720,11 @@ panvk_emit_tiler_dcd(struct panvk_cmd_buffer *cmdbuf,
+ 
+       cfg.occlusion_query = cmdbuf->state.gfx.occlusion_query.mode;
+       cfg.occlusion = cmdbuf->state.gfx.occlusion_query.ptr;
++      /* rp4 p99c: the fragment job writes query memory. */
++      if (cmdbuf->state.gfx.occlusion_query.mode !=
++             MALI_OCCLUSION_MODE_DISABLED &&
++          cmdbuf->cur_batch)
++         cmdbuf->cur_batch->rp4_oq = true;
+ #if PAN_ARCH == 9
+       cfg.scissor_to_bounding_box = true;
+ #endif
+@@ -4485,11 +4495,320 @@ v9_emit_vs_attrib(struct panvk_cmd_buffer *cmdbuf, uint32_t attrib_idx,
+    }
+ }
+ 
++/* rp4 p99b: reuse of per-draw descriptors within a command buffer.
++ *
++ * The v9 JM draw path packs and writes every descriptor array of every draw
++ * to fresh command buffer memory (blend, depth/stencil, driver sets,
++ * resource tables, push set copies), and EndCommandBuffer then cleans every
++ * written cache line. Most of them repeat from one draw to the next.
++ *
++ * Correctness does not depend on dirty bits:
++ *  - content slots (rp4_dd_*): the array is packed into a stack buffer and
++ *    compared with the last array written for that slot; equal bytes reuse
++ *    the earlier address. The bytes the GPU reads are the same either way.
++ *  - blend: the key is every input of blend_emit_descs(), by value
++ *    (panvk_rp4_blend_key); a hit restores all its outputs.
++ *  - every cached address belongs to the command buffer's desc_pool and to
++ *    one epoch; the epoch changes on reset, begin and destroy, before
++ *    desc_pool memory can be released or reused.
++ *  - nothing reused here is written by the GPU. The one array the GPU
++ *    patches, the VS driver set of an indirect draw with instance-rate
++ *    attributes (v9_inst_attr_info()), always gets its own memory: only
++ *    direct draws of v9_cmd_draw_layer() look up or store VS driver sets.
++ *  - slots that stop hitting are bypassed (rp4_hyst, RP4_DD_HYST_PARAMS):
++ *    the arrays are then packed straight into command buffer memory, as
++ *    before.
++ * PANVK_RP4_DEDUP=0 and PANVK_RP4_BLEND_CACHE=0 turn them off.
++ */
++/* rp4 p99d (P10): the 16 VS attribute descriptors of the last few vertex
++ * input layouts. The key is every input v9_emit_vs_attrib() reads, by
++ * value (rp4_attr_key()), so an entry never depends on dirty bits and holds
++ * no address: it stays valid across batches and recordings. */
++#define RP4_ATTR_KEY_WORDS (4 + MAX_VS_ATTRIBS * 6)
++#define RP4_ATTR_WAYS 4
++struct rp4_attr_cache {
++   struct {
++      uint32_t hash; /* 0: empty */
++      uint32_t key[RP4_ATTR_KEY_WORDS];
++      alignas(16) uint8_t descs[MAX_VS_ATTRIBS * PANVK_DESCRIPTOR_SIZE];
++   } e[RP4_ATTR_WAYS];
++   uint32_t next;
++   uint32_t hits, misses;
++};
++
++struct panvk_rp4_p99b_cache {
++   struct rp4_dd_cache dd;
++   struct rp4_attr_cache attr;
++   struct {
++      uint32_t epoch; /* == dd.epoch: valid */
++      uint32_t count;
++      uint64_t gpu;
++      struct panvk_rp4_blend_key key;
++      struct panvk_blend_info info;
++      uint64_t blend_descs[MAX_RTS];
++      uint64_t hits, misses;
++   } blend;
++};
++
++static bool
++rp4_dd_enabled(void)
++{
++   static int v = -1;
++   int cur = p_atomic_read_relaxed(&v);
++   if (unlikely(cur < 0)) {
++      const int on = debug_get_bool_option("PANVK_RP4_DEDUP", true);
++      if (p_atomic_cmpxchg(&v, -1, on) == -1)
++         mesa_logi("rp4: descriptor dedup %s (p99b)", on ? "on" : "off");
++      cur = p_atomic_read_relaxed(&v);
++   }
++   return cur;
++}
++
++static bool
++rp4_blend_cache_enabled(void)
++{
++   static int v = -1;
++   int cur = p_atomic_read_relaxed(&v);
++   if (unlikely(cur < 0)) {
++      const int on = debug_get_bool_option("PANVK_RP4_BLEND_CACHE", true);
++      if (p_atomic_cmpxchg(&v, -1, on) == -1)
++         mesa_logi("rp4: blend cache %s (p99b)", on ? "on" : "off");
++      cur = p_atomic_read_relaxed(&v);
++   }
++   return cur;
++}
++
++static struct panvk_rp4_p99b_cache *
++rp4_p99b_cache(struct panvk_cmd_buffer *cmdbuf)
++{
++   if (likely(cmdbuf->rp4_p99b != NULL))
++      return cmdbuf->rp4_p99b;
++
++   struct panvk_rp4_p99b_cache *c =
++      vk_zalloc(&cmdbuf->vk.pool->alloc, sizeof(*c), 16,
++                VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++   if (!c)
++      return NULL;
++   /* Epoch 0 marks empty entries; start at 1. */
++   c->dd.epoch = 1;
++   cmdbuf->rp4_p99b = c;
++   return c;
++}
++
++/* Reset, begin, destroy: nothing cached so far may be returned again. */
++void
++panvk_per_arch(rp4_p99b_invalidate)(struct panvk_cmd_buffer *cmdbuf,
++                                    bool destroy)
++{
++   struct panvk_rp4_p99b_cache *c = cmdbuf->rp4_p99b;
++   if (!c)
++      return;
++   if (destroy) {
++      vk_free(&cmdbuf->vk.pool->alloc, c);
++      cmdbuf->rp4_p99b = NULL;
++      return;
++   }
++   rp4_dd_new_epoch(&c->dd);
++   c->blend.epoch = 0;
++}
++
++static uint64_t
++rp4_dd_cmd_alloc(void *ctx, uint32_t size, uint32_t align, void **cpu)
++{
++   struct panvk_cmd_buffer *cmdbuf = ctx;
++   struct pan_ptr p = panvk_cmd_alloc_dev_mem(cmdbuf, desc, size, align);
++   *cpu = p.cpu;
++   return p.gpu;
++}
++
++static struct rp4_dd_cache *
++rp4_dd_cache_get(struct panvk_cmd_buffer *cmdbuf)
++{
++   if (!rp4_dd_enabled())
++      return NULL;
++   struct panvk_rp4_p99b_cache *c = rp4_p99b_cache(cmdbuf);
++   return c ? &c->dd : NULL;
++}
++
++/* Returns where to pack `size` bytes: a stack buffer (`scratch`, at least
++ * RP4_DD_MAX_BYTES, 16-byte aligned) when the slot is looked up, else
++ * command buffer memory. NULL when out of memory. */
++static void *
++rp4_dd_begin(struct panvk_cmd_buffer *cmdbuf, struct rp4_dd_tx *tx, int slot,
++             uint32_t size, uint32_t align, void *scratch)
++{
++   struct rp4_dd_cache *c = slot >= 0 ? rp4_dd_cache_get(cmdbuf) : NULL;
++   return rp4_dd_tx_begin(c, tx, slot, size, align, scratch, rp4_dd_cmd_alloc,
++                          cmdbuf);
++}
++
++/* GPU address of the packed bytes: the earlier copy when they match it,
++ * else a new copy. 0 when out of memory. */
++static uint64_t
++rp4_dd_end(struct panvk_cmd_buffer *cmdbuf, struct rp4_dd_tx *tx)
++{
++   struct rp4_dd_cache *c = tx->slot >= 0 ? &cmdbuf->rp4_p99b->dd : NULL;
++   return rp4_dd_tx_end(c, tx, rp4_dd_cmd_alloc, cmdbuf);
++}
++
++/* Copy of `size` bytes already in CPU memory (a push set), reused when the
++ * last copy for the slot has the same bytes. */
++uint64_t
++panvk_per_arch(rp4_dd_upload)(struct panvk_cmd_buffer *cmdbuf, int slot,
++                              const void *bytes, uint32_t size, uint32_t align)
++{
++   struct rp4_dd_cache *c = slot >= 0 ? rp4_dd_cache_get(cmdbuf) : NULL;
++   return rp4_dd_upload_bytes(c, slot, bytes, size, align, rp4_dd_cmd_alloc,
++                              cmdbuf);
++}
++
++/* cmd_prepare_shader_res_table() with one repeat, through a dedup slot. */
++static VkResult
++v9_prepare_res_table_dd(struct panvk_cmd_buffer *cmdbuf,
++                        const struct panvk_descriptor_state *desc_state,
++                        const struct panvk_shader_desc_info *desc_info,
++                        struct panvk_shader_desc_state *st, int slot)
++{
++   alignas(16) uint8_t scratch[RP4_DD_MAX_BYTES];
++   const uint32_t res_count =
++      panvk_per_arch(cmd_shader_res_table_count)(desc_info);
++   struct rp4_dd_tx tx;
++   void *cpu = rp4_dd_begin(cmdbuf, &tx, slot, res_count * pan_size(RESOURCE),
++                            pan_alignment(RESOURCE), scratch);
++   if (!cpu)
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++   panvk_per_arch(cmd_fill_shader_res_table)(desc_state, desc_info, st, 1, cpu);
++   const uint64_t gpu = rp4_dd_end(cmdbuf, &tx);
++   if (!gpu)
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++   st->res_table = gpu | res_count;
++   return VK_SUCCESS;
++}
++
++/* rp4 p99d (P10): PANVK_RP4_ATTR_CACHE (debug.mesa.panvk.rp4.attr_cache),
++ * default 1; 0 = pack the 16 descriptors on every draw (p99c). */
++static bool
++rp4_attr_cache_enabled(void)
++{
++   static int v = -1;
++   int cur = p_atomic_read_relaxed(&v);
++   if (unlikely(cur < 0)) {
++      const int on = rp4_p99d_option("PANVK_RP4_ATTR_CACHE",
++                                     "debug.mesa.panvk.rp4.attr_cache", 1, 0, 1);
++      if (p_atomic_cmpxchg(&v, -1, on) == -1)
++         mesa_logi("rp4: vs attribute cache %s (p99d)", on ? "on" : "off");
++      cur = p_atomic_read_relaxed(&v);
++   }
++   return cur;
++}
++
++static struct rp4_attr_cache *
++rp4_attr_cache_get(struct panvk_cmd_buffer *cmdbuf)
++{
++   if (!rp4_attr_cache_enabled())
++      return NULL;
++   struct panvk_rp4_p99b_cache *c = rp4_p99b_cache(cmdbuf);
++   return c ? &c->attr : NULL;
++}
++
++/* Everything v9_emit_vs_attrib() reads for the attributes [0, 16): the
++ * valid mask, the driver-set offset of the vertex buffers (from the VS's
++ * dynamic buffer count), the base instance when an instance-rate attribute
++ * folds it into its offset, sw_divisor, and per valid attribute its format,
++ * offset, binding, and that binding's stride, input rate and divisor. */
++static uint32_t
++rp4_attr_key(const struct panvk_cmd_buffer *cmdbuf, uint32_t vb_offset,
++             uint32_t base_instance, bool sw_divisor, uint32_t *key)
++{
++   const struct vk_dynamic_graphics_state *dyns =
++      &cmdbuf->vk.dynamic_graphics_state;
++   const struct vk_vertex_input_state *vi = dyns->vi;
++   const uint32_t valid =
++      vi->attributes_valid & BITFIELD_MASK(MAX_VS_ATTRIBS);
++   bool per_instance = false;
++
++   memset(key, 0, RP4_ATTR_KEY_WORDS * sizeof(uint32_t));
++   key[0] = valid;
++   key[1] = vb_offset;
++   key[3] = sw_divisor;
++   u_foreach_bit(i, valid) {
++      const struct vk_vertex_attribute_state *a = &vi->attributes[i];
++      const struct vk_vertex_binding_state *b = &vi->bindings[a->binding];
++      uint32_t *k = &key[4 + 6 * i];
++      k[0] = a->format;
++      k[1] = a->offset;
++      k[2] = dyns->vi_binding_strides[a->binding];
++      k[3] = b->divisor;
++      k[4] = a->binding;
++      k[5] = b->input_rate;
++      per_instance |= b->input_rate == VK_VERTEX_INPUT_RATE_INSTANCE;
++   }
++   key[2] = per_instance ? base_instance : 0;
++   return rp4_attr_hash(key, RP4_ATTR_KEY_WORDS);
++}
++
++static void
++rp4_attr_stat(struct rp4_attr_cache *ac, bool hit)
++{
++   if (!ac)
++      return;
++   if (hit)
++      ac->hits++;
++   else
++      ac->misses++;
++   if (ac->hits + ac->misses >= 1024) {
++      p_atomic_add(&panvk_rp4_p99d_stat[4], ac->hits);
++      p_atomic_add(&panvk_rp4_p99d_stat[5], ac->misses);
++      ac->hits = ac->misses = 0;
++   }
++}
++
++/* The attribute descriptors [0, MAX_VS_ATTRIBS) of a VS driver set. */
++static void
++rp4_vs_attribs_fill(struct panvk_cmd_buffer *cmdbuf, uint32_t vb_offset,
++                    uint32_t base_instance, bool sw_divisor,
++                    struct panvk_opaque_desc *descs)
++{
++   const struct vk_vertex_input_state *vi =
++      cmdbuf->vk.dynamic_graphics_state.vi;
++   struct rp4_attr_cache *ac = rp4_attr_cache_get(cmdbuf);
++   uint32_t key[RP4_ATTR_KEY_WORDS], hash = 0;
++
++   if (ac) {
++      hash = rp4_attr_key(cmdbuf, vb_offset, base_instance, sw_divisor, key);
++      for (unsigned w = 0; w < RP4_ATTR_WAYS; w++) {
++         if (ac->e[w].hash == hash &&
++             !memcmp(ac->e[w].key, key, sizeof(key))) {
++            memcpy(descs, ac->e[w].descs, sizeof(ac->e[w].descs));
++            rp4_attr_stat(ac, true);
++            return;
++         }
++      }
++   }
++
++   for (uint32_t i = 0; i < MAX_VS_ATTRIBS; i++) {
++      if (vi->attributes_valid & BITFIELD_BIT(i))
++         v9_emit_vs_attrib(cmdbuf, i, vb_offset, (void *)&descs[i], base_instance,
++                           sw_divisor);
++      else
++         pan_cast_and_pack(&descs[i], NULL_DESCRIPTOR, cfg);
++   }
++
++   if (ac) {
++      const unsigned w = ac->next++ % RP4_ATTR_WAYS;
++      ac->e[w].hash = hash;
++      memcpy(ac->e[w].key, key, sizeof(key));
++      memcpy(ac->e[w].descs, descs, sizeof(ac->e[w].descs));
++      rp4_attr_stat(ac, false);
++   }
++}
++
+ static VkResult
+ v9_prepare_vs_driver_set_ex(struct panvk_cmd_buffer *cmdbuf,
+                             const struct panvk_shader *vs_shader,
+                             struct panvk_shader_desc_state *st,
+-                            uint32_t base_instance, bool sw_divisor)
++                            uint32_t base_instance, bool sw_divisor,
++                            int dd_slot)
+ {
+    const struct panvk_shader_desc_info *vs_desc_info = &vs_shader->desc_info;
+    const struct vk_vertex_input_state *vi =
+@@ -4502,19 +4821,16 @@ v9_prepare_vs_driver_set_ex(struct panvk_cmd_buffer *cmdbuf,
+ 
+    uint32_t vb_offset = vs_desc_info->dyn_bufs.count + MAX_VS_ATTRIBS + 1;
+    uint32_t desc_count = vb_offset + vb_count;
+-   struct pan_ptr driver_set = panvk_cmd_alloc_dev_mem(
+-      cmdbuf, desc, desc_count * PANVK_DESCRIPTOR_SIZE, PANVK_DESCRIPTOR_SIZE);
+-   if (!driver_set.gpu)
++   alignas(16) uint8_t scratch[RP4_DD_MAX_BYTES];
++   struct rp4_dd_tx tx;
++   struct panvk_opaque_desc *descs =
++      rp4_dd_begin(cmdbuf, &tx, dd_slot, desc_count * PANVK_DESCRIPTOR_SIZE,
++                   PANVK_DESCRIPTOR_SIZE, scratch);
++   if (!descs)
+       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+ 
+-   struct panvk_opaque_desc *descs = driver_set.cpu;
+-   for (uint32_t i = 0; i < MAX_VS_ATTRIBS; i++) {
+-      if (vi->attributes_valid & BITFIELD_BIT(i))
+-         v9_emit_vs_attrib(cmdbuf, i, vb_offset, (void *)&descs[i], base_instance,
+-                           sw_divisor);
+-      else
+-         pan_cast_and_pack(&descs[i], NULL_DESCRIPTOR, cfg);
+-   }
++   /* rp4 p99d (P10): from the attribute cache when the layout repeats. */
++   rp4_vs_attribs_fill(cmdbuf, vb_offset, base_instance, sw_divisor, descs);
+ 
+    pan_cast_and_pack(&descs[MAX_VS_ATTRIBS], SAMPLER, cfg) {
+       cfg.clamp_integer_array_indices = false;
+@@ -4534,7 +4850,10 @@ v9_prepare_vs_driver_set_ex(struct panvk_cmd_buffer *cmdbuf,
+       }
+    }
+ 
+-   st->driver_set.dev_addr = driver_set.gpu;
++   const uint64_t gpu = rp4_dd_end(cmdbuf, &tx);
++   if (!gpu)
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++   st->driver_set.dev_addr = gpu;
+    st->driver_set.size = desc_count * PANVK_DESCRIPTOR_SIZE;
+    return VK_SUCCESS;
+ }
+@@ -4545,42 +4864,56 @@ v9_prepare_vs_driver_set(struct panvk_cmd_buffer *cmdbuf, uint32_t base_instance
+ {
+    return v9_prepare_vs_driver_set_ex(cmdbuf, cmdbuf->state.gfx.vs.shader,
+                                       &cmdbuf->state.gfx.vs.desc, base_instance,
+-                                      sw_divisor);
++                                      sw_divisor, -1);
+ }
+ 
+ /* Driver set of a stage without vertex attributes (FS, GS kernel): the
+  * dummy sampler and the dynamic buffers. */
+ static VkResult
+-v9_prepare_stage_driver_set(struct panvk_cmd_buffer *cmdbuf,
+-                            const struct panvk_shader *shader,
+-                            struct panvk_shader_desc_state *st)
++v9_prepare_stage_driver_set_dd(struct panvk_cmd_buffer *cmdbuf,
++                               const struct panvk_shader *shader,
++                               struct panvk_shader_desc_state *st, int dd_slot)
+ {
+    const struct panvk_shader_desc_info *info = &shader->desc_info;
+    uint32_t desc_count = info->dyn_bufs.count + 1;
+-   struct pan_ptr driver_set = panvk_cmd_alloc_dev_mem(
+-      cmdbuf, desc, desc_count * PANVK_DESCRIPTOR_SIZE, PANVK_DESCRIPTOR_SIZE);
+-   if (desc_count && !driver_set.gpu)
++   alignas(16) uint8_t scratch[RP4_DD_MAX_BYTES];
++   struct rp4_dd_tx tx;
++   struct panvk_opaque_desc *descs =
++      rp4_dd_begin(cmdbuf, &tx, dd_slot, desc_count * PANVK_DESCRIPTOR_SIZE,
++                   PANVK_DESCRIPTOR_SIZE, scratch);
++   if (!descs)
+       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+ 
+-   struct panvk_opaque_desc *descs = driver_set.cpu;
+    pan_cast_and_pack(&descs[0], SAMPLER, cfg) {
+       cfg.clamp_integer_array_indices = false;
+    }
+    panvk_per_arch(cmd_fill_dyn_bufs)(&cmdbuf->state.gfx.desc_state, info,
+       (struct mali_buffer_packed *)(&descs[1]));
+-   st->driver_set.dev_addr = driver_set.gpu;
++   const uint64_t gpu = rp4_dd_end(cmdbuf, &tx);
++   if (!gpu)
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++   st->driver_set.dev_addr = gpu;
+    st->driver_set.size = desc_count * PANVK_DESCRIPTOR_SIZE;
+    return VK_SUCCESS;
+ }
+ 
++static VkResult
++v9_prepare_stage_driver_set(struct panvk_cmd_buffer *cmdbuf,
++                            const struct panvk_shader *shader,
++                            struct panvk_shader_desc_state *st)
++{
++   return v9_prepare_stage_driver_set_dd(cmdbuf, shader, st, -1);
++}
++
+ static VkResult
+ v9_prepare_fs_driver_set(struct panvk_cmd_buffer *cmdbuf)
+ {
+    if (!cmdbuf->state.gfx.fs.shader)
+       return VK_SUCCESS;
+ 
+-   return v9_prepare_stage_driver_set(cmdbuf, cmdbuf->state.gfx.fs.shader,
+-                                      &cmdbuf->state.gfx.fs.desc);
++   return v9_prepare_stage_driver_set_dd(cmdbuf, cmdbuf->state.gfx.fs.shader,
++                                         &cmdbuf->state.gfx.fs.desc,
++                                         RP4_DD_FS_DRV);
+ }
+ 
+ static VkResult
+@@ -4589,14 +4922,51 @@ v9_prepare_blend_zsd(struct panvk_cmd_buffer *cmdbuf,
+                      uint64_t *blend_gpu, uint64_t *zsd_gpu)
+ {
+    uint32_t bd_count = cmdbuf->state.gfx.render.fb.layout.rt_count;
+-   struct pan_ptr bptr = panvk_cmd_alloc_desc_array(cmdbuf, bd_count, BLEND);
+-   if (bd_count && !bptr.gpu)
+-      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+-   if (fs) {
++   struct panvk_rp4_p99b_cache *bc =
++      fs && bd_count && bd_count <= MAX_RTS && rp4_blend_cache_enabled()
++         ? rp4_p99b_cache(cmdbuf) : NULL;
++   struct pan_ptr bptr = {0};
++   if (bc) {
++      /* rp4 p99b: blend_emit_descs() for the same inputs as the last call
++       * in this epoch: restore its outputs and reuse its descriptors. */
++      struct panvk_rp4_blend_key key;
++      panvk_per_arch(rp4_blend_key)(cmdbuf, &key);
++      if (bc->blend.epoch == bc->dd.epoch && bc->blend.count == bd_count &&
++          !memcmp(&bc->blend.key, &key, sizeof(key))) {
++         bc->blend.hits++;
++         cmdbuf->state.gfx.cb.info = bc->blend.info;
++         memcpy(cmdbuf->state.gfx.fs.blend_descs, bc->blend.blend_descs,
++                sizeof(bc->blend.blend_descs));
++         gfx_state_set_dirty(cmdbuf, FS_PUSH_UNIFORMS);
++         bptr.gpu = bc->blend.gpu;
++      } else {
++         bc->blend.misses++;
++         bc->blend.epoch = 0;
++         bptr = panvk_cmd_alloc_desc_array(cmdbuf, bd_count, BLEND);
++         if (!bptr.gpu)
++            return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++         VkResult r = panvk_per_arch(blend_emit_descs)(cmdbuf, bptr.cpu);
++         if (r != VK_SUCCESS)
++            return r;
++         bc->blend.key = key;
++         bc->blend.info = cmdbuf->state.gfx.cb.info;
++         memcpy(bc->blend.blend_descs, cmdbuf->state.gfx.fs.blend_descs,
++                sizeof(bc->blend.blend_descs));
++         bc->blend.count = bd_count;
++         bc->blend.gpu = bptr.gpu;
++         bc->blend.epoch = bc->dd.epoch;
++      }
++   } else if (fs) {
++      bptr = panvk_cmd_alloc_desc_array(cmdbuf, bd_count, BLEND);
++      if (bd_count && !bptr.gpu)
++         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+       VkResult r = panvk_per_arch(blend_emit_descs)(cmdbuf, bptr.cpu);
+       if (r != VK_SUCCESS)
+          return r;
+    } else {
++      bptr = panvk_cmd_alloc_desc_array(cmdbuf, bd_count, BLEND);
++      if (bd_count && !bptr.gpu)
++         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+       struct mali_blend_packed *bds = bptr.cpu;
+       for (unsigned i = 0; i < bd_count; i++) {
+          pan_pack(&bds[i], BLEND, cfg) {
+@@ -4615,10 +4985,14 @@ v9_prepare_blend_zsd(struct panvk_cmd_buffer *cmdbuf,
+    bool test_s = (cmdbuf->state.gfx.render.bound_attachments &
+                   MESA_VK_RP_ATTACHMENT_STENCIL_BIT) && ds->stencil.test_enable;
+ 
+-   struct pan_ptr zsd = panvk_cmd_alloc_desc(cmdbuf, DEPTH_STENCIL);
+-   if (!zsd.gpu)
++   alignas(16) uint8_t zsd_scratch[RP4_DD_MAX_BYTES];
++   struct rp4_dd_tx zsd_tx;
++   void *zsd_cpu = rp4_dd_begin(cmdbuf, &zsd_tx, RP4_DD_ZSD,
++                                pan_size(DEPTH_STENCIL),
++                                pan_alignment(DEPTH_STENCIL), zsd_scratch);
++   if (!zsd_cpu)
+       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+-   pan_cast_and_pack(zsd.cpu, DEPTH_STENCIL, cfg) {
++   pan_cast_and_pack(zsd_cpu, DEPTH_STENCIL, cfg) {
+       cfg.stencil_test_enable = test_s;
+       if (test_s) {
+          cfg.front_compare_function = v9_translate_compare_func(ds->stencil.front.op.compare);
+@@ -4650,7 +5024,9 @@ v9_prepare_blend_zsd(struct panvk_cmd_buffer *cmdbuf,
+       cfg.depth_factor = rs->depth_bias.slope_factor;
+       cfg.depth_bias_clamp = rs->depth_bias.clamp;
+    }
+-   *zsd_gpu = zsd.gpu;
++   *zsd_gpu = rp4_dd_end(cmdbuf, &zsd_tx);
++   if (!*zsd_gpu)
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    return VK_SUCCESS;
+ }
+ 
+@@ -4783,6 +5159,20 @@ v9_inst_attr_info(struct panvk_cmd_buffer *cmdbuf, uint32_t *mask,
+    if (!*mask)
+       return true;
+ 
++   /* rp4 p99b: the GPU patches this VS driver set, so it must never be one
++    * shared through RP4_DD_VS_DRV. Only direct draws use that slot and
++    * patched sets are only made for indirect ones, so this does not
++    * happen; if it ever did, stop sharing it. */
++   {
++      struct panvk_rp4_p99b_cache *c = cmdbuf->rp4_p99b;
++      const uint64_t drv = cmdbuf->state.gfx.vs.desc.driver_set.dev_addr;
++      if (c && c->dd.slot[RP4_DD_VS_DRV].gpu == drv) {
++         assert(!"rp4 p99b: GPU-patched VS driver set was shared");
++         c->dd.slot[RP4_DD_VS_DRV].gpu = 0;
++         mesa_loge("rp4 p99b: patched VS driver set was shared");
++      }
++   }
++
+    struct pan_ptr ii = panvk_cmd_alloc_dev_mem(cmdbuf, desc, sizeof(info), 4);
+    if (!ii.gpu)
+       return false;
+@@ -4907,6 +5297,11 @@ v9_emit_malloc_vertex_job(struct panvk_cmd_buffer *cmdbuf,
+       /* v58e: occlusion queries on the v9 MALLOC_VERTEX path */
+       cfg.flags_0.occlusion_query = cmdbuf->state.gfx.occlusion_query.mode;
+       cfg.occlusion = cmdbuf->state.gfx.occlusion_query.ptr;
++      /* rp4 p99c: the fragment job writes query memory. */
++      if (cmdbuf->state.gfx.occlusion_query.mode !=
++             MALI_OCCLUSION_MODE_DISABLED &&
++          cmdbuf->cur_batch)
++         cmdbuf->cur_batch->rp4_oq = true;
+       cfg.minimum_z = z_min;
+       cfg.maximum_z = z_max;
+       cfg.depth_stencil = zsd_gpu;
+@@ -5101,10 +5496,21 @@ v9_emit_malloc_vertex_job(struct panvk_cmd_buffer *cmdbuf,
+    const bool barrier = draw_barrier || info->gpu_prerast_generated ||
+                         cmdbuf->state.gfx.rp4_gather_barrier;
+    cmdbuf->state.gfx.rp4_gather_barrier = false;
++   /* rp4 p99d (P8): VS words of this draw are copied by the head job of
++    * the batch: wait for it. An indirect draw's patch job (local
++    * dependency) has a barrier, so it already waits for it. */
++   unsigned bg_dep = 0;
++   if (cmdbuf->state.gfx.rp4_bg_vs) {
++      cmdbuf->state.gfx.rp4_bg_vs = false;
++      assert(cmdbuf->rp4_bg.batch == batch && cmdbuf->rp4_bg.index);
++      if (cmdbuf->rp4_bg.batch == batch)
++         bg_dep = cmdbuf->rp4_bg.index;
++   }
+    /* Local dependency: pan_jc_add_job() replaces the global one of a
+     * tiling job with the previous tiler job. */
+    pan_jc_add_job(&batch->vtc_jc, MALI_JOB_TYPE_MALLOC_VERTEX, barrier,
+-                  draw_barrier != 0, indirect_dep, 0, &job, false);
++                  draw_barrier != 0, indirect_dep ? indirect_dep : bg_dep, 0,
++                  &job, false);
+    return VK_SUCCESS;
+ }
+ 
+@@ -7215,20 +7621,26 @@ v9_cmd_draw_layer(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info *info)
+    result = panvk_per_arch(cmd_prepare_push_descs)(cmdbuf, desc_state, used);
+    if (result != VK_SUCCESS)
+       return;
+-   result = v9_prepare_vs_driver_set(cmdbuf, info->instance.base, false);
++   /* rp4 p99b: an indirect draw with instance-rate attributes patches its
++    * VS driver set on the GPU (v9_inst_attr_info()): only direct draws
++    * share VS driver sets. */
++   result = v9_prepare_vs_driver_set_ex(
++      cmdbuf, cmdbuf->state.gfx.vs.shader, &cmdbuf->state.gfx.vs.desc,
++      info->instance.base, false,
++      info->indirect.buffer_dev_addr ? -1 : RP4_DD_VS_DRV);
+    if (result != VK_SUCCESS)
+       return;
+-   result = panvk_per_arch(cmd_prepare_shader_res_table)(
+-      cmdbuf, desc_state, vs_info, &cmdbuf->state.gfx.vs.desc, 1);
++   result = v9_prepare_res_table_dd(cmdbuf, desc_state, vs_info,
++                                    &cmdbuf->state.gfx.vs.desc, RP4_DD_VS_RES);
+    if (result != VK_SUCCESS)
+       return;
+    if (fs) {
+       result = v9_prepare_fs_driver_set(cmdbuf);
+       if (result != VK_SUCCESS)
+          return;
+-      result = panvk_per_arch(cmd_prepare_shader_res_table)(
++      result = v9_prepare_res_table_dd(
+          cmdbuf, desc_state, &cmdbuf->state.gfx.fs.shader->desc_info,
+-         &cmdbuf->state.gfx.fs.desc, 1);
++         &cmdbuf->state.gfx.fs.desc, RP4_DD_FS_RES);
+       if (result != VK_SUCCESS)
+          return;
+    }
+@@ -7245,15 +7657,22 @@ v9_cmd_draw_layer(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info *info)
+ 
+    panvk_per_arch(cmd_prepare_draw_sysvals)(cmdbuf, info, fs);
+ 
++   /* rp4 p99d (P8): these two tables feed this draw's MALLOC_VERTEX job
++    * only, so their UBO words may be gathered at the head of the batch. */
++   cmdbuf->state.gfx.rp4_bg_vs = false;
+    struct pan_ptr vs_push;
++   cmdbuf->state.gfx.rp4_bg_allow = true;
+    result = panvk_per_arch(cmd_prepare_gfx_push_uniforms)(cmdbuf, vs, &vs_push, 1);
++   cmdbuf->state.gfx.rp4_bg_allow = false;
+    if (result != VK_SUCCESS)
+       return;
+    cmdbuf->state.gfx.vs.push_uniforms = vs_push.gpu;
+ 
+    if (fs) {
+       struct pan_ptr fs_push;
++      cmdbuf->state.gfx.rp4_bg_allow = true;
+       result = panvk_per_arch(cmd_prepare_gfx_push_uniforms)(cmdbuf, fs, &fs_push, 1);
++      cmdbuf->state.gfx.rp4_bg_allow = false;
+       if (result != VK_SUCCESS)
+          return;
+       cmdbuf->state.gfx.fs.push_uniforms = fs_push.gpu;
+@@ -7556,6 +7975,9 @@ v9_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info *info)
+ 
+    cmdbuf->state.gfx.pstats_query = pstats;
+    cmdbuf->state.gfx.prims_generated_query.ptr = prims_generated;
++   /* rp4 p99c: a batch opened by a later layer saw these queries off. */
++   if (cmdbuf->cur_batch && (pstats.report || prims_generated))
++      cmdbuf->cur_batch->rp4_qw = true;
+ 
+    panvk_per_arch(cmd_cond_render_end)(cmdbuf, &cond);
+    cmdbuf->state.gfx.gs.shader = bound_gs;
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_precomp.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_precomp.c
+index c4725054a404e50d5677eed1041bfc8263f93966..e0b421d62d5c9906c9e036c09d811af7a667a693 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_precomp.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_precomp.c
+@@ -14,23 +14,14 @@
+ #include "panvk_precomp_cache.h"
+ #include "panvk_perf_knobs.h"
+ 
+-void
+-panvk_per_arch(dispatch_precomp)(struct panvk_precomp_ctx *ctx,
+-                                 struct panlib_precomp_grid grid,
+-                                 enum panlib_barrier barrier,
+-                                 enum libpan_shaders_program idx, void *data,
+-                                 size_t data_size)
++/* rp4 p99d: the COMPUTE job of a precompiled kernel, every section but the
++ * header packed, for the current batch. */
++static struct pan_ptr
++precomp_build_job(struct panvk_cmd_buffer *cmdbuf,
++                  struct panlib_precomp_grid grid,
++                  enum libpan_shaders_program idx, void *data,
++                  size_t data_size)
+ {
+-   ASSERTED enum panlib_barrier supported_barriers =
+-      PANLIB_BARRIER_JM_BARRIER | PANLIB_BARRIER_JM_SUPPRESS_PREFETCH;
+-   assert(!(barrier & ~supported_barriers) && "Unsupported barrier flags");
+-
+-   struct panvk_cmd_buffer *cmdbuf = ctx->cmdbuf;
+-
+-   /* Make sure we have a batch opened to queue our COMPUTE job to. */
+-   if (!cmdbuf->cur_batch)
+-      panvk_per_arch(cmd_open_batch)(cmdbuf);
+-
+    struct panvk_batch *batch = cmdbuf->cur_batch;
+    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+    const struct panvk_shader_variant *shader =
+@@ -121,6 +112,31 @@ panvk_per_arch(dispatch_precomp)(struct panvk_precomp_ctx *ctx,
+    }
+ #endif
+ 
++   (void)batch;
++   return job;
++}
++
++void
++panvk_per_arch(dispatch_precomp)(struct panvk_precomp_ctx *ctx,
++                                 struct panlib_precomp_grid grid,
++                                 enum panlib_barrier barrier,
++                                 enum libpan_shaders_program idx, void *data,
++                                 size_t data_size)
++{
++   ASSERTED enum panlib_barrier supported_barriers =
++      PANLIB_BARRIER_JM_BARRIER | PANLIB_BARRIER_JM_SUPPRESS_PREFETCH;
++   assert(!(barrier & ~supported_barriers) && "Unsupported barrier flags");
++
++   struct panvk_cmd_buffer *cmdbuf = ctx->cmdbuf;
++
++   /* Make sure we have a batch opened to queue our COMPUTE job to. */
++   if (!cmdbuf->cur_batch)
++      panvk_per_arch(cmd_open_batch)(cmdbuf);
++
++   struct panvk_batch *batch = cmdbuf->cur_batch;
++   struct pan_ptr job =
++      precomp_build_job(cmdbuf, grid, idx, data, data_size);
++
+    util_dynarray_append(&batch->jobs, job.cpu);
+ 
+    bool job_barrier = (barrier & PANLIB_BARRIER_JM_BARRIER) != 0;
+@@ -131,3 +147,43 @@ panvk_per_arch(dispatch_precomp)(struct panvk_precomp_ctx *ctx,
+                   suppress_prefetch, grid.jm.local_dep, grid.jm.global_dep,
+                   &job, false);
+ }
++
++#if PAN_ARCH == 9
++/* rp4 p99d (P8): the job goes in front of the batch's vertex/tiler chain
++ * with an index reserved earlier (`index`), as the Midgard WRITE_VALUE job
++ * of pan_jc_initialize_tiler(). Jobs naming `index` as a dependency are
++ * behind it in the chain, as the hardware requires. It waits for nothing:
++ * it is the first job of its atom. Recorded in batch->jobs, so a
++ * resubmission clears its status words like every other job's. */
++bool
++panvk_per_arch(rp4_dispatch_precomp_head)(
++   struct panvk_cmd_buffer *cmdbuf, struct panvk_batch *batch,
++   const struct panlib_precomp_grid *grid, enum libpan_shaders_program idx,
++   void *data, size_t data_size, uint16_t index)
++{
++   assert(batch && batch == cmdbuf->cur_batch && index);
++   if (!batch || batch != cmdbuf->cur_batch || !index)
++      return false;
++
++   struct pan_ptr job =
++      precomp_build_job(cmdbuf, *grid, idx, data, data_size);
++   if (!job.gpu)
++      return false;
++
++   struct pan_jc *jc = &batch->vtc_jc;
++   pan_cast_and_pack(job.cpu, JOB_HEADER, header) {
++      header.type = MALI_JOB_TYPE_COMPUTE;
++      header.barrier = false;
++      header.suppress_prefetch = false;
++      header.index = index;
++      header.dependency_1 = 0;
++      header.dependency_2 = 0;
++      header.next = jc->first_job;
++   }
++   if (!jc->first_job)
++      jc->prev_job = (struct mali_job_header_packed *)job.cpu;
++   jc->first_job = job.gpu;
++   util_dynarray_append(&batch->jobs, job.cpu);
++   return true;
++}
++#endif
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
+index 409e7be6ea096bd5618d55e89c2b78361688fde3..f0d0e923a8f510b02678571861b9b790cb9044e2 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_query.c
+@@ -488,6 +488,8 @@ panvk_per_arch(CmdBeginQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+ #endif
+    uint64_t report_addr = panvk_query_report_dev_addr(pool, query);
+    uint32_t zero_queries = 1;
++   /* rp4 p99c: zeroes reports here; its draws count into them. */
++   batch->rp4_qw = true;
+ 
+    switch (pool->vk.query_type) {
+    case VK_QUERY_TYPE_OCCLUSION: {
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+index 72643d94a146dc7d76610a549c1b9e581c1916e4..d3bfd49ecb74d4af18f0d2b11bb06d0436145639 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -37,6 +37,11 @@
+ #include "vk_framebuffer.h"
+ #include "vk_sync.h"
+ 
++#include "util/detect_os.h"
++#if DETECT_OS_ANDROID
++#include <sys/system_properties.h>
++#endif
++
+ /* ---- P4 trace ---- */
+ #include <stdio.h>
+ #include <unistd.h>
+@@ -247,6 +252,37 @@ rp4_sched_stat(unsigned why)
+ }
+ 
+ static uint64_t rp4_joins;
++/* rp4 p99c: joins not made because an atom was done; END cleans skipped
++ * and FS/T atoms that could have skipped one (PANVK_RP4_PROF). */
++static uint64_t rp4_join_skips, rp4_sc_skipped, rp4_sc_atoms;
++
++/* rp4 p99c (P6): PANVK_RP4_JOIN_SKIP (debug.mesa.panvk.rp4.join.skip),
++ * default on. */
++static bool
++rp4_join_skip_on(void)
++{
++   static int on = -1;
++   int v = p_atomic_read_relaxed(&on);
++   if (unlikely(v < 0)) {
++      v = debug_get_bool_option("PANVK_RP4_JOIN_SKIP", true);
++      if (p_atomic_cmpxchg(&on, -1, v) == -1)
++         mesa_logi("rp4: join skip %s (p99c)", v ? "on" : "off");
++      v = p_atomic_read_relaxed(&on);
++   }
++   return v;
++}
++
++/* rp4 p99c: the atom is known to be done. Queue state holds bare atom
++ * numbers; kbase_kmod_atom_handle() tags one with the serial of the newest
++ * atom given that number. That atom is the one meant, or a later one, which
++ * only got the number after the one meant completed: either way, "done"
++ * holds for the atom meant. kbase_kmod_atom_is_done() trusts handles only. */
++static bool
++rp4_atom_done(struct panvk_device *dev, uint64_t atom)
++{
++   return kbase_kmod_atom_is_done(dev->kmod.dev,
++                                  kbase_kmod_atom_handle(dev->kmod.dev, atom));
++}
+ 
+ static uint32_t rp4_site[1024]; /* 4l debug: atoms per source line */
+ static uint64_t
+@@ -255,6 +291,16 @@ rp4_join_at(struct panvk_device *dev, uint64_t a, uint64_t b, bool no_waiter,
+ {
+    if (!a || !b || a == b)
+       return a ? a : b;
++   /* rp4 p99c (P6): a dependency on a done atom is met already, so the join
++    * (a dependency-only atom and its slot) is not needed. Completions are
++    * only those already read (each submit starts with a harvest). */
++   if (rp4_join_skip_on()) {
++      const bool ad = rp4_atom_done(dev, a), bd = rp4_atom_done(dev, b);
++      if (ad || bd) {
++         __atomic_fetch_add(&rp4_join_skips, 1, __ATOMIC_RELAXED);
++         return ad ? (bd ? 0 : b) : a;
++      }
++   }
+    __atomic_fetch_add(&rp4_joins, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&rp4_site[line & 1023], 1, __ATOMIC_RELAXED);
+    uint64_t j = kbase_kmod_job_submit_dep(dev->kmod.dev, 0,
+@@ -375,6 +421,68 @@ rp4_reset_dep(struct panvk_device *dev, struct panvk_gpu_queue *queue,
+ }
+ 
+ 
++/* rp4 p99c (P5): PANVK_RP4_SMART_SKIPCACHE (debug.mesa.panvk.rp4.smart.skipcache,
++ * or debug.mesa.panvk.rp4.skipcache_smart), default 1; 0 = off, 2 = also
++ * vertex/compute atoms without a fragment job (A/B only). See
++ * panvk_rp4_p99c.h. An explicit PANVK_RP4_SKIPCACHE mask turns it off. */
++static unsigned
++rp4_sc_mode(void)
++{
++#if PAN_ARCH == 9
++   static int mode = -1;
++   int m = p_atomic_read_relaxed(&mode);
++   if (unlikely(m < 0)) {
++      const char *e = os_get_option("PANVK_RP4_SMART_SKIPCACHE");
++#if DETECT_OS_ANDROID
++      char prop[PROP_VALUE_MAX];
++      if (!e && __system_property_get("debug.mesa.panvk.rp4.skipcache_smart",
++                                      prop) > 0)
++         e = prop;
++#endif
++      const int explicit_mask = kbase_kmod_rp4_skipcache_mask();
++      m = (int)rp4_sc_mode_from(explicit_mask, rp4_sc_parse(e, 1));
++      if (p_atomic_cmpxchg(&mode, -1, m) == -1)
++         mesa_logi("rp4: smart skipcache mode %d (explicit mask 0x%x) (p99c)",
++                   m, (unsigned)explicit_mask);
++      m = p_atomic_read_relaxed(&mode);
++   }
++   return (unsigned)m;
++#else
++   return 0;
++#endif
++}
++
++static bool
++rp4_has_wait_event(const struct panvk_batch *batch)
++{
++   util_dynarray_foreach(&batch->event_ops, struct panvk_cmd_event_op, op) {
++      if (op->type == PANVK_EVENT_OP_WAIT)
++         return true;
++   }
++   return false;
++}
++
++/* The query rules are in panvk_rp4_p99c.h. rp4_navail is only set by
++ * rp4_frag_avail() (jm/panvk_vX_cmd_buffer.c), which puts the L2 clean
++ * before the availability writes in the fragment chain. */
++static struct rp4_sc_batch
++rp4_sc_batch_of(const struct panvk_batch *batch)
++{
++   const bool frag = batch->frag_jc.first_job != 0;
++   assert(frag || !batch->rp4_navail);
++   return (struct rp4_sc_batch){
++      .frag = frag,
++      .ts = batch_has_timestamps(batch),
++      .query = batch->rp4_qw || batch->rp4_reset_only ||
++               batch->rp4_reset_overflow ||
++               (!frag && (batch->rp4_oq || batch->rp4_navail ||
++                          batch->rp4_nreset)),
++      .oq_open = batch->rp4_oq && !batch->rp4_oq_flushed,
++      .avail = batch->rp4_navail != 0,
++      .set_event = rp4_has_set_event(batch),
++   };
++}
++
+ /* rp4pro 5y: while the atom tracer runs, log each submitted batch's job chain
+  * addresses with the call stack that opened it (PANVK_RP4_ATRACE_OUT + ".stk"),
+  * plus /proc/self/maps, for tools/atrace/stacks.py. */
+@@ -421,6 +529,24 @@ rp4_stk_log(const struct panvk_batch *batch)
+    }
+    simple_mtx_unlock(&mtx);
+ }
++/* rp4 p99c: after a steady-state vertex/tiler/compute atom. One without a
++ * fragment job of its own (mode 2) waits for the next fragment atom to
++ * follow it. */
++static void
++rp4_sc_vtc_done(struct panvk_device *dev, struct rp4_sc_submit *sc,
++                const struct rp4_sc_batch *scb, uint64_t vtc_atom,
++                uint32_t vtc_sc)
++{
++   if (!sc->mode)
++      return;
++   sc->atoms++;
++   if (!vtc_sc || !vtc_atom)
++      return;
++   sc->skipped++;
++   if (!scb->frag)
++      rp4_sc_push(sc, kbase_kmod_atom_handle(dev->kmod.dev, vtc_atom), false);
++}
++
+ static uint64_t
+ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                          struct panvk_cmd_buffer *cmdbuf,
+@@ -442,6 +568,21 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+    queue->rp4_force_cmp = false;
+    const uint64_t rp4_carry = queue->rp4_cmp_carry;
+    queue->rp4_cmp_carry = 0;
++   /* rp4 p99c (P5): SKIP_CACHE_END for this batch's atoms. */
++   struct rp4_sc_submit *sc = &queue->rp4_sc;
++   struct rp4_sc_batch scb = { 0 };
++   struct rp4_sc_state scs = { 0 };
++   if (sc->mode) {
++      scb = rp4_sc_batch_of(batch);
++      scs = (struct rp4_sc_state){
++         .frag_warmed = queue->frag_warmed_up,
++         .sync_trace = PANVK_DEBUG(TRACE) || PANVK_DEBUG(SYNC),
++         .frag_nodep = rp4_frag_nodep(),
++      };
++   }
++   const uint32_t vtc_sc =
++      sc->mode && batch->vtc_jc.first_job && rp4_sc_skip_vtc(sc, &scs, &scb)
++         ? RP4_SC_SKIP_END : 0;
+ 
+    /* Reset the batch if it's already been issued */
+    if (batch->issued)
+@@ -456,8 +597,9 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+    if (batch->vtc_jc.first_job) {
+       uint32_t vtc_core_req = (BASE_JD_REQ_CS | BASE_JD_REQ_T | BASE_JD_REQ_V);
+       /* Without PERMON kbase leaves the GPU timestamp counter stopped. */
+-      if (batch->timestamps)
++      if (batch->timestamps) {
+          vtc_core_req |= BASE_JD_REQ_PERMON;
++      }
+          if (unlikely(!queue->warmed_up)) {
+             /* The first vertex/tiler/compute chain must be submitted too
+              * (it can be a buffer upload the app relies on). Submit it
+@@ -561,12 +703,13 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                   }
+                }
+                vtc_atom = kbase_kmod_job_submit_dep_slot(
+-                  dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req, bos,
+-                  nr_bos, queue->last_cmp_atom,
++                  dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req | vtc_sc,
++                  bos, nr_bos, queue->last_cmp_atom,
+                   dep_type(queue, queue->last_cmp_atom), d, dep_type(queue, d),
+                   false, 2);
+                assert(vtc_atom);
+                note_submitted(queue, vtc_atom);
++               rp4_sc_vtc_done(dev, sc, &scb, vtc_atom, vtc_sc);
+                /* 4g: a barrier before this compute batch also covers the
+                 * later batches: they wait for the compute atoms before it. */
+                queue->rp4_cmp_carry =
+@@ -614,10 +757,11 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                        : queue->last_vtc_atom;
+                RP4_SITE();
+                vtc_atom = kbase_kmod_job_submit_dep(
+-                  dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req, bos,
+-                  nr_bos, d, dep_type(queue, d), 0, 0, false);
++                  dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req | vtc_sc,
++                  bos, nr_bos, d, dep_type(queue, d), 0, 0, false);
+                assert(vtc_atom);
+                note_submitted(queue, vtc_atom);
++               rp4_sc_vtc_done(dev, sc, &scb, vtc_atom, vtc_sc);
+                queue->last_vtc_atom = vtc_atom; queue->rp4_frag_covers_vtc = false;
+                queue->rp4_cmp_fresh = false;
+                queue->rp4_vtc_ahead = true;
+@@ -653,7 +797,7 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                 rp4 ? rp4_all_atom(dev, queue) :
+                 (queue->last_any_atom ? queue->last_any_atom : queue->last_frag_atom);
+             RP4_SITE();
+-            vtc_atom = kbase_kmod_job_submit_dep(dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req, bos, nr_bos,
++            vtc_atom = kbase_kmod_job_submit_dep(dev->kmod.dev, batch->vtc_jc.first_job, vtc_core_req | vtc_sc, bos, nr_bos,
+                 dep0, dep_type(queue, dep0),
+                 rp4_direct ? rp4_cmp_dep :
+                 v67_ov ? (rdep ? rp4_join(dev, queue->last_vtc_atom, rdep, true)
+@@ -666,6 +810,7 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                 batch->frag_jc.first_job != 0 && queue->frag_warmed_up);
+             assert(vtc_atom);
+             note_submitted(queue, vtc_atom);
++            rp4_sc_vtc_done(dev, sc, &scb, vtc_atom, vtc_sc);
+             queue->last_vtc_atom = vtc_atom; queue->rp4_frag_covers_vtc = false; /* v67b */
+             queue->rp4_cmp_fresh = false;
+             queue->in_dep = 0;
+@@ -745,13 +890,27 @@ rp4_vtc_done:;
+          RP4_SITE();
+          uint64_t f2 = frag_ov ? (rp4_frag_nodep() ? 0 : queue->last_frag_atom) : queue->in_dep;
+          int f2t = frag_ov ? dep_type(queue, queue->last_frag_atom) : BASE_JD_DEP_TYPE_ORDER;
++         /* rp4 p99c (P5): this fragment atom follows every atom that skipped
++          * its END clean since the last fragment atom. f2 already names the
++          * newest fragment atom on the overlap path. */
++         if (sc->nopen) {
++            uint64_t open[RP4_SC_MAX_OPEN];
++            const unsigned n =
++               rp4_sc_take(sc, frag_ov && !rp4_frag_nodep(), open);
++            for (unsigned k = 0; k < n; k++) {
++               f2 = f2 ? rp4_join(dev, f2, open[k], true) : open[k];
++               f2t = BASE_JD_DEP_TYPE_ORDER;
++            }
++         }
++         const uint32_t frag_sc =
++            sc->mode && rp4_sc_skip_frag(sc, &scs, &scb) ? RP4_SC_SKIP_END : 0;
+          if (rp4_cmp_frag && vtc_atom) {
+             /* 6f: join the deferred compute dependency into the second slot. */
+             f2 = rp4_join(dev, f2, rp4_cmp_frag, true);
+             f2t = BASE_JD_DEP_TYPE_ORDER;
+          }
+          frag_atom = kbase_kmod_job_submit_dep(dev->kmod.dev, batch->frag_jc.first_job,
+-                                             BASE_JD_REQ_FS, bos, nr_bos,
++                                             BASE_JD_REQ_FS | frag_sc, bos, nr_bos,
+                                              vtc_atom ? vtc_atom : queue->last_any_atom,
+                                              vtc_atom ? BASE_JD_DEP_TYPE_DATA
+                                                       : dep_type(queue, queue->last_any_atom),
+@@ -759,6 +918,14 @@ rp4_vtc_done:;
+                                              false);
+          assert(frag_atom);
+          note_submitted(queue, frag_atom);
++         if (sc->mode) {
++            sc->atoms++;
++            if (frag_sc && frag_atom) {
++               sc->skipped++;
++               rp4_sc_push(sc, kbase_kmod_atom_handle(dev->kmod.dev, frag_atom),
++                           true);
++            }
++         }
+          queue->half_frag_atom[batch->heap_half & 15] = frag_atom; /* v67b */
+          queue->last_frag_atom = frag_atom; queue->last_any_atom = frag_atom;
+          queue->rp4_cmp_fresh = false;
+@@ -917,6 +1084,9 @@ VkResult
+ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_submit *submit)
+ {
+    struct panvk_device *dev = to_panvk_device(vk_queue->base.device);
++   /* rp4 p99a (PANVK_RP4_KBASE_DRAIN): read the completions already queued
++    * and free completed atoms' slots before this submit allocates atoms. */
++   kbase_kmod_rp4_harvest(dev->kmod.dev);
+    VkResult r = rp4_gpu_queue_submit_impl(vk_queue, submit);
+    kbase_kmod_flush_submits(dev->kmod.dev);
+    return r;
+@@ -969,6 +1139,32 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+          const uint64_t sb = __atomic_exchange_n(&kbase_rp4_sync_bytes, 0, __ATOMIC_RELAXED);
+          const uint64_t sc = __atomic_exchange_n(&kbase_rp4_sync_calls, 0, __ATOMIC_RELAXED);
+          const uint64_t si = __atomic_exchange_n(&kbase_rp4_submit_ioctls, 0, __ATOMIC_RELAXED);
++         {
++            extern uint64_t kbase_rp4_drain_noflush, kbase_rp4_drain_flush,
++               kbase_rp4_drain_harvest;
++            const uint64_t dn = __atomic_exchange_n(&kbase_rp4_drain_noflush, 0, __ATOMIC_RELAXED);
++            const uint64_t df = __atomic_exchange_n(&kbase_rp4_drain_flush, 0, __ATOMIC_RELAXED);
++            const uint64_t dh = __atomic_exchange_n(&kbase_rp4_drain_harvest, 0, __ATOMIC_RELAXED);
++            mesa_logi("rp4 kbase drain/s: no-flush %.0f flush-stalls %.0f harvests %.0f",
++                      dn / s, df / s, dh / s);
++            const uint64_t ja = __atomic_exchange_n(&rp4_join_skips, 0, __ATOMIC_RELAXED);
++            const uint64_t sa = __atomic_exchange_n(&rp4_sc_atoms, 0, __ATOMIC_RELAXED);
++            const uint64_t ss = __atomic_exchange_n(&rp4_sc_skipped, 0, __ATOMIC_RELAXED);
++            mesa_logi("rp4 p99c/s: FS/T atoms %.0f END cleans skipped %.0f (%.0f%%) join-skips %.0f",
++                      sa / s, ss / s, sa ? 100.0 * ss / sa : 0.0, ja / s);
++#if PAN_ARCH == 9
++            extern uint64_t kbase_rp4_wait_flush, kbase_rp4_wait_noflush;
++            uint64_t ds[6];
++            for (unsigned q = 0; q < 6; q++)
++               ds[q] = __atomic_exchange_n(&panvk_rp4_p99d_stat[q], 0, __ATOMIC_RELAXED);
++            const uint64_t wf = __atomic_exchange_n(&kbase_rp4_wait_flush, 0, __ATOMIC_RELAXED);
++            const uint64_t wn = __atomic_exchange_n(&kbase_rp4_wait_noflush, 0, __ATOMIC_RELAXED);
++            mesa_logi("rp4 p99e/s: ubo-gather batches %.0f items %.0f words %.0f fallback %.0f; "
++                      "attr-cache hits %.0f misses %.0f; kbase wait flushes %.0f skipped %.0f",
++                      ds[0] / s, ds[1] / s, ds[2] / s, ds[3] / s, ds[4] / s, ds[5] / s,
++                      wf / s, wn / s);
++#endif
++         }
+          mesa_logi("rp4 prof ms/s (calls/s): draw %.1f (%.0f) beginR %.1f (%.0f) endR %.1f (%.0f) barrier %.1f (%.0f) submit %.1f (%.0f) dispatch %.1f (%.0f) memsync %.1f (%.0f) batch %.1f (%.0f); memsync ioctls %.0f/s %.1f MB/s; job ioctls %.0f/s joins %.0f/s alloc-stalls %.0f/s; waits %.1f (%.0f) cpu-waits %.1f (%.0f) reset %.1f (%.0f)",
+                    ns[0] / 1e6 / s, c[0] / s, ns[1] / 1e6 / s, c[1] / s,
+                    ns[2] / 1e6 / s, c[2] / s, ns[3] / 1e6 / s, c[3] / s,
+@@ -987,6 +1183,20 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+ #if PAN_ARCH == 9
+    BITSET_ZERO(queue->submit_atoms);
+ #endif
++   /* rp4 p99c (P5): the last fragment batch, vkCmdSetEvent() batch and
++    * vkCmdWaitEvents() batch of this submit. */
++   rp4_sc_begin(&queue->rp4_sc, rp4_sc_mode());
++   if (queue->rp4_sc.mode) {
++      int32_t i = 0;
++      for (uint32_t j = 0; j < submit->command_buffer_count; ++j) {
++         struct panvk_cmd_buffer *cmdbuf = container_of(
++            submit->command_buffers[j], struct panvk_cmd_buffer, vk);
++         list_for_each_entry(struct panvk_batch, batch, &cmdbuf->batches, node)
++            rp4_sc_scan(&queue->rp4_sc, i++, batch->frag_jc.first_job != 0,
++                        rp4_has_set_event(batch), rp4_has_wait_event(batch),
++                        batch->issued);
++      }
++   }
+    /* The list is empty unless imports were listed (v9 by default, v6/v7
+     * with PANVK_KBASE_IMPORT_SYNC=1, jm-v7 094): then only a lock. */
+    if (submit->command_buffer_count)
+@@ -1029,7 +1239,9 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+          uint64_t d = 0;
+          for (unsigned a = 0; a < n_in; a++)
+             d = rp4_join(dev, d, in_atoms[a], true);
+-         queue->in_dep = d;
++         /* rp4 p99a: a handle, so a later wait or dependency on it never
++          * names a newer atom that reused the number. */
++         queue->in_dep = kbase_kmod_atom_handle(dev->kmod.dev, d);
+       } else {
+          for (unsigned a = 1; a < n_in; a++)
+             kbase_kmod_wait_atom(dev->kmod.dev, in_atoms[a], -1);
+@@ -1086,6 +1298,7 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+          unsigned nr_bos = 0;
+ 
+          panvk_wait_event_ops(batch);
++         queue->rp4_sc.idx++;
+ 
+          uint64_t frag_atom = 0;
+          uint64_t last_atom;
+@@ -1097,8 +1310,13 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+ 
+          if (last_atom) {
+             queue->last_submitted_atom = last_atom;
++            /* rp4 p99a: syncs keep atom handles (number | serial << 8): they
++             * are waited on, or depended on by later submits, long after
++             * the number may have been recycled. */
++            const uint64_t last_h =
++               kbase_kmod_atom_handle(dev->kmod.dev, last_atom);
+             if (ntargets < PANVK_KBASE_SYNC_TARGET_COUNT) {
+-               targets[ntargets++] = last_atom;
++               targets[ntargets++] = last_h;
+             } else {
+                /* targets[] is full (more than PANVK_KBASE_SYNC_TARGET_COUNT
+                 * batches in this submit) -- instead of silently dropping
+@@ -1109,7 +1327,7 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+                /* v50c: atoms are fully ordered on this queue, the newest one covers
+                 * all earlier ones -- no CPU wait on the submit path. */
+                kbase_kmod_atom_release(dev->kmod.dev, targets[PANVK_KBASE_SYNC_TARGET_COUNT - 1]);
+-               targets[PANVK_KBASE_SYNC_TARGET_COUNT - 1] = last_atom;
++               targets[PANVK_KBASE_SYNC_TARGET_COUNT - 1] = last_h;
+             }
+          }
+ 
+@@ -1141,6 +1359,15 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+                   ev_more[n++] = ch[i];
+             }
+          }
++         if (util_dynarray_num_elements(&batch->event_ops,
++                                        struct panvk_cmd_event_op)) {
++            /* rp4 p99a: vkGetEventStatus() and later waits poll these. */
++            ev_atom = kbase_kmod_atom_handle(dev->kmod.dev, ev_atom);
++            for (unsigned i = 0; i < 2; i++) {
++               ev_more[i] = kbase_kmod_atom_handle(dev->kmod.dev, ev_more[i]);
++               ev_chain[i] = kbase_kmod_atom_handle(dev->kmod.dev, ev_chain[i]);
++            }
++         }
+          panvk_apply_event_ops(batch, ev_atom, ev_more, ev_chain);
+       }
+       /* A barrier at the end of the command buffer orders the next ones. */
+@@ -1150,11 +1377,23 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+          queue->rp4_force_cmp = true;
+    }
+ 
++   /* rp4 p99c: the last fragment atom always takes the open atoms. */
++   if (unlikely(queue->rp4_sc.nopen)) {
++      mesa_loge("rp4: %u atoms skipped their END clean with no fragment atom "
++                "after them (p99c)", queue->rp4_sc.nopen);
++      queue->rp4_sc.nopen = 0;
++   }
++   if (queue->rp4_sc.atoms) {
++      __atomic_fetch_add(&rp4_sc_atoms, queue->rp4_sc.atoms, __ATOMIC_RELAXED);
++      __atomic_fetch_add(&rp4_sc_skipped, queue->rp4_sc.skipped,
++                         __ATOMIC_RELAXED);
++   }
+ 
+    /* PANVK_RP4_SCHED: free vertex/compute atoms are not behind the newest
+     * fragment atom; signal after a join of both chains. */
+    if (queue->rp4_free_used) {
+-      uint64_t all = rp4_join_chains(dev, queue, false);
++      uint64_t all = kbase_kmod_atom_handle(
++         dev->kmod.dev, rp4_join_chains(dev, queue, false));
+       if (all) {
+          if (ntargets < PANVK_KBASE_SYNC_TARGET_COUNT) {
+             targets[ntargets++] = all;
+@@ -1170,13 +1409,15 @@ rp4_gpu_queue_submit_impl(struct vk_queue *vk_queue, struct vk_queue_submit *sub
+ 
+    if (queue->in_dep) {
+       if (ntargets < PANVK_KBASE_SYNC_TARGET_COUNT)
+-         targets[ntargets++] = queue->in_dep;
++         targets[ntargets++] = kbase_kmod_atom_handle(dev->kmod.dev,
++                                                      queue->in_dep);
+       else
+          kbase_kmod_wait_atom(dev->kmod.dev, queue->in_dep, -1);
+       queue->in_dep = 0;
+    }
+    if (ntargets == 0 && queue->last_submitted_atom)
+-      targets[ntargets++] = queue->last_submitted_atom;
++      targets[ntargets++] = kbase_kmod_atom_handle(dev->kmod.dev,
++                                                   queue->last_submitted_atom);
+ 
+    panvk_kbase_sync_set_pending(queue->sync, dev->kmod.dev,
+                                 panvk_jm_kbase_wait_atoms, targets, NULL);
+diff --git a/src/panfrost/vulkan/panvk_blend.h b/src/panfrost/vulkan/panvk_blend.h
+index d7cadaad3a51004a61581bd2f731ebfdcc7ba52b..d8305d5edf839d654b4e0d848ccb6573dba07b08 100644
+--- a/src/panfrost/vulkan/panvk_blend.h
++++ b/src/panfrost/vulkan/panvk_blend.h
+@@ -33,6 +33,31 @@ struct panvk_blend_info {
+ VkResult panvk_per_arch(blend_emit_descs)(struct panvk_cmd_buffer *cmdbuf,
+                                           struct mali_blend_packed *bds);
+ 
++#if PAN_ARCH == 9
++/* rp4 p99b: every input of blend_emit_descs(), by value. Two calls with
++ * equal keys (memcmp) produce the same descriptors, blend info and
++ * fs.blend_descs[] (blend shaders come from the device meta cache, which
++ * returns the same shader for the same key). Built zeroed, so padding
++ * compares equal. */
++struct panvk_rp4_blend_key {
++   uint64_t fs_code;
++   uint64_t outputs_written;
++   uint64_t perf_knobs;
++   uint32_t blend_type[8];
++   uint32_t blend_src1_type;
++   uint32_t rt_count;
++   uint32_t alpha_to_one;
++   uint32_t dithered;
++   uint32_t fmts[8];
++   uint8_t samples[8];
++   uint8_t color_map[MESA_VK_MAX_COLOR_ATTACHMENTS];
++   struct vk_color_blend_state cb;
++};
++
++void panvk_per_arch(rp4_blend_key)(const struct panvk_cmd_buffer *cmdbuf,
++                                   struct panvk_rp4_blend_key *key);
++#endif
++
+ #endif
+ 
+ #endif
+diff --git a/src/panfrost/vulkan/panvk_buffer.c b/src/panfrost/vulkan/panvk_buffer.c
+index 1a29470ca0acfb2565a765d0f7c3aaed3f43a105..299dd2b246f686714bd9358977224a0bc5543291 100644
+--- a/src/panfrost/vulkan/panvk_buffer.c
++++ b/src/panfrost/vulkan/panvk_buffer.c
+@@ -90,6 +90,17 @@ panvk_BindBufferMemory2(VkDevice _device, uint32_t bindInfoCount,
+ 
+       buffer->vk.device_address = mem->addr.dev + pBindInfos[i].memoryOffset;
+ 
++      /* rp4 wbfast: every other usage can let the GPU write the memory. */
++      const VkBufferUsageFlags2 rp4_read_only =
++         VK_BUFFER_USAGE_2_TRANSFER_SRC_BIT_KHR |
++         VK_BUFFER_USAGE_2_UNIFORM_TEXEL_BUFFER_BIT_KHR |
++         VK_BUFFER_USAGE_2_UNIFORM_BUFFER_BIT_KHR |
++         VK_BUFFER_USAGE_2_INDEX_BUFFER_BIT_KHR |
++         VK_BUFFER_USAGE_2_VERTEX_BUFFER_BIT_KHR |
++         VK_BUFFER_USAGE_2_INDIRECT_BUFFER_BIT_KHR;
++      if (buffer->vk.usage & ~rp4_read_only)
++         panvk_rp4_mark_mem_writable(mem);
++
+       panvk_address_binding_report(device, &buffer->vk.base,
+                                    buffer->vk.device_address, buffer->vk.size,
+                                    VK_DEVICE_ADDRESS_BINDING_TYPE_BIND_EXT);
+diff --git a/src/panfrost/vulkan/panvk_cmd_desc_state.h b/src/panfrost/vulkan/panvk_cmd_desc_state.h
+index 6dc4576842d830ef020fd5931fedcd3aad652b57..441e739a895b6f937aa2e2b00ee3c6eaca4e6c30 100644
+--- a/src/panfrost/vulkan/panvk_cmd_desc_state.h
++++ b/src/panfrost/vulkan/panvk_cmd_desc_state.h
+@@ -106,6 +106,15 @@ VkResult panvk_per_arch(cmd_prepare_shader_res_table)(
+    const struct panvk_descriptor_state *desc_state,
+    const struct panvk_shader_desc_info *desc_info,
+    struct panvk_shader_desc_state *shader_desc_state, uint32_t repeat_count);
++
++uint32_t panvk_per_arch(cmd_shader_res_table_count)(
++   const struct panvk_shader_desc_info *desc_info);
++
++void panvk_per_arch(cmd_fill_shader_res_table)(
++   const struct panvk_descriptor_state *desc_state,
++   const struct panvk_shader_desc_info *desc_info,
++   const struct panvk_shader_desc_state *shader_desc_state,
++   uint32_t repeat_count, struct mali_resource_packed *res_table);
+ #endif
+ 
+ VkResult panvk_per_arch(cmd_prepare_push_descs)(
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index 2f96543627b8ae61b1ebafa1702bc171eafd0d0e..e55bfcf44cdcef9d13db75faeef73bebfe622b50 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -189,6 +189,12 @@ struct panvk_cmd_graphics_state {
+    struct panvk_descriptor_state desc_state;
+    /* rp4pro: a UBO-push gather job was queued for the next vertex job. */
+    bool rp4_gather_barrier;
++   /* rp4 p99d (P8, v9 JM): the push uniforms being prepared belong to a
++    * plain MALLOC_VERTEX draw of v9_cmd_draw_layer() and may be gathered at
++    * the head of the batch (rp4_bg_allow); the VS ones were (rp4_bg_vs), so
++    * the draw's MALLOC_VERTEX job depends on the head gather job. */
++   bool rp4_bg_allow;
++   bool rp4_bg_vs;
+    /* rp4 6y: the GS job of the last lowered draw (0 = none or not a plain
+     * direct GS draw) and the job index at the end of that draw. */
+    uint16_t rp4_gs_idx, rp4_gs_end;
+diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
+index 95671119a26c5ae47cc7689a7394226177bf1eec..fd4c66a6a7bea7948ef7f48a286cb5ec217a43c6 100644
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -14,6 +14,7 @@
+ 
+ #include "pan_props.h"
+ 
++#include "util/cache_ops.h"
+ #include "util/u_atomic.h"
+ #include "vk_debug_utils.h"
+ #include "vk_log.h"
+@@ -279,6 +280,7 @@ err_destroy_mem:
+ #include "util/u_atomic.h"
+ #include "util/log.h"
+ #include <time.h>
++#include "panvk_rp4_p99b.h"
+ 
+ #define RP4_MAX_MAPPED 4096
+ static struct {
+@@ -332,10 +334,28 @@ rp4_alloc_remove(const struct panvk_device_memory *mem)
+ bool
+ panvk_rp4_is_device_va(uint64_t va, uint64_t size)
+ {
++   /* rp4 p99b: called for every UBO of a draw that has no CPU mapping (or
++    * pending GPU writes); p99a took the registry mutex and scanned every
++    * allocation each time. A per-thread MRU of allocations found, valid
++    * for one rp4_alloc_gen (bumped under the lock by every allocate and
++    * free), answers repeats without the lock. Only positive answers are
++    * kept. */
++   static __thread struct rp4_bo_mru mru = {.gen = UINT32_MAX};
++   uint32_t gen = __atomic_load_n(&rp4_alloc_gen, __ATOMIC_ACQUIRE);
++   if (rp4_bo_mru_find(&mru, gen, va, size))
++      return true;
++
+    bool ret = false;
+    simple_mtx_lock(&rp4_mapped_lock);
++   gen = rp4_alloc_gen;
+    for (unsigned i = 0; i < rp4_alloc_count; i++) {
+       if (va >= rp4_allocs[i].start && va + size <= rp4_allocs[i].end) {
++         const struct rp4_bo_ent ent = {
++            .start = rp4_allocs[i].start,
++            .end = rp4_allocs[i].end,
++            .mem = rp4_allocs[i].mem,
++         };
++         rp4_bo_mru_insert(&mru, gen, &ent);
+          ret = true;
+          break;
+       }
+@@ -415,6 +435,7 @@ panvk_rp4_gpu_write(struct util_dynarray *log, uint64_t va, uint64_t size)
+       if (va < rp4_allocs[i].start || va >= rp4_allocs[i].end)
+          continue;
+       struct panvk_device_memory *mem = (struct panvk_device_memory *)rp4_allocs[i].mem;
++      panvk_rp4_mark_mem_writable(mem);
+       const uint64_t off = va - rp4_allocs[i].start;
+       const uint64_t end = MIN2(off + size, rp4_allocs[i].end - rp4_allocs[i].start);
+       if (!mem->rp4_pend) {
+@@ -490,6 +511,7 @@ panvk_rp4_mark_storage(uint64_t va, uint64_t size)
+    }
+    if (!mem)
+       return;
++   panvk_rp4_mark_mem_writable(mem);
+    const uint64_t off = va - start;
+    const uint64_t last = (MIN2(off + size, end - start) - 1) >> 12;
+    uint32_t *bits = p_atomic_read(&mem->rp4_ssbo);
+@@ -568,36 +590,74 @@ rp4_mapped_remove(const struct panvk_device_memory *mem)
+ 
+ uint64_t panvk_rp4_ubo_stat[4]; /* copies, bytes, cache hits, single-word reads */
+ uint32_t panvk_rp4_ubo_epoch = 1; /* bumped on every queue submit */
++/* rp4 p99d: 0 UBO gather batches, 1 runs, 2 words, 3 words left on the CPU
++ * path, 4 VS attribute cache hits, 5 misses (read by the PANVK_RP4_PROF log). */
++uint64_t panvk_rp4_p99d_stat[8];
++
++void
++panvk_rp4_mark_mem_writable(struct panvk_device_memory *mem)
++{
++   if (mem && !__atomic_load_n(&mem->rp4_gpu_writable, __ATOMIC_RELAXED))
++      __atomic_store_n(&mem->rp4_gpu_writable, true, __ATOMIC_RELEASE);
++}
++
++static bool
++rp4_mem_clean(const struct panvk_device_memory *mem)
++{
++   return mem &&
++          !(mem->bo->flags & (PAN_KMOD_BO_FLAG_IMPORTED | PAN_KMOD_BO_FLAG_EXPORTED)) &&
++          !__atomic_load_n(&mem->rp4_gpu_writable, __ATOMIC_ACQUIRE);
++}
+ 
+ const void *
+ panvk_rp4_mapped_host_ptr_wb(uint64_t va, uint64_t size, bool *wb)
+ {
+-   static __thread uint64_t c_start, c_end;
+-   static __thread const uint8_t *c_host;
+-   static __thread const struct panvk_device_memory *c_mem;
+-   static __thread bool c_wb;
+-   static __thread uint32_t c_gen = UINT32_MAX;
+-   uint32_t gen = p_atomic_read(&rp4_mapped_gen);
+-   if (gen == c_gen && va >= c_start && va + size <= c_end) {
+-      *wb = c_wb;
+-      return rp4_gw_hit(c_mem, va - c_start, size) ? NULL : c_host + (va - c_start);
+-   }
++   return panvk_rp4_mapped_host_ptr_wb2(va, size, wb, NULL);
++}
++
++/* rp4 p99b: per-thread MRU of the last 4 mapped BOs looked up, valid for
++ * one rp4_mapped_gen (bumped under rp4_mapped_lock by every map, unmap and
++ * free, before the mapping goes away). p99a kept only the last BO, so a
++ * thread alternating between two UBO buffers (a streamed ring and a static
++ * buffer) took the mutex and scanned the registry on every lookup. */
++static __thread struct rp4_bo_mru rp4_bo_mru = {.gen = UINT32_MAX};
++
++static const void *
++rp4_bo_ent_result(const struct rp4_bo_ent *e, uint64_t va, uint64_t size,
++                  bool *wb, bool *clean)
++{
++   const struct panvk_device_memory *mem = e->mem;
++   *wb = e->wb;
++   if (clean)
++      *clean = rp4_mem_clean(mem);
++   return rp4_gw_hit(mem, va - e->start, size) ? NULL : e->host + (va - e->start);
++}
++
++const void *
++panvk_rp4_mapped_host_ptr_wb2(uint64_t va, uint64_t size, bool *wb, bool *clean)
++{
++   struct rp4_bo_mru *mru = &rp4_bo_mru;
++   uint32_t gen = __atomic_load_n(&rp4_mapped_gen, __ATOMIC_ACQUIRE);
++   if (clean)
++      *clean = false;
++   const struct rp4_bo_ent *hit = rp4_bo_mru_find(mru, gen, va, size);
++   if (hit)
++      return rp4_bo_ent_result(hit, va, size, wb, clean);
+ 
+    const void *ret = NULL;
+    simple_mtx_lock(&rp4_mapped_lock);
+    gen = rp4_mapped_gen;
+    for (unsigned i = 0; i < rp4_mapped_count; i++) {
+       if (va >= rp4_mapped[i].start && va + size <= rp4_mapped[i].end) {
+-         ret = rp4_mapped[i].host + (va - rp4_mapped[i].start);
+-         c_start = rp4_mapped[i].start;
+-         c_end = rp4_mapped[i].end;
+-         c_host = rp4_mapped[i].host;
+-         c_mem = rp4_mapped[i].mem;
+-         c_wb = rp4_mapped[i].wb;
+-         *wb = c_wb;
+-         c_gen = gen;
+-         if (rp4_gw_hit(c_mem, va - c_start, size))
+-            ret = NULL;
++         const struct rp4_bo_ent ent = {
++            .start = rp4_mapped[i].start,
++            .end = rp4_mapped[i].end,
++            .host = rp4_mapped[i].host,
++            .mem = rp4_mapped[i].mem,
++            .wb = rp4_mapped[i].wb,
++         };
++         rp4_bo_mru_insert(mru, gen, &ent);
++         ret = rp4_bo_ent_result(&ent, va, size, wb, clean);
+          break;
+       }
+    }
+@@ -836,8 +896,20 @@ panvk_FlushMappedMemoryRanges(VkDevice _device, uint32_t memoryRangeCount,
+ {
+    VK_FROM_HANDLE(panvk_device, device, _device);
+ 
+-   return sync_memory_ranges(device, memoryRangeCount, pMemoryRanges,
+-                             PAN_KMOD_BO_SYNC_CPU_CACHE_FLUSH);
++   VkResult result = sync_memory_ranges(device, memoryRangeCount, pMemoryRanges,
++                                        PAN_KMOD_BO_SYNC_CPU_CACHE_FLUSH);
++
++   /* rp4: with userspace cache maintenance the cleans above are issued
++    * without a completion barrier; the barrier is batched into the next
++    * pan_kmod_flush_bo_map_syncs(). That call can run on another thread
++    * (present, BC spill) and clear the pending flag, but a barrier only
++    * completes the issuing core's maintenance, so this thread's cleans could
++    * still be in flight when its own submit skips the barrier. Complete them
++    * here. */
++   if (pan_kmod_can_sync_bo_map_from_userland(device->kmod.dev))
++      util_post_flush_fence();
++
++   return result;
+ }
+ 
+ VKAPI_ATTR VkResult VKAPI_CALL
+diff --git a/src/panfrost/vulkan/panvk_device_memory.h b/src/panfrost/vulkan/panvk_device_memory.h
+index 64f3e4013363dc5c1a60026d1c053fa93205c400..48fb6e4956b7f3c78eeba40e1efe721e08efa70b 100644
+--- a/src/panfrost/vulkan/panvk_device_memory.h
++++ b/src/panfrost/vulkan/panvk_device_memory.h
+@@ -36,6 +36,11 @@ struct panvk_device_memory {
+    uint64_t rp4_serial;
+    /* rp4pro: one bit per 4 KiB page ever bound as a storage buffer. */
+    uint32_t *rp4_ssbo;
++   /* rp4 wbfast: set once the GPU may write this allocation: an image is
++    * bound to it, a buffer with a usage other than transfer source, uniform,
++    * uniform texel, index, vertex or indirect is bound to it, or a transfer
++    * or storage write to it is recorded. Never cleared. */
++   bool rp4_gpu_writable;
+ };
+ 
+ /* rp4pro: registry of host-mapped device memory, used to resolve pushed
+@@ -46,6 +51,13 @@ const void *panvk_rp4_mapped_host_ptr(uint64_t va, uint64_t size);
+  * have written the memory since the CPU last read it, so cached lines must
+  * be invalidated before reading. */
+ const void *panvk_rp4_mapped_host_ptr_wb(uint64_t va, uint64_t size, bool *wb);
++/* rp4 wbfast: same, and *clean tells whether the allocation is CPU-written
++ * memory the GPU cannot have written (see rp4_gpu_writable; imported and
++ * exported allocations never count as clean). Such write-back lines need no
++ * invalidation before the CPU reads them. */
++const void *panvk_rp4_mapped_host_ptr_wb2(uint64_t va, uint64_t size, bool *wb,
++                                          bool *clean);
++void panvk_rp4_mark_mem_writable(struct panvk_device_memory *mem);
+ bool panvk_rp4_ubo_push_enabled(void);
+ unsigned panvk_rp4_ubo_push_mode(void);
+ struct util_dynarray;
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index a7a99491c0130719c7f037f86ac1ac4080bc2e64..e297b54a66081eed51e04d326a096a91219b85eb 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -1909,6 +1909,8 @@ panvk_image_bind(struct panvk_device *dev,
+    }
+ 
+    assert(mem);
++   /* rp4 wbfast: an image's memory always counts as written by the GPU. */
++   panvk_rp4_mark_mem_writable(mem);
+    if (is_disjoint(image)) {
+       const VkBindImagePlaneMemoryInfo *plane_info =
+          vk_find_struct_const(bind_info->pNext, BIND_IMAGE_PLANE_MEMORY_INFO);
+diff --git a/src/panfrost/vulkan/panvk_rp4_p99b.h b/src/panfrost/vulkan/panvk_rp4_p99b.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..dcb3753c78db62f632cd8d69eeef58d926669d07
+--- /dev/null
++++ b/src/panfrost/vulkan/panvk_rp4_p99b.h
+@@ -0,0 +1,489 @@
++/*
++ * Copyright © 2026 rp4pro
++ * SPDX-License-Identifier: MIT
++ *
++ * rp4 p99b: small, self-contained helpers for the draw hot path.
++ *
++ * Only libc and <arm_neon.h> are used, so the offline tests compile this
++ * header unchanged on the host (ASan/UBSan):
++ *  - rp4_wc_copy16(): wide NEON copy of a write-combined UBO span.
++ *  - struct rp4_hyst: hit-rate hysteresis that turns a cache off while it
++ *    does not hit and probes it again later (the per-thread UBO cache, the
++ *    command buffer descriptor dedup slots).
++ *  - struct rp4_bo_mru: per-thread 4-entry MRU of mapped BO ranges, valid
++ *    for one value of the registry generation counter.
++ *  - struct rp4_dd_slot: content-addressed reuse of a descriptor array
++ *    already written to command buffer memory (same bytes, same buffer
++ *    epoch: same GPU address).
++ */
++
++#ifndef PANVK_RP4_P99B_H
++#define PANVK_RP4_P99B_H
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <stdalign.h>
++
++#if defined(__aarch64__) && defined(__ARM_NEON)
++#include <arm_neon.h>
++#define RP4_P99B_NEON 1
++#else
++#define RP4_P99B_NEON 0
++#endif
++
++/* ------------------------------------------------------------------ */
++/* rp4_wc_copy16                                                        */
++/* ------------------------------------------------------------------ */
++
++/* Copies n bytes. A multiple of 16 bytes (the UBO spans: lo and hi are
++ * 16-byte aligned unless hi was clamped to the descriptor size) is copied
++ * inline with 64-byte groups of 128-bit loads issued before their stores,
++ * so up to four reads from uncached/write-combined memory are in flight at
++ * once, then 16-byte tails. Anything else goes to memcpy(). Neither pointer
++ * needs any alignment (Normal memory, cached or not, allows unaligned
++ * vector accesses). The regions must not overlap. */
++#if defined(__GNUC__)
++__attribute__((always_inline))
++#endif
++static inline void
++rp4_wc_copy16(void *restrict dst, const void *restrict src, size_t n)
++{
++#if RP4_P99B_NEON
++   if ((n & 15) == 0) {
++      uint8_t *d = (uint8_t *)dst;
++      const uint8_t *s = (const uint8_t *)src;
++      while (n >= 64) {
++         const uint8x16_t a = vld1q_u8(s);
++         const uint8x16_t b = vld1q_u8(s + 16);
++         const uint8x16_t c = vld1q_u8(s + 32);
++         const uint8x16_t e = vld1q_u8(s + 48);
++         vst1q_u8(d, a);
++         vst1q_u8(d + 16, b);
++         vst1q_u8(d + 32, c);
++         vst1q_u8(d + 48, e);
++         /* Keeps the compiler from turning the loop back into a memcpy()
++          * call (loop idiom recognition). */
++         __asm__ volatile("" : "+r"(s), "+r"(d));
++         s += 64;
++         d += 64;
++         n -= 64;
++      }
++      while (n) {
++         vst1q_u8(d, vld1q_u8(s));
++         __asm__ volatile("" : "+r"(s), "+r"(d));
++         s += 16;
++         d += 16;
++         n -= 16;
++      }
++      return;
++   }
++#endif
++   if (n)
++      memcpy(dst, src, n);
++}
++
++/* ------------------------------------------------------------------ */
++/* Hit-rate hysteresis                                                  */
++/* ------------------------------------------------------------------ */
++
++/* A cache is probed for `window` lookups. If it hit fewer than `min_hits`
++ * times, it is bypassed for the next `bypass` lookups, then probed again,
++ * so a workload that starts reusing turns it back on within
++ * bypass + window lookups. Zero-initialised state starts probing. */
++struct rp4_hyst {
++   uint32_t lookups;
++   uint32_t hits;
++   uint32_t bypass_rem;
++   uint32_t bypass_periods; /* statistics: bypass periods entered */
++};
++
++struct rp4_hyst_params {
++   uint32_t window;
++   uint32_t min_hits;
++   uint32_t bypass;
++};
++
++/* rp4_uc (per-thread UBO cache): probe 2048, bypass 32768 below 32 hits
++ * (1.5 %). */
++#define RP4_UC_HYST_PARAMS ((struct rp4_hyst_params){2048, 32, 32768})
++/* Command buffer descriptor dedup slots: probe 256 draws, bypass 4096
++ * below 8 hits (3 %). */
++#define RP4_DD_HYST_PARAMS ((struct rp4_hyst_params){256, 8, 4096})
++
++/* True when this lookup should use the cache; false consumes one bypassed
++ * lookup. A false return must not be followed by rp4_hyst_account(). */
++static inline bool
++rp4_hyst_use(struct rp4_hyst *h)
++{
++   if (h->bypass_rem) {
++      h->bypass_rem--;
++      return false;
++   }
++   return true;
++}
++
++static inline void
++rp4_hyst_account(struct rp4_hyst *h, struct rp4_hyst_params p, bool hit)
++{
++   h->hits += hit;
++   if (++h->lookups >= p.window) {
++      if (h->hits < p.min_hits) {
++         h->bypass_rem = p.bypass;
++         h->bypass_periods++;
++      }
++      h->lookups = 0;
++      h->hits = 0;
++   }
++}
++
++/* ------------------------------------------------------------------ */
++/* Per-thread UBO span cache (rp4_uc)                                   */
++/* ------------------------------------------------------------------ */
++
++#define RP4_UC_SLOTS 128
++#define RP4_UC_BYTES 1024
++
++struct rp4_uc_ent {
++   uint64_t va;
++   uint32_t lo, hi, epoch;
++   alignas(16) uint8_t data[RP4_UC_BYTES];
++};
++
++struct rp4_uc_state {
++   struct rp4_uc_ent *uc; /* RP4_UC_SLOTS entries, allocated on first use */
++   struct rp4_hyst hyst;
++};
++
++struct rp4_uc_counts {
++   uint64_t copies, bytes, hits;
++};
++
++/* PANVK_RP4_UBO_CACHE=0: never use rp4_uc (0). PANVK_RP4_UBO_CACHE_AUTO=0:
++ * always use it (1). Default: adaptive (2). */
++static inline int
++rp4_uc_mode_from(bool cache_on, bool cache_auto)
++{
++   return !cache_on ? 0 : cache_auto ? 2 : 1;
++}
++
++/* Bytes [lo, hi) of the UBO at GPU address `va`, mapped at `host` (lo and
++ * hi as in rp4_fill_ubo_relocs(): 0 <= lo < hi <= 4096). Returns a pointer
++ * to a copy of them: an rp4_uc entry filled in this submit epoch, or
++ * `local` (4096 bytes). Entries are only reused within one epoch (the app
++ * may rewrite memory once the submit that reads it completed). In adaptive
++ * mode, lookups that stopped hitting are bypassed: the copy goes straight
++ * to `local` and rp4_uc is neither read nor written. */
++static inline const uint8_t *
++rp4_uc_fetch(struct rp4_uc_state *st, int mode, uint32_t epoch, uint64_t va,
++             const uint8_t *host, uint32_t lo, uint32_t hi, uint8_t *local,
++             struct rp4_uc_counts *cnt)
++{
++   if (mode && hi - lo <= RP4_UC_BYTES &&
++       (mode == 1 || rp4_hyst_use(&st->hyst))) {
++      if (!st->uc)
++         st->uc = (struct rp4_uc_ent *)calloc(RP4_UC_SLOTS, sizeof(*st->uc));
++      if (st->uc) {
++         struct rp4_uc_ent *e =
++            &st->uc[((va >> 4) ^ (va >> 13)) & (RP4_UC_SLOTS - 1)];
++         const bool same = e->va == va && e->epoch == epoch;
++         const bool hit = same && e->lo <= lo && e->hi >= hi;
++         const uint8_t *src;
++         if (hit) {
++            src = e->data + (lo - e->lo);
++            cnt->hits++;
++         } else {
++            uint32_t nlo = lo, nhi = hi;
++            const uint32_t ulo = lo < e->lo ? lo : e->lo;
++            const uint32_t uhi = hi > e->hi ? hi : e->hi;
++            if (same && uhi - ulo <= RP4_UC_BYTES) {
++               nlo = ulo;
++               nhi = uhi;
++            }
++            rp4_wc_copy16(e->data, host + nlo, nhi - nlo);
++            e->va = va;
++            e->lo = nlo;
++            e->hi = nhi;
++            e->epoch = epoch;
++            src = e->data + (lo - nlo);
++            cnt->copies++;
++            cnt->bytes += nhi - nlo;
++         }
++         if (mode == 2)
++            rp4_hyst_account(&st->hyst, RP4_UC_HYST_PARAMS, hit);
++         return src;
++      }
++   }
++   rp4_wc_copy16(local, host + lo, hi - lo);
++   cnt->copies++;
++   cnt->bytes += hi - lo;
++   return local;
++}
++
++/* ------------------------------------------------------------------ */
++/* Mapped BO MRU                                                        */
++/* ------------------------------------------------------------------ */
++
++#define RP4_BO_MRU_N 4
++
++struct rp4_bo_ent {
++   uint64_t start, end; /* [start, end) GPU VA of the mapping */
++   const uint8_t *host;
++   const void *mem;
++   bool wb;
++};
++
++/* Entries are valid only while the registry generation equals `gen`: every
++ * registry change (map, unmap, free) bumps the generation, which empties
++ * the MRU at the next lookup. n == 0 holds nothing whatever `gen` is. */
++struct rp4_bo_mru {
++   uint32_t gen;
++   uint32_t n;
++   struct rp4_bo_ent e[RP4_BO_MRU_N];
++};
++
++static inline bool
++rp4_bo_ent_covers(const struct rp4_bo_ent *e, uint64_t va, uint64_t size)
++{
++   /* va >= start && va + size <= end, without overflow. */
++   return va >= e->start && size <= e->end - e->start &&
++          va - e->start <= (e->end - e->start) - size;
++}
++
++/* Returns the entry covering [va, va + size), moved to the front, or NULL.
++ * A generation mismatch empties the MRU. */
++static inline const struct rp4_bo_ent *
++rp4_bo_mru_find(struct rp4_bo_mru *m, uint32_t gen, uint64_t va, uint64_t size)
++{
++   if (m->gen != gen) {
++      m->gen = gen;
++      m->n = 0;
++      return NULL;
++   }
++   for (uint32_t i = 0; i < m->n; i++) {
++      if (rp4_bo_ent_covers(&m->e[i], va, size)) {
++         if (i) {
++            const struct rp4_bo_ent hit = m->e[i];
++            memmove(&m->e[1], &m->e[0], i * sizeof(m->e[0]));
++            m->e[0] = hit;
++         }
++         return &m->e[0];
++      }
++   }
++   return NULL;
++}
++
++/* Inserts an entry read from the registry under its lock at generation
++ * `gen` (read under the same lock). */
++static inline void
++rp4_bo_mru_insert(struct rp4_bo_mru *m, uint32_t gen,
++                  const struct rp4_bo_ent *ent)
++{
++   if (m->gen != gen) {
++      m->gen = gen;
++      m->n = 0;
++   }
++   const uint32_t keep = m->n < RP4_BO_MRU_N ? m->n : RP4_BO_MRU_N - 1;
++   memmove(&m->e[1], &m->e[0], keep * sizeof(m->e[0]));
++   m->e[0] = *ent;
++   m->n = keep + 1;
++}
++
++/* ------------------------------------------------------------------ */
++/* Descriptor dedup                                                     */
++/* ------------------------------------------------------------------ */
++
++/* Largest descriptor array kept: a VS driver set is at most
++ * (dynamic buffers + 16 attributes + sampler + 16 vertex buffers) x 32 B. */
++#define RP4_DD_MAX_BYTES 2048
++
++enum rp4_dd_slot_id {
++   RP4_DD_VS_DRV,
++   RP4_DD_FS_DRV,
++   RP4_DD_VS_RES,
++   RP4_DD_FS_RES,
++   RP4_DD_ZSD,
++   RP4_DD_PUSH0,
++   RP4_DD_PUSH_LAST = RP4_DD_PUSH0 + 7,
++   RP4_DD_SLOTS,
++};
++
++struct rp4_dd_slot {
++   uint64_t gpu;   /* 0: empty */
++   uint32_t epoch; /* buffer epoch the copy at gpu belongs to */
++   uint32_t size;
++   struct rp4_hyst hyst;
++   uint64_t hits, misses; /* statistics */
++   alignas(16) uint8_t bytes[RP4_DD_MAX_BYTES];
++};
++
++/* Per command buffer. `epoch` is bumped whenever the command buffer memory
++ * the cached addresses point into can be released or reused (reset, begin,
++ * destroy): an entry of another epoch is never returned. Epoch 0 is never
++ * used, so a zeroed slot is empty. */
++struct rp4_dd_cache {
++   uint32_t epoch;
++   struct rp4_dd_slot slot[RP4_DD_SLOTS];
++};
++
++static inline void
++rp4_dd_new_epoch(struct rp4_dd_cache *c)
++{
++   if (++c->epoch == 0)
++      c->epoch = 1;
++   for (unsigned i = 0; i < RP4_DD_SLOTS; i++)
++      c->slot[i].gpu = 0;
++}
++
++/* Address of a copy of exactly these bytes written earlier in this epoch,
++ * aligned to `align` (a power of two), or 0. */
++static inline uint64_t
++rp4_dd_lookup(const struct rp4_dd_cache *c, unsigned s, const void *bytes,
++              uint32_t size, uint32_t align)
++{
++   const struct rp4_dd_slot *e = &c->slot[s];
++   if (!e->gpu || e->epoch != c->epoch || e->size != size ||
++       size > RP4_DD_MAX_BYTES || (e->gpu & (uint64_t)(align - 1)) ||
++       memcmp(e->bytes, bytes, size))
++      return 0;
++   return e->gpu;
++}
++
++/* Records that `bytes` now live at `gpu` (in this epoch). */
++static inline void
++rp4_dd_store(struct rp4_dd_cache *c, unsigned s, const void *bytes,
++             uint32_t size, uint64_t gpu)
++{
++   struct rp4_dd_slot *e = &c->slot[s];
++   if (size > RP4_DD_MAX_BYTES || !gpu) {
++      e->gpu = 0;
++      return;
++   }
++   memcpy(e->bytes, bytes, size);
++   e->size = size;
++   e->epoch = c->epoch;
++   e->gpu = gpu;
++}
++
++/* One descriptor array through a dedup slot. The caller packs into
++ * rp4_dd_tx_begin()'s pointer and gets the GPU address from
++ * rp4_dd_tx_end(). `alloc` returns command buffer memory (cpu, gpu), gpu 0
++ * when out of memory. */
++typedef uint64_t (*rp4_dd_alloc_fn)(void *ctx, uint32_t size, uint32_t align,
++                                    void **cpu);
++
++struct rp4_dd_tx {
++   void *cpu;
++   uint64_t gpu;
++   uint32_t size, align;
++   int slot; /* -1: packed straight into command buffer memory */
++};
++
++/* Where to pack: `scratch` (RP4_DD_MAX_BYTES, 16-byte aligned) when the
++ * slot is looked up, else fresh command buffer memory (NULL when out of
++ * memory). c == NULL or slot < 0: no lookup. */
++static inline void *
++rp4_dd_tx_begin(struct rp4_dd_cache *c, struct rp4_dd_tx *tx, int slot,
++                uint32_t size, uint32_t align, void *scratch,
++                rp4_dd_alloc_fn alloc, void *ctx)
++{
++   tx->size = size;
++   tx->align = align;
++   tx->slot = -1;
++   tx->gpu = 0;
++   tx->cpu = NULL;
++   if (c && slot >= 0 && slot < RP4_DD_SLOTS && size &&
++       size <= RP4_DD_MAX_BYTES && rp4_hyst_use(&c->slot[slot].hyst)) {
++      tx->slot = slot;
++      tx->cpu = scratch;
++      return scratch;
++   }
++   void *cpu = NULL;
++   tx->gpu = alloc(ctx, size, align, &cpu);
++   tx->cpu = cpu;
++   return tx->gpu ? cpu : NULL;
++}
++
++/* GPU address of the packed bytes: the copy made earlier in this epoch
++ * when it holds the same bytes, else a new copy (0: out of memory). */
++static inline uint64_t
++rp4_dd_tx_end(struct rp4_dd_cache *c, struct rp4_dd_tx *tx,
++              rp4_dd_alloc_fn alloc, void *ctx)
++{
++   if (tx->slot < 0)
++      return tx->gpu;
++
++   struct rp4_dd_slot *e = &c->slot[tx->slot];
++   const uint64_t old = rp4_dd_lookup(c, tx->slot, tx->cpu, tx->size, tx->align);
++   rp4_hyst_account(&e->hyst, RP4_DD_HYST_PARAMS, old != 0);
++   if (old) {
++      e->hits++;
++      return old;
++   }
++   e->misses++;
++   void *cpu = NULL;
++   const uint64_t gpu = alloc(ctx, tx->size, tx->align, &cpu);
++   if (!gpu) {
++      e->gpu = 0;
++      return 0;
++   }
++   memcpy(cpu, tx->cpu, tx->size);
++   rp4_dd_store(c, tx->slot, tx->cpu, tx->size, gpu);
++   return gpu;
++}
++
++/* Bytes already in CPU memory (a push set): no staging copy. */
++static inline uint64_t
++rp4_dd_upload_bytes(struct rp4_dd_cache *c, int slot, const void *bytes,
++                    uint32_t size, uint32_t align, rp4_dd_alloc_fn alloc,
++                    void *ctx)
++{
++   struct rp4_dd_tx tx = {
++      .cpu = (void *)bytes, .size = size, .align = align, .slot = -1,
++   };
++   if (c && slot >= 0 && slot < RP4_DD_SLOTS && size &&
++       size <= RP4_DD_MAX_BYTES && rp4_hyst_use(&c->slot[slot].hyst)) {
++      tx.slot = slot;
++      return rp4_dd_tx_end(c, &tx, alloc, ctx);
++   }
++   void *cpu = NULL;
++   const uint64_t gpu = alloc(ctx, size, align, &cpu);
++   if (gpu && size)
++      memcpy(cpu, bytes, size);
++   return gpu;
++}
++
++/* ------------------------------------------------------------------ */
++/* Batched counters                                                     */
++/* ------------------------------------------------------------------ */
++
++/* Thread-local counters added to the shared ones every RP4_STAT_BATCH
++ * operations instead of one atomic per operation. */
++#define RP4_STAT_BATCH 4096
++
++struct rp4_ubo_tstat {
++   uint32_t ops;
++   uint64_t v[4]; /* copies, bytes, cache hits, single-word reads */
++};
++
++static inline bool
++rp4_ubo_tstat_tick(struct rp4_ubo_tstat *t, uint32_t ops)
++{
++   t->ops += ops;
++   return t->ops >= RP4_STAT_BATCH;
++}
++
++static inline void
++rp4_ubo_tstat_flush(struct rp4_ubo_tstat *t, uint64_t shared[4])
++{
++   for (unsigned q = 0; q < 4; q++) {
++      if (t->v[q])
++         __atomic_fetch_add(&shared[q], t->v[q], __ATOMIC_RELAXED);
++      t->v[q] = 0;
++   }
++   t->ops = 0;
++}
++
++#endif /* PANVK_RP4_P99B_H */
+diff --git a/src/panfrost/vulkan/panvk_rp4_p99d.h b/src/panfrost/vulkan/panvk_rp4_p99d.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d9058c2ec8112b423a3c3b6bcf3d1dce5b76c9b7
+--- /dev/null
++++ b/src/panfrost/vulkan/panvk_rp4_p99d.h
+@@ -0,0 +1,435 @@
++/*
++ * Copyright © 2026 rp4pro
++ * SPDX-License-Identifier: MIT
++ *
++ * rp4 p99d/p99e: pure helpers of the p99d and p99e changes, kept free of
++ * driver types so the offline tests (test_p99d.py, test_p99e.py) compile
++ * this very header.
++ *
++ *  P7  role-based CPU placement (vulkan/panvk_vX_device.c); p99e adds the
++ *      thermal-adaptive modes 5..7
++ *  P8  per-batch GPU gather of pushed UBO words (vulkan/panvk_vX_cmd_push_constant.c,
++ *      jm/panvk_vX_cmd_buffer.c, jm/panvk_vX_cmd_precomp.c, libpan/libpan_copy.cl);
++ *      p99e: one item per (draw, UBO) over a per-shader template
++ *      (vulkan/panvk_vX_shader.c)
++ *  P10 VS attribute descriptor cache key (jm/panvk_vX_cmd_draw.c)
++ *
++ * P9 (kbase waits) lives in lib/kmod/kbase_kmod.c.
++ */
++#ifndef PANVK_RP4_P99D_H
++#define PANVK_RP4_P99D_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++/* An integer option value: NULL or empty gives `def`, anything that is not
++ * a whole decimal number in [lo, hi] gives `def` too. */
++static inline int
++rp4_p99d_parse_int(const char *s, int def, int lo, int hi)
++{
++   if (!s || !s[0])
++      return def;
++   char *end = NULL;
++   const long v = strtol(s, &end, 10);
++   if (end == s || (*end && *end != '\n') || v < lo || v > hi)
++      return def;
++   return (int)v;
++}
++
++#ifdef RP4_P99D_WITH_OPTIONS
++#include "util/detect_os.h"
++#include "util/os_misc.h"
++#if DETECT_OS_ANDROID
++#include <sys/system_properties.h>
++#endif
++
++/* A p99d switch: the environment variable `env`, else (Android) the
++ * property `prop` read directly, else os_get_option(env) (on Android the
++ * debug.mesa.* property with dots for underscores), else `def`. */
++static inline int
++rp4_p99d_option(const char *env, const char *prop, int def, int lo, int hi)
++{
++   const char *e = getenv(env);
++#if DETECT_OS_ANDROID
++   char val[PROP_VALUE_MAX];
++   if ((!e || !e[0]) && prop && __system_property_get(prop, val) > 0)
++      e = val;
++#else
++   (void)prop;
++#endif
++   if (!e || !e[0])
++      e = os_get_option(env);
++   return rp4_p99d_parse_int(e, def, lo, hi);
++}
++#endif
++
++/* --------------------------------------------------------------------------
++ * P7: thread roles and CPU masks (MediaTek Dimensity 1100: cpu0-3 A55
++ * "LL", cpu4-6 A78 "L", cpu7 A78 "B"; the B core is the one PPM's thermal
++ * policy slows first, to 659 MHz when hot, while L holds 2.6 GHz and LL
++ * 2.0 GHz).
++ * ------------------------------------------------------------------------ */
++#define RP4_AFF_MODE_MAX 7
++/* p99e: mode 5, B-core aware (p99d: mode 1). */
++#define RP4_AFF_DEFAULT_MODE 5
++#define RP4_AFF_LL 0x0fu   /* cpu0-3 */
++#define RP4_AFF_L 0x70u    /* cpu4-6 */
++#define RP4_AFF_B 0x80u    /* cpu7 */
++#define RP4_AFF_BIG 0xf0u  /* the p99c blanket mask */
++#define RP4_AFF_ALL 0xffu
++
++/* The rescan of /proc/self/task: every RP4_AFF_FAST_MS for the first
++ * RP4_AFF_WARM_MS and while the set of matched threads changes, then every
++ * RP4_AFF_SLOW_MS once it held for RP4_AFF_STABLE_PASSES passes. */
++#define RP4_AFF_FAST_MS 500u
++#define RP4_AFF_SLOW_MS 5000u
++#define RP4_AFF_WARM_MS 15000u
++#define RP4_AFF_STABLE_PASSES 4u
++
++/* p99e, modes 5 and 6: the B core's current frequency (MediaTek PPM; one
++ * line, "658750 KHz\n"), read at most every RP4_AFF_THERMAL_MS. One sample
++ * below RP4_AFF_B_TRIP_KHZ marks the B core throttled; it takes
++ * RP4_AFF_B_RECOVER_SAMPLES consecutive samples at or above
++ * RP4_AFF_B_RECOVER_KHZ to clear it. */
++#define RP4_AFF_B_FREQ_PATH "/proc/cpufreq/MT_CPU_DVFS_B/cpufreq_freq"
++#define RP4_AFF_THERMAL_MS 1000u
++#define RP4_AFF_B_TRIP_KHZ 1900000u
++#define RP4_AFF_B_RECOVER_KHZ 2300000u
++#define RP4_AFF_B_RECOVER_SAMPLES 5u
++
++enum rp4_aff_role {
++   RP4_AFF_NONE = 0,
++   RP4_AFF_CRIT,   /* GPU, VulkanWorker, GPUFencingThrea */
++   RP4_AFF_GUEST,  /* CPUCore_0..2 (and every other CPUCore_N but 3, CPUThread) */
++   /* p99d's "helpers", split in p99e (modes 1..4 treat both alike): */
++   RP4_AFF_TIMING, /* CPUCore_3, HostTiming, VulkanPresent, nvservices */
++   RP4_AFF_AUDIO,  /* DSP_AudioRender, AudioRenderSyst, audio, AudioTrack,
++                    * VSyncThread, FS, vi */
++   RP4_AFF_ROLES,
++};
++
++/* comm is the kernel's thread name, at most 15 characters. */
++static inline enum rp4_aff_role
++rp4_aff_role_of(const char *comm)
++{
++   static const char *const crit[] = {
++      "GPU", "VulkanWorker", "GPUFencingThrea",
++   };
++   static const char *const timing[] = {
++      "CPUCore_3", "HostTiming", "VulkanPresent", "nvservices",
++   };
++   static const char *const audio[] = {
++      "DSP_AudioRender", "AudioRenderSyst", "audio", "AudioTrack",
++      "VSyncThread", "vi", "FS",
++   };
++   for (unsigned i = 0; i < sizeof(crit) / sizeof(crit[0]); i++)
++      if (!strcmp(comm, crit[i]))
++         return RP4_AFF_CRIT;
++   for (unsigned i = 0; i < sizeof(timing) / sizeof(timing[0]); i++)
++      if (!strcmp(comm, timing[i]))
++         return RP4_AFF_TIMING;
++   for (unsigned i = 0; i < sizeof(audio) / sizeof(audio[0]); i++)
++      if (!strcmp(comm, audio[i]))
++         return RP4_AFF_AUDIO;
++   if (!strcmp(comm, "CPUThread"))
++      return RP4_AFF_GUEST;
++   if (!strncmp(comm, "CPUCore_", 8) && comm[8] >= '0' && comm[8] <= '9')
++      return RP4_AFF_GUEST;
++   return RP4_AFF_NONE;
++}
++
++/* Modes that follow the B core's frequency. */
++static inline bool
++rp4_aff_mode_thermal(int mode)
++{
++   return mode == 5 || mode == 6;
++}
++
++/* The mask a role asks for in a role mode (1..7); 0 = leave the thread
++ * alone. Mode 0 (legacy) and an explicit PANVK_BIGCORE mask do not use
++ * roles. `throttled` (the B core, modes 5 and 6) is ignored elsewhere.
++ *
++ *  mode       crit   guest  timing audio
++ *  1          0x70   0x70   0x0f   0x0f   (p99d, timing + audio = helpers)
++ *  2          0x70   0x7f   0x0f   0x0f
++ *  3          0x70   0x0f   0x0f   0x0f
++ *  4          0x70   0x8f   0x0f   0x0f
++ *  5, 6 cool  0xf0   0xf0   0xf0   0x0f
++ *  5 hot      0x70   0xff   0xff   0x0f
++ *  6 hot      0xff   0xff   0xff   0x0f
++ *  7          0x70   0xf0   0xf0   0x0f
++ */
++static inline uint32_t
++rp4_aff_role_mask(int mode, enum rp4_aff_role role, bool throttled)
++{
++   if (mode < 1 || mode > RP4_AFF_MODE_MAX)
++      return 0;
++   if (mode <= 4) {
++      switch (role) {
++      case RP4_AFF_CRIT:
++         return RP4_AFF_L;
++      case RP4_AFF_GUEST:
++         return mode == 1 ? RP4_AFF_L :
++                mode == 2 ? (RP4_AFF_LL | RP4_AFF_L) :
++                mode == 3 ? RP4_AFF_LL :
++                            (RP4_AFF_LL | RP4_AFF_B);
++      case RP4_AFF_TIMING:
++      case RP4_AFF_AUDIO:
++         return RP4_AFF_LL;
++      default:
++         return 0;
++      }
++   }
++   const bool hot = throttled && rp4_aff_mode_thermal(mode);
++   switch (role) {
++   case RP4_AFF_CRIT:
++      if (mode == 7)
++         return RP4_AFF_L;
++      return !hot ? RP4_AFF_BIG : mode == 5 ? RP4_AFF_L : RP4_AFF_ALL;
++   case RP4_AFF_GUEST:
++   case RP4_AFF_TIMING:
++      return hot ? RP4_AFF_ALL : RP4_AFF_BIG;
++   case RP4_AFF_AUDIO:
++      return RP4_AFF_LL;
++   default:
++      return 0;
++   }
++}
++
++/* CPUs a role mask may use: online and not isolated. The wanted mask, then
++ * 0x70, 0xf0 and 0xff, whichever first keeps a CPU; 0xff when none does
++ * (unreadable sysfs: the kernel intersects with the cpuset anyway). */
++static inline uint32_t
++rp4_aff_effective(uint32_t want, uint32_t avail)
++{
++   const uint32_t chain[] = { want, RP4_AFF_L, RP4_AFF_BIG, RP4_AFF_ALL };
++   for (unsigned i = 0; i < sizeof(chain) / sizeof(chain[0]); i++) {
++      if (chain[i] & avail)
++         return chain[i] & avail;
++   }
++   return RP4_AFF_ALL;
++}
++
++/* A sysfs CPU list ("0-3,5,7\n") as a mask of CPUs 0..31; *ok = false when
++ * it does not parse (an empty list is valid: no CPU). */
++static inline uint32_t
++rp4_cpulist_parse(const char *s, bool *ok)
++{
++   uint32_t mask = 0;
++   *ok = s != NULL;
++   if (!s)
++      return 0;
++   while (*s == ' ' || *s == '\t')
++      s++;
++   while (*s && *s != '\n') {
++      char *end;
++      unsigned long a = strtoul(s, &end, 10), b = a;
++      if (end == s) {
++         *ok = false;
++         return 0;
++      }
++      s = end;
++      if (*s == '-') {
++         const char *t = s + 1;
++         b = strtoul(t, &end, 10);
++         if (end == t || b < a) {
++            *ok = false;
++            return 0;
++         }
++         s = end;
++      }
++      for (unsigned long c = a; c <= b && c < 32; c++)
++         mask |= 1u << c;
++      if (*s == ',')
++         s++;
++      else if (*s && *s != '\n') {
++         *ok = false;
++         return 0;
++      }
++   }
++   return mask;
++}
++
++/* online: the online list (all 8 when it could not be read), isolated: the
++ * isolated list (none when it could not be read). */
++static inline uint32_t
++rp4_aff_avail(uint32_t online, bool online_ok, uint32_t isolated)
++{
++   if (!online_ok)
++      online = RP4_AFF_ALL;
++   return online & ~isolated & RP4_AFF_ALL;
++}
++
++/* Delay before the next rescan. */
++static inline unsigned
++rp4_aff_interval_ms(uint64_t elapsed_ms, unsigned stable_passes)
++{
++   if (elapsed_ms < RP4_AFF_WARM_MS || stable_passes < RP4_AFF_STABLE_PASSES)
++      return RP4_AFF_FAST_MS;
++   return RP4_AFF_SLOW_MS;
++}
++
++/* Signature of the set of matched threads of one pass. */
++static inline uint64_t
++rp4_aff_sig_add(uint64_t sig, int tid, enum rp4_aff_role role)
++{
++   uint64_t x = ((uint64_t)(uint32_t)tid << 3) | (uint64_t)role;
++   x *= 0x9e3779b97f4a7c15ull;
++   return sig + (x ^ (x >> 29)) + (1ull << 48);
++}
++
++/* p99e (modes 5..7): the available CPUs and the B-core state of a pass are
++ * part of its signature, so a change of either counts as a change of the
++ * thread set (rescans go back to RP4_AFF_FAST_MS). */
++static inline uint64_t
++rp4_aff_sig_state(uint64_t sig, uint32_t avail, bool throttled)
++{
++   uint64_t x = ((uint64_t)avail << 1 | (uint64_t)throttled) + 0x5bd1e995ull;
++   x *= 0xc2b2ae3d27d4eb4full;
++   return sig ^ (x ^ (x >> 31));
++}
++
++/* p99e: the B core's frequency from RP4_AFF_B_FREQ_PATH ("658750 KHz\n"):
++ * leading blanks, a decimal number of kHz that fits 32 bits, then the end,
++ * a blank or the unit. False for anything else (empty, EOF, garbage). */
++static inline bool
++rp4_aff_parse_khz(const char *s, uint32_t *khz)
++{
++   if (!s)
++      return false;
++   while (*s == ' ' || *s == '\t')
++      s++;
++   if (*s < '0' || *s > '9')
++      return false;
++   uint64_t v = 0;
++   for (; *s >= '0' && *s <= '9'; s++) {
++      v = v * 10u + (uint64_t)(*s - '0');
++      if (v > UINT32_MAX)
++         return false;
++   }
++   if (*s && *s != ' ' && *s != '\t' && *s != '\n' && *s != 'K' && *s != 'k')
++      return false;
++   *khz = (uint32_t)v;
++   return true;
++}
++
++/* p99e: B-core throttle state of modes 5 and 6, with hysteresis. */
++struct rp4_aff_thermal {
++   bool throttled;
++   uint32_t good; /* consecutive valid samples >= RP4_AFF_B_RECOVER_KHZ */
++   uint32_t khz;  /* the last valid sample, 0 before the first */
++};
++
++/* Takes one sample (valid = it was read and parsed). An invalid sample
++ * carries no information and changes nothing. Returns true when
++ * `throttled` flipped. */
++static inline bool
++rp4_aff_thermal_sample(struct rp4_aff_thermal *t, bool valid, uint32_t khz)
++{
++   if (!valid)
++      return false;
++   t->khz = khz;
++   if (!t->throttled) {
++      if (khz > 0 && khz < RP4_AFF_B_TRIP_KHZ) {
++         t->throttled = true;
++         t->good = 0;
++         return true;
++      }
++      return false;
++   }
++   if (khz < RP4_AFF_B_RECOVER_KHZ) {
++      t->good = 0;
++      return false;
++   }
++   if (++t->good < RP4_AFF_B_RECOVER_SAMPLES)
++      return false;
++   t->throttled = false;
++   t->good = 0;
++   return true;
++}
++
++/* p99e, modes 5 and 6: the delay before the next wake-up, the next rescan
++ * (`scan_ms` after the last one) or the next B-core read
++ * (RP4_AFF_THERMAL_MS after the last one), whichever comes first. The
++ * `since` values are measured from the start of the current wake-up, after
++ * it did whatever was due. */
++static inline unsigned
++rp4_aff_tick_ms(unsigned scan_ms, uint64_t since_scan_ms,
++                uint64_t since_read_ms)
++{
++   const uint64_t a = since_scan_ms < scan_ms ? scan_ms - since_scan_ms : 0;
++   const uint64_t b = since_read_ms < RP4_AFF_THERMAL_MS ?
++                         RP4_AFF_THERMAL_MS - since_read_ms : 0;
++   const uint64_t d = a < b ? a : b;
++   return d ? (unsigned)d : 1u;
++}
++
++/* --------------------------------------------------------------------------
++ * P8: UBO words copied by panlib_rp4_ubo_gather_tpl() (p99e).
++ *
++ * At shader creation, each VS/FS variant with a pushed-UBO plan uploads a
++ * template: entry k is the plan's k-th word, its FAU word index in bits
++ * 0..15 and its UBO byte offset / 4 in bits 16..31 (rp4_bg_tpl_entry()).
++ * A draw then records one item per gathered UBO: three 64-bit words, the
++ * FAU table address with the word count (1..RP4_BG_MAX_WORDS) in bits
++ * 48..63, the UBO address, and the address of the UBO's first template
++ * entry. The kernel runs 64-thread workgroups, four 16-lane sub-groups, one
++ * item each; a lane copies the words k = lane, lane + 16, ...
++ * ------------------------------------------------------------------------ */
++#define RP4_BG_VA_BITS 48
++#define RP4_BG_VA_MASK ((UINT64_C(1) << RP4_BG_VA_BITS) - 1)
++/* Items per batch; a UBO that does not fit takes the CPU path. */
++#define RP4_BG_MAX_ITEMS 16384u
++/* Words per item. */
++#define RP4_BG_MAX_WORDS 255u
++#define RP4_BG_ITEM_U64 3u
++#define RP4_BG_ITEM_BYTES (RP4_BG_ITEM_U64 * 8u)
++/* Items per 64-thread workgroup (16 lanes each). */
++#define RP4_BG_ITEMS_PER_WG 4u
++#define RP4_BG_LANES 16u
++
++static inline bool
++rp4_bg_va_ok(uint64_t va, uint32_t bytes)
++{
++   return va && !(va & 3) && va + bytes > va &&
++          ((va + bytes - 1) >> RP4_BG_VA_BITS) == 0;
++}
++
++/* One template entry: the FAU word `dst` and the UBO byte offset `off`.
++ * False when it does not fit the encoding (the shader keeps the CPU path). */
++static inline bool
++rp4_bg_tpl_entry(uint32_t dst, uint32_t off, uint32_t *e)
++{
++   if (dst > 0xffffu || (off & 3u) || (off >> 2) > 0xffffu)
++      return false;
++   *e = dst | ((off >> 2) << 16);
++   return true;
++}
++
++/* Writes item `it` (RP4_BG_ITEM_U64 words). */
++static inline void
++rp4_bg_item(uint64_t *it, uint64_t fau_gpu, uint32_t words, uint64_t ubo_va,
++            uint64_t tpl_gpu)
++{
++   it[0] = fau_gpu | ((uint64_t)words << RP4_BG_VA_BITS);
++   it[1] = ubo_va;
++   it[2] = tpl_gpu;
++}
++
++/* --------------------------------------------------------------------------
++ * P10: hash of a VS attribute cache key (an array of 32-bit words).
++ * ------------------------------------------------------------------------ */
++static inline uint32_t
++rp4_attr_hash(const uint32_t *w, unsigned n)
++{
++   uint32_t h = 2166136261u;
++   for (unsigned i = 0; i < n; i++) {
++      h ^= w[i];
++      h *= 16777619u;
++   }
++   return h | 1u; /* 0 marks an empty entry */
++}
++
++#endif /* PANVK_RP4_P99D_H */
+diff --git a/src/panfrost/vulkan/panvk_shader.h b/src/panfrost/vulkan/panvk_shader.h
+index 9cf84702c16589f1529195828596bed2d33bb801..dbf9cd04521e9c35534880a8e6a24df909ebc693 100644
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -604,6 +604,13 @@ struct panvk_shader_variant {
+ #if PAN_ARCH >= 9
+    struct rp4_ubo_plan rp4_plan;
+ #endif
++#if PAN_ARCH == 9
++   /* rp4 p99e (P8 v2): the plan's gather template (rp4_plan.count 32-bit
++    * entries, FAU word | UBO word << 16) in device memory, uploaded with the
++    * shader and freed with it; rp4_tpl_gpu = 0: none, the CPU path. */
++   struct panvk_priv_mem rp4_tpl_mem;
++   uint64_t rp4_tpl_gpu;
++#endif
+ 
+    const void *bin_ptr;
+    uint32_t bin_size;
+diff --git a/src/panfrost/vulkan/panvk_vX_blend.c b/src/panfrost/vulkan/panvk_vX_blend.c
+index 0c9b1e747c0fe73693159e3c52423cc7d93f3734..8c0151659aab21dc646c98685cc7b2dcf81869ac 100644
+--- a/src/panfrost/vulkan/panvk_vX_blend.c
++++ b/src/panfrost/vulkan/panvk_vX_blend.c
+@@ -362,6 +362,49 @@ blend_needs_shader_impl(const struct pan_blend_state *state, unsigned rt_idx,
+    return false;
+ }
+ 
++#if PAN_ARCH == 9
++/* rp4 p99b: keep in sync with blend_emit_descs() below and its helpers
++ * (blend_needs_shader(), get_blend_shader(), emit_blend_desc()): every
++ * value they read goes in the key. The env knobs they read
++ * (PANVK_RP4_BLEND_HACK, PANVK_V9_RT128, PANVK_RP4_BLENDLOG) are read once
++ * per process. */
++void
++panvk_per_arch(rp4_blend_key)(const struct panvk_cmd_buffer *cmdbuf,
++                              struct panvk_rp4_blend_key *key)
++{
++   const struct vk_dynamic_graphics_state *dyns =
++      &cmdbuf->vk.dynamic_graphics_state;
++   const struct panvk_shader_variant *fs =
++      panvk_shader_only_variant(cmdbuf->state.gfx.fs.shader);
++   const struct panvk_rendering_state *render = &cmdbuf->state.gfx.render;
++
++   STATIC_ASSERT(ARRAY_SIZE(key->blend_type) ==
++                 ARRAY_SIZE(fs->info.bifrost.blend));
++   STATIC_ASSERT(sizeof(key->fmts[0]) == sizeof(render->color_attachments.fmts[0]));
++   STATIC_ASSERT(ARRAY_SIZE(key->fmts) == ARRAY_SIZE(render->color_attachments.fmts));
++   STATIC_ASSERT(ARRAY_SIZE(key->samples) ==
++                 ARRAY_SIZE(render->color_attachments.samples));
++   STATIC_ASSERT(sizeof(key->color_map) == sizeof(dyns->cal.color_map));
++
++   memset(key, 0, sizeof(*key));
++   key->fs_code = panvk_shader_variant_get_dev_addr(fs);
++   key->outputs_written = fs->info.outputs_written;
++   key->perf_knobs = panvk_perf_knobs;
++   for (unsigned i = 0; i < ARRAY_SIZE(key->blend_type); i++)
++      key->blend_type[i] = fs->info.bifrost.blend[i].type;
++   key->blend_src1_type = fs->info.bifrost.blend_src1_type;
++   key->rt_count = render->fb.layout.rt_count;
++   key->alpha_to_one = dyns->ms.alpha_to_one_enable;
++   key->dithered =
++      (render->flags & VK_RENDERING_ENABLE_LEGACY_DITHERING_BIT_EXT) != 0;
++   memcpy(key->fmts, render->color_attachments.fmts, sizeof(key->fmts));
++   memcpy(key->samples, render->color_attachments.samples,
++          sizeof(key->samples));
++   memcpy(key->color_map, dyns->cal.color_map, sizeof(key->color_map));
++   memcpy(&key->cb, &dyns->cb, sizeof(key->cb));
++}
++#endif
++
+ VkResult
+ panvk_per_arch(blend_emit_descs)(struct panvk_cmd_buffer *cmdbuf,
+                                  struct mali_blend_packed *bds)
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+index 5529a6c067242863023abd046b8a4737a79cfdc5..ba495feff8da45cad072f8a5174a5722f29d0277 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+@@ -338,22 +338,26 @@ panvk_per_arch(cmd_fill_dyn_bufs)(
+    }
+ }
+ 
+-VkResult
+-panvk_per_arch(cmd_prepare_shader_res_table)(
+-   struct panvk_cmd_buffer *cmdbuf,
++uint32_t
++panvk_per_arch(cmd_shader_res_table_count)(
++   const struct panvk_shader_desc_info *desc_info)
++{
++   uint32_t first_unused_set = util_last_bit(desc_info->used_set_mask);
++   return ALIGN_POT(1 + first_unused_set, MALI_RESOURCE_TABLE_SIZE_ALIGNMENT);
++}
++
++/* rp4 p99b: the packing of cmd_prepare_shader_res_table(), also used by the
++ * JM v9 draw path to pack a table it may find already written. */
++void
++panvk_per_arch(cmd_fill_shader_res_table)(
+    const struct panvk_descriptor_state *desc_state,
+    const struct panvk_shader_desc_info *desc_info,
+-   struct panvk_shader_desc_state *shader_desc_state, uint32_t repeat_count)
++   const struct panvk_shader_desc_state *shader_desc_state,
++   uint32_t repeat_count, struct mali_resource_packed *res_table)
+ {
+    uint32_t first_unused_set = util_last_bit(desc_info->used_set_mask);
+    uint32_t res_count =
+-      ALIGN_POT(1 + first_unused_set, MALI_RESOURCE_TABLE_SIZE_ALIGNMENT);
+-   struct pan_ptr ptr =
+-      panvk_cmd_alloc_desc_array(cmdbuf, res_count * repeat_count, RESOURCE);
+-   if (!ptr.gpu)
+-      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+-
+-   struct mali_resource_packed *res_table = ptr.cpu;
++      panvk_per_arch(cmd_shader_res_table_count)(desc_info);
+ 
+    for (uint32_t r = 0; r < repeat_count; r++) {
+       uint64_t drv_set_addr = shader_desc_state->driver_set.dev_addr +
+@@ -392,6 +396,25 @@ panvk_per_arch(cmd_prepare_shader_res_table)(
+ 
+       res_table += res_count;
+    }
++}
++
++VkResult
++panvk_per_arch(cmd_prepare_shader_res_table)(
++   struct panvk_cmd_buffer *cmdbuf,
++   const struct panvk_descriptor_state *desc_state,
++   const struct panvk_shader_desc_info *desc_info,
++   struct panvk_shader_desc_state *shader_desc_state, uint32_t repeat_count)
++{
++   uint32_t res_count =
++      panvk_per_arch(cmd_shader_res_table_count)(desc_info);
++   struct pan_ptr ptr =
++      panvk_cmd_alloc_desc_array(cmdbuf, res_count * repeat_count, RESOURCE);
++   if (!ptr.gpu)
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++
++   panvk_per_arch(cmd_fill_shader_res_table)(desc_state, desc_info,
++                                             shader_desc_state, repeat_count,
++                                             ptr.cpu);
+ 
+    shader_desc_state->res_table = ptr.gpu | res_count;
+    return VK_SUCCESS;
+@@ -411,6 +434,17 @@ panvk_per_arch(cmd_prepare_push_descs)(struct panvk_cmd_buffer *cmdbuf,
+           !BITSET_TEST(desc_state->dirty_push_sets, i))
+          continue;
+ 
++#if PAN_ARCH == 9
++      /* rp4 p99b: the same push set contents as the last copy made for this
++       * set index in this command buffer reuse that copy (the GPU never
++       * writes push set copies). */
++      const uint64_t gpu = panvk_per_arch(rp4_dd_upload)(
++         cmdbuf, i < 8 ? (int)(RP4_DD_PUSH0 + i) : -1, push_set->descs.host,
++         push_set->desc_count * PANVK_DESCRIPTOR_SIZE, PANVK_DESCRIPTOR_SIZE);
++      if (!gpu)
++         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++      push_set->descs.dev = gpu;
++#else
+       struct pan_ptr ptr = panvk_cmd_alloc_dev_mem(
+          cmdbuf, desc, push_set->desc_count * PANVK_DESCRIPTOR_SIZE,
+          PANVK_DESCRIPTOR_SIZE);
+@@ -420,6 +454,7 @@ panvk_per_arch(cmd_prepare_push_descs)(struct panvk_cmd_buffer *cmdbuf,
+       memcpy(ptr.cpu, push_set->descs.host,
+              push_set->desc_count * PANVK_DESCRIPTOR_SIZE);
+       push_set->descs.dev = ptr.gpu;
++#endif
+ 
+       BITSET_CLEAR(desc_state->dirty_push_sets, i);
+    }
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
+index cb2a6a728f1f47fb782da8fd67fbca90eadb4621..6b0bebf18ac0571e08c2143c2fb77e8d1a402df9 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_push_constant.c
+@@ -16,20 +16,113 @@
+ #if PAN_ARCH >= 9
+ /* rp4pro: fill the FAU words the compiler promoted from set-0 UBOs
+  * (pushable_ubo_table = 1) from the CPU view of the buffer. */
+-#define RP4_UC_SLOTS 128
+-#define RP4_UC_BYTES 1024
+-struct rp4_uc_ent {
+-   uint64_t va;
+-   uint32_t lo, hi, epoch;
+-   alignas(16) uint8_t data[RP4_UC_BYTES];
++#include "panvk_rp4_p99b.h"
++
++/* rp4 p99b: per-thread state of the UBO copy path, one TLS access per
++ * call. */
++struct rp4_ubo_tls {
++   /* rp4_uc (rp4 5c) and its adaptive bypass (PANVK_RP4_UBO_CACHE_AUTO):
++    * BotW streams new UBO offsets every draw, so the cache hit 0 of 487k
++    * lookups/s while each miss filled a slot of a 128 KiB table that
++    * evicts the L1 instead of the L1-hot local[] copy. */
++   struct rp4_uc_state uc;
++   /* Batched panvk_rp4_ubo_stat[] counters (one atomic add per counter
++    * every RP4_STAT_BATCH operations instead of one per copy). */
++   struct rp4_ubo_tstat stat;
+ };
+-static __thread struct rp4_uc_ent *rp4_uc;
++static __thread struct rp4_ubo_tls rp4_ubo_tls;
++
++static int
++rp4_uc_mode(void)
++{
++   static int mode = -1;
++   int m = p_atomic_read_relaxed(&mode);
++   if (unlikely(m < 0)) {
++      const int sel = rp4_uc_mode_from(
++         debug_get_bool_option("PANVK_RP4_UBO_CACHE", true),
++         debug_get_bool_option("PANVK_RP4_UBO_CACHE_AUTO", true));
++      if (p_atomic_cmpxchg(&mode, -1, sel) == -1)
++         mesa_logi("rp4: ubo cache %s (p99b)",
++                   sel == 0 ? "off" : sel == 1 ? "always on" : "adaptive");
++      m = p_atomic_read_relaxed(&mode);
++   }
++   return m;
++}
++
++#if PAN_ARCH == 9
++#include "panvk_rp4_p99d.h"
++
++/* rp4 p99d (P8): this FAU table may get words gathered at the head of the
++ * batch (see rp4_bg_finish() in jm/panvk_vX_cmd_buffer.c). p99e: only a
++ * shader with a gather template (panvk_vX_shader.c) can. */
++static bool
++rp4_bg_table(const struct panvk_cmd_buffer *cmdbuf,
++             const struct panvk_shader_variant *shader, uint32_t repeat_count)
++{
++   return cmdbuf->state.gfx.rp4_bg_allow && repeat_count == 1 &&
++          cmdbuf->cur_batch && shader->rp4_plan.count &&
++          shader->rp4_tpl_gpu &&
++          (shader->info.stage == MESA_SHADER_VERTEX ||
++           shader->info.stage == MESA_SHADER_FRAGMENT) &&
++          panvk_per_arch(rp4_bg_enabled)();
++}
++
++/* rp4 p99d (P8): the words [j, end) of the plan (one UBO, every word inside
++ * its descriptor range) are copied by the open batch's head gather, which
++ * writes them before any reader of the table runs. p99e (P8 v2): one item
++ * of three 64-bit words for the whole UBO, pointing at the plan's entries
++ * [j, end) of the shader's template; no per-word work, and the CPU leaves
++ * the slots alone (the GPU overwrites every one of them). False (nothing
++ * recorded): the caller reads the words on the CPU as in p99c. */
++static bool
++rp4_bg_take(struct panvk_cmd_buffer *cmdbuf,
++            const struct panvk_shader_variant *shader, unsigned j,
++            unsigned end, uint64_t fau_gpu, uint64_t ubo_va,
++            uint32_t ubo_size)
++{
++   const struct rp4_ubo_plan *plan = &shader->rp4_plan;
++   struct panvk_rp4_bg *bg = &cmdbuf->rp4_bg;
++   struct panvk_batch *batch = cmdbuf->cur_batch;
++   const uint32_t words = end - j;
++
++   if (!batch || (bg->batch && bg->batch != batch) || !shader->rp4_tpl_gpu ||
++       !words || words > RP4_BG_MAX_WORDS || j >= end || end > plan->count ||
++       !rp4_bg_va_ok(ubo_va, ubo_size) ||
++       !rp4_bg_va_ok(fau_gpu, shader->fau.total_count * sizeof(uint64_t)) ||
++       !rp4_bg_va_ok(shader->rp4_tpl_gpu, plan->count * sizeof(uint32_t)) ||
++       bg->n >= RP4_BG_MAX_ITEMS)
++      return false;
++   if (bg->n >= bg->cap) {
++      const uint32_t cap = MIN2(MAX2(bg->cap * 2, 256u), RP4_BG_MAX_ITEMS);
++      uint64_t *items =
++         realloc(bg->items, (size_t)cap * RP4_BG_ITEM_BYTES);
++      if (!items)
++         return false;
++      bg->items = items;
++      bg->cap = cap;
++   }
++   if (!bg->index) {
++      /* v9_cmd_draw_layer() left room for this in the 16-bit index. */
++      if (batch->vtc_jc.job_index + 1 >= UINT16_MAX)
++         return false;
++      bg->index = ++batch->vtc_jc.job_index;
++      bg->batch = batch;
++   }
++   rp4_bg_item(&bg->items[RP4_BG_ITEM_U64 * bg->n], fau_gpu, words, ubo_va,
++               shader->rp4_tpl_gpu + 4ull * j);
++   bg->n++;
++   bg->words += words;
++   if (shader->info.stage == MESA_SHADER_VERTEX)
++      cmdbuf->state.gfx.rp4_bg_vs = true;
++   return true;
++}
++#endif
+ 
+ static void
+ rp4_fill_ubo_relocs(struct panvk_cmd_buffer *cmdbuf,
+                     const struct panvk_shader_variant *shader,
+                     const struct panvk_descriptor_state *desc_state,
+-                    uint64_t *repeat_faus, uint64_t repeat_faus_gpu)
++                    uint64_t *repeat_faus, uint64_t repeat_faus_gpu, bool bg)
+ {
+    const struct rp4_ubo_plan *plan = &shader->rp4_plan;
+    if (!plan->count)
+@@ -44,6 +137,8 @@ rp4_fill_ubo_relocs(struct panvk_cmd_buffer *cmdbuf,
+    uint64_t cached_va = 0;
+    const uint8_t *cached_host = NULL;
+    bool cached_wb = false;
++   /* rp4 p99a: clean write-back source, read in place (see wbfast). */
++   bool cached_direct = false;
+    uintptr_t inval_line = 0;
+    unsigned resolved = 0, unresolved = 0;
+ 
+@@ -56,6 +151,15 @@ rp4_fill_ubo_relocs(struct panvk_cmd_buffer *cmdbuf,
+    alignas(16) uint8_t local[4096];
+    const uint8_t *local_src = local;
+    uint32_t local_lo = 0, local_hi = 0;
++   /* rp4 p99b: copies, bytes, cache hits, single-word reads of this call,
++    * added to the thread's batch at the end. */
++   uint64_t st_copies = 0, st_bytes = 0, st_hits = 0, st_words = 0;
++   struct rp4_ubo_tls *tls = NULL;
++   /* rp4 p99d: words left to the batch's head gather. */
++   unsigned bg_words = 0;
++#if PAN_ARCH != 9
++   (void)bg;
++#endif
+ 
+    for (unsigned j = 0; j < plan->count; ++j) {
+       unsigned i = plan->indices[j];
+@@ -66,6 +170,7 @@ rp4_fill_ubo_relocs(struct panvk_cmd_buffer *cmdbuf,
+          cached_ubo = ubo;
+          cached_host = NULL;
+          cached_size = 0;
++         cached_direct = false;
+          if (set && set->descs.host && ubo < set->desc_count) {
+             const struct mali_buffer_packed *d =
+                (const struct mali_buffer_packed *)((const uint8_t *)set->descs.host +
+@@ -73,14 +178,74 @@ rp4_fill_ubo_relocs(struct panvk_cmd_buffer *cmdbuf,
+             pan_unpack(d, BUFFER, b);
+             cached_size = b.size;
+             cached_va = b.address;
+-            if (b.address && b.size)
+-               cached_host = panvk_rp4_mapped_host_ptr_wb(b.address, b.size,
+-                                                          &cached_wb);
++            if (b.address && b.size) {
++               bool rp4_clean = false;
++               cached_host = panvk_rp4_mapped_host_ptr_wb2(
++                  b.address, b.size, &cached_wb, &rp4_clean);
++               /* rp4 wbfast (p99a: on by default; PANVK_RP4_WBFAST=0, i.e.
++                * debug.mesa.panvk.rp4.wbfast=0, turns it off): cached memory
++                * that only the CPU writes (rp4_clean: not imported or
++                * exported, never bound to an image or to a buffer the GPU
++                * can write, never the target of a recorded transfer or
++                * storage write) holds the current data in the CPU caches.
++                * p99a reads its words in place: no invalidation, no copy
++                * into local[] or the per-thread UBO cache, no stat atomics.
++                * The application still flushes it before the GPU reads it. */
++               static int wbfast = -1;
++               if (unlikely(wbfast < 0)) {
++                  const int on = debug_get_bool_option("PANVK_RP4_WBFAST", true);
++                  mesa_logi("rp4: wbfast %s (p99a direct reads)", on ? "on" : "off");
++                  wbfast = on;
++               }
++               if (wbfast && cached_host && cached_wb && rp4_clean) {
++                  static bool clean_logged;
++                  if (unlikely(!clean_logged)) {
++                     clean_logged = true;
++                     mesa_logi("rp4: wbfast first direct read from clean cached memory");
++                  }
++                  cached_wb = false;
++                  cached_direct = true;
++               }
++            }
+             cached_dev_ok = !cached_host && b.address && b.size &&
+                             panvk_rp4_is_device_va(b.address, b.size);
+          }
+          local_lo = local_hi = 0;
+-         if (bulk && cached_host && !cached_wb) {
++#if PAN_ARCH == 9
++         if (bg && cached_host && !cached_wb && !cached_direct) {
++            /* rp4 p99d (P8): a write-combined/uncached source, the one the
++             * bulk copy below reads word by word from DRAM. */
++            const struct rp4_ubo_span *span = &plan->spans[ubo];
++            if ((uint32_t)span->last + 4u <= cached_size &&
++                rp4_bg_take(cmdbuf, shader, j, span->end, repeat_faus_gpu,
++                            cached_va, cached_size)) {
++               bg_words += span->end - j;
++               j = span->end - 1;
++               continue;
++            }
++            cmdbuf->rp4_bg.fallback += span->end - j;
++         }
++#endif
++         if (cached_direct) {
++            /* rp4 p99a: every word of this UBO's span is inside the
++             * descriptor range (and so inside the mapping, which
++             * panvk_rp4_mapped_host_ptr_wb2() checked for the whole range):
++             * read the words straight from the CPU-cached mapping. A span
++             * that runs past the range takes the per-word loop below,
++             * which checks each word. */
++            const struct rp4_ubo_span *span = &plan->spans[ubo];
++            if ((uint32_t)span->last + 4u <= cached_size) {
++               resolved += span->end - j;
++               for (unsigned k = j; k < span->end; ++k) {
++                  unsigned dst = plan->indices[k];
++                  unsigned src = fau->words[dst].relocation.offset;
++                  memcpy((uint8_t *)repeat_faus + 4 * dst, cached_host + src, 4);
++               }
++               j = span->end - 1;
++               continue;
++            }
++         }
++         if (bulk && cached_host && !cached_wb && !cached_direct) {
+             const struct rp4_ubo_span *span = &plan->spans[ubo];
+             uint32_t lo = span->first & ~15u;
+             uint32_t hi = MIN2(ALIGN_POT(span->last + 4u, 16), cached_size);
+@@ -91,47 +256,18 @@ rp4_fill_ubo_relocs(struct panvk_cmd_buffer *cmdbuf,
+                 * per-thread cache, valid until the next queue submit
+                 * (panvk_rp4_ubo_epoch): the app can only reuse memory a
+                 * recorded draw reads after that draw's submit completes. */
+-               extern uint64_t panvk_rp4_ubo_stat[4];
+                extern uint32_t panvk_rp4_ubo_epoch;
+-               static int uc_on = -1;
+-               if (uc_on < 0)
+-                  uc_on = debug_get_bool_option("PANVK_RP4_UBO_CACHE", true);
+-               const uint8_t *src = NULL;
+-               if (uc_on && hi - lo <= RP4_UC_BYTES) {
+-                  if (!rp4_uc)
+-                     rp4_uc = calloc(RP4_UC_SLOTS, sizeof(*rp4_uc));
+-                  if (rp4_uc) {
+-                     struct rp4_uc_ent *e =
+-                        &rp4_uc[((cached_va >> 4) ^ (cached_va >> 13)) & (RP4_UC_SLOTS - 1)];
+-                     const uint32_t ep =
+-                        __atomic_load_n(&panvk_rp4_ubo_epoch, __ATOMIC_ACQUIRE);
+-                     const bool same = e->va == cached_va && e->epoch == ep;
+-                     if (same && e->lo <= lo && e->hi >= hi) {
+-                        src = e->data + (lo - e->lo);
+-                        __atomic_fetch_add(&panvk_rp4_ubo_stat[2], 1, __ATOMIC_RELAXED);
+-                     } else {
+-                        uint32_t nlo = lo, nhi = hi;
+-                        if (same && MAX2(hi, e->hi) - MIN2(lo, e->lo) <= RP4_UC_BYTES) {
+-                           nlo = MIN2(lo, e->lo);
+-                           nhi = MAX2(hi, e->hi);
+-                        }
+-                        memcpy(e->data, cached_host + nlo, nhi - nlo);
+-                        e->va = cached_va;
+-                        e->lo = nlo;
+-                        e->hi = nhi;
+-                        e->epoch = ep;
+-                        src = e->data + (lo - nlo);
+-                        __atomic_fetch_add(&panvk_rp4_ubo_stat[0], 1, __ATOMIC_RELAXED);
+-                        __atomic_fetch_add(&panvk_rp4_ubo_stat[1], nhi - nlo, __ATOMIC_RELAXED);
+-                     }
+-                  }
+-               }
+-               if (!src) {
+-                  memcpy(local, cached_host + lo, hi - lo);
+-                  src = local;
+-                  __atomic_fetch_add(&panvk_rp4_ubo_stat[0], 1, __ATOMIC_RELAXED);
+-                  __atomic_fetch_add(&panvk_rp4_ubo_stat[1], hi - lo, __ATOMIC_RELAXED);
+-               }
++               if (!tls)
++                  tls = &rp4_ubo_tls;
++               /* rp4 p99b: see rp4_uc_fetch(). */
++               struct rp4_uc_counts cnt = {0};
++               const uint8_t *src = rp4_uc_fetch(
++                  &tls->uc, rp4_uc_mode(),
++                  __atomic_load_n(&panvk_rp4_ubo_epoch, __ATOMIC_ACQUIRE),
++                  cached_va, cached_host, lo, hi, local, &cnt);
++               st_copies += cnt.copies;
++               st_bytes += cnt.bytes;
++               st_hits += cnt.hits;
+                local_src = src;
+                local_lo = lo;
+                local_hi = hi;
+@@ -174,8 +310,8 @@ rp4_fill_ubo_relocs(struct panvk_cmd_buffer *cmdbuf,
+             if (off >= local_lo && off + 4 <= local_hi)
+                memcpy(&v, local_src + (off - local_lo), 4);
+             else {
+-               extern uint64_t panvk_rp4_ubo_stat[4];
+-               __atomic_fetch_add(&panvk_rp4_ubo_stat[3], 1, __ATOMIC_RELAXED);
++               if (!cached_direct)
++                  st_words++;
+                memcpy(&v, cached_host + off, 4);
+             }
+             resolved++;
+@@ -197,6 +333,20 @@ rp4_fill_ubo_relocs(struct panvk_cmd_buffer *cmdbuf,
+       memcpy((uint8_t *)repeat_faus + 4 * i, &v, sizeof(v));
+    }
+ 
++   if (st_copies | st_hits | st_words) {
++      /* rp4 p99b: no shared atomics per copy; the 2 s profile log reads
++       * panvk_rp4_ubo_stat[] at most RP4_STAT_BATCH operations late. */
++      extern uint64_t panvk_rp4_ubo_stat[4];
++      if (!tls)
++         tls = &rp4_ubo_tls;
++      tls->stat.v[0] += st_copies;
++      tls->stat.v[1] += st_bytes;
++      tls->stat.v[2] += st_hits;
++      tls->stat.v[3] += st_words;
++      if (rp4_ubo_tstat_tick(&tls->stat, (uint32_t)(st_copies + st_hits + st_words)))
++         rp4_ubo_tstat_flush(&tls->stat, panvk_rp4_ubo_stat);
++   }
++
+    if (ngather) {
+       struct pan_ptr pairs =
+          panvk_cmd_alloc_dev_mem(cmdbuf, desc, ngather * 16, 16);
+@@ -214,16 +364,17 @@ rp4_fill_ubo_relocs(struct panvk_cmd_buffer *cmdbuf,
+       }
+    }
+ 
+-   if (resolved || unresolved || ngather) {
++   if (resolved || unresolved || ngather || bg_words) {
+       /* Verify a populated table at draw time, including cache hits. */
+       static int first_vs = 0, first_fs = 0;
+       int *seen = shader->info.stage == MESA_SHADER_VERTEX ? &first_vs :
+                   shader->info.stage == MESA_SHADER_FRAGMENT ? &first_fs : NULL;
+       if (seen && unlikely(!p_atomic_read_relaxed(seen)) &&
+           p_atomic_cmpxchg(seen, 0, 1) == 0)
+-         mesa_logi("rp4: UBO table %s resolved %u unresolved %u gathered %u grouped",
++         mesa_logi("rp4: UBO table %s resolved %u unresolved %u gathered %u grouped"
++                   " %u at the batch head",
+                    seen == &first_vs ? "vertex" : "fragment",
+-                   resolved, unresolved, ngather);
++                   resolved, unresolved, ngather, bg_words);
+       panvk_rp4_ubo_push_stats(resolved, unresolved);
+    }
+    if (ngather)
+@@ -246,9 +397,18 @@ prepare_push_uniforms(struct panvk_cmd_buffer *cmdbuf,
+       return VK_SUCCESS;
+    }
+ 
++#if PAN_ARCH == 9
++   /* rp4 p99d (P8): a table the GPU may write words of gets cache lines of
++    * its own (see rp4_bg_finish()). */
++   const bool bg = rp4_bg_table(cmdbuf, shader, repeat_count);
++#else
++   const bool bg = false;
++#endif
++   const uint32_t fau_bytes =
++      shader->fau.total_count * sizeof(uint64_t) * repeat_count;
+    *push_uniforms = panvk_cmd_alloc_dev_mem(
+-      cmdbuf, desc, shader->fau.total_count * sizeof(uint64_t) * repeat_count,
+-      sizeof(uint64_t));
++      cmdbuf, desc, bg ? ALIGN_POT(fau_bytes, 64) : fau_bytes,
++      bg ? 64 : sizeof(uint64_t));
+ 
+    if (!push_uniforms->gpu)
+       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+@@ -311,7 +471,8 @@ prepare_push_uniforms(struct panvk_cmd_buffer *cmdbuf,
+ #if PAN_ARCH >= 9
+       rp4_fill_ubo_relocs(cmdbuf, shader, desc_state, repeat_faus,
+                           push_uniforms->gpu +
+-                             r * shader->fau.total_count * sizeof(uint64_t));
++                             r * shader->fau.total_count * sizeof(uint64_t),
++                          bg);
+ #endif
+    }
+ 
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index b1107cd7f5d554f43ed2c0127badde06920da12a..358fb587a6f9da3b655efa6bc8c9557ca147a6c9 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -705,6 +705,9 @@ panvk_finish_null_descs(struct panvk_device *dev)
+ #include <sched.h>
+ #include <pthread.h>
+ #include "util/os_misc.h"
++#include "util/os_time.h"
++#define RP4_P99D_WITH_OPTIONS
++#include "panvk_rp4_p99d.h"
+ 
+ static unsigned long rp4_bigcore_mask;
+ 
+@@ -794,6 +797,64 @@ rp4_adpf_refresh(const int32_t *tids, unsigned n)
+              rp4_adpf_target_ns / 1000);
+ }
+ 
++/* rp4 p99d (P7): -1 = an explicit PANVK_BIGCORE mask (one mask for the
++ * p99c thread list), 0 = legacy (0xf0 for that list, the p99c default),
++ * 1..7 = role-based placement (panvk_rp4_p99d.h; 5..7 since p99e, 5 and 6
++ * follow the B core's frequency). */
++static int rp4_aff_mode = -1;
++
++static uint32_t
++rp4_aff_read_list(const char *path, bool *ok)
++{
++   char buf[128];
++   *ok = false;
++   FILE *f = fopen(path, "r");
++   if (!f)
++      return 0;
++   const bool got = fgets(buf, sizeof(buf), f) != NULL;
++   fclose(f);
++   if (!got)
++      buf[0] = 0; /* an empty file is an empty list */
++   return rp4_cpulist_parse(buf, ok);
++}
++
++/* Online CPUs that are not isolated. */
++static uint32_t
++rp4_aff_read_avail(void)
++{
++   bool on_ok, iso_ok;
++   const uint32_t online =
++      rp4_aff_read_list("/sys/devices/system/cpu/online", &on_ok);
++   uint32_t isolated =
++      rp4_aff_read_list("/sys/devices/system/cpu/isolated", &iso_ok);
++   if (!iso_ok)
++      isolated = 0;
++   return rp4_aff_avail(online, on_ok, isolated);
++}
++
++static void
++rp4_aff_set(cpu_set_t *set, uint32_t mask)
++{
++   CPU_ZERO(set);
++   for (int c = 0; c < 32; c++)
++      if (mask & (1u << c))
++         CPU_SET(c, set);
++}
++
++/* rp4 p99e (P7 v2): one sample of the B core's current frequency (MediaTek
++ * PPM, world-readable); false when it cannot be read or parsed. */
++static bool
++rp4_aff_read_b_khz(uint32_t *khz)
++{
++   char buf[64];
++   FILE *f = fopen(RP4_AFF_B_FREQ_PATH, "r");
++   if (!f)
++      return false;
++   const bool got = fgets(buf, sizeof(buf), f) != NULL;
++   fclose(f);
++   return got && rp4_aff_parse_khz(buf, khz);
++}
++
+ static void *
+ rp4_bigcore_thread(void *arg)
+ {
+@@ -803,8 +864,60 @@ rp4_bigcore_thread(void *arg)
+    for (int c = 0; c < 64; c++)
+       if (rp4_bigcore_mask & (1ul << c))
+          CPU_SET(c, &set);
++   const int mode = rp4_aff_mode;
++   const bool roles = mode >= 1;
++   /* p99e: modes 5 and 6 also wake every RP4_AFF_THERMAL_MS to read the B
++    * core's frequency (one small file); /proc/self/task is only rescanned
++    * when the rescan is due or the B-core state flipped. */
++   const bool thermal = rp4_aff_mode_thermal(mode);
++   const int64_t t0 = os_time_get_nano();
++   uint64_t last_sig = 0;
++   unsigned stable = 0;
++   uint32_t last_avail = UINT32_MAX;
++   struct rp4_aff_thermal th = {0};
++   bool first = true, read_fail_logged = false;
++   uint64_t last_scan_ms = 0, last_read_ms = 0;
++   unsigned scan_ms = RP4_AFF_FAST_MS;
+    for (;;) {
++      bool flip = false;
++      if (thermal) {
++         const uint64_t now_ms =
++            (uint64_t)(os_time_get_nano() - t0) / 1000000ull;
++         if (first || now_ms - last_read_ms >= RP4_AFF_THERMAL_MS) {
++            uint32_t khz = 0;
++            const bool valid = rp4_aff_read_b_khz(&khz);
++            if (!valid && !read_fail_logged) {
++               read_fail_logged = true;
++               mesa_logi("rp4 affinity: %s unreadable, B core taken as not "
++                         "throttled (p99e)", RP4_AFF_B_FREQ_PATH);
++            }
++            flip = rp4_aff_thermal_sample(&th, valid, khz);
++            last_read_ms = now_ms;
++         }
++         if (!first && !flip && now_ms - last_scan_ms < scan_ms) {
++            /* an intermediate tick: no rescan */
++            usleep(rp4_aff_tick_ms(scan_ms, now_ms - last_scan_ms,
++                                   now_ms - last_read_ms) * 1000u);
++            continue;
++         }
++         last_scan_ms = now_ms;
++      }
++      first = false;
++      /* p99d: role masks follow CPU hotplug and isolation (PPM). */
++      const uint32_t avail = roles ? rp4_aff_read_avail() : RP4_AFF_ALL;
++      cpu_set_t role_set[RP4_AFF_ROLES];
++      uint32_t role_mask[RP4_AFF_ROLES] = {0};
++      if (roles) {
++         for (unsigned r = RP4_AFF_CRIT; r < RP4_AFF_ROLES; r++) {
++            role_mask[r] = rp4_aff_effective(
++               rp4_aff_role_mask(mode, (enum rp4_aff_role)r, th.throttled),
++               avail);
++            rp4_aff_set(&role_set[r], role_mask[r]);
++         }
++      }
+       DIR *d = opendir("/proc/self/task");
++      uint64_t sig = 0;
++      unsigned by_role[RP4_AFF_ROLES] = {0};
+       if (d) {
+          struct dirent *e;
+          unsigned pinned = 0;
+@@ -820,12 +933,24 @@ rp4_bigcore_thread(void *arg)
+                continue;
+             if (fgets(comm, sizeof(comm), f)) {
+                comm[strcspn(comm, "\n")] = 0;
+-               if (rp4_thread_wanted(comm)) {
+-                  if (ntids < 64)
+-                     tids[ntids++] = atoi(e->d_name);
+-                  if (rp4_bigcore_mask &&
+-                      sched_setaffinity(atoi(e->d_name), sizeof(set), &set) == 0)
+-                     pinned++;
++               const int tid = atoi(e->d_name);
++               /* ADPF keeps the p99c thread list in every mode. */
++               const bool legacy = rp4_thread_wanted(comm);
++               if (legacy && ntids < 64)
++                  tids[ntids++] = tid;
++               if (roles) {
++                  const enum rp4_aff_role role = rp4_aff_role_of(comm);
++                  if (role != RP4_AFF_NONE) {
++                     sig = rp4_aff_sig_add(sig, tid, role);
++                     if (sched_setaffinity(tid, sizeof(role_set[role]),
++                                           &role_set[role]) == 0) {
++                        pinned++;
++                        by_role[role]++;
++                     }
++                  }
++               } else if (legacy && rp4_bigcore_mask &&
++                          sched_setaffinity(tid, sizeof(set), &set) == 0) {
++                  pinned++;
+                }
+             }
+             fclose(f);
+@@ -833,12 +958,52 @@ rp4_bigcore_thread(void *arg)
+          closedir(d);
+          rp4_adpf_refresh(tids, ntids);
+          static bool logged;
+-         if (!logged && pinned) {
++         if (!roles && !logged && pinned) {
+             mesa_logi("rp4 bigcore: pinned %u threads to mask 0x%lx", pinned, rp4_bigcore_mask);
+             logged = true;
+          }
++         if (roles && pinned && avail != last_avail) {
++            mesa_logi("rp4 affinity: mode=%d avail 0x%02x%s: crit %u -> 0x%02x, "
++                      "guest %u -> 0x%02x, timing %u -> 0x%02x, audio %u -> 0x%02x (p99e)",
++                      mode, avail,
++                      !thermal ? "" : th.throttled ? " B throttled" : " B at speed",
++                      by_role[RP4_AFF_CRIT], role_mask[RP4_AFF_CRIT],
++                      by_role[RP4_AFF_GUEST], role_mask[RP4_AFF_GUEST],
++                      by_role[RP4_AFF_TIMING], role_mask[RP4_AFF_TIMING],
++                      by_role[RP4_AFF_AUDIO], role_mask[RP4_AFF_AUDIO]);
++            last_avail = avail;
++         }
++      }
++      if (flip)
++         mesa_logi("rp4 affinity: mode=%d b_khz=%u -> %s: crit %u -> 0x%02x, "
++                   "guest %u -> 0x%02x, timing %u -> 0x%02x, audio %u -> 0x%02x (p99e)",
++                   mode, th.khz, th.throttled ? "throttled" : "at speed",
++                   by_role[RP4_AFF_CRIT], role_mask[RP4_AFF_CRIT],
++                   by_role[RP4_AFF_GUEST], role_mask[RP4_AFF_GUEST],
++                   by_role[RP4_AFF_TIMING], role_mask[RP4_AFF_TIMING],
++                   by_role[RP4_AFF_AUDIO], role_mask[RP4_AFF_AUDIO]);
++      /* p99e (modes 5..7): a change of the available CPUs or of the B-core
++       * state is a change of the set, as a thread change is. */
++      if (mode >= 5)
++         sig = rp4_aff_sig_state(sig, avail, th.throttled);
++      /* p99d: role modes back off to 5 s once the threads are stable; the
++       * explicit and legacy masks keep the p99c 500 ms. */
++      unsigned ms = RP4_AFF_FAST_MS;
++      if (roles) {
++         stable = sig == last_sig ? stable + 1 : 0;
++         last_sig = sig;
++         ms = rp4_aff_interval_ms(
++            (uint64_t)(os_time_get_nano() - t0) / 1000000ull, stable);
++      }
++      if (thermal) {
++         /* p99e: wake for the next B-core read, rescan after `ms`. */
++         scan_ms = ms;
++         const uint64_t now_ms =
++            (uint64_t)(os_time_get_nano() - t0) / 1000000ull;
++         ms = rp4_aff_tick_ms(scan_ms, now_ms - last_scan_ms,
++                              now_ms - last_read_ms);
+       }
+-      usleep(500000);
++      usleep(ms * 1000u);
+    }
+    return NULL;
+ }
+@@ -1012,6 +1177,49 @@ rp4_bigcore_start(void)
+    const char *e = os_get_option("PANVK_BIGCORE");
+    /* rp4 profile: default 0xf0 (the A78 cores of the Dimensity 1100); "0" = off. */
+    rp4_bigcore_mask = e && e[0] ? strtoul(e, NULL, 16) : 0xf0;
++   /* rp4 p99d (P7): with no PANVK_BIGCORE, PANVK_RP4_AFFINITY_MODE
++    * (debug.mesa.panvk.rp4.affinity_mode) picks the placement, default 5
++    * since p99e: GPU, VulkanWorker, GPUFencingThrea, the guest cores and
++    * the timing threads on cpu4-7 while the B core (cpu7) runs at speed;
++    * once PPM slows it (MT_CPU_DVFS_B below 1.9 GHz), the critical threads
++    * move to cpu4-6 and the guest and timing threads may use every core.
++    * Audio always on cpu0-3. 1..4 = the p99d role modes, 6 = 5 with
++    * everything on 0xff when hot, 7 = a static split, 0 = the p99c blanket
++    * 0xf0. An explicit PANVK_BIGCORE wins verbatim. */
++   if (e && e[0]) {
++      rp4_aff_mode = -1;
++      mesa_logi("rp4 affinity: mode=explicit bigcore mask 0x%lx (p99e)",
++                rp4_bigcore_mask);
++   } else {
++      rp4_aff_mode = rp4_p99d_option("PANVK_RP4_AFFINITY_MODE",
++                                     "debug.mesa.panvk.rp4.affinity_mode",
++                                     RP4_AFF_DEFAULT_MODE, 0, RP4_AFF_MODE_MAX);
++      const int m = rp4_aff_mode;
++      if (rp4_aff_mode_thermal(m))
++         mesa_logi("rp4 affinity: mode=%d crit 0x%02x guest 0x%02x timing 0x%02x "
++                   "audio 0x%02x; B throttled: crit 0x%02x guest 0x%02x "
++                   "timing 0x%02x audio 0x%02x; B-core poll %u ms, "
++                   "online/isolated-aware, rescan 500 ms then 5 s (p99e)",
++                   m, rp4_aff_role_mask(m, RP4_AFF_CRIT, false),
++                   rp4_aff_role_mask(m, RP4_AFF_GUEST, false),
++                   rp4_aff_role_mask(m, RP4_AFF_TIMING, false),
++                   rp4_aff_role_mask(m, RP4_AFF_AUDIO, false),
++                   rp4_aff_role_mask(m, RP4_AFF_CRIT, true),
++                   rp4_aff_role_mask(m, RP4_AFF_GUEST, true),
++                   rp4_aff_role_mask(m, RP4_AFF_TIMING, true),
++                   rp4_aff_role_mask(m, RP4_AFF_AUDIO, true),
++                   RP4_AFF_THERMAL_MS);
++      else if (m >= 1)
++         mesa_logi("rp4 affinity: mode=%d crit 0x%02x guest 0x%02x timing 0x%02x "
++                   "audio 0x%02x, online/isolated-aware, rescan 500 ms then 5 s (p99e)",
++                   m, rp4_aff_role_mask(m, RP4_AFF_CRIT, false),
++                   rp4_aff_role_mask(m, RP4_AFF_GUEST, false),
++                   rp4_aff_role_mask(m, RP4_AFF_TIMING, false),
++                   rp4_aff_role_mask(m, RP4_AFF_AUDIO, false));
++      else
++         mesa_logi("rp4 affinity: mode=0 legacy mask 0x%lx (p99e)",
++                   rp4_bigcore_mask);
++   }
+    const char *sp = os_get_option("PANVK_CPU_SPIN");
+    unsigned long spin = sp && sp[0] ? strtoul(sp, NULL, 16) : 0;
+    for (int c = 0; c < 8; c++) {
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index a241a6288b1880866b009c75538cb7c945d7dd22..a9ee8d350a81b50dce5d4b5947b51d7f9e432fb5 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -22,6 +22,10 @@
+ #include "panvk_physical_device.h"
+ #include "panvk_sampler.h"
+ #include "panvk_shader.h"
++#if PAN_ARCH == 9
++/* rp4 p99e (P8 v2): rp4_bg_tpl_entry() */
++#include "panvk_rp4_p99d.h"
++#endif
+ #include "panvk_v7_knobs.h"
+ #if PAN_ARCH >= 9
+ #include "panvk_gpu_prerast.h"
+@@ -4221,12 +4225,67 @@ shader_ftz_mode(struct panvk_shader_variant *shader)
+ }
+ #endif
+ 
++#if PAN_ARCH == 9
++/* rp4 p99e (P8 v2): the gather template of a plan (rp4_ubo_plan, see
++ * panvk_shader.h): entry k = the plan's k-th FAU word | its UBO word << 16
++ * (rp4_bg_tpl_entry()). False when a word does not fit. */
++static bool
++rp4_shader_tpl_build(const struct pan_fau_layout *fau,
++                     const struct rp4_ubo_plan *plan, uint32_t *tpl)
++{
++   for (unsigned k = 0; k < plan->count; ++k) {
++      const uint32_t dst = plan->indices[k];
++      if (dst >= fau->count ||
++          !rp4_bg_tpl_entry(dst, fau->words[dst].relocation.offset, &tpl[k]))
++         return false;
++   }
++   return true;
++}
++
++/* rp4 p99e (P8 v2): uploads the template of a VS or FS variant with pushed
++ * UBO words, from the device's RW pool like the shader's other descriptors
++ * (written and flushed once here, never written again, freed by
++ * panvk_shader_variant_destroy()). Without one (gather off, no plan, a word
++ * that does not fit, no memory) every draw of the shader takes the p99c CPU
++ * path. */
++static void
++rp4_shader_upload_tpl(struct panvk_device *dev,
++                      struct panvk_shader_variant *shader)
++{
++   const struct rp4_ubo_plan *plan = &shader->rp4_plan;
++   uint32_t tpl[PAN_MAX_PUSH];
++
++   STATIC_ASSERT(ARRAY_SIZE(plan->indices) <= ARRAY_SIZE(tpl));
++   if (!plan->count || plan->count > ARRAY_SIZE(tpl) ||
++       (shader->info.stage != MESA_SHADER_VERTEX &&
++        shader->info.stage != MESA_SHADER_FRAGMENT) ||
++       !panvk_per_arch(rp4_bg_enabled)() ||
++       !rp4_shader_tpl_build(&shader->info.fau, plan, tpl))
++      return;
++
++   struct panvk_priv_mem mem = panvk_pool_upload_aligned(
++      &dev->mempools.rw, tpl, plan->count * sizeof(uint32_t), 64);
++   if (!panvk_priv_mem_check_alloc(mem))
++      return;
++   if (!panvk_priv_mem_host_addr(mem)) {
++      panvk_pool_free_mem(&mem);
++      return;
++   }
++   shader->rp4_tpl_mem = mem;
++   shader->rp4_tpl_gpu = panvk_priv_mem_dev_addr(mem);
++}
++#endif
++
+ static VkResult
+ panvk_shader_upload(struct panvk_device *dev,
+                     struct panvk_shader_variant *shader,
+                     const VkAllocationCallbacks *pAllocator)
+ {
+    shader->code_mem = (struct panvk_priv_mem){0};
++#if PAN_ARCH == 9
++   shader->rp4_tpl_mem = (struct panvk_priv_mem){0};
++   shader->rp4_tpl_gpu = 0;
++#endif
+ 
+ #if PAN_ARCH < 9
+    shader->data_mem = (struct panvk_priv_mem){0};
+@@ -4381,6 +4440,11 @@ panvk_shader_upload(struct panvk_device *dev,
+    }
+ #endif
+ 
++#if PAN_ARCH == 9
++   /* rp4 p99e (P8 v2): last, after every step that can fail. */
++   rp4_shader_upload_tpl(dev, shader);
++#endif
++
+    return VK_SUCCESS;
+ }
+ 
+@@ -4391,6 +4455,10 @@ panvk_shader_variant_destroy(struct panvk_shader_variant *shader)
+    ralloc_free((void *)shader->nir_str);
+ 
+    panvk_pool_free_mem(&shader->code_mem);
++#if PAN_ARCH == 9
++   panvk_pool_free_mem(&shader->rp4_tpl_mem);
++   shader->rp4_tpl_gpu = 0;
++#endif
+ 
+ #if PAN_ARCH < 9
+    panvk_pool_free_mem(&shader->data_mem);

@@ -182,6 +182,9 @@ test('the profile export keeps only active switches and known driver labels', (t
   assert.throws(() => driverName('driver_path=/private/not-recognized.zip'), /Unrecognized/)
   assert.equal(driverName('driver_path=/private/Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct.zip'), 'PanVK 6g-afbc-h16-distinct')
   assert.equal(driverName('driver_path=/private/Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct-ta-p99c.zip'), 'PanVK 6g-afbc-h16-distinct-ta-p99c')
+  assert.equal(driverName('driver_path=/private/Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct-ta-p99e.zip'), 'PanVK 6g-afbc-h16-distinct-ta-p99e')
+  assert.match(snapshot(titles, folder, 'np168b', '2026-12-19'), /^Eden RP4 np168b · 2026-12-19 · Global driver PanVK 5m$/m)
+  for (const build of ['np', 'np168bb', '168b', 'np168B']) assert.throws(() => snapshot(titles, folder, build, '2026-12-19'), /verified build/)
   for (const value of ['fast_gpu_time=2', 'fast_gpu_time\\default=true\nfast_gpu_time=0', '',
                        normal + 'frame_pacing_mode=1', normal + 'rp4_lazy_clear=true', normal + 'rp4_idle_us=8',
                        normal.replace('speed_limit=100', 'speed_limit=200'), normal.replace('use_speed_limit=true', 'use_speed_limit=false')]) {
