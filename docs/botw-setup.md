@@ -8,7 +8,7 @@ We measured **about 30 FPS at 1× handheld (720p)** in three areas. You can set 
 
 The ZIP includes Eden RP4 np162, the PanVK Distinct driver, a game profile, an offline guide and a reference screenshot. This is a community build signed with a shared Android debug key. Get the APK and any updates directly from this project's releases.
 
-> **Newer builds.** This download is unchanged, and its profile still loads the Distinct driver. Our newest tested setup is Eden RP4 np168b with PanVK `6g-afbc-h16-distinct-ta-p99e`, which kept 95% of frames at or under 33.34 ms (30 fps) through 15 minutes of hot play ([results](../RESULTS.md#botw-thermal-steady-state-p90-30-fps-on-np168b-and-p99e-2026-12-19)). It isn't packaged for download yet. The [standalone game profile](../configs/botw-standalone/01007EF00011E000.ini) in this repository already names that driver, so use the profile from the ZIP with this guide.
+> **Newer kit.** The [rp4-np168b setup kit](https://github.com/gazhenko/rp4pro-switch-tuning/releases/tag/rp4-np168b) packages Eden RP4 np168b with PanVK `6g-afbc-h16-distinct-ta-p99e` and profiles for Breath of the Wild and Metroid Prime Remastered. Its guide is [setup.md](setup.md). This page describes the earlier np162 download, which is unchanged.
 
 Bring your own Switch copy of Breath of the Wild, its **1.9.0 update**, your `prod.keys` file and your Switch firmware ZIP. The setup ZIP contains no games, updates, keys, firmware or saves.
 

@@ -11044,3 +11044,138 @@ into BotW's profile
 2026-12-19; only its driver path changed, and the other 35 profiles are
 untouched.
 
+
+## Metroid Prime Remastered: deep Frigate, hot runs and a one-hour soak on np168b and p99e (2026-12-20)
+
+The 2026-12-15 Frigate result came from the landing pad. This round tested the
+rest of the Frigate Orpheon, including the Morph Ball rooms, held Metroid to 60
+fps once the handheld was warm, and checked BotW's new driver in Metroid's
+profile. The target is p90 at one refresh (16.67 ms), which is 60 fps; frames
+under 25 ms count as on time (1v). Every run used Eden RP4 `np168b` (MPR v1.0.0,
+720p 1× handheld, NCE) and zero `debug.*` properties. Percentiles are
+nearest-rank.
+
+### The whole Frigate on the device
+
+An agent played the Frigate from the landing pad to the save station beside
+the Reactor Core Entrance, the last room before the Parasite Queen, driving
+the controls over adb while `SurfaceFlinger --latency` recorded every frame.
+It used an infinite-energy cheat (a patch to the damage routine from the
+public switch-cheats-db) after two earlier attempts died to the fire in the
+Emergency Evacuation Area and the Biohazard Containment pirates. At each room
+it marked the entry and, in the Morph Ball rooms, rolled for 20 seconds. The
+driver was the then-promoted `distinct-ta`
+([segments](results/soak-mpr-frigate-route-np168b-dta-20261220.json)):
+
+| Segment | Mode | Time | fps | p90 ms | p99 ms | 1v | 2v / 3v+ frames |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Deck Beta Conduit Hall | Morph Ball | 20.3 s | 60.02 | 16.67 | 16.68 | 100.0% | 0 / 0 |
+| Biotech Research Area 1 | first person | 19.8 s | 59.92 | 16.67 | 16.68 | 99.8% | 2 / 0 |
+| Biotech Research Area 1 | Morph Ball | 19.8 s | 59.82 | 16.67 | 16.69 | 99.7% | 4 / 0 |
+| Biohazard Containment, lower floor | Morph Ball | 20.7 s | 60.02 | 16.67 | 16.69 | 100.0% | 0 / 0 |
+| Cargo Freight Lift to Deck Gamma (heaviest) | Morph Ball | 20.8 s | 59.54 | 16.67 | 16.77 | 99.2% | 10 / 0 |
+| Reactor Core Entrance | first person | 20.7 s | 59.78 | 16.67 | 16.70 | 99.6% | 5 / 0 |
+| Reactor Core Entrance | Morph Ball | 20.8 s | 59.83 | 16.67 | 16.69 | 99.7% | 4 / 0 |
+| **Whole route, landing pad to save station** | all | **7,000 s** | **59.87** | **16.67** | **16.69** | **99.8%** | 770 / 59 |
+
+AP stayed at 48.5–51.3 °C and the CPU peaked at 88.2 °C; Metroid runs far
+cooler than BotW (AP 61–62 °C). None of the 20-second samples had a frame of three refreshes or
+more; the route's 59 such frames fell in the long segments between samples,
+which include room loads, elevator rides and fights (the longest, 166.6 ms,
+in the Air Lock).
+So Metroid already met the target on `distinct-ta` everywhere on the Frigate;
+what was left was to confirm it hot and pick the driver for a release that
+also carries BotW.
+
+### Hot runs in the Reactor Core Entrance
+
+The benchmark loads a save made at that save station
+(`mpr-rp4-20261220-frigate-bench`, slot 2; the owner's slot 1 is verified
+before and restored after every run), walks out into the Reactor Core
+Entrance, morphs and rolls a circle while the room's turrets fire, until the
+AP sensor reaches 50 °C, about where Metroid levels off. It then records 60
+seconds of Morph Ball rolling and 60 seconds of first-person strafing with
+view sweeps. A screen classifier drives the menus, so the inputs only start
+once the save is loaded. The cheat stays on because Samus has 99 energy
+at this point and the turrets keep hitting her.
+
+| Run | Driver | Mode | fps | p90 ms | p95 ms | p99 ms | 1v | 2v | AP °C | GPU load |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| [base ball](results/bench-mpr-hot-base-dta-1-hot-ball-040350.json) | `distinct-ta` (then promoted) | Morph Ball | 59.87 | 16.67 | 16.67 | 16.69 | 99.75% | 9 | 50.3 | 59.8% |
+| [base fp](results/bench-mpr-hot-base-dta-1-hot-fp-040457.json) | `distinct-ta` | first person | 59.92 | 16.67 | 16.67 | 16.69 | 99.83% | 6 | 50.0 | 41.5% |
+| **[p99e ball](results/bench-mpr-hot-p99e-1-hot-ball-041711.json)** | **`distinct-ta-p99e`** | Morph Ball | **59.94** | 16.67 | 16.67 | 16.69 | **99.86%** | 5 | 50.3 | 57.6% |
+| **[p99e fp](results/bench-mpr-hot-p99e-1-hot-fp-041819.json)** | **`distinct-ta-p99e`** | first person | 59.87 | 16.67 | 16.68 | 16.70 | 99.75% | 9 | 51.2 | 70.0% |
+
+No run had a frame of three refreshes or more. The `p99e` first-person minute
+caught the turrets' lightning across the whole view (70% GPU load against
+41.5%) and still kept 99.75% of frames on time. The big core never dropped
+below 2,600 MHz, so `p99e`'s thermal placement had nothing to do here. Both
+drivers sit at the 60 fps ceiling and differ by a few frames a minute, inside
+the spread between runs. `p99e` became Metroid's driver
+([010012101468C000.ini](configs/per-game-rp4/010012101468C000.ini); only the
+driver path changed), so one driver now serves both games in the release.
+
+**Cheat control.** In the save station, where nothing shoots, three launches
+in turn (cheat off, on, off; 60 s Morph Ball each, then a second minute in the
+ball because the low pipes keep Samus from unmorphing there):
+
+| Run | fps (minute 1 / 2) | 1v | 2v |
+|---|---:|---:|---:|
+| [off](results/bench-mpr-hot-save-nocheat-1-hot-ball-042201.json) ([2](results/bench-mpr-hot-save-nocheat-1-hot-fp-042308.json)) | 59.89 / 59.90 | 99.78% / 99.80% | 8 / 7 |
+| [on](results/bench-mpr-hot-save-cheat-1-hot-ball-042541.json) ([2](results/bench-mpr-hot-save-cheat-1-hot-fp-042648.json)) | 59.90 / 59.84 | 99.81% / 99.69% | 7 / 11 |
+| [off again](results/bench-mpr-hot-save-nocheat-2-hot-ball-042924.json) | 59.88 / — | 99.77% | 8 |
+
+The cheat changes nothing measurable.
+
+**A crash.** About 146 seconds after launch, during the second minute of the
+last control run (cheat off), Eden's `GPU` thread crashed with a null pointer
+dereference (SIGSEGV at address `0xa8`) in `Tegra::DmaPusher::CallMethod`,
+called from `ProcessCommands`. The fault pattern fits a guest command naming a
+subchannel with no bound engine. `np165` only inlined `CallMethod` and added a
+batched path beside it that takes the same subchannel pointer; neither
+changes which engine a subchannel resolves to. It is the only Eden crash in
+about seven hours of Metroid on `np168b` today (the route hour above ran 2 h
+10 min in one process, and an earlier session about 1.5 h), and none of the
+BotW hours on `np168b` crashed. The benchmark scripts now stop sending input
+as soon as Eden's process changes, because Android reopened Eden's game list
+after the crash and the scripted presses started another game before cleanup
+closed it.
+
+### One hour in the Reactor Core Entrance on `p99e`
+
+The promoted profile then ran for one hour in the same room
+([mpr_soak.sh](harness/mpr/mpr_soak.sh)): it loaded the save, then alternated
+four-minute blocks of Morph Ball rolling and first-person strafing with
+charged shots while the turrets fired, with `SurfaceFlinger --latency`
+recording the whole time. The handheld was already warm from the control runs
+(AP 48.4 °C at the start), and the cheat stayed on
+([summary](results/soak-mpr-1h-np168b-p99e-20261220.json)).
+
+![Metroid Prime Remastered one-hour Frigate soak on np168b and p99e](shots/mpr-np168b-p99e-1h-soak.png)
+
+| Window | Frames | fps | 1v | p50 ms | p90 ms | p95 ms | p99 ms | CPU / AP °C | GPU load |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Q1 (0–15 min) | 53,936 | 59.91 | 99.82% | 16.66 | 16.67 | 16.67 | 16.69 | 70.8 / 49.2 | 52% |
+| Q2 (15–30 min) | 53,947 | 59.92 | 99.84% | 16.66 | 16.67 | 16.67 | 16.69 | 72.5 / 50.2 | 55% |
+| Q3 (30–45 min) | 53,885 | 59.91 | 99.81% | 16.66 | 16.67 | 16.67 | 16.69 | 72.2 / 50.3 | 55% |
+| Q4 (45–60 min) | 53,907 | 59.93 | 99.85% | 16.66 | 16.67 | 16.67 | 16.69 | 74.7 / 51.4 | 60% |
+| Morph Ball blocks | 110,956 | 59.93 | 99.84% | 16.66 | 16.67 | 16.67 | 16.69 | | |
+| First-person blocks | 101,783 | 59.91 | 99.82% | 16.66 | 16.67 | 16.67 | 16.69 | | |
+| **Whole hour** | **215,675** | **59.92** | **99.83%** | 16.66 | **16.67** | **16.67** | **16.69** | 72.5 / 50.3 | 55.5% |
+
+p90, p95 and p99 stayed at one refresh (under 16.8 ms) in all 60 minutes.
+Over the hour, 215,308 frames took one refresh, 366 took two (0.17%) and one
+took three (49.99 ms); none took longer, and p99.9 was 33.33 ms. The 2,936
+frames outside the two kinds of block are the switches between them. The
+capture had no gaps, Eden stayed in the foreground in one process for the
+whole hour and nothing crashed. AP averaged 50.3 °C (peak 52.7 °C) and the CPU
+72.5 °C (peak 81.3 °C); the big core stayed at 2,600 MHz and the GPU at
+836 MHz with 55.5% average load, and Eden used 4.64 GiB on average. Leaving
+out 1.5 s either side of the 17 screenshots changes no percentile.
+
+Metroid Prime Remastered meets its target, p90 at 60 fps, through an hour at
+its steady temperature on the same build and driver that hold Breath of the
+Wild at 30 fps. Both games ship together in the
+[rp4-np168b setup kit](https://github.com/gazhenko/rp4pro-switch-tuning/releases/tag/rp4-np168b),
+with the standalone [Metroid profile](configs/mpr-standalone/010012101468C000.ini)
+that bakes in the settings that were global on the test device.

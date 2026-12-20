@@ -4,7 +4,7 @@ This project tries to get Nintendo Switch games running at full speed on a
 **Retroid Pocket 4 Pro**, a ~$200 Android handheld (MediaTek Dimensity 1100, Mali-G77 GPU, 8 GB RAM), using the
 **Eden** emulator, without lowering the resolution.
 
-**Setting up Breath of the Wild?** [Download the RP4 Pro setup kit](https://github.com/gazhenko/rp4pro-switch-tuning/releases/tag/botw-np162) and follow the [walkthrough](docs/botw-setup.md) to install the tested build, load the driver and game profile, and check the frame rate in Kakariko.
+**Setting up Breath of the Wild or Metroid Prime Remastered?** [Download the RP4 Pro setup kit](https://github.com/gazhenko/rp4pro-switch-tuning/releases/tag/rp4-np168b) and follow the [walkthrough](docs/setup.md) to install the tested build, load the driver and each game's profile, and check the frame rate in Kakariko and on the Frigate Orpheon.
 
 Explore the [interactive benchmarks and gameplay demos](https://rp4p.gazhenko.dev) on a 3D Retroid Pocket 4 Pro.
 The [shared optimization tracker](https://rp4p.gazhenko.dev/#optimizations) shows where each emulator or driver change helped, where it hurt and which settings each game uses. The [website](web/README.md) rebuilds daily and on every push to main.
@@ -39,7 +39,7 @@ better here, at full 720p.
 | Hades | **60.0** | 36.0 | Fixes in our own Eden build, plus its game update (now applied) |
 | Zelda: Link's Awakening | **59.5** (59.54 over three launches in Mabe Village, 0 flashes) | 43.7 with light flashes | Our Eden build (now [np162](RESULTS.md#links-awakening-on-np162-2026-12-15)) with deferred clears and a copy fence wait, plus a game-specific PanVK driver |
 | Mario Kart 8 Deluxe | **59.8** (59.77 over five minutes of Grand Prix, 99.6% of frames on time) | wouldn't decrypt (needed newer keys) | Our Eden build ([np138](RESULTS.md#grand-prix-on-eden-rp4-np138-2026-12-13)) queues shared-memory requests and runs the game threads at higher priority. A full cup is still untested |
-| Metroid Prime Remastered | **60.0** (59.97 in Morph Ball across three Frigate rolls, 59.97 walking) | 31 in morph ball, ~53 on `6i` | [PanVK `6g-afbc-h16-distinct-ta`](RESULTS.md#metroid-prime-remastered-on-the-frigate-2026-12-15) fixes Mali-G77 `RAW_THREAD_FEATURES` decoding and splits Valhall v9 JM 1D/2D compute jobs across all 9 shader cores (`JS2_ACTIVE` 7.67 → 1.70 ms/f), plus skips redundant direct-GS barrier fills |
+| Metroid Prime Remastered | **59.9** ([59.92 over a one-hour Frigate soak](RESULTS.md#metroid-prime-remastered-deep-frigate-hot-runs-and-a-one-hour-soak-on-np168b-and-p99e-2026-12-20), p90/p95/p99 at 16.7 ms in all 60 minutes) | 31 in morph ball, ~53 on `6i` | [PanVK `6g-afbc-h16-distinct-ta`](RESULTS.md#metroid-prime-remastered-on-the-frigate-2026-12-15) fixes Mali-G77 `RAW_THREAD_FEATURES` decoding and splits Valhall v9 JM 1D/2D compute jobs across all 9 shader cores (`JS2_ACTIVE` 7.67 → 1.70 ms/f), plus skips redundant direct-GS barrier fills; it now runs on BotW's Eden `np168b` + `p99e` |
 | Hollow Knight: Silksong | **59.5** | 59.5 on first run | Nothing; new on the device, ran at 60 on our Eden build and current driver |
 | Pokémon Brilliant Diamond | **59.7** | 30 (game's own cap) | Lifted the cap with the speed-limit trick (below), then Eden fixes |
 | Tinykin | **59.8** | didn't boot, then 30 | Installed its update; speed-limit trick |
