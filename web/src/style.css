@@ -784,13 +784,13 @@ summary {
   --signal: #ffbb75;
 }
 .stage-short {
-  --signal: #75ebc1;
+  --signal: var(--gold);
 }
 .stage-soak {
   --signal: #7cc8ff;
 }
 .stage-guide {
-  --signal: var(--gold);
+  --signal: #75ebc1;
 }
 .game[open],
 .game:hover {
@@ -836,43 +836,51 @@ summary {
 .pips b.on {
   opacity: 1;
 }
-.pipeline {
+.stagebar {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 2px;
-  margin-top: 28px;
-  list-style: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 3px;
+  margin-top: 30px;
+}
+.stagebar button {
+  height: 22px;
+  background: var(--signal);
   padding: 0;
 }
-.pipeline li {
-  display: grid;
-  align-content: start;
-  gap: 4px;
-  padding: 14px 16px 16px;
-  background: #1a173b;
-  border-top: 3px solid var(--signal);
+.stagebar button:hover,
+.stagebar button:focus-visible {
+  outline: 2px solid var(--cream);
+  outline-offset: 2px;
 }
-.pipeline b {
-  color: var(--signal);
-  font-size: clamp(24px, 2.2vw, 34px);
+.stage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 26px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 15px;
+}
+.stage-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stage-legend li::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  background: var(--signal);
+}
+.stage-legend b {
+  color: var(--cream);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  line-height: 1;
 }
-.pipeline span {
-  color: var(--cream);
-  font-weight: 550;
-}
-.pipeline li.none {
-  border-top-color: var(--line);
-}
-.pipeline li.none b {
-  color: var(--muted);
-}
-.pipeline small {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.35;
+.stage-legend li.none {
+  opacity: 0.5;
 }
 .track {
   display: grid;
@@ -1276,9 +1284,6 @@ footer {
   .row {
     grid-template-columns: minmax(0, 1fr) 13% 12% 22% 18px;
   }
-  .pipeline {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 @media (max-width: 760px) {
   .controls {
@@ -1334,14 +1339,16 @@ footer {
     width: 4px;
     height: 9px;
   }
-  .pipeline {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .stagebar {
+    gap: 2px;
+    margin-top: 22px;
   }
-  .pipeline li {
-    padding: 12px;
+  .stagebar button {
+    height: 18px;
   }
-  .pipeline small {
-    display: none;
+  .stage-legend {
+    gap: 4px 16px;
+    font-size: 13px;
   }
   .track li {
     grid-template-columns: 100%;

@@ -203,12 +203,20 @@ function benchmarks() {
   $('#benchmarks').innerHTML = `
     <h2>Benchmarks</h2>
     <p><strong>${atLeast(2)} of ${games.length} games</strong> keep 90% of frames at their target at 720p in short runs. ${atLeast(3)} hold it through a one-hour soak, and ${atLeast(4)} ${atLeast(4) === 1 ? 'has' : 'have'} a published setup guide.</p>
-    <ol class="pipeline">${stages
+    <div class="stagebar" role="list" aria-label="Every game by stage">${[...games]
+      .sort((a, b) => b.stage - a.stage)
       .map(
-        (s, i) =>
-          `<li class="stage-${s.key}${games.some((g) => g.stage === i) ? '' : ' none'}"><b>${games.filter((g) => g.stage === i).length}</b><span>${s.label}</span><small>${s.hint}</small></li>`,
+        (g) =>
+          `<button role="listitem" class="stage-${stages[g.stage].key}" data-game="${games.indexOf(g)}" title="${escape(g.name)}: ${stages[g.stage].label}" aria-label="${escape(g.name)}, ${stages[g.stage].label}"></button>`,
       )
-      .join('')}</ol>
+      .join('')}</div>
+    <ul class="stage-legend">${[...stages]
+      .reverse()
+      .map((s) => {
+        const n = games.filter((g) => stages[g.stage] === s).length
+        return `<li class="stage-${s.key}${n ? '' : ' none'}" title="${s.hint}">${s.label} <b>${n}</b></li>`
+      })
+      .join('')}</ul>
     <div class="controls">
       <div class="filters" role="group" aria-label="Benchmark and demo filters">
         ${filters.map(([f, matches], i) => '<button aria-pressed="' + (i === 0) + '">' + f + ' <span>' + games.filter(matches).length + '</span></button>').join('')}
@@ -271,6 +279,17 @@ function benchmarks() {
         tabs[0].click()
         input.focus()
       }
+  }
+  $('#benchmarks .stagebar').onclick = (e) => {
+    const block = e.target.closest('[data-game]')
+    if (!block) return
+    const game = games[Number(block.dataset.game)]
+    tabs[0].click()
+    input.value = game.name
+    page = 0
+    render()
+    $('#results .game')?.setAttribute('open', '')
+    $('.controls').scrollIntoView({ block: 'start', behavior: 'smooth' })
   }
   list.onclick = (e) => {
     const btn = e.target.closest('[data-demo]')
