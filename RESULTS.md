@@ -11179,3 +11179,137 @@ Wild at 30 fps. Both games ship together in the
 [rp4-np168b setup kit](https://github.com/gazhenko/rp4pro-switch-tuning/releases/tag/rp4-np168b),
 with the standalone [Metroid profile](configs/mpr-standalone/010012101468C000.ini)
 that bakes in the settings that were global on the test device.
+
+## Mario Kart 8 Deluxe: full cups and a one-hour Grand Prix soak on np168b (2026-12-20)
+
+Earlier Mario Kart results came from Mario Kart Stadium in 50cc, a few minutes at a time.
+This round played whole 150cc cups, chosen for their heavier tracks, from boot until the
+handheld was at full heat. It then ran one hour of Grand Prix, compared Breath of the
+Wild's driver against Mario Kart's own, and packaged the result with the other two games. The target
+is p90 at one refresh (16.67 ms), which is 60 fps. Frames under 25 ms count as on time (1v).
+Every run used Eden RP4 `np168b` with zero `debug.*` properties and the base game, version 1.0.0. That
+version is 32-bit, so it runs on Dynarmic, not NCE. The resolution was 720p (1× handheld).
+Percentiles are nearest-rank.
+
+### How a cup is driven
+
+No human drove. [`harness/mk8`](harness/mk8/README.md) launches the game and goes
+through the menus by reading the screen: title, Single Player, Grand Prix, 150cc, then the
+character and kart as saved, then the cup. From race 1, `SurfaceFlinger --latency`
+records every frame. The autopilot holds A, and Smart Steering keeps the kart on the
+track. A is released and pressed again every 5 s so menus register it, and L fires
+an item every 15 s. The kart usually finishes mid-pack, so the screen stays busy with other
+karts. A screen read every 4 s marks each race's start and end, and it counts as part of the measured load.
+Before every run the owner's `userdata.dat` was checked against the backup taken that
+morning, and it was restored afterwards, because a Grand Prix writes trophies into it.
+
+### Special Cup from a cool start, four configurations
+
+The Special Cup is Cloudtop Cruise, Bone-Dry Dunes, Bowser's Castle and Rainbow Road.
+Each run launched once the AP sensor had cooled to about 47 °C. By race 3 the
+CPU sensor read 100 °C and the big core (cpu7) was throttling. The real clock comes from
+`/proc/cpufreq/MT_CPU_DVFS_B`, since `scaling_cur_freq` does not show the
+thermal cap.
+
+| Run | Whole cup fps | p90 / p95 / p99 ms | 1v | Cloudtop | Bone-Dry | Bowser's Castle (fps, p90) | Rainbow Road | cpu7 MHz in Bowser's Castle |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **[Promoted, global PanVK `5m`](results/bench-mk8d-np168b-special-base5m-1-103119.json)** | **57.71** | **16.67** / 16.68 / 33.33 | 96.42% | 59.69 | 59.19 | **54.98, 16.68** | 57.82 | 1,777 |
+| [BotW's driver `distinct-ta-p99e`](results/bench-mk8d-np168b-special-p99e-1-101131.json) | 56.75 | 16.67 / 33.31 / 33.33 | 94.59% | 59.86 | 58.29 | 53.95, 33.31 | 54.97 | 2,348 |
+| [`5m`, guest spins 0, idle wait 0](results/bench-mk8d-np168b-special-nospin-1-105121.json) | 55.80 | 16.68 / 33.32 / 33.33 | 92.81% | 59.27 | 56.79 | 52.54, 33.32 | 55.10 | 1,851 |
+| [`5m`, CPU accuracy Unsafe](results/bench-mk8d-np168b-special-unsafe-1-111121.json) | 57.81 | 16.67 / 16.68 / 33.33 | 96.63% | 59.91 | 58.94 | 55.22, 16.68 | 58.09 | 1,751 |
+
+Every run held 60 fps through the first race and dipped on Bowser's Castle, the
+heaviest track, once the handheld was hot. On `5m` that race's p90 stayed at one
+refresh (16.68 ms) while about 9% of its frames took two.
+
+**`p99e` is slower here although its clock is higher.** BotW's driver keeps
+cpu7 nearer full speed (2,348 against 1,777 MHz in Bowser's Castle). When cpu7 throttles, its
+thermal placement (mode 5) moves the game, timing and GPU threads off the big
+cores (game threads may then use any core, including the four
+efficiency cores). That helps BotW, but Mario Kart's three
+game threads are what limit it, and they slow down on the small cores. `5m` keeps Eden's
+threads on cpu4–7 regardless (`debug.mesa.panvk.bigcore` default `f0`). Bowser's Castle
+fell to p90 33.31 ms on `p99e`, and Rainbow Road to 54.97 fps against 57.82. Mario
+Kart stays on `5m`.
+
+**Lock spinning is worth its heat.** The profile spins up to 16,384 times on a
+guest lock and waits 8 µs before sleeping. Turning both off to save power made every race after the
+first slower (Bowser's Castle 52.54 fps, p90 33.32 ms). The spinning costs less
+heat than the wake-ups it avoids.
+
+**CPU accuracy Unsafe** came within 0.1 fps of the promoted profile over the cup
+(57.81 against 57.71). That is inside the run-to-run spread, so the profile keeps
+Auto, as it did after the [np47 trial](#mk8d-grand-prix-cpu-accuracy-unsafe-np47-2026-12-12).
+
+An earlier run of the same cup on `5m`, the first visit to these tracks with
+shaders still compiling, [averaged 58.89 fps](results/bench-mk8d-np168b-special-explore-093404.json)
+over 15 minutes, with p90 16.67 ms in every minute. It ran about 2 °C cooler (AP)
+through Bowser's Castle. The promoted profile already met the target at full heat,
+and nothing tried beat it, so it went into the hour unchanged.
+
+### One hour of Grand Prix on the promoted profile
+
+[`mk8_soak.sh`](harness/mk8/mk8_soak.sh) launched the game once AP was below 47 °C. It then
+played 150cc Grand Prix for one hour, switching cups after every fourth race, while
+`SurfaceFlinger --latency` recorded every frame. The plan was the Special, Lightning,
+Triforce and Bell Cups. After the Lightning Cup the game showed a new-part unlock. That screen
+took one of the scripted menu presses, so the D-pad move to the next cup landed on the
+kart screen and the Lightning Cup started again. The same happened at the next change.
+The hour was therefore the Special Cup and then the Lightning Cup three times (Tick-Tock Clock,
+Piranha Plant Slide, Grumble Volcano, N64 Rainbow Road): 14 finished races and part of a 15th. The
+labels in `cups.jsonl` were corrected from the cup-grid screenshots.
+A first attempt was stopped after 12 minutes. In its first race an item pushed the kart into a
+wall on Cloudtop Cruise. Smart Steering never reverses, so the kart stayed there for six
+minutes. [`scenelog.py`](harness/mk8/scenelog.py) now detects a frozen view, and the
+autopilot backs out. The hour below never needed it: every read moved by a score of
+19 or more, against a stuck threshold of 6
+([summary](results/soak-mk8d-1h-np168b-5m-20261220.json)).
+
+![Mario Kart 8 Deluxe one-hour Grand Prix soak on np168b and PanVK 5m](shots/mk8d-np168b-5m-1h-soak.png)
+
+| Window | Frames | fps | 1v | p90 ms | p95 ms | p99 ms | CPU / AP °C | cpu7 MHz |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Q1 (0–15 min) | 51,205 | 56.92 | 95.02% | 16.67 | 16.73 | 33.33 | 97.7 / 60.3 | 2,087 |
+| Q2 (15–30 min) | 51,024 | 56.67 | 94.53% | 16.68 | 33.31 | 33.33 | 98.7 / 62.9 | 1,926 |
+| Q3 (30–45 min) | 50,016 | 55.61 | 92.64% | 16.68 | 33.32 | 33.33 | 98.6 / 63.3 | 1,923 |
+| Q4 (45–60 min) | 50,563 | 56.13 | 93.52% | 16.68 | 33.32 | 33.33 | 98.7 / 63.4 | 1,859 |
+| Special Cup, 4 races | 46,320 | 56.96 | 94.79% | 16.67 | 33.31 | 33.33 | | |
+| Lightning Cup, 10 races and part of an 11th | 125,004 | 55.80 | 92.58% | 16.68 | 33.32 | 33.33 | | |
+| Menus, results and loading | 31,484 | 57.56 | 98.07% | 16.67 | 16.68 | 33.33 | | |
+| **Whole hour** | **202,808** | **56.33** | **93.93%** | **16.68** | 33.32 | 33.33 | 98.4 / 62.5 | 1,949 |
+
+The hour met the target. Its p90 was 16.675 ms, inside one refresh. Of the frames, 190,506 took one
+refresh, 11,934 took two (5.88%) and 368 took three or more. Forty-two frames exceeded 100 ms.
+Forty-one of them fell in menus and race loads, including the longest (699.8 ms, as the menus
+loaded Grumble Volcano). The other was a 116.6 ms frame in the middle of the last race. p90 stayed at
+one refresh in 45 of the 60 minutes. The 15 minutes that missed came from two tracks at full heat:
+
+| Track (all passes in the hour) | fps | p90 ms | 1v |
+|---|---:|---:|---:|
+| Cloudtop Cruise | 59.59 | 16.67 | 99.29% |
+| Bone-Dry Dunes | 58.54 | 16.67 | 97.61% |
+| Tick-Tock Clock | 58.19 | 16.67 | 96.91% |
+| Rainbow Road (Special) | 56.62 | 16.68 | 94.04% |
+| N64 Rainbow Road | 56.57 | 16.68 | 93.99% |
+| Piranha Plant Slide | 56.51 | 16.68 | 93.89% |
+| **Bowser's Castle** | **53.79** | **33.31** | 88.79% |
+| **Grumble Volcano** | **52.79** | **33.32** | 86.56% |
+
+Both are lava tracks. On them the CPU sensor sat at 100–102 °C and cpu7 averaged
+about 1.8 GHz instead of 2.6. The GPU stayed at 836 MHz with 60–70% load. The Special Cup run
+from a cooler start, before the hour, kept Bowser's Castle at p90 16.68 ms. These two tracks fall
+to 30 fps for about one frame in ten once the handheld is fully hot.
+
+The capture had no gaps. Eden stayed in the foreground in one process for the hour, and nothing
+crashed. AP averaged 62.5 °C (peak 64.2 °C), the hottest of the three games, and the CPU averaged
+98.4 °C (peak 102.6 °C). Eden used 5.42 GiB on average. Leaving out 1.5 s on either side of the
+15 milestone screenshots changes no percentile.
+
+Mario Kart 8 Deluxe meets its target, p90 at 60 fps over an hour of Grand Prix, on Eden RP4
+`np168b` with its own driver `5m`. It joins Breath of the Wild and Metroid in the
+[rp4-np168b-r2 setup kit](https://github.com/gazhenko/rp4pro-switch-tuning/releases/tag/rp4-np168b-r2).
+The kit includes the standalone [Mario Kart profile](configs/mk8-standalone/0100152000022000.ini), which
+bakes in 18 settings that were global on the test device and points at the `5m` driver. Building
+it exposed a bug in [`make_standalone.py`](harness/mpr/make_standalone.py): it replaced
+settings the game already set per-game (Mario Kart's `fast_gpu_time=2`) with the global
+values. It now keeps them. The Metroid and BotW kit profiles were not affected.

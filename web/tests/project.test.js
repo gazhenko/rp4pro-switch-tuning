@@ -106,6 +106,7 @@ test('published guides and one-hour soaks set the stage of the live dataset', ()
   const stage = (name) => stages[dataset.games.find((g) => g.name === name).stage].key
   assert.equal(stage('The Legend of Zelda: Breath of the Wild'), 'guide')
   assert.equal(stage('Metroid Prime Remastered'), 'guide')
+  assert.equal(stage('Mario Kart 8 Deluxe'), 'guide')
   assert.equal(stage('The Legend of Zelda: Tears of the Kingdom'), 'progress')
   for (const g of dataset.games) {
     if (g.soak) assert.ok(g.soak.minutes >= 58 && g.soak.p90 > 0, g.name)

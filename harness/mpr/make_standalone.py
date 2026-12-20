@@ -3,7 +3,8 @@
 
 Turn a promoted per-game profile (which leans on this device's global settings) into a standalone profile for a
 fresh Eden RP4 install: the same 19 keys the BotW standalone profile bakes in are switched to per-game values
-copied from the device's global config, and the driver path optionally points at DRIVER_ZIP. Everything else in
+copied from the device's global config (a key the profile already sets per-game keeps its own value), and the
+driver path optionally points at DRIVER_ZIP. Everything else in
 SRC_INI is kept byte-for-byte."""
 import re
 import sys
@@ -27,16 +28,21 @@ def main():
     if missing:
         sys.exit(f"global config lacks {missing}")
     lines = open(src, encoding="utf-8").read().split("\n")
-    out_lines, done = [], set()
+    out_lines, done, kept = [], set(), set()
     for line in lines:
         m = re.match(r"^([A-Za-z0-9_]+)\\use_global=(true|false)$", line)
+        if m and m.group(1) in KEYS and m.group(2) == "false":
+            done.add(m.group(1))  # the game already sets its own value: keep it
+            kept.add(m.group(1))
+            out_lines.append(line)
+            continue
         if m and m.group(1) in KEYS:
             k = m.group(1)
             out_lines += [f"{k}\\use_global=false", f"{k}\\default=false", f"{k}={gvals[k]}"]
             done.add(k)
             continue
         m = re.match(r"^([A-Za-z0-9_]+)(\\default)?=", line)
-        if m and m.group(1) in done and m.group(1) in KEYS:
+        if m and m.group(1) in done and m.group(1) in KEYS and m.group(1) not in kept:
             continue  # drop the source's own default/value lines for a key already rewritten
         if drv and line.startswith("driver_path="):
             line = "driver_path=" + DRV_DIR + drv
@@ -45,7 +51,8 @@ def main():
     if missing:
         sys.exit(f"source profile lacks use_global lines for {missing}")
     open(out, "w", encoding="utf-8").write("\n".join(out_lines))
-    print(f"wrote {out}: {len(done)} keys baked" + (f", driver {drv}" if drv else ""))
+    print(f"wrote {out}: {len(done) - len(kept)} keys baked, {len(kept)} already per-game"
+          + (f", driver {drv}" if drv else ""))
 
 
 if __name__ == "__main__":

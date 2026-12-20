@@ -1,0 +1,254 @@
+{
+ "game": "Mario Kart 8 Deluxe",
+ "title_id": "0100152000022000",
+ "run": "unsafe-1",
+ "description": "150cc Grand Prix, Special Cup, autopilot (A held, Smart Steering), from boot at AP ~47 C. 5m, Cpu.cpu_accuracy=2 (Unsafe)",
+ "eden": "np168b",
+ "config": [
+  "label=unsafe-1 driver=global: driver_path=/sdcard/Android/data/dev.eden.eden_emulator.rp4/files/gpu_drivers/Mesa-PanVK-26.3.1-rp4-g77-5m.zip extra_ini=Cpu.cpu_accuracy=2 cup=3 cc_row=2 races=4",
+  "Sun Dec 20 11:06:35 EST 2026",
+  "[launch] AP/CPU 46795 58356",
+  "[end] AP/CPU 62719 91445"
+ ],
+ "started_wall": 1797783081.18,
+ "wall_elapsed_s": 871.41,
+ "gaps_count": 0,
+ "all_frames": {
+  "frames": 50339,
+  "span_s": 870.73,
+  "fps_avg": 57.81,
+  "ft_ms_p50": 16.661,
+  "ft_ms_p90": 16.672,
+  "ft_ms_p95": 16.681,
+  "ft_ms_p99": 33.327,
+  "ft_ms_p999": 49.988,
+  "ft_ms_max": 449.853,
+  "ft_ms_mean": 17.297,
+  "ft_ms_p50_lin": 16.661,
+  "ft_ms_p90_lin": 16.672,
+  "ft_ms_p95_lin": 16.681,
+  "ft_ms_p99_lin": 33.327,
+  "fps_p50": 60.02,
+  "fps_p90": 59.98,
+  "fps_p95": 59.95,
+  "fps_p99": 30.01,
+  "cadence": {
+   "v1_lt25ms": 48645,
+   "v2_25_42ms": 1598,
+   "v3_42_58ms": 65,
+   "v4_58_75ms": 15,
+   "v5p_ge75ms": 16,
+   "ontime_le2v_pct": 99.809,
+   "exact_2v_pct": 3.174
+  }
+ },
+ "telemetry": {
+  "samples": 390,
+  "gpu_load_pct": {
+   "min": 0,
+   "avg": 64.9,
+   "max": 91
+  },
+  "gpu_mhz": {
+   "min": 836.0,
+   "avg": 836.0,
+   "max": 836.0
+  },
+  "policy4_mhz": {
+   "min": 1740.0,
+   "avg": 2379.1,
+   "max": 2600.0
+  },
+  "policy7_mhz": {
+   "min": 2600.0,
+   "avg": 2600.0,
+   "max": 2600.0
+  },
+  "b_mhz": {
+   "min": 658.8,
+   "avg": 2139.8,
+   "max": 2600.0
+  },
+  "l_mhz": {
+   "min": 1450.5,
+   "avg": 2535.2,
+   "max": 2600.0
+  },
+  "cpu_temp_c": {
+   "min": 81.6,
+   "avg": 97.3,
+   "max": 101.9
+  },
+  "ap_temp_c": {
+   "min": 52.2,
+   "avg": 60.3,
+   "max": 63.1
+  },
+  "batt_temp_c": {
+   "min": 25.0,
+   "avg": 25.0,
+   "max": 25.0
+  },
+  "batt_pct": {
+   "min": 100,
+   "avg": 100.0,
+   "max": 100
+  },
+  "rss_mb": {
+   "min": 4957.6,
+   "avg": 5337.2,
+   "max": 5480.3
+  },
+  "in_game_pct": 100.0
+ },
+ "segments": [
+  {
+   "start_s": 0.2,
+   "end_s": 188.4,
+   "kind": "race",
+   "track": "Cloudtop Cruise",
+   "frames": 11227,
+   "fps": 59.913,
+   "ft_ms_p50": 16.661,
+   "ft_ms_p90": 16.67,
+   "ft_ms_p95": 16.673,
+   "ft_ms_p99": 16.685,
+   "ft_ms_max": 33.345,
+   "ontime_1v_pct": 99.822,
+   "v2": 20,
+   "v3p": 0,
+   "b_mhz_avg": 2590,
+   "cpu_temp_c_avg": 91.8,
+   "ap_temp_c_avg": 55.9
+  },
+  {
+   "start_s": 188.4,
+   "end_s": 212.5,
+   "kind": "menu",
+   "frames": 1374,
+   "fps": 57.589,
+   "ft_ms_p50": 16.661,
+   "ft_ms_p90": 16.668,
+   "ft_ms_p95": 16.671,
+   "ft_ms_p99": 16.685,
+   "ft_ms_max": 449.853,
+   "ontime_1v_pct": 99.272,
+   "v2": 2,
+   "v3p": 8,
+   "b_mhz_avg": 2600,
+   "cpu_temp_c_avg": 89.1,
+   "ap_temp_c_avg": 57.9
+  },
+  {
+   "start_s": 212.5,
+   "end_s": 424.7,
+   "kind": "race",
+   "track": "Bone-Dry Dunes",
+   "frames": 12545,
+   "fps": 58.939,
+   "ft_ms_p50": 16.661,
+   "ft_ms_p90": 16.671,
+   "ft_ms_p95": 16.676,
+   "ft_ms_p99": 33.322,
+   "ft_ms_max": 116.625,
+   "ontime_1v_pct": 98.358,
+   "v2": 192,
+   "v3p": 14,
+   "b_mhz_avg": 2176,
+   "cpu_temp_c_avg": 98.7,
+   "ap_temp_c_avg": 60.3
+  },
+  {
+   "start_s": 424.7,
+   "end_s": 452.8,
+   "kind": "menu",
+   "frames": 1603,
+   "fps": 57.819,
+   "ft_ms_p50": 16.662,
+   "ft_ms_p90": 16.671,
+   "ft_ms_p95": 16.676,
+   "ft_ms_p99": 33.321,
+   "ft_ms_max": 349.889,
+   "ontime_1v_pct": 98.316,
+   "v2": 22,
+   "v3p": 5,
+   "b_mhz_avg": 2372,
+   "cpu_temp_c_avg": 97.2,
+   "ap_temp_c_avg": 61.4
+  },
+  {
+   "start_s": 452.8,
+   "end_s": 689.1,
+   "kind": "race",
+   "track": "Bowser's Castle",
+   "frames": 13097,
+   "fps": 55.217,
+   "ft_ms_p50": 16.662,
+   "ft_ms_p90": 16.681,
+   "ft_ms_p95": 33.322,
+   "ft_ms_p99": 33.333,
+   "ft_ms_max": 66.658,
+   "ontime_1v_pct": 91.731,
+   "v2": 1033,
+   "v3p": 50,
+   "b_mhz_avg": 1751,
+   "cpu_temp_c_avg": 100.0,
+   "ap_temp_c_avg": 62.4
+  },
+  {
+   "start_s": 689.1,
+   "end_s": 717.0,
+   "kind": "menu",
+   "frames": 1553,
+   "fps": 56.525,
+   "ft_ms_p50": 16.662,
+   "ft_ms_p90": 16.672,
+   "ft_ms_p95": 16.683,
+   "ft_ms_p99": 33.333,
+   "ft_ms_max": 366.543,
+   "ontime_1v_pct": 96.072,
+   "v2": 53,
+   "v3p": 8,
+   "b_mhz_avg": 2399,
+   "cpu_temp_c_avg": 96.1,
+   "ap_temp_c_avg": 62.4
+  },
+  {
+   "start_s": 717.0,
+   "end_s": 857.2,
+   "kind": "race",
+   "track": "Rainbow Road",
+   "frames": 8136,
+   "fps": 58.092,
+   "ft_ms_p50": 16.661,
+   "ft_ms_p90": 16.672,
+   "ft_ms_p95": 16.682,
+   "ft_ms_p99": 33.326,
+   "ft_ms_max": 66.637,
+   "ontime_1v_pct": 96.755,
+   "v2": 259,
+   "v3p": 5,
+   "b_mhz_avg": 1930,
+   "cpu_temp_c_avg": 100.0,
+   "ap_temp_c_avg": 62.8
+  },
+  {
+   "start_s": 857.2,
+   "end_s": 870.7,
+   "kind": "menu",
+   "frames": 775,
+   "fps": 56.934,
+   "ft_ms_p50": 16.661,
+   "ft_ms_p90": 16.67,
+   "ft_ms_p95": 16.675,
+   "ft_ms_p99": 33.329,
+   "ft_ms_max": 249.926,
+   "ontime_1v_pct": 97.677,
+   "v2": 13,
+   "v3p": 5,
+   "b_mhz_avg": 2074,
+   "cpu_temp_c_avg": 99.1,
+   "ap_temp_c_avg": 63.0
+  }
+ ]
+}

@@ -71,6 +71,9 @@ def poll_telemetry():
         clk=$(cat /sys/class/misc/mali0/device/clock 2>/dev/null || echo -1)
         p4=$(cat /sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq 2>/dev/null || echo -1)
         p7=$(cat /sys/devices/system/cpu/cpufreq/policy7/scaling_cur_freq 2>/dev/null || echo -1)
+        # MediaTek's DVFS tables report the clock the thermal policy really allows (scaling_cur_freq does not).
+        bk=$(awk '{{print $1; exit}}' /proc/cpufreq/MT_CPU_DVFS_B/cpufreq_freq 2>/dev/null || echo -1)
+        lk=$(awk '{{print $1; exit}}' /proc/cpufreq/MT_CPU_DVFS_L/cpufreq_freq 2>/dev/null || echo -1)
         cpu=-1; ap=-1; bat=-1
         for z in /sys/class/thermal/thermal_zone*; do
             t=$(cat "$z/type" 2>/dev/null)
@@ -86,7 +89,7 @@ def poll_telemetry():
             rss=$(awk '/^VmRSS:/{{print $2}}' "/proc/$pid/status" 2>/dev/null || echo -1)
         fi
         fg=$(dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity | grep -c '{PKG}/.*EmulationActivity')
-        printf '%s %s %s %s %s %s %s %s %s %s %s\\n' "$pid" "$gpu" "$clk" "$p4" "$p7" "$cpu" "$ap" "$bat" "$bcap" "$rss" "$fg"
+        printf '%s %s %s %s %s %s %s %s %s %s %s %s %s\\n' "$pid" "$gpu" "$clk" "$p4" "$p7" "$cpu" "$ap" "$bat" "$bcap" "$rss" "$fg" "${{bk:--1}}" "${{lk:--1}}"
     """
     line = sh(cmd, timeout=5.0).strip().splitlines()
     if not line:
@@ -115,6 +118,8 @@ def poll_telemetry():
         "batt_pct": to_int(parts[8]),
         "rss_mb": round(to_int(parts[9]) / 1024.0, 1) if to_int(parts[9]) > 0 else -1,
         "in_game": to_int(parts[10], 0) == 1,
+        "b_mhz": round(to_int(parts[11]) / 1000.0, 1) if len(parts) > 11 and to_int(parts[11]) > 0 else -1,
+        "l_mhz": round(to_int(parts[12]) / 1000.0, 1) if len(parts) > 12 and to_int(parts[12]) > 0 else -1,
     }
 
 
@@ -203,6 +208,8 @@ def summarize_telemetry(samples):
         "gpu_mhz": agg("gpu_mhz"),
         "policy4_mhz": agg("policy4_mhz"),
         "policy7_mhz": agg("policy7_mhz"),
+        "b_mhz": agg("b_mhz"),
+        "l_mhz": agg("l_mhz"),
         "cpu_temp_c": agg("cpu_temp_c"),
         "ap_temp_c": agg("ap_temp_c"),
         "batt_temp_c": agg("batt_temp_c"),
