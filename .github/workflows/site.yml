@@ -24,6 +24,7 @@ jobs:
           sparse-checkout: |
             web
             configs
+            docs
             results
             demos
           persist-credentials: false
