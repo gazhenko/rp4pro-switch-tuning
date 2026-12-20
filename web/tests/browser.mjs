@@ -100,6 +100,11 @@ try {
   assert.equal(await p.locator('.game:not(.stage-progress)').count(), 0)
   assert.equal(await p.locator('.stagebar button').count(), games.length)
   assert.equal(await p.locator('.stage-legend li').count(), 5)
+  // Pass stages count every game at that stage or later, so the legend matches the headline.
+  const legend = (await p.locator('.stage-legend b').allTextContents()).map(Number)
+  const reached = (i) => games.filter((g) => (i >= 2 ? g.stage >= i : g.stage === i)).length
+  assert.deepEqual(legend, [4, 3, 2, 1, 0].map(reached))
+  assert.equal(legend[1], games.filter((g) => g.soak && g.stage >= 3).length)
   await p.fill('#benchmarks input', 'impossible query X123456')
   await p.click('.empty button')
   await p.fill('#benchmarks input', 'pokemon')

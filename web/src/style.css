@@ -882,6 +882,11 @@ summary {
 .stage-legend li.none {
   opacity: 0.5;
 }
+.content > p.stage-note {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
 .track {
   display: grid;
   gap: 8px;

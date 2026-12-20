@@ -187,10 +187,13 @@ function notes(game) {
 }
 
 const atLeast = (stage) => games.filter((g) => g.stage >= stage).length
+// The pass stages build on each other: a game with a guide has also passed the soak and the short runs, so
+// those counts and filters include every game at that stage or later. In progress and Not tested are exact.
+const reached = (i) => (i >= 2 ? (g) => g.stage >= i : (g) => g.stage === i)
 const filters = [
   ['All games', () => true],
   ...stages
-    .map((s, i) => [s.label, (g) => g.stage === i])
+    .map((s, i) => [s.label, reached(i)])
     .reverse()
     .filter(([, matches]) => games.some(matches)),
   ['With demo', (g) => recorded.has(g.name)],
@@ -212,13 +215,14 @@ function benchmarks() {
           `<button role="listitem" class="stage-${stages[g.stage].key}" data-game="${games.indexOf(g)}" title="${escape(g.name)}: ${stages[g.stage].label}" aria-label="${escape(g.name)}, ${stages[g.stage].label}"></button>`,
       )
       .join('')}</div>
-    <ul class="stage-legend">${[...stages]
-      .reverse()
-      .map((s) => {
-        const n = games.filter((g) => stages[g.stage] === s).length
+    <ul class="stage-legend">${stages
+      .map((s, i) => {
+        const n = games.filter(reached(i)).length
         return `<li class="stage-${s.key}${n ? '' : ' none'}" title="${s.hint}">${s.label} <b>${n}</b></li>`
       })
+      .reverse()
       .join('')}</ul>
+    <p class="stage-note">Stages build on each other, so a game with a guide also counts as passing the soak and the short runs. Each block shows a game’s furthest stage.</p>
     <div class="controls">
       <div class="filters" role="group" aria-label="Benchmark and demo filters">
         ${filters.map(([f, matches], i) => '<button aria-pressed="' + (i === 0) + '">' + f + ' <span>' + games.filter(matches).length + '</span></button>').join('')}
