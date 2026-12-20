@@ -605,6 +605,36 @@ continuous 15-minute hot soak (29.69 fps, 96.77%, AP 61.3 °C).
 See [the BotW thermal steady-state results](../RESULTS.md#botw-thermal-steady-state-p90-30-fps-on-np168b-and-p99e-2026-12-19).
 
 
+#### Mario Kart off a throttled cpu7 (`p99f-mk8`, not promoted)
+
+[`6g-p99f-mk8.patch`](experiments/6g-p99f-mk8.patch) (2 files, +26/−14, applies to `refs/p99f-mk8/base` =
+`refs/p99e/tip`; `refs/p99f-mk8/tip` `6a187285cccbcbadd65420d18e4a806064c694e0`) adds a ninth placement mode
+and makes it the default of a Mario Kart build,
+`Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct-ta-p99f-mk8.zip` (zip SHA-256
+`74411efe375e80923684c1e98e7755377ed4534ff84df4f9f10b967b10688b23`, `.so` SHA-256
+`1e2a41a95b9af83fc968e7ed0cea8c86f9d1036b43f9cf358a66a588bd7557c1`, rebuilt byte for byte).
+Everything else is `p99e`; modes 0–7 are unchanged, and `PANVK_RP4_AFFINITY_MODE` /
+`debug.mesa.panvk.rp4.affinity_mode` now takes 0–8 (invalid values fall back to 8).
+
+| mode | crit | guest | timing | audio |
+|---|---|---|---|---|
+| 8, B at speed | 0xf0 | 0xf0 | 0xf0 | 0x0f |
+| 8, B throttled | 0x70 | 0x70 | 0x8f | 0x0f |
+
+The idea was that MediaTek's PPM drops cpu7 to 659 MHz while `scaling_cur_freq` still reads 2.6 GHz,
+so the scheduler keeps putting a heavy guest core there. Mode 8 uses `p99e`'s B-core poll and
+hysteresis, and when cpu7 throttles it puts the three guest cores on cpu4–6 with the critical
+threads, instead of mode 5's 0xff. The `p99e` P7 suite, ported with an independent mode-8 oracle,
+passes 33 of 33. That includes the TSan and ASan live runs and five new mutants of mode 8's lines,
+all caught.
+
+On the device the flips worked: 84 of them in one Special Cup, each logged
+`rp4 affinity: mode=8 b_khz=658750 -> throttled: crit 3 -> 0x70, guest 3 -> 0x70, timing 5 -> 0x8f`.
+It still lost to `5m`. With the five heavy threads on three cores, cpu4–6 clocked lower and
+Bowser's Castle fell to 53.27 fps and p90 33.32 ms. The same driver with mode 0 (`5m`'s blanket
+0xf0) matched `5m`, so the rest of the `p99` stack costs Mario Kart nothing. Mario Kart stays on
+`5m`. See [the Mario Kart placement results](../RESULTS.md#a-driver-that-keeps-mario-kart-off-a-throttled-cpu7-p99f-mk8).
+
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).

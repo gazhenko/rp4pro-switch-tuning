@@ -11313,3 +11313,51 @@ bakes in 18 settings that were global on the test device and points at the `5m` 
 it exposed a bug in [`make_standalone.py`](harness/mpr/make_standalone.py): it replaced
 settings the game already set per-game (Mario Kart's `fast_gpu_time=2`) with the global
 values. It now keeps them. The Metroid and BotW kit profiles were not affected.
+
+### A driver that keeps Mario Kart off a throttled cpu7 (`p99f-mk8`)
+
+In the hour, the slowest minutes came while cpu7 averaged 1.5–1.9 GHz, and it often sat at 659 MHz.
+The GPU never limited it: 836 MHz with 60–70% load. MediaTek's thermal policy slows cpu7 without
+telling the scheduler, because `scaling_cur_freq` still reads 2.6 GHz. So a profile taken in a race on
+`5m` showed every heavy thread spending part of its time on cpu7:
+
+| Thread | CPU, cool (one core = 100%) | CPU, whole hot cup |
+|---|---:|---:|
+| `CPUCore_0` | 69% | 73% |
+| `CPUCore_1` | 52% | 53% |
+| `CPUCore_2` | 46% | 48% |
+| `GPU` | 33% | 45% |
+| `VulkanWorker` | 23% | 28% |
+| timing threads (`HostTiming`, `VulkanPresent`, `CPUCore_3`, `nvservices`) together | 8.5% | 9.2% |
+
+[`p99f-mk8`](panvk/README.md#mario-kart-off-a-throttled-cpu7-p99f-mk8-not-promoted) is `p99e` with a new
+default placement, mode 8. While cpu7 runs at speed it is `5m`'s: every heavy thread on cpu4–7. Once
+cpu7 drops below 1.9 GHz, the GPU threads and the three guest cores move to cpu4–6 and the timing
+threads to cpu0–3 and cpu7. They move back after 5 s at 2.3 GHz or more. It ships as a default in
+the zip, with no `debug.*` property. Each run was a 150cc Special Cup, as above.
+
+| Run | Launch AP | Whole cup fps | p90 / p95 ms | 1v | Bowser's Castle (fps, p90) | Rainbow Road | cpu7 / cpu4–6 MHz in Bowser's Castle |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| [**`5m`, earlier today**](results/bench-mk8d-np168b-special-base5m-1-103119.json) | 46.5 °C | **57.71** | 16.67 / 16.68 | 96.42% | **54.98, 16.68** | 57.82 | 1,777 / 2,485 |
+| [**`5m`, control**](results/bench-mk8d-np168b-special-base5m-2-152044.json) | 46.7 °C | **57.11** | 16.67 / 16.69 | 95.28% | **54.45, 16.72** | 57.05 | 1,754 / 2,476 |
+| [`p99f-mk8`, mode 8](results/bench-mk8d-np168b-special-p99fmk8-2-150048.json) | 46.7 °C | 56.88 | 16.67 / 33.30 | 94.90% | 53.27, 33.32 | 56.42 | 2,300 / 2,400 |
+| [`p99f`, mode 0 (diagnostic build)](results/bench-mk8d-np168b-special-p99fm0-1-154134.json) | 43.7 °C | 57.36 | 16.67 / 16.69 | 95.66% | 54.87, 16.69 | 56.39 | 1,763 / 2,441 |
+| [`p99e`, mode 5](results/bench-mk8d-np168b-special-p99e-1-101131.json) | 47.4 °C | 56.75 | 16.67 / 33.31 | 94.59% | 53.95, 33.31 | 54.97 | 2,348 / 2,570 |
+| [`p99f-mk8`, cold start](results/bench-mk8d-np168b-special-p99fmk8-1-144215.json) | 34.7 °C | 58.37 | 16.67 / 16.68 | 97.55% | 56.51, 16.67 | 58.50 | 2,348 / 2,566 |
+
+The driver did what it was built to do. In the comparable run it flipped 84 times, each logged as
+`rp4 affinity: mode=8 b_khz=658750 -> throttled: crit 3 -> 0x70, guest 3 -> 0x70, timing 5 -> 0x8f`,
+and the thread samples showed the guest cores limited to cpu4–6 while hot. It still lost:
+0.5 fps under `5m`'s two-run mean over the cup, 1.4 fps on Bowser's Castle, and that race's p90 went
+to 33.32 ms. Freed of the heavy threads, cpu7 ran faster (2,300 against about 1,770 MHz), but cpu4–6
+ran slower (2,400 against about 2,480). The five heavy threads need about 2.5 cores when hot, and
+three cores could not carry them. The thermal limit acts on power across the big cores, so the
+work does better spread over four cores at a lower clock.
+
+The first run is left out of the comparison: it launched at 34.7 °C after the build, and its 58.37 fps
+reflects the cooler start. The diagnostic build is the same driver with mode 0, `5m`'s blanket
+0xf0, as the default. It matched `5m` (57.36 fps, Bowser's Castle p90 16.69 ms), although it launched
+about 3 °C cooler. The `p99` stack itself costs Mario Kart nothing. Both `p99e` and `p99f-mk8` lost
+because they move work off cpu7, `p99e` to every core and `p99f-mk8` to cpu4–6. Mario Kart stays on
+`5m`, and the [rp4-np168b-r2 kit](https://github.com/gazhenko/rp4pro-switch-tuning/releases/tag/rp4-np168b-r2)
+is unchanged.
