@@ -144,7 +144,9 @@ function track(game) {
       '1-hour soak',
       stage >= 3,
       soak
-        ? `p90 ${soak.p90.toFixed(2)} ms, ${soak.fps} FPS over ${soak.minutes} min ` + source('results/' + soak.file, 'Data')
+        ? `p90 ${soak.p90.toFixed(2)} ms, ${soak.fps} FPS over ${soak.minutes} min` +
+          (soak.minuteP90s?.length && soak.minutesOk !== undefined ? `, p90 within budget in ${soak.minutesOk} of ${soak.minuteP90s.length} minutes ` : ' ') +
+          source('results/' + soak.file, 'Data')
         : 'Not run yet',
     ],
     [
@@ -237,7 +239,7 @@ function benchmarks() {
       <summary>How are games tested?</summary>
       <p>We run Eden at 1× handheld resolution on a Retroid Pocket 4 Pro with a Dimensity 1100, Mali-G77 and 8 GB of RAM. Most runs use our PanVK driver. Some games run faster on Arm’s stock driver.</p>
       <p>We measure the frames Android presents during about 30 seconds of gameplay, repeat the scene and check for rendering errors. The current timer excludes frames from before the test and counts long pauses. Older results use the previous timer.</p>
-      <p>Each game moves through five stages. A game passes short runs when 90% of frames (p90) arrive within its frame budget in the sample run: 16.7 ms for 60 FPS games and 33.3 ms for games capped at 30. It passes the soak when p90 stays within budget over an hour of continuous play on a warm or hot handheld. A published guide comes with a setup kit in a GitHub release. Games that run at their native rate keep the pass recorded in the status table.</p>
+      <p>Each game moves through five stages. A game passes short runs when 90% of frames (p90) arrive within its frame budget in the sample run: 16.7 ms for 60 FPS games and 33.3 ms for games capped at 30. It passes the soak when p90 stays within budget over an hour of continuous play on a warm or hot handheld, and in at least 90% of that hour's minutes. A published guide comes with a setup kit in a GitHub release. Games that run at their native rate keep the pass recorded in the status table.</p>
       <div class="links">${source('harness/bench.py', 'Benchmark script')}${source('eden/README.md', 'Eden changes')}${source('panvk/README.md', 'PanVK driver')}</div>
     </details>`
   const input = $('#benchmarks .search input')

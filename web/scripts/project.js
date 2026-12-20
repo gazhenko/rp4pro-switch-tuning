@@ -72,7 +72,7 @@ export const stages = [
   { key: 'untested', label: 'Not tested', hint: 'No benchmark yet.' },
   { key: 'progress', label: 'In progress', hint: 'Tested, but 90% of frames are not at the target yet.' },
   { key: 'short', label: 'Passes short runs', hint: '90% of frames at the target in a benchmark run of seconds to minutes.' },
-  { key: 'soak', label: 'Passes 1-hour soak', hint: '90% of frames at the target through an hour of continuous play.' },
+  { key: 'soak', label: 'Passes 1-hour soak', hint: '90% of frames at the target over an hour of continuous play and in at least 90% of its minutes.' },
   { key: 'guide', label: 'Guide published', hint: 'A setup kit and guide are out in a GitHub release.' },
 ]
 
@@ -197,7 +197,16 @@ export function soakFor(name, files) {
     p90: all.ft_ms_p90,
     p95: all.ft_ms_p95,
     p99: all.ft_ms_p99,
+    // Each minute's p90, so a soak that averages out a slow stretch does not pass.
+    minuteP90s: (raw.minutes ?? []).map((m) => m.frame_stats?.ft_ms_p90).filter((p) => typeof p === 'number'),
   }
+}
+
+// A soak passes when p90 is within budget over the hour and in at least 90% of its minutes.
+export const soakPasses = (soak, limit) => {
+  if (!soak || limit === null || !(soak.p90 <= limit)) return false
+  const minutes = soak.minuteP90s ?? []
+  return !minutes.length || minutes.filter((p) => p <= limit).length >= 0.9 * minutes.length
 }
 
 // docs/guides.md lists the newest published guide per game.
@@ -217,7 +226,7 @@ export function stageOf({ passed, target, fps, run, soak, guide }) {
   const tested = passed || Boolean(run) || (fps && fps !== '—')
   // Games without a recorded sample (native-rate titles) keep their pass from STATUS.md.
   const short = run && limit ? run.p90 <= limit : passed
-  const soaked = short && Boolean(soak) && limit !== null && soak.p90 <= limit
+  const soaked = short && soakPasses(soak, limit)
   const published = soaked && Boolean(guide)
   const key = published ? 'guide' : soaked ? 'soak' : short ? 'short' : tested ? 'progress' : 'untested'
   return stages.findIndex((stage) => stage.key === key)
@@ -261,6 +270,8 @@ export function project() {
   for (const name of guides.keys()) if (!games.some((g) => g.name === name)) throw Error('Guide for unknown game ' + name)
   for (const game of games) {
     game.soak = soakFor(game.name, files)
+    if (game.soak && budget(game.target) !== null)
+      game.soak.minutesOk = game.soak.minuteP90s.filter((p) => p <= budget(game.target)).length
     game.guide = guides.get(game.name)
     game.stage = stageOf(game)
   }

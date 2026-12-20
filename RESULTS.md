@@ -11305,10 +11305,13 @@ crashed. AP averaged 62.5 °C (peak 64.2 °C), the hottest of the three games, a
 98.4 °C (peak 102.6 °C). Eden used 5.42 GiB on average. Leaving out 1.5 s on either side of the
 15 milestone screenshots changes no percentile.
 
-Mario Kart 8 Deluxe meets its target, p90 at 60 fps over an hour of Grand Prix, on Eden RP4
-`np168b` with its own driver `5m`. It joins Breath of the Wild and Metroid in the
-[rp4-np168b-r2 setup kit](https://github.com/gazhenko/rp4pro-switch-tuning/releases/tag/rp4-np168b-r2).
-The kit includes the standalone [Mario Kart profile](configs/mk8-standalone/0100152000022000.ini), which
+Over the hour Mario Kart 8 Deluxe held p90 at 60 fps, on Eden RP4 `np168b` with its own driver
+`5m`, but only in 45 of its 60 minutes. It first shipped with Breath of the Wild and Metroid in a
+three-game setup kit, `rp4-np168b-r2`. That release was withdrawn the same day, because the lava
+tracks do not hold the target. A soak now passes only when p90 is within budget over the hour and in
+at least 90% of its minutes, and Mario Kart gets a guide once it does. Breath of the Wild (55 of 60
+minutes) and Metroid (60 of 60) keep the [rp4-np168b kit](https://github.com/gazhenko/rp4pro-switch-tuning/releases/tag/rp4-np168b).
+The withdrawn kit included the standalone [Mario Kart profile](configs/mk8-standalone/0100152000022000.ini), which
 bakes in 18 settings that were global on the test device and points at the `5m` driver. Building
 it exposed a bug in [`make_standalone.py`](harness/mpr/make_standalone.py): it replaced
 settings the game already set per-game (Mario Kart's `fast_gpu_time=2`) with the global
@@ -11359,5 +11362,4 @@ reflects the cooler start. The diagnostic build is the same driver with mode 0, 
 0xf0, as the default. It matched `5m` (57.36 fps, Bowser's Castle p90 16.69 ms), although it launched
 about 3 °C cooler. The `p99` stack itself costs Mario Kart nothing. Both `p99e` and `p99f-mk8` lost
 because they move work off cpu7, `p99e` to every core and `p99f-mk8` to cpu4–6. Mario Kart stays on
-`5m`, and the [rp4-np168b-r2 kit](https://github.com/gazhenko/rp4pro-switch-tuning/releases/tag/rp4-np168b-r2)
-is unchanged.
+`5m`.

@@ -85,7 +85,7 @@ const stageKey = (game) => stages[stageOf(game)].key
 
 test('stages follow p90 within the frame budget and need every earlier stage', () => {
   const run = (p90) => ({ p90 })
-  const soak = (p90) => ({ p90 })
+  const soak = (p90, minuteP90s) => ({ p90, minuteP90s })
   const guide = { release: 'kit' }
   assert.equal(stageKey({ passed: false, target: 60, fps: '—' }), 'untested')
   assert.equal(stageKey({ passed: true, target: 30, fps: '29.8', run: run(49.98) }), 'progress')
@@ -94,6 +94,11 @@ test('stages follow p90 within the frame budget and need every earlier stage', (
   assert.equal(stageKey({ passed: true, target: 30, fps: '30', run: run(33.37) }), 'short')
   assert.equal(stageKey({ passed: true, target: 60, run: run(16.67), soak: soak(16.67) }), 'soak')
   assert.equal(stageKey({ passed: true, target: 60, run: run(16.67), soak: soak(16.9) }), 'short')
+  // The hour's p90 is not enough: at least 90% of its minutes must be within budget too.
+  const minutes = (ok, slow) => [...Array(ok).fill(16.67), ...Array(slow).fill(33.32)]
+  assert.equal(stageKey({ passed: true, target: 60, run: run(16.67), soak: soak(16.68, minutes(54, 6)), guide }), 'guide')
+  assert.equal(stageKey({ passed: true, target: 60, run: run(16.67), soak: soak(16.68, minutes(45, 15)), guide }), 'short')
+  assert.equal(stageKey({ passed: true, target: 60, run: run(16.67), soak: soak(16.68, minutes(53, 7)) }), 'short')
   assert.equal(stageKey({ passed: true, target: 30, run: run(33.33), soak: soak(33.33), guide }), 'guide')
   // A guide without a passing soak does not skip the soak stage.
   assert.equal(stageKey({ passed: true, target: 30, run: run(33.33), guide }), 'short')
@@ -106,7 +111,9 @@ test('published guides and one-hour soaks set the stage of the live dataset', ()
   const stage = (name) => stages[dataset.games.find((g) => g.name === name).stage].key
   assert.equal(stage('The Legend of Zelda: Breath of the Wild'), 'guide')
   assert.equal(stage('Metroid Prime Remastered'), 'guide')
-  assert.equal(stage('Mario Kart 8 Deluxe'), 'guide')
+  // Mario Kart's hour held p90 overall but only in 45 of 60 minutes (the lava tracks), so no soak pass.
+  assert.equal(stage('Mario Kart 8 Deluxe'), 'short')
+  assert.equal(dataset.games.find((g) => g.name === 'Mario Kart 8 Deluxe').soak.minutesOk, 45)
   assert.equal(stage('The Legend of Zelda: Tears of the Kingdom'), 'progress')
   for (const g of dataset.games) {
     if (g.soak) assert.ok(g.soak.minutes >= 58 && g.soak.p90 > 0, g.name)
