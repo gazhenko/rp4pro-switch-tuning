@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""symbolize.py <prof.txt> <lib basename>=<local elf> ... [--top N] [--thread NAME]
+"""symbolize.py <prof.txt> <lib basename>=<local elf> ... [--top N] [--thread NAME] [--callers TEXT [--depth N]]
 Symbolizes a PANVK_PROF capture (driver in-process sampler, see panvk/README.md). Needs llvm-readelf and
-llvm-symbolizer on PATH. Prints self-time by function (pc), inclusive time (any frame), and per-library split."""
+llvm-symbolizer on PATH. Prints self-time by function (pc), inclusive time (any frame), and per-library split.
+--callers TEXT also prints, per thread, the call chains above the first frame whose name contains TEXT
+(DEPTH frames, default 4), with the share of the thread's samples each chain holds."""
 import sys, re, subprocess, collections, os
 args = sys.argv[1:]; top = 40; thread = None
 if '--top' in args: i = args.index('--top'); top = int(args[i + 1]); del args[i:i + 2]
 if '--thread' in args: i = args.index('--thread'); thread = args[i + 1]; del args[i:i + 2]
+callers = None; depth = 4
+if '--callers' in args: i = args.index('--callers'); callers = args[i + 1]; del args[i:i + 2]
+if '--depth' in args: i = args.index('--depth'); depth = int(args[i + 1]); del args[i:i + 2]
 prof = args[0]; elfs = dict(a.split('=', 1) for a in args[1:])
 maps = []; tnames = {}; samples = []
 for l in open(prof, errors='replace'):
@@ -92,3 +97,12 @@ for tn, sts in sorted(by_thread.items(), key=lambda x: -len(x[1])):
     if lc:
         print('  libc self-time by first non-libc caller:')
         for k, v in lc.most_common(top): print('   %5.1f%%  %s' % (100 * v / n, k))
+    if callers:
+        ch = collections.Counter()
+        for st in sts:
+            nm = [name(a, k == 0) for k, a in enumerate(st)]
+            hit = next((k for k, x in enumerate(nm) if callers in x), None)
+            if hit is not None: ch[' <- '.join(nm[hit:hit + 1 + depth])] += 1
+        if ch:
+            print('  call chains from %s (%.1f%% of samples):' % (callers, 100 * sum(ch.values()) / n))
+            for k, v in ch.most_common(top): print('   %5.1f%%  %s' % (100 * v / n, k))

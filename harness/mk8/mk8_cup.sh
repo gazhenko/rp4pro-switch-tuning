@@ -3,7 +3,9 @@
 # recorded the whole time and each race marked by scenelog.py. Stops after RACES (4) races or MAXMIN (25) minutes.
 #   [DRIVER_ZIP=Mesa-...zip] [EXTRA_INI="Section.key=v ..."] [CUP=3] [CC_ROW=2] [MINAP=0] bash mk8_cup.sh LABEL
 # MINAP (millidegrees) waits for the AP sensor to cool below it before launching, so runs start alike.
-# Safety: device lock, no debug props, owner save verified before and restored after, per-game ini restored.
+# DIAG_PROPS="debug.x=v ..." sets diagnostic properties (a profiler, say) after the no-props check; the
+# cleanup clears them again and checks. Runs with them are diagnostics, not benchmarks.
+# Safety: device lock, no debug props left, owner save verified before and restored after, per-game ini restored.
 set -uo pipefail
 K="$(cd "$(dirname "$0")" && pwd)"; H="$(cd "$K/.." && pwd)"
 export EDEN_PKG=dev.eden.eden_emulator.rp4 DEVLOCK_OWNER=switch-tuning
@@ -21,6 +23,9 @@ cleanup() {
   [ -n "$SL" ] && wait "$SL" 2>/dev/null
   adb logcat -d | grep -iE 'MESA|panvk|kbase|fault|DEVICE_LOST|Fatal|SIGSEGV|tombstone' | tail -n 80 > "$OUT/logcat_key.txt"
   adb shell am force-stop $PKG
+  for kv in ${DIAG_PROPS:-}; do adb shell setprop "${kv%%=*}" "''"; done
+  left=$(adb shell 'getprop | grep -E "debug\.(eden|mesa)" | grep -v "\[\]$" || true' | tr -d '\r')
+  [ -z "$left" ] || echo "WARNING: debug props still set: $left" >&2
   [ -f "$OUT/promoted_ini.bak" ] && { adb push "$OUT/promoted_ini.bak" "$DEV_INI" >/dev/null; adb shell chmod 664 "$DEV_INI"; }
   bash "$K/mk8_save.sh" restore
   [ "${KEEP_LOCK:-0}" = 1 ] || { adb shell svc power stayon false; bash "$H/devlock.sh" release; }
@@ -31,12 +36,13 @@ adb shell am force-stop dev.eden.eden_emulator $PKG
 bad=$(adb shell 'getprop | grep -E "debug\.(eden|mesa)" | grep -v "\[\]$" || true' | tr -d '\r')
 [ -z "$bad" ] || { echo "debug props set: $bad" >&2; exit 2; }
 bash "$K/mk8_save.sh" verify || exit 2
+for kv in ${DIAG_PROPS:-}; do adb shell setprop "${kv%%=*}" "${kv#*=}"; echo "diag prop ${kv%%=*}=$(adb shell getprop "${kv%%=*}" | tr -d '\r')"; done
 adb pull "$DEV_INI" "$OUT/promoted_ini.bak" >/dev/null
 [ -n "${DRIVER_ZIP:-}" ] && python3 -I "$H/pgcfg.py" $TID "GpuDriver.driver_path=$DRV_DIR/$DRIVER_ZIP"
 # shellcheck disable=SC2086
 [ -n "${EXTRA_INI:-}" ] && python3 -I "$H/pgcfg.py" $TID $EXTRA_INI
 drv=$(adb shell "grep -E '^driver_path=' $DEV_INI" | tr -d '\r'); [ -n "$drv" ] || drv="global: $(adb shell "grep -E '^driver_path=' /sdcard/Android/data/$PKG/files/config/config.ini" | tr -d '\r')"
-{ echo "label=$LABEL driver=$drv extra_ini=${EXTRA_INI:-} cup=${CUP:-3} cc_row=${CC_ROW:-2} races=$RACES"; date; } > "$OUT/config.txt"; cat "$OUT/config.txt"
+{ echo "label=$LABEL driver=$drv extra_ini=${EXTRA_INI:-} cup=${CUP:-3} cc_row=${CC_ROW:-2} races=$RACES${DIAG_PROPS:+ diag_props=$DIAG_PROPS}"; date; } > "$OUT/config.txt"; cat "$OUT/config.txt"
 adb shell svc power stayon usb
 if [ "$MINAP" -gt 0 ]; then
   while read -r a c <<<"$(temps)"; [ "${a:-0}" -gt "$MINAP" ]; do echo "[cool] AP=$a CPU=$c"; sleep 30; done

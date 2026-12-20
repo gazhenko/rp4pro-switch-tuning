@@ -1,8 +1,8 @@
 #!/bin/bash
 # mk8_nav.sh OUTDIR : launch MK8D in Eden RP4 and start a Grand Prix: CC_ROW (2 = 150cc) and CUP (0-11, cups in
 # reading order of the 6x2 grid; 3 = Special). Returns 0 once the first race's coin and lap counters show.
-# A fresh boot opens the cup grid on the Mushroom Cup, so the cup is reached with fixed D-pad moves; the
-# "Start Grand Prix?" prompt is saved as OUTDIR/cup-prompt.png to confirm which cup started.
+# pick_cup.sh reads the cup cursor from the grid and starts the cup; the "Start Grand Prix?" prompt is saved as
+# OUTDIR/cup-prompt.png to confirm which cup started.
 K="$(cd "$(dirname "$0")" && pwd)"; OUT=${1:?outdir}; PKG=dev.eden.eden_emulator.rp4
 H="$(cd "$K/.." && pwd)"
 CC_ROW=${CC_ROW:-2}; CUP=${CUP:-3}; IN=$K/../mpr/in.sh
@@ -39,16 +39,5 @@ select_row 0 310 107 173 238 303 || exit 2      # Grand Prix
 "$IN" p:a:0.2; sleep 4
 select_row "$CC_ROW" 260 75 146 212 277 343 || exit 2
 "$IN" p:a:0.2; sleep 4                            # class -> character
-"$IN" p:a:0.2; sleep 3                            # character -> kart body
-"$IN" p:a:0.2; sleep 2; "$IN" p:a:0.2; sleep 2; "$IN" p:a:0.2; sleep 4   # body, tires, glider -> cups
-shot cup-grid
-col=$((CUP % 6)); r=$((CUP / 6)); toks=()
-for _ in $(seq 1 $col); do toks+=(hat:1:0 w:0.15 hat:0:0 w:0.45); done
-for _ in $(seq 1 $r); do toks+=(hat:0:1 w:0.15 hat:0:0 w:0.45); done
-[ ${#toks[@]} -gt 0 ] && "$IN" "${toks[@]}"; sleep 1
-"$IN" p:a:0.2; sleep 3
-hud prompt || { shot fail-prompt; echo "mk8_nav: Start Grand Prix prompt not found" >&2; exit 2; }
-shot cup-prompt
-"$IN" p:a:0.2; sleep 8
-for _ in $(seq 1 45); do hud race && { shot race1; exit 0; }; sleep 1; done
-shot fail-race; echo "mk8_nav: race HUD not found" >&2; exit 2
+bash "$K/pick_cup.sh" "$OUT" "$CUP" cup- || { echo "mk8_nav: cup $CUP not started" >&2; exit 2; }
+shot race1
