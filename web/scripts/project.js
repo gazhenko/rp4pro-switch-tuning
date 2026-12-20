@@ -6,7 +6,8 @@ import { activeSetting, optimizationsFrom } from './optimizations.js'
 
 export const root = fileURLToPath(new URL('../../', import.meta.url))
 const read = (path) => readFileSync(resolve(root, path), 'utf8')
-const clean = (text) => text.replace(/[*`]/g, '').trim()
+// Markdown links keep their text; the site shows these cells as plain text.
+const clean = (text) => text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '').trim()
 const rows = (text) =>
   text
     .split('\n')
@@ -56,6 +57,32 @@ const samples = {
   'Octopath Traveler': 'sv-1-octo',
   'Animal Crossing: New Horizons': 'acnh-island',
   'LEGO Horizon Adventures': 'lego-np162-rel-m',
+  'Pokémon Brilliant Diamond': 'rp4pbd-soak',
+}
+
+// One-hour soaks are results/soak-<slug>-1h-...-<YYYYMMDD>.json, written by harness/mpr/record_soak.py.
+const soaks = {
+  'The Legend of Zelda: Breath of the Wild': 'botw',
+  'Metroid Prime Remastered': 'mpr',
+  'Mario Kart 8 Deluxe': 'mk8d',
+}
+
+// A game moves through these in order. Each later stage needs the earlier ones.
+export const stages = [
+  { key: 'untested', label: 'Not tested', hint: 'No benchmark yet.' },
+  { key: 'progress', label: 'In progress', hint: 'Tested, but 90% of frames are not at the target yet.' },
+  { key: 'short', label: 'Passes short runs', hint: '90% of frames at the target in a benchmark run of seconds to minutes.' },
+  { key: 'soak', label: 'Passes 1-hour soak', hint: '90% of frames at the target through an hour of continuous play.' },
+  { key: 'guide', label: 'Guide published', hint: 'A setup kit and guide are out in a GitHub release.' },
+]
+
+// The slowest p90 frame that still counts as on target: one 60 Hz refresh per frame at 60 fps,
+// two at 30 fps, with 1% for presentation jitter (16.69 ms and 33.37 ms are on target).
+export const budget = (target) => (target === 60 || target === 30 ? (1000 / target) * 1.01 : null)
+
+const nearestRank = (values, q) => {
+  const sorted = [...values].sort((a, b) => a - b)
+  return sorted[Math.max(0, Math.ceil(q * sorted.length) - 1)]
 }
 
 function sampleRun(name, files) {
@@ -74,7 +101,8 @@ function sampleRun(name, files) {
   for (let n = 0; n < frames.length; n += width) {
     peaks.push(+Math.max(...frames.slice(n, n + width)).toFixed(2))
   }
-  const sample = { file, label, peaks, seconds: Math.round(run.seconds), avg: run.fps_avg, p99: run.ft_ms_p99 }
+  const p90 = typeof run.ft_ms_p90 === 'number' ? run.ft_ms_p90 : +nearestRank(frames, 0.9).toFixed(2)
+  const sample = { file, label, peaks, seconds: Math.round(run.seconds), avg: run.fps_avg, p90, p99: run.ft_ms_p99 }
   // Thermal steady-state runs also report p95; older 20-second runs do not.
   if (typeof run.ft_ms_p95 === 'number') sample.p95 = run.ft_ms_p95
   return sample
@@ -150,6 +178,51 @@ export function gamesFrom(status, readme, files = []) {
   return games
 }
 
+export function soakFor(name, files) {
+  const slug = soaks[name]
+  if (!slug) return
+  const runs = files
+    .map((file) => ({ file, date: file.match(new RegExp('^soak-' + slug + '-1h-.*-(\\d{8})\\.json$'))?.[1] }))
+    .filter((run) => run.date)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.file.localeCompare(b.file))
+  const latest = runs.at(-1)
+  if (!latest) return
+  const raw = JSON.parse(read('results/' + latest.file))
+  const all = raw.all_frames
+  if (!all || !(raw.wall_elapsed_s >= 3500)) return
+  return {
+    file: latest.file,
+    minutes: Math.round(raw.wall_elapsed_s / 60),
+    fps: all.fps_avg,
+    p90: all.ft_ms_p90,
+    p95: all.ft_ms_p95,
+    p99: all.ft_ms_p99,
+  }
+}
+
+// docs/guides.md lists the newest published guide per game.
+export function guidesFrom(markdown) {
+  const guides = new Map()
+  for (const [name, guide, release, date] of rows(markdown).slice(2)) {
+    const page = guide?.match(/\]\(([^)]+)\)/)?.[1]
+    const link = release?.match(/\[([^\]]+)\]\(([^)]+)\)/)
+    if (!name || !page || !link) throw Error('Invalid guide row for ' + name)
+    guides.set(clean(name), { page: 'docs/' + page, release: link[1], url: link[2], date })
+  }
+  return guides
+}
+
+export function stageOf({ passed, target, fps, run, soak, guide }) {
+  const limit = budget(target)
+  const tested = passed || Boolean(run) || (fps && fps !== '—')
+  // Games without a recorded sample (native-rate titles) keep their pass from STATUS.md.
+  const short = run && limit ? run.p90 <= limit : passed
+  const soaked = short && Boolean(soak) && limit !== null && soak.p90 <= limit
+  const published = soaked && Boolean(guide)
+  const key = published ? 'guide' : soaked ? 'soak' : short ? 'short' : tested ? 'progress' : 'untested'
+  return stages.findIndex((stage) => stage.key === key)
+}
+
 export function demosFrom(markdown) {
   const demos = []
   for (const [name, path, , setup, rate, , scene] of rows(markdown)) {
@@ -183,6 +256,14 @@ export function project() {
       })) },
   ]))
   for (const game of games) Object.assign(game, saved.get(game.name))
+  const files = readdirSync(resolve(root, 'results')).sort()
+  const guides = guidesFrom(read('docs/guides.md'))
+  for (const name of guides.keys()) if (!games.some((g) => g.name === name)) throw Error('Guide for unknown game ' + name)
+  for (const game of games) {
+    game.soak = soakFor(game.name, files)
+    game.guide = guides.get(game.name)
+    game.stage = stageOf(game)
+  }
   const optimizations = optimizationsFrom(read('OPTIMIZATIONS.md'), games, read('RESULTS.md'))
   let commits = []
   if (existsSync(resolve(root, '.git'))) {
@@ -198,6 +279,7 @@ export function project() {
         'RESULTS.md',
         'OPTIMIZATIONS.md',
         'demos',
+        'docs',
         'configs',
         'eden',
         'panvk',
@@ -225,5 +307,5 @@ export function project() {
       .slice(0, 2)
       .join(' ')
   const date = commits[0]?.date ?? status.match(/Right now \((\d{4}-\d\d-\d\d)/)?.[1]
-  return { games, demos, commits, date, latest, optimizations, profiles }
+  return { games, demos, commits, date, latest, optimizations, profiles, stages }
 }

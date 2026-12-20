@@ -4,7 +4,7 @@ import { tuning } from './optimizations.js'
 import { start } from './world.js'
 import { soundtrack } from './audio.js'
 
-const { games, demos, date, commits } = data
+const { games, demos, date, commits, stages } = data
 const $ = (selector) => document.querySelector(selector)
 const $$ = (selector) => [...document.querySelectorAll(selector)]
 const repo = 'https://github.com/gazhenko/rp4pro-switch-tuning'
@@ -128,11 +128,48 @@ function chart({ avg, p95, p99, seconds, peaks, file }) {
   </figure>`
 }
 
+const ms = (target) => (typeof target === 'number' ? (1000 / target).toFixed(1) + ' ms' : null)
+function track(game) {
+  const { run, soak, guide, target, stage } = game
+  const budget = ms(target)
+  const steps = [
+    [
+      'Short runs',
+      stage >= 2,
+      run
+        ? `p90 ${run.p90} ms over ${run.seconds} s${budget ? ` (target ${budget})` : ''}`
+        : stage >= 2 ? 'Runs at the game’s native rate' : 'Not at the target yet',
+    ],
+    [
+      '1-hour soak',
+      stage >= 3,
+      soak
+        ? `p90 ${soak.p90.toFixed(2)} ms, ${soak.fps} FPS over ${soak.minutes} min ` + source('results/' + soak.file, 'Data')
+        : 'Not run yet',
+    ],
+    [
+      'Setup guide',
+      stage >= 4,
+      guide
+        ? `<a target="_blank" rel="noopener" href="${guide.url}">${escape(guide.release)}${icon('external')}</a> ` + source(guide.page, 'Guide')
+        : 'Not published',
+    ],
+  ]
+  return `<ol class="track" aria-label="Progress: ${escape(stages[stage].label)}">${steps
+    .map(([label, done, text]) => `<li class="${done ? 'done' : ''}"><b>${label}</b><span>${text}</span></li>`)
+    .join('')}</ol>`
+}
+const pips = (stage) =>
+  '<span class="pips" aria-hidden="true">' +
+  [1, 2, 3, 4].map((n) => '<b' + (n <= stage ? ' class="on"' : '') + '></b>').join('') +
+  '</span>'
+
 function notes(game) {
   const { name, note, detail, run, config } = game
   const demo = demos.findIndex((d) => d.name === name)
   return `<div class="notes">
       <div>
+        ${track(game)}
         <h3>Tuning notes</h3>
         <p>${escape(!note || note === 'Nothing' ? detail : note)}</p>
         ${note && note !== 'Nothing' && detail ? '<details><summary>Measurement details</summary><p>' + escape(detail) + '</p></details>' : ''}
@@ -147,11 +184,13 @@ function notes(game) {
     </div>`
 }
 
-const count = games.filter((g) => g.passed).length
+const atLeast = (stage) => games.filter((g) => g.stage >= stage).length
 const filters = [
   ['All games', () => true],
-  ['At target', (g) => g.passed],
-  ['In progress', (g) => !g.passed],
+  ...stages
+    .map((s, i) => [s.label, (g) => g.stage === i])
+    .reverse()
+    .filter(([, matches]) => games.some(matches)),
   ['With demo', (g) => recorded.has(g.name)],
   ...(missing ? [['Needs demo', (g) => !recorded.has(g.name)]] : []),
 ]
@@ -163,7 +202,13 @@ const norm = (value) =>
 function benchmarks() {
   $('#benchmarks').innerHTML = `
     <h2>Benchmarks</h2>
-    <p><strong>${count} of ${games.length} games</strong> reach their target at 720p in the scenes tested.</p>
+    <p><strong>${atLeast(2)} of ${games.length} games</strong> keep 90% of frames at their target at 720p in short runs. ${atLeast(3)} hold it through a one-hour soak, and ${atLeast(4)} ${atLeast(4) === 1 ? 'has' : 'have'} a published setup guide.</p>
+    <ol class="pipeline">${stages
+      .map(
+        (s, i) =>
+          `<li class="stage-${s.key}${games.some((g) => g.stage === i) ? '' : ' none'}"><b>${games.filter((g) => g.stage === i).length}</b><span>${s.label}</span><small>${s.hint}</small></li>`,
+      )
+      .join('')}</ol>
     <div class="controls">
       <div class="filters" role="group" aria-label="Benchmark and demo filters">
         ${filters.map(([f, matches], i) => '<button aria-pressed="' + (i === 0) + '">' + f + ' <span>' + games.filter(matches).length + '</span></button>').join('')}
@@ -173,7 +218,7 @@ function benchmarks() {
         <input type="search" placeholder="Search games" aria-label="Search games" autocomplete="off">
       </label>
     </div>
-    <div class="row headings" aria-hidden="true"><span>Game</span><span>720p FPS</span><span>Target</span><span>Status</span></div>
+    <div class="row headings" aria-hidden="true"><span>Game</span><span>720p FPS</span><span>Target</span><span>Stage</span></div>
     <div id="results"></div>
     <div class="pagination">
       <span id="matches" role="status"></span>
@@ -183,7 +228,8 @@ function benchmarks() {
     <details class="methods">
       <summary>How are games tested?</summary>
       <p>We run Eden at 1× handheld resolution on a Retroid Pocket 4 Pro with a Dimensity 1100, Mali-G77 and 8 GB of RAM. Most runs use our PanVK driver. Some games run faster on Arm’s stock driver.</p>
-      <p>We measure the frames Android presents during about 30 seconds of gameplay, repeat the scene and check for rendering errors. The current timer excludes frames from before the test and counts long pauses. Older results use the previous timer. A game passes when the tested scene runs at its Switch frame rate, including 30 FPS for games capped at 30.</p>
+      <p>We measure the frames Android presents during about 30 seconds of gameplay, repeat the scene and check for rendering errors. The current timer excludes frames from before the test and counts long pauses. Older results use the previous timer.</p>
+      <p>Each game moves through five stages. A game passes short runs when 90% of frames (p90) arrive within its frame budget in the sample run: 16.7 ms for 60 FPS games and 33.3 ms for games capped at 30. It passes the soak when p90 stays within budget over an hour of continuous play on a warm or hot handheld. A published guide comes with a setup kit in a GitHub release. Games that run at their native rate keep the pass recorded in the status table.</p>
       <div class="links">${source('harness/bench.py', 'Benchmark script')}${source('eden/README.md', 'Eden changes')}${source('panvk/README.md', 'PanVK driver')}</div>
     </details>`
   const input = $('#benchmarks .search input')
@@ -205,11 +251,11 @@ function benchmarks() {
       visible
         .map(
           (g) => `
-      <details class="game ${g.passed ? 'passed' : 'testing'}">
+      <details class="game stage-${stages[g.stage].key}">
         <summary class="row"><strong>${escape(g.name)}</strong>
           <span class="rate" aria-label="${g.fps} FPS">${g.fps}</span>
           <span class="target" aria-label="Target ${g.target || 'unknown'}">${g.target || '—'}</span>
-          <span class="state"><i></i>${g.passed ? 'At target' : 'In progress'}</span>${icon('down')}
+          <span class="state">${pips(g.stage)}${stages[g.stage].label}</span>${icon('down')}
         </summary>${notes(g)}
       </details>`,
         )

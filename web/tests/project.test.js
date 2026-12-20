@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { gamesFrom, project, root } from '../scripts/project.js'
+import { budget, gamesFrom, guidesFrom, project, root, stageOf, stages } from '../scripts/project.js'
 
 const dataset = project()
 
@@ -32,7 +32,7 @@ test('the dashboard includes the current status update', () => {
   const status = readFileSync(root + 'STATUS.md', 'utf8')
   const line = status.split('\n').find((row) => row.startsWith('**Right now '))
   assert.ok(dataset.latest)
-  const content = line.slice(line.indexOf('** ', 2) + 3).replace(/[*`]/g, '').trim()
+  const content = line.slice(line.indexOf('** ', 2) + 3).replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '').trim()
   assert.ok(content.startsWith(dataset.latest))
 })
 
@@ -79,4 +79,45 @@ test('approximate Grand Prix rates take precedence over the replay and the older
   const [race] = gamesFrom(status, readme)
   assert.equal(race.fps, '~51')
   assert.match(race.note, /ghost replay reaches 58.3–59.9/)
+})
+
+const stageKey = (game) => stages[stageOf(game)].key
+
+test('stages follow p90 within the frame budget and need every earlier stage', () => {
+  const run = (p90) => ({ p90 })
+  const soak = (p90) => ({ p90 })
+  const guide = { release: 'kit' }
+  assert.equal(stageKey({ passed: false, target: 60, fps: '—' }), 'untested')
+  assert.equal(stageKey({ passed: true, target: 30, fps: '29.8', run: run(49.98) }), 'progress')
+  assert.equal(stageKey({ passed: false, target: 60, fps: '55', run: run(33.3) }), 'progress')
+  assert.equal(stageKey({ passed: true, target: 60, fps: '59.9', run: run(16.69) }), 'short')
+  assert.equal(stageKey({ passed: true, target: 30, fps: '30', run: run(33.37) }), 'short')
+  assert.equal(stageKey({ passed: true, target: 60, run: run(16.67), soak: soak(16.67) }), 'soak')
+  assert.equal(stageKey({ passed: true, target: 60, run: run(16.67), soak: soak(16.9) }), 'short')
+  assert.equal(stageKey({ passed: true, target: 30, run: run(33.33), soak: soak(33.33), guide }), 'guide')
+  // A guide without a passing soak does not skip the soak stage.
+  assert.equal(stageKey({ passed: true, target: 30, run: run(33.33), guide }), 'short')
+  assert.equal(stageKey({ passed: true, target: 'Native', fps: '30 / ~15' }), 'short')
+  assert.ok(budget(60) > 16.69 && budget(60) < 16.9)
+  assert.ok(budget(30) > 33.37 && budget(30) < 33.7)
+})
+
+test('published guides and one-hour soaks set the stage of the live dataset', () => {
+  const stage = (name) => stages[dataset.games.find((g) => g.name === name).stage].key
+  assert.equal(stage('The Legend of Zelda: Breath of the Wild'), 'guide')
+  assert.equal(stage('Metroid Prime Remastered'), 'guide')
+  assert.equal(stage('The Legend of Zelda: Tears of the Kingdom'), 'progress')
+  for (const g of dataset.games) {
+    if (g.soak) assert.ok(g.soak.minutes >= 58 && g.soak.p90 > 0, g.name)
+    if (g.stage >= 3) assert.ok(g.soak, g.name)
+    if (g.stage === 4) assert.ok(g.guide?.url.startsWith('https://github.com/'), g.name)
+  }
+  assert.equal(dataset.stages.length, 5)
+})
+
+test('guide rows need a page and a release link', () => {
+  const head = '| Game | Guide | Release | Published |\n|---|---|---|---|\n'
+  const guides = guidesFrom(head + '| Game A | [Setup](setup.md) | [kit-1](https://github.com/x/y/releases/tag/kit-1) | 2026-12-20 |')
+  assert.deepEqual(guides.get('Game A'), { page: 'docs/setup.md', release: 'kit-1', url: 'https://github.com/x/y/releases/tag/kit-1', date: '2026-12-20' })
+  assert.throws(() => guidesFrom(head + '| Game A | setup | kit | 2026-12-20 |'), /Invalid guide/)
 })
