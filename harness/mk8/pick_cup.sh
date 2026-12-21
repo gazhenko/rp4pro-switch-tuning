@@ -6,6 +6,7 @@
 # press instead of sending a fixed press sequence (and the cup) astray. The cursor is read from the grid
 # (cup_grid.py), not assumed, and checked before the cup is started.
 K="$(cd "$(dirname "$0")" && pwd)"; OUT=${1:?outdir}; TO=${2:?cup}; P=${3:-}; IN=$K/../mpr/in.sh
+. "$K/adb_deadline.sh"
 grid() { adb exec-out screencap | python3 -I "$K/cup_grid.py" 2>/dev/null || echo -1; }
 hud() { adb exec-out screencap | python3 -I "$K/../mk8d_hud.py" "$1"; }
 shot() { adb exec-out screencap -p > "$OUT/$1.png"; sips -Z 800 "$OUT/$1.png" >/dev/null; }

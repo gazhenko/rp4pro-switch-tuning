@@ -4,6 +4,7 @@
 # When OUTDIR/STUCK appears (scenelog.py), it reverses out with B and a full turn, alternating sides.
 # Stops early if Eden's pid changes (exit 9) or OUTDIR/STOP appears.
 K="$(cd "$(dirname "$0")" && pwd)"; OUT=${1:?outdir}; END=$(( $(date +%s) + ${2:?secs} )); E=${3:-5}
+. "$K/adb_deadline.sh"
 PKG=${EDEN_PKG:-dev.eden.eden_emulator.rp4}; IE=${ITEM_EVERY:-3}
 pid0=$(adb shell pidof $PKG | tr -d '\r'); [ -n "$pid0" ] || exit 9; n=0; held=0
 while [ "$(date +%s)" -lt "$END" ] && [ ! -e "$OUT/STOP" ]; do

@@ -4,6 +4,7 @@
 # pick_cup.sh reads the cup cursor from the grid and starts the cup; the "Start Grand Prix?" prompt is saved as
 # OUTDIR/cup-prompt.png to confirm which cup started.
 K="$(cd "$(dirname "$0")" && pwd)"; OUT=${1:?outdir}; PKG=dev.eden.eden_emulator.rp4
+. "$K/adb_deadline.sh"
 H="$(cd "$K/.." && pwd)"
 CC_ROW=${CC_ROW:-2}; CUP=${CUP:-3}; IN=$K/../mpr/in.sh
 GAME="Mario Kart 8 Deluxe [0100152000022000][v0].nsp"

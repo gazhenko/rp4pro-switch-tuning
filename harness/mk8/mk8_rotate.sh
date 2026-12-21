@@ -4,6 +4,7 @@
 # until the class menu shows 150cc highlighted, then pick_cup.sh goes through character and kart (and any
 # new-part notice) to the grid and starts the cup; returns once race 1 of the cup is on.
 K="$(cd "$(dirname "$0")" && pwd)"; OUT=$1; FROM=$2; TO=$3; N=$4; IN=$K/../mpr/in.sh
+. "$K/adb_deadline.sh"
 row() { adb exec-out screencap | python3 -I "$K/../menu_row.py" "$@" 2>/dev/null; }
 hud() { adb exec-out screencap | python3 -I "$K/../mk8d_hud.py" "$1"; }
 shot() { adb exec-out screencap -p > "$OUT/$1.png"; sips -Z 800 "$OUT/$1.png" >/dev/null; }

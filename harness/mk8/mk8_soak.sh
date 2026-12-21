@@ -6,6 +6,7 @@
 # Safety: device lock, no debug props, owner save verified before and restored after, per-game ini restored.
 set -uo pipefail
 K="$(cd "$(dirname "$0")" && pwd)"; H="$(cd "$K/.." && pwd)"
+. "$K/adb_deadline.sh"
 export EDEN_PKG=dev.eden.eden_emulator.rp4 DEVLOCK_OWNER=switch-tuning
 TID=0100152000022000; PKG=$EDEN_PKG
 DEV_INI=/sdcard/Android/data/$PKG/files/config/custom/$TID.ini
