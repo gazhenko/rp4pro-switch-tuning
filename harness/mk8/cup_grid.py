@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """cup_grid.py [file.png] : on MK8D's cup grid, which of the 12 cups (0-5 top row, 6-11 bottom row) has the
-yellow corner cursor? Prints the index, or -1 when the screen is not the cup grid. Reads a PNG path, or a raw
+yellow corner cursor? Prints the index, -2 when the grid shows but the cursor is not clear, or -1 when the screen
+is not the cup grid. Reads a PNG path, or a raw
 `adb exec-out screencap` from stdin.
 
 The grid is recognised by the gold rims of the cup medals at their fixed places (at least 10 of 12; the selected
@@ -59,5 +60,8 @@ scores = [sum(yellow(cx + dx, cy + dy) for dx, dy in ((-55, -55), (39, -55), (-5
 best = max(range(12), key=lambda i: scores[i])
 second = max(s for i, s in enumerate(scores) if i != best)
 grid = medals >= 10
-print(best if grid and scores[best] >= 12 and scores[best] >= 2 * max(second, 1) else -1)
+# -2: the grid is on screen but the cursor is not clear yet (the selected medal pulses). The caller reads again
+# instead of pressing A, which would start whichever cup the cursor is on.
+sure = scores[best] >= 8 and scores[best] >= 2 * max(second, 1)
+print(best if grid and sure else -2 if grid else -1)
 print('medals', medals, 'rims', ' '.join(map(str, rims)), 'cursor', ' '.join(map(str, scores)), file=sys.stderr)
