@@ -635,6 +635,28 @@ Bowser's Castle fell to 53.27 fps and p90 33.32 ms. The same driver with mode 0 
 0xf0) matched `5m`, so the rest of the `p99` stack costs Mario Kart nothing. Mario Kart stays on
 `5m`. See [the Mario Kart placement results](../RESULTS.md#a-driver-that-keeps-mario-kart-off-a-throttled-cpu7-p99f-mk8).
 
+#### Timing threads on the little cores (`p99g-mk8`, not promoted)
+
+[`6g-p99g-mk8.patch`](experiments/6g-p99g-mk8.patch) (2 files, +41/−12, applies to `refs/p99g-mk8/base` =
+`refs/p99f-mk8/tip`; `refs/p99g-mk8/tip` `b0d43b6c2fd24a48bafe5bbbcf025d4d82f08ddc`) adds a tenth placement mode
+and makes it the default of a second Mario Kart build,
+`Mesa-PanVK-26.3.1-rp4-g77-6g-afbc-h16-distinct-ta-p99g-mk8.zip` (zip SHA-256
+`71e3aea2bc796f6fa4d997238ede30bb01de4f536a20bcf1e4f45dbc84745d10`, `.so` SHA-256
+`285f1f3421e7b9e53128717f6ed41f39f74af9bb1eab7ecc5cfc5b67b0e1b6ad`).
+Modes 0–8 are unchanged, and the mode option now takes 0–9.
+
+| mode | crit | guest | timing | audio |
+|---|---|---|---|---|
+| 9 | 0xf0 | 0xf0 | 0x0f | 0x0f |
+
+Mode 9 has no thermal switch. It keeps `p99c`'s big-core placement for the heavy threads and moves the
+light ones to cpu0–3. In mode 9 only, `nvservices` counts as a critical thread
+(`rp4_aff_role_in_mode()`), because every guest GPU submission waits on it. An ASan/UBSan host test
+of the role table found modes 0–8 identical to `p99f-mk8`'s and mode 9 as specified. On the device the
+placement held (`Cpus_allowed_list`, thread samples), and it tied `5m`: 58.35 and 57.44 fps over two
+Special Cups against 57.44 for the `5m` control between them. Mario Kart stays on `5m`. See
+[the results](../RESULTS.md#timing-and-audio-threads-on-the-little-cores-p99g-mk8).
+
 ## Status (2026-12-05)
 Works: Eden v0.2.1 boots SM3DW + Bowser's Fury on PanVK with correct rendering — including Bowser's Fury at
 0.5x, which renders black on the stock Arm driver. Results are in `../RESULTS.md` (PanVK section).

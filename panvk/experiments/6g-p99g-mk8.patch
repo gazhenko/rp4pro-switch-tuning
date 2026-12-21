@@ -1,0 +1,149 @@
+diff --git a/src/panfrost/vulkan/panvk_rp4_p99d.h b/src/panfrost/vulkan/panvk_rp4_p99d.h
+index e05d75159..ff4188820 100644
+--- a/src/panfrost/vulkan/panvk_rp4_p99d.h
++++ b/src/panfrost/vulkan/panvk_rp4_p99d.h
+@@ -71,11 +71,14 @@ rp4_p99d_option(const char *env, const char *prop, int def, int lo, int hi)
+  * policy slows first, to 659 MHz when hot, while L holds 2.6 GHz and LL
+  * 2.0 GHz).
+  * ------------------------------------------------------------------------ */
+-#define RP4_AFF_MODE_MAX 8
++#define RP4_AFF_MODE_MAX 9
+ /* p99e: mode 5, B-core aware (p99d: mode 1). p99f-mk8: mode 8, which keeps
+- * the guest cores off a throttled B core too (Mario Kart 8 Deluxe). */
++ * the guest cores off a throttled B core too (Mario Kart 8 Deluxe).
++ * p99g-mk8: mode 9, the p99c big-core placement for the heavy threads with
++ * the light timing and audio threads on cpu0-3, so the big cores' share of
++ * the thermal budget goes to the game and GPU threads (Mario Kart 8 Deluxe). */
+ #ifndef RP4_AFF_DEFAULT_MODE
+-#define RP4_AFF_DEFAULT_MODE 8
++#define RP4_AFF_DEFAULT_MODE 9
+ #endif
+ #define RP4_AFF_LL 0x0fu   /* cpu0-3 */
+ #define RP4_AFF_L 0x70u    /* cpu4-6 */
+@@ -143,6 +146,18 @@ rp4_aff_role_of(const char *comm)
+    return RP4_AFF_NONE;
+ }
+ 
++/* p99g: the role a thread takes in a given mode. Mode 9 keeps nvservices
++ * (the nvdrv service thread every guest GPU submission waits on) with the
++ * crit threads on the big cores; every other mode uses rp4_aff_role_of(). */
++static inline enum rp4_aff_role
++rp4_aff_role_in_mode(int mode, const char *comm)
++{
++   const enum rp4_aff_role role = rp4_aff_role_of(comm);
++   if (mode == 9 && role == RP4_AFF_TIMING && !strcmp(comm, "nvservices"))
++      return RP4_AFF_CRIT;
++   return role;
++}
++
+ /* Modes that follow the B core's frequency. */
+ static inline bool
+ rp4_aff_mode_thermal(int mode)
+@@ -165,6 +180,8 @@ rp4_aff_mode_thermal(int mode)
+  *  7          0x70   0xf0   0xf0   0x0f
+  *  8 cool     0xf0   0xf0   0xf0   0x0f   (p99f-mk8)
+  *  8 hot      0x70   0x70   0x8f   0x0f   (nothing heavy on a slow cpu7)
++ *  9          0xf0   0xf0   0x0f   0x0f   (p99g-mk8; nvservices counts as
++ *                                          crit, see rp4_aff_role_in_mode)
+  */
+ static inline uint32_t
+ rp4_aff_role_mask(int mode, enum rp4_aff_role role, bool throttled)
+@@ -187,6 +204,18 @@ rp4_aff_role_mask(int mode, enum rp4_aff_role role, bool throttled)
+          return 0;
+       }
+    }
++   if (mode == 9) {
++      switch (role) {
++      case RP4_AFF_CRIT:
++      case RP4_AFF_GUEST:
++         return RP4_AFF_BIG;
++      case RP4_AFF_TIMING:
++      case RP4_AFF_AUDIO:
++         return RP4_AFF_LL;
++      default:
++         return 0;
++      }
++   }
+    const bool hot = throttled && rp4_aff_mode_thermal(mode);
+    switch (role) {
+    case RP4_AFF_CRIT:
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index dbc19e729..61a9736ba 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -889,7 +889,7 @@ rp4_bigcore_thread(void *arg)
+             if (!valid && !read_fail_logged) {
+                read_fail_logged = true;
+                mesa_logi("rp4 affinity: %s unreadable, B core taken as not "
+-                         "throttled (p99f)", RP4_AFF_B_FREQ_PATH);
++                         "throttled (p99g)", RP4_AFF_B_FREQ_PATH);
+             }
+             flip = rp4_aff_thermal_sample(&th, valid, khz);
+             last_read_ms = now_ms;
+@@ -939,7 +939,7 @@ rp4_bigcore_thread(void *arg)
+                if (legacy && ntids < 64)
+                   tids[ntids++] = tid;
+                if (roles) {
+-                  const enum rp4_aff_role role = rp4_aff_role_of(comm);
++                  const enum rp4_aff_role role = rp4_aff_role_in_mode(mode, comm);
+                   if (role != RP4_AFF_NONE) {
+                      sig = rp4_aff_sig_add(sig, tid, role);
+                      if (sched_setaffinity(tid, sizeof(role_set[role]),
+@@ -964,7 +964,7 @@ rp4_bigcore_thread(void *arg)
+          }
+          if (roles && pinned && avail != last_avail) {
+             mesa_logi("rp4 affinity: mode=%d avail 0x%02x%s: crit %u -> 0x%02x, "
+-                      "guest %u -> 0x%02x, timing %u -> 0x%02x, audio %u -> 0x%02x (p99f)",
++                      "guest %u -> 0x%02x, timing %u -> 0x%02x, audio %u -> 0x%02x (p99g)",
+                       mode, avail,
+                       !thermal ? "" : th.throttled ? " B throttled" : " B at speed",
+                       by_role[RP4_AFF_CRIT], role_mask[RP4_AFF_CRIT],
+@@ -976,7 +976,7 @@ rp4_bigcore_thread(void *arg)
+       }
+       if (flip)
+          mesa_logi("rp4 affinity: mode=%d b_khz=%u -> %s: crit %u -> 0x%02x, "
+-                   "guest %u -> 0x%02x, timing %u -> 0x%02x, audio %u -> 0x%02x (p99f)",
++                   "guest %u -> 0x%02x, timing %u -> 0x%02x, audio %u -> 0x%02x (p99g)",
+                    mode, th.khz, th.throttled ? "throttled" : "at speed",
+                    by_role[RP4_AFF_CRIT], role_mask[RP4_AFF_CRIT],
+                    by_role[RP4_AFF_GUEST], role_mask[RP4_AFF_GUEST],
+@@ -1186,11 +1186,12 @@ rp4_bigcore_start(void)
+     * Audio always on cpu0-3. 1..4 = the p99d role modes, 6 = 5 with
+     * everything on 0xff when hot, 7 = a static split, 8 (p99f-mk8 default)
+     * = 5 with the guest cores on cpu4-6 and the timing threads on cpu0-3 + 7
+-    * when hot, 0 = the p99c blanket 0xf0. An explicit PANVK_BIGCORE wins
++    * when hot, 9 (p99g-mk8 default) = crit, guest and nvservices on cpu4-7,
++    * the other timing threads and audio on cpu0-3, 0 = the p99c blanket 0xf0. An explicit PANVK_BIGCORE wins
+     * verbatim. */
+    if (e && e[0]) {
+       rp4_aff_mode = -1;
+-      mesa_logi("rp4 affinity: mode=explicit bigcore mask 0x%lx (p99f)",
++      mesa_logi("rp4 affinity: mode=explicit bigcore mask 0x%lx (p99g)",
+                 rp4_bigcore_mask);
+    } else {
+       rp4_aff_mode = rp4_p99d_option("PANVK_RP4_AFFINITY_MODE",
+@@ -1201,7 +1202,7 @@ rp4_bigcore_start(void)
+          mesa_logi("rp4 affinity: mode=%d crit 0x%02x guest 0x%02x timing 0x%02x "
+                    "audio 0x%02x; B throttled: crit 0x%02x guest 0x%02x "
+                    "timing 0x%02x audio 0x%02x; B-core poll %u ms, "
+-                   "online/isolated-aware, rescan 500 ms then 5 s (p99f)",
++                   "online/isolated-aware, rescan 500 ms then 5 s (p99g)",
+                    m, rp4_aff_role_mask(m, RP4_AFF_CRIT, false),
+                    rp4_aff_role_mask(m, RP4_AFF_GUEST, false),
+                    rp4_aff_role_mask(m, RP4_AFF_TIMING, false),
+@@ -1213,13 +1214,13 @@ rp4_bigcore_start(void)
+                    RP4_AFF_THERMAL_MS);
+       else if (m >= 1)
+          mesa_logi("rp4 affinity: mode=%d crit 0x%02x guest 0x%02x timing 0x%02x "
+-                   "audio 0x%02x, online/isolated-aware, rescan 500 ms then 5 s (p99f)",
++                   "audio 0x%02x, online/isolated-aware, rescan 500 ms then 5 s (p99g)",
+                    m, rp4_aff_role_mask(m, RP4_AFF_CRIT, false),
+                    rp4_aff_role_mask(m, RP4_AFF_GUEST, false),
+                    rp4_aff_role_mask(m, RP4_AFF_TIMING, false),
+                    rp4_aff_role_mask(m, RP4_AFF_AUDIO, false));
+       else
+-         mesa_logi("rp4 affinity: mode=0 legacy mask 0x%lx (p99f)",
++         mesa_logi("rp4 affinity: mode=0 legacy mask 0x%lx (p99g)",
+                    rp4_bigcore_mask);
+    }
+    const char *sp = os_get_option("PANVK_CPU_SPIN");

@@ -11363,3 +11363,31 @@ reflects the cooler start. The diagnostic build is the same driver with mode 0, 
 about 3 °C cooler. The `p99` stack itself costs Mario Kart nothing. Both `p99e` and `p99f-mk8` lost
 because they move work off cpu7, `p99e` to every core and `p99f-mk8` to cpu4–6. Mario Kart stays on
 `5m`.
+
+### Timing and audio threads on the little cores (`p99g-mk8`)
+
+`p99f-mk8` showed that the five heavy threads need all four big cores. [`p99g-mk8`](panvk/README.md#timing-threads-on-the-little-cores-p99g-mk8-not-promoted)
+keeps them there and moves the light threads out of their way. Its default placement, mode 9, is fixed,
+with no thermal switch. The GPU threads, the three guest cores and `nvservices` run on cpu4–7 (0xf0).
+`HostTiming`, `VulkanPresent`, `CPUCore_3` and the audio threads run on cpu0–3 (0x0f). The thread
+samples confirmed it: on the little cores `HostTiming`, `VulkanPresent` and `DSP_AudioRender` each used
+about 8% of an A55, and `nvservices` stayed on cpu4–7. The aim was to hand back to the big cores the
+roughly 9% of a core the timing threads took there, under the same power limit.
+
+The chain first spun all eight cores for ten minutes, so that the board started as heat-soaked as it is
+mid-cup. It then alternated the drivers, and each run launched once AP was below 47.5 °C. The cup
+now starts from [`pick_cup.sh`](harness/mk8/pick_cup.sh), which reads the cursor off the cup grid
+instead of counting presses.
+
+| Run | Started | Launch AP | Whole cup fps | p90 / p95 ms | 1v | Bowser's Castle (fps, p90) | Rainbow Road | cpu7 / cpu4–6 MHz in Bowser's Castle |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| [`p99g-mk8`, first](results/bench-mk8d-np168b-special-p99g-1-175905.json) | 17:59 | 45.6 °C | 58.35 | 16.67 / 16.68 | 97.50% | 58.52, 16.67 | 57.44 | 2,158 / 2,575 |
+| [**`5m`, control**](results/bench-mk8d-np168b-special-base5m-3-182031.json) | 18:20 | 47.0 °C | **57.44** | 16.67 / 16.68 | 95.95% | **57.04, 16.67** | 56.03 | 1,931 / 2,503 |
+| [`p99g-mk8`, second](results/bench-mk8d-np168b-special-p99g-2-184226.json) | 18:42 | 47.1 °C | 57.44 | 16.67 / 16.69 | 95.91% | 57.09, 16.68 | 55.89 | 2,053 / 2,473 |
+
+It is a tie. The first run led the control by 0.9 fps, and by 1.5 fps on Bowser's Castle. The second
+matched the control to the hundredth, over the cup and on Bowser's Castle. Across its three runs today `5m` has ranged
+from 57.11 to 57.71 fps over the cup, and from 54.45 to 57.04 fps on Bowser's Castle alone. A single
+race moves by more than any driver change tried so far, so only whole cups count. On those, `p99g-mk8`
+averages 57.90 fps over two runs and `5m` 57.42 over three, too close to call. The `p99` stack again
+loaded the GPU less (58% against 61%) without changing the frame rate.
