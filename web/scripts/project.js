@@ -201,6 +201,8 @@ export function soakFor(name, files) {
     p99: all.ft_ms_p99,
     // Each minute's p90, so a soak that averages out a slow stretch does not pass.
     minuteP90s: (raw.minutes ?? []).map((m) => m.frame_stats?.ft_ms_p90).filter((p) => typeof p === 'number'),
+    // A setting the hour needed beyond the guide's defaults, such as the fan, from the run notes.
+    setting: typeof raw.run?.setting === 'string' ? raw.run.setting : undefined,
   }
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_card_mk8.py SOAK_DIR OUT_PNG [--driver NAME] [--hot CUP_DIR...] : share card for a Mario Kart 8 Deluxe
+"""make_card_mk8.py SOAK_DIR OUT_PNG [--driver NAME] [--fan SETTING] [--hot CUP_DIR...] : share card for a Mario Kart 8 Deluxe
 one-hour Grand Prix soak.
 
 Reads summary.json, frametimes.csv, telemetry.jsonl, events.jsonl (scenelog.py: race starts and menus),
@@ -58,6 +58,7 @@ def main():
     out_png = Path(sys.argv[2]).resolve()
     args = sys.argv[3:]
     driver = args[args.index("--driver") + 1] if "--driver" in args else "5m"
+    fan = args[args.index("--fan") + 1] if "--fan" in args else ""  # e.g. "Custom 100%"; the default is Sport
     hot = [Path(p) for p in args[args.index("--hot") + 1:]] if "--hot" in args else []
     s = json.loads((d / "summary.json").read_text())
     t0 = s["started_wall"]
@@ -266,7 +267,7 @@ def main():
             .replace("@@V2PCT@@", f"{a2:.2f}").replace("@@V3PCT@@", f"{a3:.4f}")
             .replace("@@P999@@", f"{A['p999']:.2f}").replace("@@MAX@@", f"{A['max']:.1f}")
             .replace("@@MODEROWS@@", mode_rows).replace("@@RACES@@", str(n_races))
-            .replace("@@DRIVER@@", driver).replace("@@CUPSEQ@@", cup_seq).replace("@@MISSES@@", miss_txt).replace("@@CUPLIST@@", cup_list).replace("@@ROWS@@", "".join(rows))
+            .replace("@@DRIVER@@", driver).replace("@@FAN@@", f" · <strong>fan {fan}</strong>" if fan else "").replace("@@CUPSEQ@@", cup_seq).replace("@@MISSES@@", miss_txt).replace("@@CUPLIST@@", cup_list).replace("@@ROWS@@", "".join(rows))
             .replace("@@GPU@@", f"{T['gpu_load_pct']['avg']:.1f}").replace("@@APMAX@@", f"{T['ap_temp_c']['max']:.1f}")
             .replace("@@CPUMAX@@", f"{T['cpu_temp_c']['max']:.1f}").replace("@@APQ4@@", f"{quarters[3]['ap']:.1f}")
             .replace("@@FPSQ4@@", f"{quarters[3]['fps']:.2f}").replace("@@SPLIT@@", split_txt).replace("@@HOTLI@@", hot_li)

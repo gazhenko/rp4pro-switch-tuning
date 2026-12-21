@@ -145,6 +145,7 @@ function track(game) {
       stage >= 3,
       soak
         ? `p90 ${soak.p90.toFixed(2)} ms, ${soak.fps} FPS over ${soak.minutes} min` +
+          (soak.setting ? ` with the ${soak.setting}` : '') +
           (soak.minuteP90s?.length && soak.minutesOk !== undefined ? `, p90 within budget in ${soak.minutesOk} of ${soak.minuteP90s.length} minutes ` : ' ') +
           source('results/' + soak.file, 'Data')
         : 'Not run yet',

@@ -11510,3 +11510,74 @@ minutes, and the one on the planned route missed. Grumble Volcano and Hyrule Cir
 minutes per visit, and a minute elsewhere tips over now and then. Mario Kart stays at **passes short
 runs** and gets no guide. The site now counts the most recently recorded hour. The cards mark a minute
 count below 90% with a red ✗; the first hour's card is re-rendered with it.
+
+### The fan at 100%: 59 of 60 minutes
+
+Every missed minute so far came with the CPU at 100 °C and cpu7 throttled. The quick-settings fan
+on the RP4 Pro has a Custom mode, available in High Performance, whose slider sets the fan speed. The
+setup guide's Sport mode runs the fan at half speed: the Retroid settings app writes PWM 260 of 520 to
+`fan_pwm`. Custom at 100% writes 520. The test sets the same two system settings the tile writes
+(`fan_mode` 6, `fan_speed` 100) and reads back PWM 520. The cool-down before each hour still runs on
+Sport, so only the fan during the hour changes. The driver and profile are the same as in the two
+`p99g-mk8` hours.
+
+The first try stalled. At the second cup change an `adb exec-out screencap` in `mk8_rotate.sh` never
+returned, and the recorder ran out its hour while the autopilot waited in a menu. Every adb call in the
+Mario Kart scripts now has a 30 s deadline ([`adb_deadline.sh`](harness/mk8/adb_deadline.sh)). That
+run's first 31 minutes, the Special and Lightning Cups from AP 46.4 °C, still compare like for like
+with the two Sport hours. The table covers the same eight races in each:
+
+| First eight races (Special and Lightning Cups) | Fan 100% | Sport, full route | Sport, previous hour |
+|---|---:|---:|---:|
+| Minutes with p90 at one refresh | 30 of 31 | 29 of 32 | 29 of 32 |
+| fps | 58.36 | 56.68 | 57.11 |
+| Frames late (two or more refreshes) | 2.5% | 5.5% | 4.7% |
+| Grumble Volcano late | 8.1% | 12.8% | 12.0% |
+| cpu7 / AP | 2,298 MHz / 60.2 °C | 2,015 MHz / 62.5 °C | 2,028 MHz / 62.1 °C |
+
+The full hour ran after the fix, from AP 42.3 °C after the stalled run's long idle. The fourth cup
+change missed again. This time the cup grid reader saw the grid but not the cursor on the Triforce
+medal, which pulses when selected, and the pick script pressed A on it. The hour was therefore the
+Special, Lightning and Triforce Cups, then the Triforce Cup again: 15 races, all finished. The label was
+corrected by hand. [`cup_grid.py`](harness/mk8/cup_grid.py) now reports a grid with an unclear cursor
+as such, and [`pick_cup.sh`](harness/mk8/pick_cup.sh) reads it again, nudging the cursor if needed,
+instead of pressing A. It reads every saved grid correctly, the failed one included.
+
+![Mario Kart 8 Deluxe one-hour Grand Prix soak with the fan at 100%, np168b and PanVK p99g-mk8](shots/mk8d-np168b-p99g-mk8-fan100-1h-soak.png)
+
+| Window | fps | 1v | p90 ms | p95 ms | p99 ms | CPU / AP °C |
+|---|---:|---:|---:|---:|---:|---:|
+| Q1 (0–15 min) | 58.85 | 98.34% | 16.67 | 16.68 | 33.32 | 95.6 / 58.1 |
+| Q2 (15–30 min) | 58.17 | 97.27% | 16.67 | 16.68 | 33.33 | 96.3 / 60.2 |
+| Q3 (30–45 min) | 58.92 | 98.58% | 16.67 | 16.68 | 33.32 | 96.8 / 60.6 |
+| Q4 (45–60 min) | 58.72 | 98.13% | 16.67 | 16.68 | 33.32 | 97.2 / 60.8 |
+| Special Cup, 4 races | 58.91 | 98.19% | 16.67 | 16.68 | 33.32 | |
+| Lightning Cup, 4 races | 58.30 | 97.12% | 16.67 | 16.68 | 33.33 | |
+| Triforce Cup, 7 races | 58.98 | 98.27% | 16.67 | 16.68 | 33.32 | |
+| Menus, results and loading | 58.03 | 98.75% | 16.67 | 16.68 | 33.32 | |
+| **Whole hour** | **58.66** | **98.08%** | **16.671** | **16.678** | 33.32 | 96.5 / 59.9 |
+
+**The hour passes with room to spare.** p90 stayed within budget in **59 of 60 minutes** and p95 in 56.
+The one miss was minute 27 on Grumble Volcano, with 10.4% of frames late. The next worst minute had
+7.5%. Of the 211,166 frames, 207,113 took one refresh, 3,835 took two and 218 took three or more. The
+capture had no gaps, and nothing crashed. cpu7 averaged 2,360 MHz over the hour, against 1,949–2,023 MHz
+in the three Sport hours, and AP 59.9 °C against 62.5–62.9 °C. The CPU still peaked at 102.1 °C.
+
+| Track (all passes in the hour) | fps | p90 ms | 1v | cpu7 MHz |
+|---|---:|---:|---:|---:|
+| Tick-Tock Clock | 59.71 | 16.67 | 99.48% | 2,524 |
+| Cloudtop Cruise | 59.66 | 16.67 | 99.41% | 2,593 |
+| Rainbow Road (SNES), 2 | 59.56 | 16.67 | 99.24% | 2,395 |
+| Piranha Plant Slide | 59.46 | 16.67 | 99.07% | 2,434 |
+| Ice Ice Outpost, 2 | 59.24 | 16.67 | 98.70% | 2,322 |
+| Rainbow Road (N64) | 59.01 | 16.67 | 98.31% | 2,301 |
+| Bone-Dry Dunes | 58.94 | 16.67 | 98.24% | 2,536 |
+| Wario's Gold Mine, 2 | 58.93 | 16.67 | 98.19% | 2,233 |
+| Bowser's Castle | 58.90 | 16.67 | 98.28% | 2,441 |
+| Rainbow Road (Special) | 58.20 | 16.67 | 96.90% | 2,207 |
+| Hyrule Circuit | 57.79 | 16.67 | 96.19% | 2,099 |
+| Grumble Volcano | 55.76 | 16.68 | 92.59% | 1,924 |
+
+Every track, Grumble Volcano included, now holds p90 at one refresh over its race. The fan is louder
+than Sport, which is the cost. Since the earlier single-hour pass did not hold up, a guide waits for a
+second fan hour on the planned route, which started at 00:04 from AP 45.9 °C.
