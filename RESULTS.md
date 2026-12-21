@@ -11391,3 +11391,68 @@ from 57.11 to 57.71 fps over the cup, and from 54.45 to 57.04 fps on Bowser's Ca
 race moves by more than any driver change tried so far, so only whole cups count. On those, `p99g-mk8`
 averages 57.90 fps over two runs and `5m` 57.42 over three, too close to call. The `p99` stack again
 loaded the GPU less (58% against 61%) without changing the frame rate.
+
+### A second hour of Grand Prix, on `p99g-mk8`: 55 of 60 minutes
+
+The second hour ran on `p99g-mk8`, set as the game's driver for the run, from AP 46.8 °C (CPU 58.7 °C),
+with the same profile, autopilot and recorder as the first. Cup changes now go through
+[`pick_cup.sh`](harness/mk8/pick_cup.sh), which reads the cursor off the cup grid, so the new-part screens
+no longer derail them. The first two changes landed. The third came one race late:
+[`scenelog.py`](harness/mk8/scenelog.py) never saw Hyrule Circuit start, because on that track the coin
+counter shows rupees. It counted 11 races at the end of the Triforce Cup. The autopilot's presses then
+started the Triforce Cup again, and when the twelfth race ended the change to the Bell Cup found the
+next race already starting and stayed. The hour was the Special, Lightning and Triforce Cups, then the
+Triforce Cup again up to Ice Ice Outpost: 14 finished races and part of a 15th, and no Bell Cup. The
+labels were corrected by hand. Hyrule Circuit's start and end come from its load stall and the GPU load,
+and the [summary](results/soak-mk8d-1h-np168b-p99g-mk8-20261220.json) marks every corrected event.
+[`mk8d_hud.py`](harness/mk8d_hud.py) now accepts the green rupee in the coin's place, and it reads every
+screenshot from the hour correctly.
+
+![Mario Kart 8 Deluxe one-hour Grand Prix soak on np168b and PanVK p99g-mk8](shots/mk8d-np168b-p99g-mk8-1h-soak.png)
+
+| Window | fps | 1v | p90 ms | p95 ms | p99 ms | CPU / AP °C |
+|---|---:|---:|---:|---:|---:|---:|
+| Q1 (0–15 min) | 57.74 | 96.36% | 16.67 | 16.68 | 33.33 | 98.3 / 61.1 |
+| Q2 (15–30 min) | 56.57 | 94.36% | 16.68 | 33.31 | 33.33 | 98.2 / 62.9 |
+| Q3 (30–45 min) | 57.01 | 95.19% | 16.68 | 16.71 | 33.33 | 98.5 / 63.4 |
+| Q4 (45–60 min) | 56.41 | 94.16% | 16.68 | 33.31 | 33.33 | 98.1 / 63.4 |
+| Special Cup, 4 races | 57.64 | 95.92% | 16.67 | 16.69 | 33.33 | |
+| Lightning Cup, 4 races | 56.32 | 93.53% | 16.68 | 33.32 | 33.33 | |
+| Triforce Cup, 6 races and part of a 7th | 56.40 | 93.74% | 16.68 | 33.32 | 33.33 | |
+| Menus, results and loading | 57.87 | 98.37% | 16.67 | 16.68 | 33.32 | |
+| **Whole hour** | **56.93** | **95.03%** | **16.675** | 16.84 | 33.33 | 98.3 / 62.7 |
+
+**The hour passes.** p90 was 16.675 ms over the hour and stayed within budget in **55 of the 60 minutes**,
+against the 54 a pass needs. Of the 204,973 frames, 194,779 took one refresh, 9,890 took two and 304 took
+three or more. The five minutes that missed were Grumble Volcano (minutes 27–29) and Hyrule Circuit
+(48–49), with the CPU at 100 °C and cpu7 averaging 1.66–1.76 GHz. Bowser's Castle held all four of its
+minutes this time.
+
+| Track (all passes in the hour) | fps | p90 ms | 1v | cpu7 MHz |
+|---|---:|---:|---:|---:|
+| Cloudtop Cruise | 59.57 | 16.67 | 99.24% | 2,482 |
+| Tick-Tock Clock | 58.41 | 16.67 | 97.28% | 2,034 |
+| Bone-Dry Dunes | 57.91 | 16.67 | 96.42% | 2,025 |
+| Piranha Plant Slide | 57.50 | 16.68 | 95.67% | 1,935 |
+| Rainbow Road (SNES), 2 | 57.19 | 16.68 | 95.17% | 1,748 |
+| Bowser's Castle | 56.92 | 16.68 | 94.64% | 1,917 |
+| Ice Ice Outpost, 1 and part of a 2nd | 56.88 | 16.68 | 94.60% | 1,946 |
+| Rainbow Road (N64) | 56.57 | 16.68 | 94.01% | 1,812 |
+| Wario's Gold Mine, 2 | 56.54 | 16.68 | 93.94% | 1,701 |
+| Rainbow Road (Special) | 56.24 | 16.68 | 93.36% | 1,806 |
+| **Hyrule Circuit** | **54.32** | **33.28** | 89.94% | 1,743 |
+| **Grumble Volcano** | **53.50** | **33.31** | 87.98% | 1,707 |
+
+Most of the gain over the first hour comes from the route, not the driver. `p99g-mk8` tied `5m` in the
+Special Cup A/B. Grumble Volcano missed three minutes here; in the first hour it ran three times and
+missed 11. Bowser's Castle went from three missed minutes to none, which is within the 54.45–57.04 fps
+spread the race showed on `5m` alone.
+
+The capture has two gaps, where SurfaceFlinger's frame history ran past the recorder's overlap: about
+0.30 s at 20 min 13 s and 0.15 s at 21 min 5 s. That is at most about 27 frames. Minutes 21 and 22 had
+5.6% and 0.8% of frames late, so their p90 would stay at one refresh even if every missing frame was
+late. Eden stayed in the foreground in one process, and nothing crashed. AP averaged 62.7 °C (peak 64.4 °C)
+and the CPU 98.3 °C (peak 102.6 °C).
+
+The route missed the Bell Cup and the pass had one minute to spare, so a guide waits for a confirmation
+hour on the full route. That run started at 20:07.

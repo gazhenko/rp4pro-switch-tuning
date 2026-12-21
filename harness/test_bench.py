@@ -160,6 +160,14 @@ class KartHudTest(unittest.TestCase):
         self.assertFalse(self.visible(self.raw, 'prompt'))
         self.assertFalse(self.visible(self.raw[:-1], 'race'))
 
+    def test_rupee_counts_as_the_coin(self):
+        self.fill(33, 406, 53, 426, (48, 147, 60))
+        self.assertFalse(self.visible(self.raw, 'race'))
+        for x, y in [(104, 407), (113, 415)]:
+            self.fill(x, y, x + 9, y + 8, (230, 230, 230))
+        self.assertTrue(self.visible(self.raw, 'race'))
+        self.assertFalse(self.visible(self.raw, 'prompt'))
+
     def test_prompt_is_not_a_race(self):
         self.fill(235, 195, 560, 260, (252, 201, 0))
         self.assertTrue(self.visible(self.raw, 'prompt'))

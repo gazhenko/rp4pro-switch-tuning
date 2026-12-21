@@ -230,12 +230,15 @@ def main():
                      f"p99 {R['p99']:.2f} ms); menus and loading <strong>{M['fps']:.2f} fps</strong> "
                      f"({M['v1pct']:.2f}%, p99 {M['p99']:.2f} ms).")
     seq = [n.replace(" (repeat)", "").replace(" Cup", "") for _, n in cupmarks]
-    planned_missed = sum(1 for e in cups if e["event"] == "cup" and e.get("corrected"))
+    missed = [e for e in cups if e["event"] == "cup" and e.get("corrected")]
     cup_seq = "Cups in order: " + ", ".join(seq) + "."
-    if planned_missed:
+    if missed:
+        # A corrected cup marker may say why the switch missed; the first soak's reason is the default.
         words = {1: "One", 2: "Two", 3: "Three"}
-        cup_seq += (f" {words.get(planned_missed, planned_missed)} planned cup change{'s' if planned_missed > 1 else ''} missed (a new-part unlock "
-                    "screen took one of the menu presses), so the Lightning Cup ran again.")
+        why = missed[0].get("why", "a new-part unlock screen took one of the menu presses")
+        again = missed[0]["note"].replace(" (repeat)", "")
+        cup_seq += (f" {words.get(len(missed), len(missed))} planned cup change{'s' if len(missed) > 1 else ''} missed ({why}), "
+                    f"so the {again} ran again.")
     miss_txt = ""
     if miss_tracks:
         parts = [f"{k} ({v})" for k, v in sorted(miss_tracks.items(), key=lambda kv: -kv[1])]

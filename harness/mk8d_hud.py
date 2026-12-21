@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recognize MK8D's Grand Prix prompt or the coin and lap counters in raw adb screencap output."""
+"""Recognize MK8D's Grand Prix prompt or the coin (or rupee) and lap counters in raw adb screencap output."""
 import struct
 import sys
 
@@ -23,13 +23,20 @@ def visible(data, scene):
         pixels = list(region(*box))
         return sum(min(r, g) - b > 75 for r, g, b in pixels) > 0.65 * len(pixels)
 
+    def coin(box):
+        # Hyrule Circuit counts rupees: a green gem where the gold coin sits.
+        pixels = list(region(*box))
+        gold = sum(min(r, g) - b > 75 for r, g, b in pixels)
+        rupee = sum(g - max(r, b) > 60 for r, g, b in pixels)
+        return max(gold, rupee) > 0.65 * len(pixels)
+
     if scene == "prompt":
         return yellow((245, 200, 292, 252)) and yellow((502, 200, 551, 252))
     if scene != "race":
         return False
     # The flag is always a black and white checkerboard, even on bright tracks.
     flag = list(region(104, 407, 122, 424))
-    return (yellow((36, 411, 50, 423)) and
+    return (coin((36, 411, 50, 423)) and
             sum(max(p) < 65 for p in flag) > 0.3 * len(flag) and
             sum(min(p) > 175 for p in flag) > 0.1 * len(flag))
 
