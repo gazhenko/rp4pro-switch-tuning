@@ -111,6 +111,7 @@ test('published guides and one-hour soaks set the stage of the live dataset', ()
   const stage = (name) => stages[dataset.games.find((g) => g.name === name).stage].key
   assert.equal(stage('The Legend of Zelda: Breath of the Wild'), 'guide')
   assert.equal(stage('Metroid Prime Remastered'), 'guide')
+  assert.equal(stage('Mario Kart 8 Deluxe'), 'guide')
   // Mario Kart's Sport-fan hours held p90 in 45, 55 and 53 of 60 minutes; the fan-at-100% hours in 59 and 60.
   // The newest recorded hour counts.
   assert.equal(dataset.games.find((g) => g.name === 'Mario Kart 8 Deluxe').soak.minutesOk, 60)
