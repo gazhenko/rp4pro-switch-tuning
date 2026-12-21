@@ -111,9 +111,9 @@ test('published guides and one-hour soaks set the stage of the live dataset', ()
   const stage = (name) => stages[dataset.games.find((g) => g.name === name).stage].key
   assert.equal(stage('The Legend of Zelda: Breath of the Wild'), 'guide')
   assert.equal(stage('Metroid Prime Remastered'), 'guide')
-  // Mario Kart's first hour held p90 in only 45 of 60 minutes; the newest one, on p99g-mk8, in 55. No guide yet.
-  assert.equal(stage('Mario Kart 8 Deluxe'), 'soak')
-  assert.equal(dataset.games.find((g) => g.name === 'Mario Kart 8 Deluxe').soak.minutesOk, 55)
+  // Mario Kart's hours held p90 in 45, 55 and then 53 of 60 minutes. The newest recorded hour counts, so no soak pass.
+  assert.equal(stage('Mario Kart 8 Deluxe'), 'short')
+  assert.equal(dataset.games.find((g) => g.name === 'Mario Kart 8 Deluxe').soak.minutesOk, 53)
   assert.equal(stage('The Legend of Zelda: Tears of the Kingdom'), 'progress')
   for (const g of dataset.games) {
     if (g.soak) assert.ok(g.soak.minutes >= 58 && g.soak.p90 > 0, g.name)

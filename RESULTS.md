@@ -11456,3 +11456,57 @@ and the CPU 98.3 °C (peak 102.6 °C).
 
 The route missed the Bell Cup and the pass had one minute to spare, so a guide waits for a confirmation
 hour on the full route. That run started at 20:07.
+
+### The full route on `p99g-mk8`: 53 of 60 minutes, one short
+
+The confirmation hour used the same driver, profile and start (AP 46.5 °C, CPU 58.8 °C). All three cup
+changes landed, so the hour was the planned Special, Lightning, Triforce and Bell Cups: 14 finished races
+and part of Super Bell Subway.
+
+![Mario Kart 8 Deluxe one-hour Grand Prix soak on the full route, np168b and PanVK p99g-mk8](shots/mk8d-np168b-p99g-mk8-1h-soak-full-route.png)
+
+| Window | fps | 1v | p90 ms | p95 ms | p99 ms | CPU / AP °C |
+|---|---:|---:|---:|---:|---:|---:|
+| Q1 (0–15 min) | 57.13 | 95.28% | 16.67 | 16.70 | 33.33 | 98.6 / 61.5 |
+| Q2 (15–30 min) | 56.38 | 94.04% | 16.68 | 33.31 | 33.33 | 98.3 / 63.3 |
+| Q3 (30–45 min) | 56.96 | 95.10% | 16.68 | 16.73 | 33.33 | 98.2 / 63.4 |
+| Q4 (45–60 min) | 56.79 | 94.87% | 16.68 | 33.30 | 33.33 | 98.0 / 63.3 |
+| Special Cup, 4 races | 57.01 | 94.79% | 16.68 | 33.31 | 33.33 | |
+| Lightning Cup, 4 races | 55.97 | 92.93% | 16.68 | 33.32 | 33.33 | |
+| Triforce Cup, 4 races | 56.20 | 93.28% | 16.68 | 33.32 | 33.33 | |
+| Bell Cup, 2 races and part of a 3rd | 57.78 | 96.20% | 16.67 | 16.69 | 33.33 | |
+| **Whole hour** | **56.82** | **94.82%** | **16.675** | 33.30 | 33.33 | 98.3 / 62.9 |
+
+**The hour does not pass.** p90 was 16.675 ms overall, but it stayed within budget in only **53 of the
+60 minutes**, one short of the 54 a pass needs. Grumble Volcano missed three minutes, Hyrule Circuit
+three and N64 Rainbow Road one. That last minute had 10.2% of its frames late, just over the 10% that
+moves p90 to a second refresh. Every track that missed ran with cpu7 at 1.67–1.83 GHz and the CPU at
+100 °C. The Bell Cup was among the lighter cups: Neo Bowser City 57.36 fps, Ribbon Road 58.26.
+
+| Track | fps | p90 ms | 1v | cpu7 MHz |
+|---|---:|---:|---:|---:|
+| Cloudtop Cruise | 59.16 | 16.67 | 98.58% | 2,444 |
+| Tick-Tock Clock | 58.68 | 16.67 | 97.77% | 2,130 |
+| Ribbon Road | 58.26 | 16.67 | 97.01% | 2,131 |
+| Super Bell Subway (part) | 57.50 | 16.68 | 95.62% | 1,357 |
+| Rainbow Road (SNES) | 57.41 | 16.68 | 95.49% | 1,721 |
+| Neo Bowser City | 57.36 | 16.68 | 95.50% | 2,059 |
+| Wario's Gold Mine | 57.11 | 16.68 | 94.93% | 1,772 |
+| Piranha Plant Slide | 56.74 | 16.68 | 94.43% | 1,776 |
+| Bowser's Castle | 56.70 | 16.68 | 94.20% | 1,980 |
+| Bone-Dry Dunes | 56.47 | 16.68 | 93.79% | 1,917 |
+| Ice Ice Outpost | 56.46 | 16.68 | 93.78% | 2,009 |
+| Rainbow Road (N64) | 55.88 | 16.68 | 92.67% | 1,780 |
+| Rainbow Road (Special) | 55.82 | 16.68 | 92.54% | 1,846 |
+| **Hyrule Circuit** | **54.13** | **33.31** | 89.25% | 1,823 |
+| **Grumble Volcano** | **53.10** | **33.32** | 87.23% | 1,674 |
+
+The capture has two gaps, about 0.60 s at 12 min 10 s and 0.02 s at 13 min 19 s. They could hide at most
+36 frames in minute 13 and one in minute 14, which had 2.9% and 8.2% of their frames late. Both pass
+even if every missing frame was late. Nothing crashed.
+
+Across three hours, Mario Kart sits on the line. On `p99g-mk8` the two hours held 55 and 53 of 60
+minutes, and the one on the planned route missed. Grumble Volcano and Hyrule Circuit miss about three
+minutes per visit, and a minute elsewhere tips over now and then. Mario Kart stays at **passes short
+runs** and gets no guide. The site now counts the most recently recorded hour. The cards mark a minute
+count below 90% with a red ✗; the first hour's card is re-rendered with it.

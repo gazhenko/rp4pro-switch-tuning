@@ -85,7 +85,7 @@ def main():
                   cpu=statistics.mean(t["cpu_temp_c"] for t in mt))
         mins.append(st)
     n_min = len(mins)
-    p90_ok = sum(1 for m in mins if m["p90"] <= 16.8)
+    p90_ok = sum(1 for m in mins if m["p90"] <= 16.8)  # the soak passes with p90 in budget in 90% of its minutes
     p95_ok = sum(1 for m in mins if m["p95"] <= 16.8)
     p99_ok = sum(1 for m in mins if m["p99"] <= 16.8)
 
@@ -257,7 +257,7 @@ def main():
             .replace("@@P95@@", f"{A['p95']:.2f}").replace("@@P99@@", f"{A['p99']:.2f}")
             .replace("@@FPS50@@", f"{1000 / A['p50']:.2f}").replace("@@FPS90@@", f"{1000 / A['p90']:.2f}")
             .replace("@@FPS95@@", f"{1000 / A['p95']:.2f}").replace("@@FPS99@@", f"{1000 / A['p99']:.2f}")
-            .replace("@@P90OK@@", f"{p90_ok}/{n_min}").replace("@@P95OK@@", f"{p95_ok}/{n_min}")
+            .replace("@@P90OK@@", f"{p90_ok}/{n_min}").replace("@@P90CLS@@", "" if p90_ok >= 0.9 * n_min else "miss").replace("@@P90MARK@@", "✓" if p90_ok >= 0.9 * n_min else "✗").replace("@@P95OK@@", f"{p95_ok}/{n_min}")
             .replace("@@P99OK@@", f"{p99_ok}/{n_min}").replace("@@FPS@@", f"{A['fps']:.2f}")
             .replace("@@FRAMES@@", f"{A['frames']:,}").replace("@@GAPS@@", str(s.get("gaps_count", 0)))
             .replace("@@V1PCT@@", f"{A['v1pct']:.2f}").replace("@@V1@@", f"{A['v1']:,}").replace("@@V2@@", f"{A['v2']:,}")

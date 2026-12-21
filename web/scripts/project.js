@@ -181,13 +181,15 @@ export function gamesFrom(status, readme, files = []) {
 export function soakFor(name, files) {
   const slug = soaks[name]
   if (!slug) return
+  // The newest hour counts: by the date in the name, then by when the recording started.
   const runs = files
     .map((file) => ({ file, date: file.match(new RegExp('^soak-' + slug + '-1h-.*-(\\d{8})\\.json$'))?.[1] }))
     .filter((run) => run.date)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.file.localeCompare(b.file))
+    .map((run) => ({ ...run, raw: JSON.parse(read('results/' + run.file)) }))
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.raw.started_wall ?? 0) - (b.raw.started_wall ?? 0) || a.file.localeCompare(b.file))
   const latest = runs.at(-1)
   if (!latest) return
-  const raw = JSON.parse(read('results/' + latest.file))
+  const raw = latest.raw
   const all = raw.all_frames
   if (!all || !(raw.wall_elapsed_s >= 3500)) return
   return {
