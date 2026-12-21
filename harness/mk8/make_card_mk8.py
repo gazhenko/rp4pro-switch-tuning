@@ -106,7 +106,16 @@ def main():
 
     # race segments: from a "race N" marker to the next "menu" marker; each race belongs to the last cup marker before it
     marks = sorted((e["wall"] - t0, e["note"]) for e in evs)
-    cupmarks = sorted((e["wall"] - t0, e["note"]) for e in cups if e["event"] == "cup")
+    # A cup starts at the "rotate" mark logged when its change began: the "cup" mark only follows once
+    # pick_cup.sh has seen race 1's HUD, which can be after scenelog.py has already logged that race.
+    cupmarks, last_rotate = [], None
+    for e in sorted(cups, key=lambda e: e["wall"]):
+        if e["event"] == "rotate":
+            last_rotate = e["wall"] - t0
+        elif e["event"] == "cup":
+            el = e["wall"] - t0
+            cupmarks.append((min(el, last_rotate) if last_rotate is not None else el, e["note"]))
+            last_rotate = None
     races, track_of = [], []
     for i, (st_el, note) in enumerate(marks):
         if not note.startswith("race"):

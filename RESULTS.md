@@ -11581,3 +11581,65 @@ in the three Sport hours, and AP 59.9 °C against 62.5–62.9 °C. The CPU still
 Every track, Grumble Volcano included, now holds p90 at one refresh over its race. The fan is louder
 than Sport, which is the cost. Since the earlier single-hour pass did not hold up, a guide waits for a
 second fan hour on the planned route, which started at 00:04 from AP 45.9 °C.
+
+### The confirmation, fan at 100% on the planned route: 60 of 60 minutes
+
+The second fan hour launched at AP 45.9 °C (CPU 59.6 °C), as the Sport hours did, and all three cup
+changes landed: Special, Lightning, Triforce and Bell, 14 finished races and part of Super Bell Subway.
+The card now starts each cup at the mark logged when its change began. In this hour the race reader
+saw Tick-Tock Clock 19 s before the cup picker logged the Lightning Cup, which had put that race in the
+Special Cup. The earlier hours' tables do not change.
+
+![Mario Kart 8 Deluxe one-hour Grand Prix soak with the fan at 100% on the planned route](shots/mk8d-np168b-p99g-mk8-fan100-1h-soak-full-route.png)
+
+| Window | fps | 1v | p90 ms | p95 ms | p99 ms | CPU / AP °C |
+|---|---:|---:|---:|---:|---:|---:|
+| Q1 (0–15 min) | 58.43 | 97.58% | 16.67 | 16.68 | 33.32 | 97.3 / 59.5 |
+| Q2 (15–30 min) | 58.06 | 97.15% | 16.67 | 16.68 | 33.33 | 96.5 / 59.9 |
+| Q3 (30–45 min) | 59.11 | 98.90% | 16.67 | 16.68 | 33.31 | 95.9 / 59.6 |
+| Q4 (45–60 min) | 58.70 | 98.13% | 16.67 | 16.68 | 33.32 | 96.0 / 59.9 |
+| Special Cup, 4 races | 58.48 | 97.41% | 16.67 | 16.68 | 33.32 | |
+| Lightning Cup, 4 races | 58.15 | 96.92% | 16.67 | 16.68 | 33.33 | |
+| Triforce Cup, 4 races | 58.91 | 98.15% | 16.67 | 16.68 | 33.32 | |
+| Bell Cup, 2 races and part of a 3rd | 59.40 | 99.03% | 16.67 | 16.68 | 16.82 | |
+| Menus, results and loading | 58.04 | 98.73% | 16.67 | 16.68 | 33.32 | |
+| **Whole hour** | **58.58** | **97.94%** | **16.671** | **16.679** | 33.32 | 96.4 / 59.7 |
+
+**The hour passes in every minute.** p90 stayed within budget in **60 of 60 minutes** and p95 in 55. The
+closest minutes were Grumble Volcano's two, each with 9.3% of frames late against the 10% that would
+move p90 to a second refresh. Of the 210,863 frames, 206,527 took one refresh, 4,122 took two and 214
+took three or more. The capture had no gaps, and nothing crashed. cpu7 averaged 2,387 MHz and AP
+59.7 °C (peak 61.4 °C). The CPU still peaked at 102.3 °C.
+
+| Track | fps | p90 ms | 1v | cpu7 MHz |
+|---|---:|---:|---:|---:|
+| Ribbon Road | 59.73 | 16.67 | 99.54% | 2,533 |
+| Super Bell Subway (part) | 59.67 | 16.67 | 99.45% | 2,450 |
+| Rainbow Road (SNES) | 59.62 | 16.67 | 99.36% | 2,467 |
+| Tick-Tock Clock | 59.62 | 16.67 | 99.32% | 2,500 |
+| Wario's Gold Mine | 59.50 | 16.67 | 99.13% | 2,403 |
+| Ice Ice Outpost | 59.36 | 16.67 | 98.91% | 2,367 |
+| Cloudtop Cruise | 59.13 | 16.67 | 98.52% | 2,571 |
+| Piranha Plant Slide | 59.11 | 16.67 | 98.49% | 2,323 |
+| Neo Bowser City | 58.84 | 16.67 | 98.15% | 2,483 |
+| Rainbow Road (Special) | 58.83 | 16.67 | 98.00% | 2,162 |
+| Rainbow Road (N64) | 58.59 | 16.67 | 97.64% | 2,189 |
+| Bone-Dry Dunes | 58.09 | 16.67 | 96.73% | 2,219 |
+| Bowser's Castle | 57.90 | 16.67 | 96.41% | 2,353 |
+| Hyrule Circuit | 57.42 | 16.67 | 95.56% | 2,253 |
+| Grumble Volcano | 55.81 | 16.68 | 92.83% | 2,045 |
+
+Five hours of Grand Prix, side by side:
+
+| Hour | Driver | Fan | Route | fps | 1v | Minutes with p90 in budget |
+|---|---|---|---|---:|---:|---:|
+| 1 | `5m` | Sport | Special, then Lightning ×3 | 56.33 | 93.93% | 45 ✗ |
+| 2 | `p99g-mk8` | Sport | Special, Lightning, Triforce ×2 | 56.93 | 95.03% | 55 ✓ |
+| 3 | `p99g-mk8` | Sport | Special, Lightning, Triforce, Bell | 56.82 | 94.82% | 53 ✗ |
+| 4 | `p99g-mk8` | **Custom 100%** | Special, Lightning, Triforce ×2 | **58.66** | **98.08%** | **59 ✓** |
+| 5 | `p99g-mk8` | **Custom 100%** | Special, Lightning, Triforce, Bell | **58.58** | **97.94%** | **60 ✓** |
+
+Mario Kart 8 Deluxe passes its soak on Eden RP4 `np168b` with PanVK `p99g-mk8`, and it needs the fan at
+100%. On Sport it sits on the line, with about one frame in twenty late once the CPU throttles.
+With the fan at 100% that is one in fifty. The guide ships the `p99g-mk8` driver it was measured on,
+although that driver tied `5m` in the Special Cup.
