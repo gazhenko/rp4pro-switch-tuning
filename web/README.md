@@ -71,6 +71,6 @@ Other pacing modes and inherited settings stay out of the per-game list. The tes
 
 ## GitHub Pages
 
-The [Pages workflow](../.github/workflows/site.yml) builds this directory on pushes to main, on manual dispatch and daily at 10:17 UTC. The deploy job only runs on main. It uploads `web/dist` directly to Pages. The earlier website source remains in the separate `site` directory.
+The [Pages workflow](../.github/workflows/site.yml) builds this directory on pushes to main and on manual dispatch. At 10:17 UTC the daily run checks the last successful main run. It retries the build and deployment if the commit differs or the check fails. Use manual dispatch to force a fresh build of the same commit. The deploy job only runs on main. It uploads `web/dist` directly to Pages. The earlier website source remains in the separate `site` directory.
 
 The [custom domain](public/CNAME) is `rp4p.gazhenko.dev`. GitHub Pages uses the GitHub Actions publishing source and the DNS CNAME points to `gazhenko.github.io`.
